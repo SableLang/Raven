@@ -1,0 +1,77 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module SampledTextureCodeGenTests
+
+// The code-generation half of Vixen's SampledTextureTests (what binds and
+// lowers is tests/Raven.Lowering/SampledTextureTests.sb): an integer sampled
+// texture, `Texture2D<uint4>`, in GLSL and SPIR-V.
+
+import CodeGenTestSupport
+import ReferenceTools
+import SemanticTestSupport
+import Sable.Testing
+
+let bin = """
+    package A
+
+    shader Bin {
+        var identities: Texture2D<uint4>
+
+        var counts: RWBuffer<uint>
+
+        [ComputeShader(8, 8)]
+        func Main([Semantic("SV_DispatchThreadID")] id: uint3) {
+            val size = identities.GetDimensions(0)
+            val coord = int2(int(id.x), int(id.y))
+
+            if (coord.x < size.x && coord.y < size.y) {
+                counts[coord.y * size.x + coord.x] = identities.Load(int3(coord.x, coord.y, 0)).x
+            }
+        }
+    }
+
+    """
+
+@test
+fn glslDeclaresThePrefixedTextureAndFetchesWithoutASampler() {
+    let unit = single(generateClean(bin))
+
+    expectContains("uniform utexture2D identities;", unit.code)
+    expectContains("texelFetch(identities,", unit.code)
+    expectContains("textureSize(identities,", unit.code)
+}
+
+@test
+fn spirvDeclaresAUintSampledImageAndFetchesFromIt() async throws {
+    try skip(if: !validatorAvailable(), validatorMissing)
+    let listing = await disassemble(single(generateClean(bin, "spirv")).binary!)
+
+    // Sampled = 1 and no format, as the float Texture2D declares: the sampled
+    // type is the one word that changes, and the one the descriptor check
+    // reads.
+    expectContains("OpTypeImage %uint 2D 0 0 0 1 Unknown", listing)
+    expectContains("OpImageFetch", listing)
+}
+
+@test(arguments: ["glsl", "spirv"])
+fn anIntTextureGeneratesToo(_ target: String) {
+    _ = generateClean(
+        """
+        package A
+
+        shader S {
+            var stencil: Texture2D<int4>
+
+            var flags: RWBuffer<int>
+
+            [ComputeShader(4)]
+            func Main([Semantic("SV_DispatchThreadID")] id: uint3) {
+                flags[int(id.x)] = stencil.Load(int3(int(id.x), 0, 0)).x
+            }
+        }
+
+        """,
+        target
+    )
+}

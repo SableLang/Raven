@@ -1,0 +1,241 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module NoContractionCodeGenTests
+
+// The backend tests of Vixen's NoContractionTests (what lowers is
+// tests/Raven.Lowering/NoContractionTests.sb): SPIR-V decorates the marked
+// body's arithmetic `NoContraction`, and nothing else; GLSL, whose `precise`
+// is another rule, reports that it dropped the request.
+//
+// The negative half is the load-bearing one: an emitter that decorated every
+// instruction would satisfy "the marked body is decorated" and make a module
+// a validator refuses, so every test that asserts a decoration also asserts
+// where there is none. Each module goes through spirv-val too.
+//
+// Not yet: ALibraryCarriesTheFlagAcross (LibraryIrEncoder and the .rvnlib
+// writer, phase 5).
+
+import Raven.Binding
+import Raven.CodeGen
+import Raven.CodeGen.Glsl
+import Raven.CodeGen.Spirv
+import Raven.Diagnostics
+import LoweringTestSupport
+import ReferenceTools
+import SemanticTestSupport
+import SpirvTestSupport
+import Sable.Testing
+
+/// Two functions of the same shape, one marked and one not.
+let source = """
+    package A
+
+    shader Edge {
+        [NoContraction]
+        func Fused(a: float, b: float, c: float): float {
+            return a * b + c
+        }
+
+        func Free(a: float, b: float, c: float): float {
+            return a * b + c
+        }
+
+        [FragmentShader]
+        func Shade(): float4 {
+            return float4(Fused(1f, 2f, 3f), Free(1f, 2f, 3f), 0f, 1f)
+        }
+    }
+
+    """
+
+/// The SPIR-V listing of the fragment stage, validated: C#'s `Spirv`.
+public fn fragmentListing(_ source: String) async -> String {
+    let bag = DiagnosticBag()
+    let generated = SpirvBackend().generate(lower(source), bag)
+    expectDoesNotContain(bag.toArray(), { $0.isError })
+    let unit = single(generated.filter({ $0.stage == .Fragment }))
+    await validate(unit)
+    return unit.code
+}
+
+/// The lines of one function's body, found by the name the module gave it:
+/// from its `OpFunction` to its `OpFunctionEnd`. Attributed to a function
+/// rather than counted over the module, as "the marked body and nothing
+/// else" is the claim.
+public fn functionBody(_ listing: String, _ name: String) -> String[>..] {
+    let id = idNamed(listing, name)
+    let all = lines(listing).map({ $0.trimmingSuffix("\r") })
+    var first = -1
+    for (i, line) in all.enumerated() {
+        if line.hasPrefix("\(id) = OpFunction ") {
+            first = i
+            break
+        }
+    }
+    require(first >= 0, "no OpFunction for \(name) (\(id))")
+    var last = -1
+    for i in first..<all.count {
+        if all[i] == "OpFunctionEnd" {
+            last = i
+            break
+        }
+    }
+    require(last > first, "no OpFunctionEnd after \(name)")
+    var body: String[>..] = []
+    for i in first..<last {
+        body.append(all[i])
+    }
+    return body
+}
+
+/// The arithmetic SPIR-V may contract.
+public let contractible: String[>..] = ["OpFAdd", "OpFSub", "OpFMul", "OpFDiv", "OpFRem", "OpFMod", "OpVectorTimesScalar", "OpMatrixTimesScalar", "OpVectorTimesMatrix", "OpMatrixTimesVector", "OpMatrixTimesMatrix", "OpDot"]
+
+/// The result ids of the arithmetic a body emitted, in listing order.
+public fn arithmetic(_ body: String[:]) -> String[>..] {
+    var ids: String[>..] = []
+    for line in body {
+        if line.contains(" = Op") && contractible.contains(where: { line.contains(" = \($0) ") }) {
+            ids.append(line.split(separator: ' ')[0])
+        }
+    }
+    return ids
+}
+
+/// Every id the listing decorates `NoContraction`.
+public fn decorated(_ listing: String) -> String[>..] {
+    var ids: String[>..] = []
+    for raw in lines(listing) {
+        let line = raw.trimmingSuffix("\r")
+        if line.hasPrefix("OpDecorate ") && line.hasSuffix(" NoContraction") {
+            ids.append(line.split(separator: ' ')[1])
+        }
+    }
+    return ids
+}
+
+// --- SPIR-V: the marked body and nothing else --------------------------------
+
+/// Every arithmetic result of the marked body is decorated, and its
+/// neighbour's is not.
+@test
+fn spirvDecoratesTheMarkedBodysArithmetic() async throws {
+    try skip(if: !validatorAvailable(), validatorMissing)
+    let listing = await fragmentListing(source)
+    let fused = arithmetic(functionBody(listing, "Fused"))
+    let free = arithmetic(functionBody(listing, "Free"))
+    let marked = decorated(listing)
+
+    // The instrument first: both bodies are `a * b + c`, so a body with no
+    // arithmetic means the shape under test went away.
+    assertEqual(fused.count, 2)
+    assertEqual(free.count, 2)
+
+    for id in fused {
+        expectContains(id, marked)
+    }
+    for id in free {
+        expectDoesNotContain(id, marked)
+    }
+}
+
+/// And nothing that is not arithmetic is decorated: SPIR-V's NoContraction
+/// applies to an arithmetic instruction, and a module that decorated a load
+/// or a parameter is invalid. Over the whole listing, so a stray decoration
+/// anywhere is caught.
+@test
+fn spirvDecoratesNothingThatIsNotArithmetic() async throws {
+    try skip(if: !validatorAvailable(), validatorMissing)
+    let listing = await fragmentListing(source)
+    let marked = decorated(listing)
+
+    expectNotEmpty(marked)
+
+    for id in marked {
+        let definition = single(lines(listing).map({ $0.trimmingSuffix("\r") }).filter({ $0.hasPrefix("\(id) = Op") }))
+        expect(contractible.contains(where: { definition.contains(" = \($0) ") }), "\(id) is not arithmetic: \(definition)")
+    }
+}
+
+/// A marked function does not mark what it calls: the rule a reader can check
+/// from one declaration, and the difference from GLSL's `precise`, which
+/// propagates backwards through everything that contributed to a value.
+@test
+fn itDoesNotReachACallee() async throws {
+    try skip(if: !validatorAvailable(), validatorMissing)
+    let listing = await fragmentListing(
+        """
+        package A
+
+        shader Edge {
+            func Helper(a: float, b: float): float {
+                return a * b
+            }
+
+            [NoContraction]
+            func Fused(a: float, b: float, c: float): float {
+                return Helper(a, b) + c
+            }
+
+            [FragmentShader]
+            func Shade(): float4 {
+                return float4(Fused(1f, 2f, 3f), 0f, 0f, 1f)
+            }
+        }
+
+        """
+    )
+    let marked = decorated(listing)
+
+    let fusedOnly = single(arithmetic(functionBody(listing, "Fused")))
+    let helperOnly = single(arithmetic(functionBody(listing, "Helper")))
+
+    expectContains(fusedOnly, marked)
+    expectDoesNotContain(helperOnly, marked)
+}
+
+// --- GLSL: the target that cannot say it -------------------------------------
+
+/// The GLSL backend reports what it is dropping rather than dropping it
+/// quietly: info, not an error, since `precise` is a different rule and
+/// writing it would be a different request under the same name.
+@test
+fn theGlslBackendSaysItDroppedIt() {
+    let bag = DiagnosticBag()
+    _ = GlslBackend().generate(lower(source), bag)
+
+    let reported = single(bag.toArray(), { $0.id == "RVN4003" })
+
+    expect(!reported.isError)
+    expectContains("Fused", reported.message)
+    expectContains("precise", reported.message)
+}
+
+/// And says nothing about a shader that asked for nothing.
+@test
+fn theGlslBackendIsSilentWithoutTheAttribute() {
+    let bag = DiagnosticBag()
+    _ = GlslBackend().generate(
+        lower(
+            """
+            package A
+
+            shader Edge {
+                func Free(a: float, b: float, c: float): float {
+                    return a * b + c
+                }
+
+                [FragmentShader]
+                func Shade(): float4 {
+                    return float4(Free(1f, 2f, 3f), 0f, 0f, 1f)
+                }
+            }
+
+            """
+        ),
+        bag
+    )
+
+    expectDoesNotContain(bag.toArray(), { $0.id == "RVN4003" })
+}
