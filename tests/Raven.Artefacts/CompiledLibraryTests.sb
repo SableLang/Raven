@@ -1,0 +1,894 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module CompiledLibraryTests
+
+// Vixen's CompiledLibraryTests: `.rvnlib`, a compiled library, the
+// declarations a consumer binds against and the IR its bodies emit from,
+// referenced without reparsing source. The claim is narrow and total: a
+// shader compiled against a `.rvnlib` makes what it makes with the
+// library's source in the compilation. The rest (the format's refusals, the
+// pruning, the export checks) keeps that true.
+
+import ArtefactTestSupport
+import Raven.Artefacts
+import Raven.Binding
+import Raven.CodeGen
+import Raven.CodeGen.Glsl
+import Raven.CodeGen.Spirv
+import Raven.Diagnostics
+import Raven.IR
+import Raven.Lowering
+import Raven.Parsing
+import ReferenceTools
+import Sable.Testing
+import Sable.Text
+
+let mathSource = """
+    package Core
+
+    struct Ray {
+        var origin: float3
+        var direction: float3
+    }
+
+    struct MathHelpers {
+        const val Pi = 3.14159f
+
+        static func Saturate(x: float): float {
+            return min(max(x, 0f), 1f)
+        }
+
+        static func At(r: Ray, t: float): float3 {
+            return r.origin + r.direction * t
+        }
+    }
+
+    """
+
+/// A shader of the App package that calls `MathHelpers.Saturate`.
+let saturatingShader = """
+    package App
+
+    import Core
+
+    shader Lit {
+        var amount: float
+
+        [FragmentShader]
+        func Shade(): float4 {
+            val clamped = MathHelpers.Saturate(amount)
+            return float4(clamped, clamped, clamped, 1f)
+        }
+    }
+
+    """
+
+fn function(_ irModule: IrModule, _ name: String) -> IrFunction {
+    let found = irModule.allFunctions.filter({ $0.name == name })
+    require(found.count == 1, "\(found.count) functions named '\(name)' in [\(irModule.allFunctions.map({ $0.name }).joined(separator: ", "))]")
+    return found[0]
+}
+
+fn printFunction(_ irModule: IrModule, _ name: String) -> String {
+    return IrPrinter.print(function(irModule, name))
+}
+
+fn structNamed(_ irModule: IrModule, _ name: String) -> IrStructType {
+    let found = irModule.structs.filter({ $0.name == name })
+    require(found.count == 1, "\(found.count) structs named '\(name)'")
+    return found[0]
+}
+
+fn generateGlsl(_ irModule: IrModule) -> String {
+    let bag = DiagnosticBag()
+    let units = GlslBackend().generate(irModule, bag)
+    expect(!bag.hasErrors)
+    return units.map({ $0.code }).joined(separator: "\n")
+}
+
+fn calls(_ irModule: IrModule, _ name: String) -> IrFunction[>..] {
+    return CallGraph.calls(function(irModule, name).body)
+}
+
+// The one intrinsic of a function's top-level statements.
+fn onlyIntrinsic(_ function: IrFunction) -> IrIntrinsic? {
+    var found: IrIntrinsic[>..] = []
+    for statement in function.body.statements {
+        if case .Instruction(let instruction) = statement {
+            if case .Intrinsic(let intrinsic) = instruction {
+                found.append(intrinsic.intrinsic)
+            }
+        }
+    }
+    require(found.count == 1, "\(found.count) intrinsics in \(function.name)")
+    return found[0]
+}
+
+fn returnedStruct(_ function: IrFunction) -> IrStructType {
+    guard let structType = function.returnType.structType else {
+        require(false, "\(function.name) does not return a struct")
+        fatalError("unreachable")
+    }
+    return structType
+}
+
+// --- The container
+
+/// A library survives the round trip through bytes with its declarations
+/// and IR intact.
+@test
+fn roundTripsThroughTheContainer() throws {
+    let written = buildLibrary("Math", mathSource)
+    let read = try CompiledLibraryReader.read(CompiledLibraryWriter.write(written))
+    assertEqual(read.name, written.name)
+    assertEqual(read.sourceHash, written.sourceHash)
+    assertEqual(read.types.count, written.types.count)
+    assertEqual(read.ir.functions.count, written.ir.functions.count)
+
+    let ray = read.types.filter({ $0.name == "Ray" })
+    require(ray.count == 1)
+    assertEqual(ray[0].namespace, "Core")
+    assertEqual(ray[0].qualifiedName, "Core.Ray")
+    expect(ray[0].kind == .Struct)
+    assertEqual(ray[0].fields.map({ $0.name }), ["origin", "direction"])
+
+    // The link that makes the artefact more than a type-check, by key: the
+    // function is still called `Saturate`, and the two being different
+    // strings is the point.
+    let saturate = read.find("Core.MathHelpers")!.methods.filter({ $0.name == "Saturate" })[0]
+    let key = saturate.irFunction!
+    let lowered = read.ir.functions.filter({ $0.key == key })
+    require(lowered.count == 1)
+    assertEqual(lowered[0].name, "Saturate")
+}
+
+/// A folded `const` travels as text with its type, so a round trip is not
+/// lossy.
+@test
+fn preservesConstantValues() throws {
+    let read = try CompiledLibraryReader.read(CompiledLibraryWriter.write(buildLibrary("Math", mathSource)))
+    let pi = read.find("Core.MathHelpers")!.fields.filter({ $0.name == "Pi" })[0]
+    expect(pi.isConst)
+    expect(pi.declaredValue!.toObject() == .Float(3.14159))
+}
+
+/// The artefact reads without a bespoke viewer, which is why it is JSON:
+/// the same schema the container carries.
+@test
+fn isInspectableAsJson() throws {
+    let library = buildLibrary("Math", mathSource)
+    let json = CompiledLibraryWriter.writeJson(library)
+    expect(json.contains("\"Saturate\""))
+    expect(json.contains("\"op\": \"return\""))
+
+    let bytes = CompiledLibraryWriter.write(library)
+    let payload = String.fromUtf8Lossy(bytes.slice(from: CompiledLibraryFormat.magic.count + 8, to: bytes.count))
+    expect(payload.hasPrefix("{"))
+    assertEqual(try CompiledLibraryReader.read(bytes).name, library.name)
+}
+
+/// Every enum travels as its name, not its number: what breaks the format
+/// is a rename, which a test makes loud, not an insertion.
+@test
+fn carriesItsEnumsAsNamesRatherThanNumbers() {
+    let json = CompiledLibraryWriter.writeJson(buildLibrary("Resources", """
+        package Res
+
+        struct Taps {
+            static func Tap(t: Texture2D, s: Sampler, uv: float2): float4 {
+                return t.Sample(s, uv)
+            }
+        }
+
+        """))
+    // The SpecialType of the two parameters, and the IrIntrinsic of the call.
+    expect(json.contains("Texture2D"))
+    expect(json.contains("Sampler"))
+    expect(json.contains("SampleTexture"))
+}
+
+/// A wrong magic number, an unknown version and a truncation are each
+/// refused, not half read.
+@test
+fn rejectsRatherThanHalfReads() {
+    let bytes = CompiledLibraryWriter.write(buildLibrary("Math", mathSource))
+
+    expectThrows(ArtefactError("Not a Raven compiled library: the magic number does not match.")) { _ = try CompiledLibraryReader.read("not a library at all".utf8.toArray()) }
+
+    var wrongVersion = bytes
+    wrongVersion[CompiledLibraryFormat.magic.count] = 99
+    expectThrows(ArtefactError("Compiled library is version 99; this reader understands 4.")) { _ = try CompiledLibraryReader.read(wrongVersion) }
+
+    expectThrows(ArtefactError("Compiled library is truncated: the payload runs past the end.")) { _ = try CompiledLibraryReader.read(bytes.slice(from: 0, to: bytes.count - 32)) }
+
+    // A .rvnfx is not a .rvnlib, which distinct magic numbers are for.
+    let effectMagic: U8[>..] = [0x52, 0x56, 0x4E, 0x46, 0x58, 0x1A]
+    expectThrows(ArtefactError("Not a Raven compiled library: the magic number does not match.")) { _ = try CompiledLibraryReader.read(effectMagic) }
+}
+
+// --- Binding against a reference
+
+/// A library's types resolve by name and its members type-check, with none
+/// of its source in the compilation.
+@test
+fn referencedTypesParticipateInBinding() {
+    let consumed = consume(saturatingShader, [buildLibrary("Math", mathSource)])
+    let helpers = consumed.compilation.getReferencedTypes().filter({ $0.name == "MathHelpers" })
+    require(helpers.count == 1)
+    expect(helpers[0] is MetadataNamedTypeSymbol)
+
+    let saturate = helpers[0].getMembers("Saturate")
+    require(saturate.count == 1)
+    let method = saturate[0] as! MethodSymbol
+    expect(method.returnType().specialType == .Float)
+    require(method.parameters().count == 1)
+    expect(method.parameters()[0].type().specialType == .Float)
+
+    // Not one of the compilation's own types, so lowering does not lower it
+    // a second time.
+    expect(consumed.compilation.getAllTypes().filter({ $0.name == "MathHelpers" }).isEmpty)
+}
+
+/// A call into a library emits a direct call to the library's own lowered
+/// body, and the backend sees ordinary IR.
+@test
+fn callsIntoALibraryEmitTheLibrarysBody() {
+    let consumed = consume(saturatingShader, [buildLibrary("Math", mathSource)])
+    let saturate = function(consumed.irModule, "Saturate")
+    expect(!saturate.body.statements.isEmpty)
+    expect(calls(consumed.irModule, "Shade").contains(where: { $0 === saturate }))
+    let bag = DiagnosticBag()
+    let generated = GlslBackend().generate(consumed.irModule, bag)
+    expect(!bag.hasErrors)
+    require(generated.count == 1)
+    expect(generated[0].code.contains("Saturate"))
+}
+
+/// Two libraries that each declare a static of the same name both link,
+/// each to its own body: identical signatures on purpose, as matching ones
+/// made a shader that computed the wrong thing with no diagnostic.
+@test
+fn sameNamedStaticsInTwoLibrariesEachKeepTheirOwnBody() {
+    let geometry = buildLibrary("Geometry", """
+        package Geometry
+
+        struct Barycentric {
+            static func Of(a: float): float {
+                return sqrt(a)
+            }
+        }
+
+        """)
+    let shading = buildLibrary("Shading", """
+        package Shading
+
+        struct ShadingAngles {
+            static func Of(a: float): float {
+                return abs(a)
+            }
+        }
+
+        """)
+    // The same name, and not the same key.
+    let keyOf = { (library: CompiledLibrary) -> String in library.ir.functions.filter({ $0.name == "Of" })[0].key }
+    expect(keyOf(geometry) != keyOf(shading))
+
+    let consumed = consume("""
+        package App
+
+        import Geometry
+        import Shading
+
+        shader Lit {
+            var amount: float
+
+            [FragmentShader]
+            func Shade(): float4 {
+                val a = Barycentric.Of(amount)
+                val b = ShadingAngles.Of(amount)
+                return float4(a, b, 0f, 1f)
+            }
+        }
+
+        """, [geometry, shading])
+    let called = calls(consumed.irModule, "Shade")
+    require(called.count == 2)
+    expect(!(called[0] === called[1]))
+    expect(onlyIntrinsic(called[0]) == .Sqrt)
+    expect(onlyIntrinsic(called[1]) == .Abs)
+}
+
+/// Two libraries that each declare a struct of the same name keep their
+/// own, and the consumer referencing both gets two types; the field counts
+/// differ here, which the verifier would have refused (RVN3010) when they
+/// collapsed.
+@test
+fn sameNamedStructsInTwoLibrariesStayDistinct() {
+    let geometry = buildLibrary("Geometry", """
+        package Geometry
+
+        struct Shape {
+            var radius: float
+        }
+
+        struct Shapes {
+            static func Make(a: float): Shape {
+                var s: Shape
+                s.radius = a
+                return s
+            }
+        }
+
+        """)
+    let physics = buildLibrary("Physics", """
+        package Physics
+
+        struct Shape {
+            var mass: float
+            var drag: float
+        }
+
+        struct Bodies {
+            static func Make(a: float): Shape {
+                var s: Shape
+                s.mass = a
+                s.drag = a * 2f
+                return s
+            }
+        }
+
+        """)
+    let consumed = consumeWithoutChecking("""
+        package App
+
+        import Geometry
+        import Physics
+
+        shader Lit {
+            var amount: float
+
+            [FragmentShader]
+            func Shade(): float4 {
+                val a = Shapes.Make(amount)
+                val b = Bodies.Make(amount)
+                return float4(a.radius, b.mass, 0f, 1f)
+            }
+        }
+
+        """, [geometry, physics])
+    expect(!consumed.diagnostics.contains(where: { $0.isError }))
+
+    // Two struct objects, each with its own library's fields.
+    let made = calls(consumed.irModule, "Shade")
+    require(made.count == 2)
+    expect(!(returnedStruct(made[0]) === returnedStruct(made[1])))
+    assertEqual(returnedStruct(made[0]).fields.map({ $0.name }), ["radius"])
+    assertEqual(returnedStruct(made[1]).fields.map({ $0.name }), ["mass", "drag"])
+}
+
+/// The silent half: equal field counts, where nothing complained and the
+/// shader read the wrong member. The field names are what tell the two
+/// worlds apart.
+@test
+fn sameNamedStructsOfEqualWidthKeepTheirOwnFields() {
+    let physics = buildLibrary("Physics", """
+        package Physics
+
+        struct Shape {
+            var mass: float
+            var drag: float
+        }
+
+        struct Bodies {
+            static func Make(a: float): Shape {
+                var s: Shape
+                s.mass = a
+                s.drag = a * 2f
+                return s
+            }
+        }
+
+        """)
+    let terrain = buildLibrary("Terrain", """
+        package Terrain
+
+        struct Shape {
+            var width: float
+            var height: float
+        }
+
+        struct Plots {
+            static func Make(a: float): Shape {
+                var s: Shape
+                s.width = a
+                s.height = a * 3f
+                return s
+            }
+        }
+
+        """)
+    let consumed = consume("""
+        package App
+
+        import Physics
+        import Terrain
+
+        shader Lit {
+            var amount: float
+
+            [FragmentShader]
+            func Shade(): float4 {
+                val a = Bodies.Make(amount)
+                val b = Plots.Make(amount)
+                return float4(a.mass, b.width, b.height, 1f)
+            }
+        }
+
+        """, [physics, terrain])
+    let made = calls(consumed.irModule, "Shade")
+    require(made.count == 2)
+    expect(!(returnedStruct(made[0]) === returnedStruct(made[1])))
+    assertEqual(returnedStruct(made[0]).fields.map({ $0.name }), ["mass", "drag"])
+    assertEqual(returnedStruct(made[1]).fields.map({ $0.name }), ["width", "height"])
+}
+
+/// And the exemption: two libraries' `(float, float)` is still one type, as
+/// a tuple's name is its structural identity and keeps a bare key.
+@test
+fn tuplesFromTwoLibrariesStayOneTypeDespiteTheStructKey() {
+    let left = buildLibrary("Left", """
+        package Left
+
+        struct Pairs {
+            static func Make(a: float): (float, float) {
+                return (a, a * 2f)
+            }
+        }
+
+        """)
+    let right = buildLibrary("Right", """
+        package Right
+
+        struct Couples {
+            static func Make(a: float): (float, float) {
+                return (a * 3f, a * 4f)
+            }
+        }
+
+        """)
+    let consumed = consume("""
+        package App
+
+        import Left
+        import Right
+
+        shader Lit {
+            var amount: float
+
+            [FragmentShader]
+            func Shade(): float4 {
+                val a = Pairs.Make(amount)
+                val b = Couples.Make(amount)
+                return float4(a.Item1, a.Item2, b.Item1, b.Item2)
+            }
+        }
+
+        """, [left, right])
+    let made = calls(consumed.irModule, "Shade")
+    require(made.count == 2)
+    // The same object, not merely the same shape.
+    expect(returnedStruct(made[0]) === returnedStruct(made[1]))
+    assertEqual(returnedStruct(made[0]).fields.map({ $0.name }), ["Item1", "Item2"])
+    // One struct of that shape in the linked module, not two of one name.
+    assertEqual(consumed.irModule.structs.filter({ $0.name.hasPrefix("Tuple_") }).count, 1)
+}
+
+/// A library struct keeps one identity across the link, so a value of it
+/// flows between the consumer's code and the library's.
+@test
+fn libraryStructsKeepOneIdentity() {
+    let consumed = consume("""
+        package App
+
+        import Core
+
+        shader Lit {
+            var t: float
+
+            [FragmentShader]
+            func Shade(): float4 {
+                val r = Ray(float3(0f, 0f, 0f), float3(0f, 1f, 0f))
+                val p = MathHelpers.At(r, t)
+                return float4(p.x, p.y, p.z, 1f)
+            }
+        }
+
+        """, [buildLibrary("Math", mathSource)])
+    let ray = structNamed(consumed.irModule, "Ray")
+    assertEqual(ray.fields.map({ $0.name }), ["origin", "direction"])
+    let structParameters = function(consumed.irModule, "At").parameters.filter({ $0.type.structType != none })
+    require(structParameters.count == 1)
+    expect(structParameters[0].type.structType! === ray)
+}
+
+/// A referenced library is not a tax on the output: what nothing reaches is
+/// dropped from the module.
+@test
+fn prunesWhatNothingReached() {
+    let irModule = consume(saturatingShader, [buildLibrary("Math", mathSource)]).irModule
+    expect(irModule.allFunctions.contains(where: { $0.name == "Saturate" }))
+    expect(!irModule.allFunctions.contains(where: { $0.name == "At" }))
+    expect(!irModule.structs.contains(where: { $0.name == "Ray" }))
+}
+
+let rayConsumer = """
+    package Core
+
+    shader Lit {
+        var t: float
+
+        [FragmentShader]
+        func Shade(): float4 {
+            val r = Ray(float3(0f, 0f, 0f), float3(0f, 1f, 0f))
+            val p = MathHelpers.At(r, t)
+            return float4(p.x, p.y, p.z, 1f)
+        }
+    }
+
+    """
+
+/// A function linked from an artefact lowers to what compiling its source
+/// beside the consumer makes, instruction for instruction: the claim the
+/// phase rests on. Per function, as the referenced module is smaller (the
+/// library's unreached declarations are pruned).
+@test
+fn aLinkedFunctionLowersToWhatItsSourceDid() {
+    let referenced = consumeWithoutChecking(rayConsumer, [buildLibrary("Math", mathSource)]).irModule
+    let direct = lowerTogether([("Math.rvn", mathSource), ("Consumer.rvn", rayConsumer)])
+    assertEqualText(printFunction(referenced, "At"), printFunction(direct, "At"))
+    assertEqualText(printFunction(referenced, "Shade"), printFunction(direct, "Shade"))
+    // And the shape a value crosses the boundary as.
+    assertEqual(structNamed(referenced, "Ray").fields.map({ $0.type.name }), structNamed(direct, "Ray").fields.map({ $0.type.name }))
+}
+
+/// Every statement and access shape the IR has, through the artefact and
+/// compared with lowering the source directly: loops both ways, a
+/// conditional with an else, `break` and `continue`, a matrix column, a
+/// swizzle, an index chain, a struct built and read back, a tuple, a
+/// select. The encoder and decoder are two halves of one mapping, and a
+/// case in one but not the other loses information silently.
+@test
+fn roundTripsEveryStatementShape() {
+    let source = """
+        package Core
+
+        struct Accumulator {
+            var total: float
+            var count: int
+        }
+
+        struct Shapes {
+            static func Loops(n: int, weights: float[16]): float {
+                var acc = Accumulator(0f, 0)
+
+                for (i in 0 .. n) {
+                    if (i == 2) {
+                        continue
+                    }
+
+                    if (i > 8) {
+                        break
+                    }
+
+                    acc.total += weights[i]
+                    acc.count += 1
+                }
+
+                var guard = 0
+                repeat {
+                    guard += 1
+                } while (guard < 3)
+
+                return acc.count > 0 ? acc.total / float(acc.count) : 0f
+            }
+
+            static func Vectors(m: mat3, v: float3): float3 {
+                val column = m[1]
+                val mixed = float3(v.zyx.x, column.y, v.y)
+                return normalize(mixed) * length(column)
+            }
+
+            static func Pair(x: float): (lo: float, hi: float) {
+                return (x - 1f, x + 1f)
+            }
+        }
+
+        """
+    let consumer = """
+        package Core
+
+        shader Lit {
+            var n: int
+            var weights: float[16]
+            var m: mat3
+            var v: float3
+
+            [FragmentShader]
+            func Shade(): float4 {
+                val a = Shapes.Loops(n, weights)
+                val b = Shapes.Vectors(m, v)
+                val p = Shapes.Pair(a)
+                return float4(b.x, b.y, p.lo, p.hi)
+            }
+        }
+
+        """
+    let referenced = consume(consumer, [buildLibrary("Shapes", source)]).irModule
+    let direct = lowerTogether([("Shapes.rvn", source), ("Consumer.rvn", consumer)])
+    for name in ["Loops", "Vectors", "Pair", "Shade"] {
+        assertEqualText(printFunction(referenced, name), printFunction(direct, name))
+    }
+}
+
+// --- Composition across the boundary
+
+/// A `compose` slot resolves to a shader that ships in a library: a
+/// material feature is the kind of thing a library holds.
+@test
+fn composeResolvesToALibraryShader() {
+    let features = buildLibrary("Features", """
+        package Shading
+
+        protocol IDiffuseModel {
+            func Diffuse(albedo: float4): float4
+        }
+
+        shader Lambert : IDiffuseModel {
+            func Diffuse(albedo: float4): float4 {
+                return albedo * 0.5f
+            }
+        }
+
+        """)
+    let consumed = consume("""
+        package App
+
+        import Shading
+
+        shader Lit {
+            compose val diffuse: IDiffuseModel
+
+            var tint: float4
+
+            [FragmentShader]
+            func Shade(): float4 {
+                return diffuse.Diffuse(tint)
+            }
+        }
+
+        """, [features], PermutationValues.empty, ComposeBindings.create([("diffuse", "Lambert")]))
+    // Resolved statically: the unit holds a direct call and no dispatch.
+    expect(generateGlsl(consumed.irModule).contains("Diffuse"))
+}
+
+/// A library built against another library works: the dependency travels
+/// as a key, which the consumer resolves against its own references.
+@test
+fn librariesCanBuildOnLibraries() {
+    let math = buildLibrary("Math", mathSource)
+    let shading = buildLibrary("Shading", """
+        package Shading
+
+        import Core
+
+        struct Brdf {
+            static func Diffuse(nDotL: float): float {
+                return MathHelpers.Saturate(nDotL) * MathHelpers.Pi
+            }
+        }
+
+        """, [throughTheContainer(math)])
+    let consumed = consume("""
+        package App
+
+        import Shading
+
+        shader Lit {
+            var nDotL: float
+
+            [FragmentShader]
+            func Shade(): float4 {
+                val d = Brdf.Diffuse(nDotL)
+                return float4(d, d, d, 1f)
+            }
+        }
+
+        """, [math, shading])
+    // Shading's body and Math's both linked in, the call across the two
+    // artefacts resolved to one function, not a private copy.
+    let saturate = function(consumed.irModule, "Saturate")
+    expect(calls(consumed.irModule, "Diffuse").contains(where: { $0 === saturate }))
+}
+
+/// A library that names a type from a library the consumer did not
+/// reference says so (RVN5004), where the type is used: resolution in an
+/// artefact is lazy.
+@test
+fn reportsAMissingTransitiveReference() {
+    let shading = buildLibrary("Shading", """
+        package Shading
+
+        import Core
+
+        struct Trace {
+            static func Origin(r: Ray): float3 {
+                return r.origin
+            }
+        }
+
+        """, [RavenReference.fromLibrary(buildLibrary("Math", mathSource))])
+    let tree = RavenSyntaxTree.parse("""
+        package App
+
+        import Shading
+
+        shader Lit {
+            [FragmentShader]
+            func Shade(): float4 {
+                val o = Trace.Origin(Ray(float3(0f, 0f, 0f), float3(0f, 1f, 0f)))
+                return float4(o.x, o.y, o.z, 1f)
+            }
+        }
+
+        """, path: "Consumer.rvn")
+    // Shading alone: its Origin takes a Core.Ray, which nothing here gives.
+    let compilation = Compilation.create("Consumer", references: [RavenReference.fromLibrary(shading)], [tree])
+    expect(compilation.getDiagnostics().contains(where: { $0.id == "RVN5004" }))
+}
+
+// --- The export checks
+
+/// A body that reads a shader binding is refused when the library is
+/// written, where it can be fixed (RVN5001), and so is one that calls it.
+@test
+fn refusesToExportABodyThatReadsABinding() {
+    let built = buildLibraryWithDiagnostics("Leaky", """
+        package Leaky
+
+        shader Fog {
+            var density: float
+
+            func Direct(): float {
+                return density
+            }
+
+            func Indirect(): float {
+                return Direct() * 2f
+            }
+        }
+
+        """)
+    let refused = built.diagnostics.filter({ $0.id == "RVN5001" })
+    assertEqual(refused.count, 2)
+    expect(refused.allSatisfy({ $0.message.contains("density") }))
+    // Refused is not exported: the declaration is there, with no body.
+    let fog = built.library.find("Leaky.Fog")!
+    expect(fog.methods.allSatisfy({ $0.irFunction == none }))
+    expect(built.library.ir.functions.isEmpty)
+}
+
+/// A permutation key read while building a library has its value baked in,
+/// and that is said (RVN5006).
+@test
+fn warnsThatAPermutationIsBakedIn() {
+    let built = buildLibraryWithDiagnostics("Baked", """
+        package Baked
+
+        shader Feature {
+            [Permutation] val UseDetail: bool = false
+
+            func Detail(x: float): float {
+                return UseDetail ? x * 2f : x
+            }
+        }
+
+        """)
+    let warnings = built.diagnostics.filter({ $0.id == "RVN5006" })
+    require(warnings.count == 1)
+    expect(warnings[0].severity == .Warning)
+    expect(warnings[0].message.contains("UseDetail"))
+}
+
+/// A module with a library linked in validates as SPIR-V, the only signal a
+/// binary target gives.
+@test
+fn aLinkedModuleValidatesAsSpirv() async throws {
+    try skip(if: !validatorAvailable(), validatorMissing)
+    let consumed = consumeWithoutChecking("""
+        package App
+
+        import Core
+
+        shader Lit {
+            var t: float
+
+            [FragmentShader]
+            func Shade(): float4 {
+                val r = Ray(float3(0f, 0f, 0f), float3(0f, 1f, 0f))
+                val p = MathHelpers.At(r, t)
+                return float4(p.x, p.y, MathHelpers.Saturate(t), 1f)
+            }
+        }
+
+        """, [buildLibrary("Math", mathSource)])
+    let bag = DiagnosticBag()
+    let generated = SpirvBackend().generate(consumed.irModule, bag)
+    expect(!bag.hasErrors)
+    require(generated.count == 1)
+    await validate(generated[0])
+}
+
+/// An entry point is not part of what a library supplies, and that is said
+/// (RVN5002) rather than dropped.
+@test
+fn saysThatAnEntryPointIsNotExported() {
+    let built = buildLibraryWithDiagnostics("Staged", """
+        package Staged
+
+        shader Blit {
+            [FragmentShader]
+            func Shade(): float4 {
+                return float4(1f, 1f, 1f, 1f)
+            }
+        }
+
+        """)
+    let reported = built.diagnostics.filter({ $0.id == "RVN5002" })
+    require(reported.count == 1)
+    expect(reported[0].severity == .Info)
+    expect(reported[0].message.contains("Blit.Shade"))
+}
+
+/// A source declaration shadows a referenced type of its name, source
+/// winning, and the shadowing is reported (RVN5003).
+@test
+fn reportsASourceDeclarationShadowingAReference() {
+    let reference = RavenReference.fromLibrary(buildLibrary("Math", mathSource))
+    let tree = RavenSyntaxTree.parse("""
+        package Core
+
+        struct Ray {
+            var origin: float3
+        }
+
+        shader Lit {
+            [FragmentShader]
+            func Shade(): float4 {
+                val r = Ray(float3(0f, 0f, 0f))
+                return float4(r.origin.x, 0f, 0f, 1f)
+            }
+        }
+
+        """, path: "Consumer.rvn")
+    let compilation = Compilation.create("Consumer", references: [reference], [tree])
+    let diagnostics = compilation.getDiagnostics()
+    let shadowed = diagnostics.filter({ $0.id == "RVN5003" })
+    require(shadowed.count == 1)
+    expect(shadowed[0].message.contains("Core.Ray"))
+    // Shadowing, not ambiguity: one Ray in scope, the source one.
+    expect(!diagnostics.contains(where: { $0.isError }))
+    let rays = compilation.getAllTypes().filter({ $0.name == "Ray" })
+    require(rays.count == 1)
+    expect(rays[0] is SourceNamedTypeSymbol)
+}
+
+/// The same library referenced twice is one reference, and the duplicate is
+/// named (RVN5005).
+@test
+fn reportsADuplicateReference() {
+    let library = buildLibrary("Math", mathSource)
+    let compilation = Compilation.create("Consumer", references: [RavenReference.fromLibrary(library), RavenReference.fromLibrary(library)], [RavenSyntaxTree.parse("package App\n", path: "Consumer.rvn")])
+    assertEqual(compilation.getDiagnostics().filter({ $0.id == "RVN5005" }).count, 1)
+    assertEqual(compilation.getReferencedTypes().filter({ $0.name == "Ray" }).count, 1)
+}
