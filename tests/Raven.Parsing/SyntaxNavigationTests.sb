@@ -1,0 +1,163 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module SyntaxNavigationTests
+
+// Vixen's SyntaxNavigationTests and RedTreeTests: Sable.Syntax's red tree over
+// a real Raven tree, where a member list is a list node, an optional slot is
+// empty, and a token's trivia is what the lexer put there. What an editor
+// asks of a tree.
+
+import Raven.Parsing
+import Raven.Syntax
+import RavenTestSupport
+import Sable.Syntax
+import Sable.Testing
+
+let source = "package A\n\nshader S {\n    // the tint the material sets\n    var tint: float4\n\n    [FragmentShader]\n    func Fragment(uv: float2): float4 {\n        return tint\n    }\n}\n"
+
+fn root() -> SyntaxNode {
+    let tree = parse(source, path: "Test.rvn")
+    expect(tree.diagnostics.isEmpty)
+    return tree.root
+}
+
+@test
+fn theTokensAreTheSourceTokenisedAgain() {
+    var text = ""
+    for token in root().tokens {
+        text += token.fullText
+    }
+    assertEqualText(text, source)
+}
+
+@test
+fn aShadersMembersAreItsMemberList() {
+    let shader = require(ShaderDeclarationSyntax.cast(require(first(.ShaderDeclaration, in: root()))))
+    assertEqual(shader.members.count, 2)
+    expect(shader.members[0].asFieldDeclaration != none && shader.members[1].asMethodDeclaration != none)
+}
+
+@test
+fn aCaretLandsOnTheIdentifierUnderIt() {
+    let node = root()
+    let token = require(node.token(at: offset(of: "tint: float4", in: source)))
+    assertEqual(token.text, "tint")
+    // And the declaration it is in, which every editor asks next.
+    let field = require(require(token.parent).ancestors.first(where: { $0.kind == RavenKind.FieldDeclaration.raw }))
+    assertEqual(field.text, "var tint: float4")
+}
+
+@test
+fn aCaretInACommentIsTheTokenTheCommentLeads() {
+    let inComment = offset(of: "the tint", in: source)
+    let token = require(root().token(at: inComment))
+    assertEqual(token.text, "var")
+    let comments = token.leadingTrivia.filter({ $0.kind == RavenKind.SingleLineCommentTrivia.raw })
+    assertEqual(comments.count, 1)
+    assertEqual(comments[0].text, "// the tint the material sets")
+    expect(comments[0].span.contains(inComment))
+}
+
+@test
+fn aSelectedRangeMapsBackToItsConstruct() {
+    let start = offset(of: "return tint", in: source)
+    let node = require(root().node(covering: TextSpan(start: start, length: 11)))
+    assertEqual(node.kind, RavenKind.ReturnStatement.raw)
+    assertEqual(node.text, "return tint")
+}
+
+@test
+fn everyPositionInTheFileIsInAToken() {
+    let node = root()
+    for position in 0...source.utf8Count {
+        let token = require(node.token(at: position), "no token at \(position)")
+        expect(token.fullSpan.contains(position) || position == source.utf8Count, "\(position) is in '\(token.text)' at \(token.fullSpan)")
+    }
+}
+
+// Whether two trees say the same, their trivia aside: kinds, tokens' texts
+// and what is missing (Vixen.Core.Syntax's IsEquivalentTo; Sable.Syntax's
+// isEquivalent compares trivia too).
+fn sayTheSame(_ a: GreenNode, _ b: GreenNode) -> Bool {
+    if a.kind != b.kind || a.isToken != b.isToken || a.slotCount != b.slotCount {
+        return false
+    }
+    if a.isToken {
+        return a.text == b.text && a.isMissing == b.isMissing
+    }
+    for i in 0..<a.slotCount {
+        if let x = a.slot(i) {
+            guard let y = b.slot(i) else {
+                return false
+            }
+            if !sayTheSame(x, y) {
+                return false
+            }
+        } else if b.slot(i) != none {
+            return false
+        }
+    }
+    return true
+}
+
+@test
+fn reformattingDoesNotChangeWhatTheTreeSays() {
+    let spaced = parse(source).root.green
+    let tight = parse(source.replacing("    ", with: "  ")).root.green
+    expect(spaced.fullText != tight.fullText)
+    expect(sayTheSame(spaced, tight))
+    expect(!spaced.isEquivalent(to: tight))
+    let renamed = parse(source.replacing("tint", with: "colour")).root.green
+    expect(!sayTheSame(spaced, renamed))
+}
+
+// A tree with errors still navigates: an editor asks these while the file
+// is broken more often than not.
+@test
+fn aRecoveredTreeStillAnswersEveryPosition() {
+    let brokenSource = "package A\n\nshader S {\n    var tint:\n}\n"
+    let tree = parse(brokenSource, path: "Test.rvn")
+    expect(!tree.diagnostics.isEmpty)
+    assertEqualText(tree.root.fullText, brokenSource)
+    for position in 0...brokenSource.utf8Count {
+        expect(tree.root.token(at: position) != none)
+    }
+    // The type name made up is in the tree, marked so.
+    expect(tree.root.tokens.contains(where: { $0.isMissing }))
+}
+
+// ---- The red tree -------------------------------------------------------------------
+
+@test
+fn aChildIsTheSameNodeEachTimeItIsAskedFor() {
+    let unit = parse("package A.B\n").compilationUnit
+    // Made as they are walked, and equal for one place.
+    expect(unit.`package` == unit.`package`)
+    expect(unit.`package`.packageName == unit.`package`.packageName)
+}
+
+@test
+fn aParentLeadsBackToTheRoot() {
+    let tree = parse("package A.B\n")
+    let unit = tree.compilationUnit
+    let directive = unit.`package`
+    let name = require(directive.packageName.asQualifiedName)
+    expect(tree.root.parent == none)
+    expect(directive.node.parent! == tree.root)
+    expect(name.node.parent! == directive.node)
+    expect(name.left.node.parent! == name.node)
+}
+
+@test
+fn positionsAreInOrderAndInsideTheirParent() {
+    let unit = parse("package Vixen.Test\n").compilationUnit
+    let name = require(unit.`package`.packageName.asQualifiedName)
+    let left = require(name.left.asSimpleName)
+    let right = name.right
+    expect(left.node.span.start < right.node.span.start)
+    expect(unit.node.fullSpan.contains(name.node.fullSpan))
+    expect(name.node.fullSpan.contains(left.node.fullSpan))
+    assertEqual(left.identifier.text, "Vixen")
+    assertEqual(right.identifier.text, "Test")
+}

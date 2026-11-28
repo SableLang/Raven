@@ -1,0 +1,70 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module SyntaxTests
+
+// Vixen's GreenNodeTests, over Raven's kinds: a token's width counts its
+// trivia, a list's its children's, and the tree gives its text back; and
+// SyntaxFacts and SyntaxFactory.
+
+import Raven.Syntax
+import Sable.Syntax
+import Sable.Testing
+
+fn space(_ text: String = " ") -> GreenNode {
+    return GreenNode.trivia(RavenKind.WhitespaceTrivia.raw, text)
+}
+
+@test
+fn aTokensWidthCountsItsTrivia() {
+    // "  foo ": two before, three, one after.
+    let token = GreenNode.token(RavenKind.IdentifierToken.raw, "foo", leading: [space("  ")], trailing: [space()])
+    assertEqual(token.width, 6)
+    assertEqual(token.text.utf8Count, 3)
+    assertEqual(token.leadingWidth, 2)
+    assertEqual(token.trailingWidth, 1)
+    assertEqual(token.fullText, "  foo ")
+}
+
+@test
+fn aListsWidthIsItsChildrensAndItRoundTrips() {
+    let a = GreenNode.token(RavenKind.IdentifierToken.raw, "a", trailing: [space()])
+    let b = GreenNode.token(RavenKind.IdentifierToken.raw, "b")
+    let list = GreenNode.list([a, b])
+    assertEqual(list.slotCount, 2)
+    assertEqual(list.width, a.width + b.width)
+    assertEqual(list.fullText, "a b")
+}
+
+@test
+fn aNodesSpanLeavesOutTheTriviaAtItsEnds() {
+    let first = GreenNode.token(RavenKind.IdentifierToken.raw, "x", leading: [space("  ")])
+    let last = GreenNode.token(RavenKind.IdentifierToken.raw, "y", trailing: [space("   ")])
+    let list = SyntaxNode(GreenNode.list([first, last]))
+    assertEqual(list.green.leadingWidth, 2)
+    assertEqual(list.green.trailingWidth, 3)
+    assertEqual(list.span.length, list.fullSpan.length - 5)
+    assertEqual(list.fullText, "  xy   ")
+}
+
+@test
+fn aKindOfTokenWithFixedTextHasIt() {
+    assertEqual(SyntaxFacts.text(of: .GroupSharedKeyword), "groupshared")
+    assertEqual(SyntaxFacts.text(of: .WillSetKeyword), "willSet")
+    assertEqual(SyntaxFacts.text(of: .DotDotToken), "..")
+    assertEqual(SyntaxFacts.text(of: .NumericLiteralToken), "")
+    assertEqual(SyntaxFacts.text(of: .MethodDeclaration), "")
+    expect(SyntaxFacts.isPredefinedType(.BoolKeyword) && SyntaxFacts.isPredefinedType(.Mat4x3Keyword))
+    expect(!SyntaxFacts.isPredefinedType(.PackageKeyword) && !SyntaxFacts.isPredefinedType(.IdentifierToken))
+}
+
+@test
+fn aTreeMadeByTheFactoryGivesBackSource() {
+    let argument = ArgumentSyntax.make(nameColon: SyntaxFactory.nameColon("uv"), expression: SyntaxFactory.identifierName("x"))
+    assertEqual(argument.fullText, "uv:x")
+    let literal = LiteralExpressionSyntax.make(.NumericLiteralExpression, token: SyntaxFactory.literal("1.5f"))
+    assertEqual(literal.fullText, "1.5f")
+    let modifiers = SyntaxNode(GreenNode.list([SyntaxFactory.token(.StaticKeyword)]))
+    assertEqual(modifiers.childToken(0)!.ravenKind, .StaticKeyword)
+    expect(modifiers.ravenKind == none)
+}

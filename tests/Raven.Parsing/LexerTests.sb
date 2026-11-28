@@ -1,0 +1,169 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module LexerTests
+
+// The lexer: its tokens, where they end (the longest match), what is trivia
+// and what is a line break, and what it reports. The C# lexer's tokens for
+// the corpus are pinned by SnapshotTests through the trees.
+
+import Raven.Diagnostics
+import Raven.Parsing
+import Raven.Text
+import Sable.Testing
+
+fn kinds(_ text: String) -> RavenTokenKind[>..] {
+    return RavenLexer.lex(text).map({ $0.kind })
+}
+
+fn texts(_ text: String) -> String[>..] {
+    return RavenLexer.lex(text).map({ $0.text })
+}
+
+fn lexed(_ text: String) -> (LexedToken[>..], Diagnostic[>..]) {
+    let bag = DiagnosticBag()
+    let tokens = RavenLexer.lex(text, bag, SourceText(text), filePath: "Test.rvn")
+    return (tokens, bag.toArray())
+}
+
+@test
+fn theTokensAreTheWholeText() {
+    let text = "package A.B // c\n\nshader S {\r\n    var x: float = 1.5f /* d */\n}\n"
+    var joined = ""
+    var at = 0
+    for token in RavenLexer.lex(text) {
+        assertEqual(token.position, at)
+        joined += token.text
+        at = token.end
+    }
+    assertEqualText(joined, text)
+}
+
+@test
+fn theLastTokenIsTheEndOfTheFile() {
+    for text in ["", "a", "a\n", "/* open"] {
+        let tokens = RavenLexer.lex(text)
+        let last = tokens[tokens.count - 1]
+        expect(last.kind == .EndOfFile && last.text.isEmpty && last.position == text.utf8Count)
+    }
+}
+
+@test(arguments: [
+    ("=", RavenTokenKind.Equals), ("==", .EqualsEquals), ("=>", .Arrow), ("!", .Bang), ("!=", .BangEquals),
+    ("<", .LessThan), ("<=", .LessThanEquals), ("<<", .LessThanLessThan), ("<<=", .LessThanLessThanEquals),
+    (">", .GreaterThan), (">=", .GreaterThanEquals), (">>", .GreaterThanGreaterThan), (">>=", .GreaterThanGreaterThanEquals),
+    (">>>", .UnsignedShiftRight), (">>>=", .UnsignedShiftRightEquals), ("+", .Plus), ("++", .PlusPlus), ("+=", .PlusEquals),
+    ("-", .Minus), ("--", .MinusMinus), ("-=", .MinusEquals), ("*", .Star), ("*=", .StarEquals), ("/", .Slash), ("/=", .SlashEquals),
+    ("%", .Percent), ("%=", .PercentEquals), ("&", .Ampersand), ("&&", .AmpersandAmpersand), ("&=", .AmpersandEquals),
+    ("|", .Bar), ("||", .BarBar), ("|=", .BarEquals), ("^", .Caret), ("^=", .CaretEquals), ("~", .Tilde), ("?", .Question),
+    (".", .Dot), ("..", .DotDot), (",", .Comma), (":", .Colon), ("(", .OpenParen), (")", .CloseParen), ("[", .OpenBracket),
+    ("]", .CloseBracket), ("{", .OpenBrace), ("}", .CloseBrace),
+])
+fn anOperatorIsTheLongestMatch(_ text: String, _ kind: RavenTokenKind) {
+    assertEqual(kinds(text), [kind, .EndOfFile])
+}
+
+@test(arguments: [
+    ("1", RavenTokenKind.IntegerLiteral), ("1_000", .IntegerLiteral), ("7u", .IntegerLiteral), ("0x1F", .HexIntegerLiteral),
+    ("0X1f_FFu", .HexIntegerLiteral), ("0b1010", .BinIntegerLiteral), ("0B1_0U", .BinIntegerLiteral), ("1.5", .RealLiteral),
+    ("1.5f", .RealLiteral), (".5", .RealLiteral), (".5e3", .RealLiteral), ("1e10", .RealLiteral), ("1E+4", .RealLiteral),
+    ("1.5e-3d", .RealLiteral), ("3F", .RealLiteral), ("2m", .RealLiteral), ("2D", .RealLiteral),
+])
+fn aNumberIsOneToken(_ text: String, _ kind: RavenTokenKind) {
+    assertEqual(kinds(text), [kind, .EndOfFile])
+}
+
+@test(arguments: [
+    // A range, not a real.
+    ("1..2", ["1", "..", "2", ""]),
+    // An integer, a dot and a name.
+    ("1.x", ["1", ".", "x", ""]),
+    // An underscore at the end is the name '_'.
+    ("1_", ["1", "_", ""]),
+    ("1__2", ["1__2", ""]),
+    // An exponent needs a digit.
+    ("1e", ["1", "e", ""]),
+    ("1e+", ["1", "e", "+", ""]),
+    ("0x", ["0x", ""]),
+    ("0b2", ["0b", "2", ""]),
+])
+fn aNumberEndsWhereItsDigitsDo(_ text: String, _ pieces: String[>..]) {
+    assertEqual(texts(text), pieces)
+}
+
+@test
+fn keywordsAreTheirOwnKindsAndNamesAreIdentifiers() {
+    assertEqual(kinds("shader willSet didSet groupshared mat4x3 uint4 Shader shaders _x"), [
+        .ShaderKeyword, .Whitespace, .WillSetKeyword, .Whitespace, .DidSetKeyword, .Whitespace, .GroupSharedKeyword, .Whitespace,
+        .Mat4x3Keyword, .Whitespace, .UInt4Keyword, .Whitespace, .Identifier, .Whitespace, .Identifier, .Whitespace, .Identifier, .EndOfFile,
+    ])
+}
+
+@test
+fn aLineBreakIsSeenByTheParserAndTriviaIsNot() {
+    let tokens = RavenLexer.lex("a \t// c\r\nb /* d */\rc\n")
+    let flags = tokens.map({ "\($0.kind) \($0.isTrivia) \($0.isEndOfLine)" })
+    assertEqual(flags, [
+        "Identifier false false", "Whitespace true false", "SingleLineComment true false", "NewLine false true",
+        "Identifier false false", "Whitespace true false", "MultiLineComment true false", "NewLine false true",
+        "Identifier false false", "NewLine false true", "EndOfFile false false",
+    ])
+    assertEqual(tokens[3].text, "\r\n")
+}
+
+@test
+fn lineBreaksAndSpacesOutsideASCIIAreTheirs() {
+    // U+0085, U+2028 and U+2029 end a line; U+00A0 and U+3000 are spaces.
+    assertEqual(kinds("a\u{85}b\u{2028}c\u{2029}d\u{A0}e\u{3000}f"), [
+        .Identifier, .NewLine, .Identifier, .NewLine, .Identifier, .NewLine, .Identifier, .Whitespace, .Identifier, .Whitespace, .Identifier, .EndOfFile,
+    ])
+}
+
+@test
+fn anIdentifierIsOfLettersOfAnyScript() {
+    assertEqual(texts("éclat Жир 中文 á xⅠ ʰx"), ["éclat", " ", "Жир", " ", "中文", " ", "á", " ", "xⅠ", " ", "ʰx", ""])
+}
+
+@test
+fn aCharacterNoTokenHasIsReportedAndKeptAsTrivia() {
+    let (tokens, diagnostics) = lexed("a $ b")
+    assertEqual(tokens.map({ $0.text }), ["a", " ", "$", " ", "b", ""])
+    expect(tokens[2].isTrivia && tokens[2].kind == .Whitespace)
+    assertEqual(diagnostics.count, 1)
+    assertEqual(diagnostics[0].id, "RVN1002")
+    assertEqual(diagnostics[0].message, "Invalid character in input: '$'")
+    assertEqual(diagnostics[0].location.sourceSpan.start, 2)
+    assertEqual("\(diagnostics[0])", "Test.rvn(1,3): error RVN1002: Invalid character in input: '$'")
+}
+
+@test
+fn anUnterminatedStringOrCommentIsReported() {
+    let (strings, stringDiagnostics) = lexed("\"open\nx")
+    assertEqual(strings[0].text, "\"open")
+    assertEqual(stringDiagnostics.map({ $0.message }), ["Syntax error: unterminated string literal"])
+    let (comments, commentDiagnostics) = lexed("/* open\nx")
+    assertEqual(comments[0].text, "/* open\nx")
+    assertEqual(commentDiagnostics.map({ $0.message }), ["Syntax error: unterminated comment"])
+}
+
+@test
+fn aBackslashInAStringTakesTheCharacterAfterIt() {
+    assertEqual(texts("\"a\\\"b\" c"), ["\"a\\\"b\"", " ", "c", ""])
+    // At the end of the file it takes nothing more.
+    let (tokens, diagnostics) = lexed("\"a\\")
+    assertEqual(tokens.map({ $0.text }), ["\"a\\", ""])
+    assertEqual(diagnostics.count, 1)
+}
+
+// A departure: C# lexed UTF-16 units, so a character outside the Basic
+// Multilingual Plane was two surrogates, each an invalid character with a
+// diagnostic of its own. Here it is one scalar: one token of trivia and one
+// diagnostic, over its four bytes. It is never a letter of a name, as it was
+// not in C#.
+@test
+fn aCharacterOutsideTheBasicPlaneIsOneInvalidCharacter() {
+    let (tokens, diagnostics) = lexed("a𝑥b")
+    assertEqual(tokens.map({ $0.text }), ["a", "𝑥", "b", ""])
+    assertEqual(diagnostics.count, 1)
+    assertEqual(diagnostics[0].location.sourceSpan.length, 4)
+}

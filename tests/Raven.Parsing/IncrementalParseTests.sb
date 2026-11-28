@@ -1,0 +1,267 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module IncrementalParseTests
+
+// Vixen's IncrementalParseTests and IncrementalParseWorkTests. A reparse is
+// the tree a whole parse of the new text gives, diagnostics and all (reuse
+// may only save work); members no change touched are the old tree's green
+// nodes; and a reparse makes nodes for what the edit touched, not for the
+// file.
+
+import Raven.Parsing
+import Raven.Syntax
+import Raven.Text
+import RavenTestSupport
+import Sable.Syntax
+import Sable.Testing
+
+let source = "package A.B\n\nshader First {\n    var tint: float4\n\n    func Untouched(): int {\n        return 42\n    }\n\n    func Edited(): int {\n        return 1\n    }\n}\n\nstruct Second {\n    var value: float\n}\n"
+
+fn reparse(_ changes: TextChange[:], of text: String = source) -> (RavenSyntaxTree, RavenSyntaxTree) {
+    let old = parse(text, path: "incremental.rvn")
+    let edited = old.text!.withChanges(changes)
+    return (old, old.withChangedText(edited))
+}
+
+// The reparse is the whole parse of its text: the same snapshot, which has
+// the diagnostics too.
+fn expectAWholeParse(_ tree: RavenSyntaxTree) {
+    let text = tree.text!.text
+    let whole = parse(text, path: "incremental.rvn")
+    assertEqualText(tree.root.fullText, text)
+    assertEqualText(snapshot(tree), snapshot(whole))
+}
+
+// The innermost node of the kind whose text has the identifier.
+fn member(_ tree: RavenSyntaxTree, _ kind: RavenKind, _ identifier: String) -> GreenNode {
+    return require(find(tree.root, kind, identifier), "no \(kind) of '\(identifier)'").green
+}
+
+fn find(_ node: SyntaxNode, _ kind: RavenKind, _ identifier: String) -> SyntaxNode? {
+    for child in node.childNodes {
+        if let found = find(child, kind, identifier) {
+            return found
+        }
+    }
+    if node.kind == kind.raw && node.fullText.contains(identifier) {
+        return node
+    }
+    return none
+}
+
+fn insert(_ text: String, at position: Int) -> TextChange {
+    return TextChange(TextSpan(start: position, length: 0), text)
+}
+
+@test
+fn editingOneBodyReusesEveryOtherMember() {
+    let (old, tree) = reparse([insert("return 2 //", at: offset(of: "return 1", in: source))])
+    expectAWholeParse(tree)
+    // The members no change touched are the same green nodes, moved.
+    expect(member(old, .MethodDeclaration, "Untouched") === member(tree, .MethodDeclaration, "Untouched"))
+    expect(member(old, .StructDeclaration, "Second") === member(tree, .StructDeclaration, "Second"))
+    // The one edited is not.
+    expect(member(old, .MethodDeclaration, "Edited") !== member(tree, .MethodDeclaration, "Edited"))
+}
+
+@test
+fn insertingAMemberReusesItsNeighbours() {
+    let (old, tree) = reparse([insert("    func Added(): int => 7\n\n", at: offset(of: "    func Edited", in: source))])
+    expectAWholeParse(tree)
+    expect(member(old, .MethodDeclaration, "Untouched") === member(tree, .MethodDeclaration, "Untouched"))
+    expect(member(old, .StructDeclaration, "Second") === member(tree, .StructDeclaration, "Second"))
+}
+
+// An edit glued to a member's edge has it parsed again: 'var tint: float4'
+// with ' => tint' at its end is a property.
+@test
+fn anEditNextToAMembersEdgeParsesItAgain() {
+    let end = offset(of: "var tint: float4", in: source) + "var tint: float4".utf8Count
+    let (_, tree) = reparse([insert(" => tint", at: end)])
+    expectAWholeParse(tree)
+    _ = member(tree, .PropertyDeclaration, "tint")
+}
+
+@test
+fn deletingAMemberReusesTheRest() {
+    let start = offset(of: "    func Edited", in: source)
+    let end = offset(of: "}\n\nstruct", in: source) - 4
+    let (old, tree) = reparse([TextChange(TextSpan(from: start, to: end), "")])
+    expectAWholeParse(tree)
+    expect(member(old, .MethodDeclaration, "Untouched") === member(tree, .MethodDeclaration, "Untouched"))
+}
+
+@test
+fn anUnrelatedTextParsesWhole() {
+    let old = parse(source, path: "incremental.rvn")
+    let unrelated = SourceText("package X\n\nshader Fresh {\n}\n")
+    let tree = old.withChangedText(unrelated)
+    expectAWholeParse(tree)
+    expect(tree.reused.isEmpty)
+}
+
+@test
+fn noChangesIsTheSameTree() {
+    let old = parse(source, path: "incremental.rvn")
+    expect(old.withChangedText(old.text!) === old)
+}
+
+@test
+fn aTreeMadeFromANodeReparsesWhole() {
+    let made = RavenSyntaxTree.create(parse(source).root.green)
+    let tree = made.withChangedText(SourceText(source))
+    expectAWholeParse(tree)
+    expect(tree.reused.isEmpty)
+}
+
+// A file that has errors still reports them after an edit elsewhere. A
+// reused member keeps its nodes and leaves its diagnostics behind, so a
+// member whose parse reported anything is not reused, up to the token after
+// it, where its missing line break is reported, a comment in between or not.
+@test(arguments: [
+    // A broken member, and the edit in a later one that is not.
+    "package A.B\n\nstruct A {\n    var x: @@@\n}\n\nstruct B {\n    var EDIT: float\n}\n",
+    // Two declarations on a line: the line break missing between them is
+    // reported at the second's first token, past all the first one has.
+    "package A.B\n\nstruct A {\n} struct B {\n}\n\nstruct C {\n    var EDIT: float\n}\n",
+    // A broken member in a shader, found by nesting.
+    "package A.B\n\nshader S {\n    func F(): int {\n        return @@@\n    }\n}\n\nstruct T {\n    var EDIT: float\n}\n",
+    // A comment between a member and the token its missing terminator is
+    // reported at.
+    "package A.B\n\nstruct A {\n    var x: float/* c */tp\n}\n\nstruct B {\n    var EDIT: float\n}\n",
+    // The same a level out.
+    "package A.B\n\nstruct A {\n}/* c */struct B {\n}\n\nstruct C {\n    var EDIT: float\n}\n",
+])
+fn errorsInUntouchedMembersSurviveAReparse(_ text: String) {
+    let old = parse(text, path: "incremental.rvn")
+    // With no errors to lose this would prove nothing.
+    expect(!old.diagnostics.isEmpty)
+    let at = offset(of: "EDIT", in: text)
+    let tree = old.withChangedText(old.text!.withChanges([TextChange(TextSpan(start: at, length: 4), "renamed")]))
+    expectAWholeParse(tree)
+}
+
+// An enum's members may only be reused in an enum's body: an edit that
+// dissolves the header above them leaves their text lexing as it did, at
+// a member's start.
+@test(arguments: [
+    ("return 1\nenum E {\n    Off,\n    On = 5\n}\n", 14, 1, "shader "),
+    ("val s = [1, ..other, 5]\nval t = (count: 1, scale: 2f)\nenum E {\n    Off,\n    On = 5\n}\n", 39, 28, " "),
+])
+fn anEnumMemberIsNeverReusedAsAMember(_ text: String, _ start: Int, _ length: Int, _ inserted: String) {
+    let (_, tree) = reparse([TextChange(TextSpan(start: start, length: length), inserted)], of: text)
+    expectAWholeParse(tree)
+}
+
+// A member whose parse looked past its end is not reused across an edit in
+// what it looked at, though the edit touches nothing the member has: the
+// scan of 'float[A(E{...' runs to the end of the line.
+@test(arguments: [
+    ("\n\nimport .k\nval t\nfunc G(x: float): float[ComputeShader(Efunc{var a:, , 1)]\nimport Vixen.Core\n[ComputeShader(8, 8, 1)]\nif (a) {\n    G(1f)\n}\n\n", 56, 39, "("),
+    ("val t\nfunc G(): float[A(E{a, 1)]\n[C(8)]\n", 24, 10, "("),
+])
+fn aMemberIsNotReusedAcrossAnEditItsParseLookedAt(_ text: String, _ start: Int, _ length: Int, _ inserted: String) {
+    let (_, tree) = reparse([TextChange(TextSpan(start: start, length: length), inserted)], of: text)
+    expectAWholeParse(tree)
+}
+
+// A second reparse, from a reparsed tree, is a whole parse too: what the
+// first recorded of the members it took (how far their parse looked) is
+// what the second needs.
+@test
+fn aReparseOfAReparseIsAWholeParse() {
+    let old = parse(source, path: "incremental.rvn")
+    let once = old.withChangedText(old.text!.withChanges([insert("    var added: float\n", at: offset(of: "    func Edited", in: source))]))
+    expectAWholeParse(once)
+    let text = once.text!.text
+    let twice = once.withChangedText(once.text!.withChanges([insert("1", at: offset(of: "return 1", in: text) + 7)]))
+    expectAWholeParse(twice)
+    expect(!twice.reused.isEmpty)
+}
+
+// ---- The work a reparse does ------------------------------------------------------
+
+// A shader of that many methods, each on lines of its own.
+fn program(_ count: Int) -> String {
+    var text = "package A\n\nshader S {\n"
+    for i in 0..<count {
+        text += "    func F\(i)(x: float): float {\n        return x * \(i)f\n    }\n\n"
+    }
+    return text + "}\n"
+}
+
+// What a reparse makes after a digit is put into the middle method.
+fn editTheMiddle(_ count: Int) -> RavenSyntaxTree {
+    let text = program(count)
+    let middle = count / 2
+    let at = offset(of: "return x * \(middle)f", in: text) + 11
+    let (_, tree) = reparse([insert("9", at: at)], of: text)
+    expectAWholeParse(tree)
+    assertEqual(tree.reused.count, count - 1)
+    return tree
+}
+
+@test(arguments: [10, 100, 1000])
+fn aReparseMakesNodesForTheEditNotForTheFile(_ count: Int) {
+    let tree = editTheMiddle(count)
+    // The method edited, and the shader, its list of members and the
+    // compilation unit holding it: the same for any length of file.
+    assertEqual(made(tree), made(editTheMiddle(10)))
+    expect(made(tree) < 60, "a reparse made \(made(tree)) nodes")
+    expect(size(tree) > count * 20)
+}
+
+// A real leaf shader, as what an author has open while looking at the
+// picture: one character put into its last line comment.
+fn leafShaderEdit(reusable: Bool) -> (Int, Int) {
+    let text = readFile("Library/PostFx/Tonemap.rvn")
+    let edited = parse(text, path: "Tonemap.rvn")
+    let at = lastOffset(of: "//", in: text)
+    expect(at > 0, "the leaf shader has no line comment to edit")
+    let newText = edited.text!.withChanges([insert("x", at: at + 2)])
+    // An unrelated old tree has nothing to give: the control.
+    let old = reusable ? edited : parse("package X\n\nshader Fresh {\n}\n", path: "Tonemap.rvn")
+    let tree = old.withChangedText(newText)
+    // The tree is the right one: a reuse that kept everything by making
+    // nonsense would count beautifully.
+    assertEqualText(tree.root.fullText, newText.text)
+    expectAWholeParse(tree)
+    return (made(tree), size(parse(newText.text, path: "Tonemap.rvn")))
+}
+
+@test
+fn aKeystrokeReparsesAFractionOfWhatAWholeParseMakes() {
+    let (incremental, whole) = leafShaderEdit(reusable: true)
+    // Neither side empty: a trivial file or a walk that found nothing would
+    // make any ratio true.
+    expect(whole > 2000, "the leaf shader is only \(whole) green nodes")
+    expect(incremental > 0, "the edit made nothing at all")
+    expect(incremental * 8 < whole, "a one-character edit made \(incremental) green nodes where a whole parse makes \(whole)")
+}
+
+@test
+fn aReparseThatCanReuseNothingFailsThatBound() {
+    let (incremental, whole) = leafShaderEdit(reusable: false)
+    expect(incremental * 8 >= whole, "a reparse with nothing to reuse made only \(incremental) of \(whole)")
+}
+
+// Text read from the file again reuses nothing, however small the edit:
+// only a text made by withChanges knows what changed.
+@test
+fn aTextReadAgainReusesNothingHoweverSmallTheEdit() {
+    let text = readFile("Library/PostFx/Tonemap.rvn")
+    let tree = parse(text, path: "Tonemap.rvn")
+    let at = lastOffset(of: "//", in: text)
+    let edited = tree.text!.withChanges([insert("x", at: at + 2)])
+    let reRead = SourceText(edited.text)
+    assertEqualText(reRead.text, edited.text)
+    expect(!edited.changes(since: tree.text!).isEmpty)
+    let whole = reRead.changes(since: tree.text!)
+    assertEqual(whole.count, 1)
+    assertEqual(whole[0].span, TextSpan(start: 0, length: tree.text!.length))
+    let kept = made(tree.withChangedText(edited))
+    let again = made(tree.withChangedText(reRead))
+    expect(kept > 0)
+    expect(kept * 8 < again, "a text read again made \(again) green nodes against \(kept) for the same edit made by withChanges")
+}

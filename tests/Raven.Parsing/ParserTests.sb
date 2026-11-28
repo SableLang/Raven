@@ -1,0 +1,174 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module ParserTests
+
+// Vixen's ParserTests, ElseIfTests (the parts of syntax) and
+// ExpressionPrecedenceTests: the tree is the one the source says.
+
+import Raven.Parsing
+import Raven.Syntax
+import RavenTestSupport
+import Sable.Syntax
+import Sable.Testing
+
+@test
+fn theSampleExposesItsPackageAndImports() {
+    let tree = parse(readFile("Library/Example1.rvn"))
+    let unit = tree.compilationUnit
+    let name = require(unit.`package`.packageName.asQualifiedName)
+    assertEqual(require(name.left.asSimpleName).identifier.text, "Vixen")
+    assertEqual(name.right.identifier.text, "Test")
+    assertEqual(unit.imports.count, 2)
+}
+
+@test
+fn anAttributeListHoldsSeveralAttributesAndANamedArgument() {
+    let tree = parse("package A\n\n[FooBar, BarFoo]\nstruct S {\n    [FooBar(mode: \"linear\")]\n    var probe: float\n}\n")
+    expect(tree.diagnostics.isEmpty)
+    let unit = tree.compilationUnit
+    assertEqual(unit.members.count, 1)
+    let structure = require(unit.members[0].asStructDeclaration)
+    assertEqual(structure.attributeLists.count, 1)
+    let onType = structure.attributeLists[0].attributes
+    assertEqual(onType.count, 2)
+    assertEqual(onType[0].name.node.text, "FooBar")
+    assertEqual(onType[1].name.node.text, "BarFoo")
+    assertEqual(structure.members.count, 1)
+    let field = require(structure.members[0].asFieldDeclaration)
+    assertEqual(field.attributeLists.count, 1)
+    let onField = field.attributeLists[0].attributes
+    assertEqual(onField.count, 1)
+    let arguments = require(onField[0].argumentList).arguments
+    assertEqual(arguments.count, 1)
+    assertEqual(require(arguments[0].nameColon).name.identifier.text, "mode")
+}
+
+// ---- else if ------------------------------------------------------------------
+
+let chain = "package A\n\nshader S {\n    func Pick(x: int): float {\n        if (x > 2) {\n            return 1f\n        } else if (x > 1) {\n            return 0.5f\n        } else if (x > 0) {\n            return 0.25f\n        } else {\n            return 0f\n        }\n    }\n\n    [FragmentShader]\n    func Fragment(uv: float2): float4 {\n        return float4(Pick(int(uv.x)))\n    }\n}\n"
+
+fn firstIf(_ tree: RavenSyntaxTree) -> IfStatementSyntax {
+    return require(IfStatementSyntax.cast(require(first(.IfStatement, in: tree.root))))
+}
+
+@test
+fn anElseIfChainParsesAndRoundTrips() {
+    let tree = parse(chain, path: "Test.rvn")
+    expect(tree.diagnostics.isEmpty)
+    assertEqualText(tree.root.fullText, chain)
+}
+
+@test
+fn theChainNestsWithoutABlockBetween() {
+    let outer = firstIf(parse(chain, path: "Test.rvn"))
+    let second = require(require(outer.`else`).statement.asIfStatement)
+    let third = require(require(second.`else`).statement.asIfStatement)
+    // The last 'else' is a block: where the chain stops.
+    expect(require(third.`else`).statement.asBlock != none)
+}
+
+@test
+fn aChainNeedsNoTrailingElse() {
+    let source = "package A\n\nstruct S {\n    func F(x: int): int {\n        var r = 0\n        if (x > 1) {\n            r = 1\n        } else if (x > 0) {\n            r = 2\n        }\n\n        return r\n    }\n}\n"
+    let tree = parse(source, path: "Test.rvn")
+    expect(tree.diagnostics.isEmpty)
+    assertEqualText(tree.root.fullText, source)
+    let inner = require(require(firstIf(tree).`else`).statement.asIfStatement)
+    expect(inner.`else` == none)
+}
+
+// ---- Precedence -------------------------------------------------------------------
+
+// The initialiser of 'var probe = <expression>' in a method, which parses
+// with no diagnostic.
+fn expression(_ text: String) -> ExpressionSyntax {
+    let tree = parse("package A\n\nshader S {\n    func M() {\n        var probe = \(text)\n    }\n}\n")
+    expect(tree.diagnostics.isEmpty, "'\(text)' has diagnostics")
+    return require(EqualsValueClauseSyntax.cast(require(first(.EqualsValueClause, in: tree.root)))).value
+}
+
+fn binary(_ e: ExpressionSyntax) -> BinaryExpressionSyntax {
+    return require(e.asBinaryExpression, "'\(e.node.text)' is not a binary expression")
+}
+
+fn isKind(_ e: ExpressionSyntax, _ kind: RavenKind) -> Bool {
+    return e.node.kind == kind.raw
+}
+
+@test
+fn invocationBindsTighterThanArithmetic() {
+    // '1 + f(x)', not '(1 + f)(x)'.
+    let sum = binary(expression("1 + f(x)"))
+    assertEqual(sum.operatorToken.text, "+")
+    expect(isKind(sum.right, .InvocationExpression))
+}
+
+@test
+fn elementAndMemberAccessBindTighterThanArithmetic() {
+    expect(isKind(binary(expression("1 + xs[0]")).right, .ElementAccessExpression))
+    // A dotted name is one qualified name, already one operand.
+    let dotted = binary(expression("a.b * c.d"))
+    expect(isKind(dotted.left, .QualifiedName) && isKind(dotted.right, .QualifiedName))
+}
+
+@test
+fn multiplicationBindsTighterThanAddition() {
+    let sum = binary(expression("1 + 2 * 3"))
+    assertEqual(sum.operatorToken.text, "+")
+    assertEqual(binary(sum.right).operatorToken.text, "*")
+}
+
+@test(arguments: [
+    ("a * b + c", "+", "*"),
+    ("a + b < c", "<", "+"),
+    ("a < b == c", "==", "<"),
+    ("a == b && c", "&&", "=="),
+    ("a && b || c", "||", "&&"),
+    ("a | b ^ c", "|", ""),
+    ("a << b + c", "<<", ""),
+])
+fn theLadderRunsFromMultiplicativeToLogicalOr(_ text: String, _ outer: String, _ left: String) {
+    let e = binary(expression(text))
+    assertEqual(e.operatorToken.text, outer)
+    if !left.isEmpty {
+        assertEqual(binary(e.left).operatorToken.text, left)
+    }
+}
+
+@test
+fn assignmentBindsLoosestAndAssociatesRight() {
+    let assignment = require(expression("x = a + b").asAssignmentExpression)
+    assertEqual(binary(assignment.right).operatorToken.text, "+")
+    let chained = require(expression("x = y = 1").asAssignmentExpression)
+    expect(isKind(chained.right, .AssignmentExpression))
+}
+
+@test
+fn unaryOperatorsBindTighterThanArithmetic() {
+    let product = binary(expression("-a * b"))
+    assertEqual(product.operatorToken.text, "*")
+    expect(isKind(product.left, .UnaryMinusExpression))
+    expect(isKind(binary(expression("a++ + b")).left, .PostIncrementExpression))
+}
+
+@test
+fn aCastAppliesToTheOperandNotTheWholeExpression() {
+    let sum = binary(expression("(int)a + b"))
+    assertEqual(sum.operatorToken.text, "+")
+    expect(isKind(sum.left, .CastExpression))
+}
+
+@test
+fn theConditionalSitsBetweenLogicAndAssignment() {
+    let conditional = require(expression("a || b ? c : d").asConditionalExpression)
+    assertEqual(binary(conditional.condition).operatorToken.text, "||")
+    let assignment = require(expression("x = a ? b : c").asAssignmentExpression)
+    expect(isKind(assignment.right, .ConditionalExpression))
+}
+
+@test
+fn aRangeSitsBetweenShiftsAndComparisons() {
+    let range = require(expression("a .. b + c").asRangeExpression)
+    assertEqual(binary(range.right).operatorToken.text, "+")
+}

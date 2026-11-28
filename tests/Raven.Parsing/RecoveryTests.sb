@@ -1,0 +1,363 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module RecoveryTests
+
+// Vixen's RecoveryTests, RoundTripTests, LineBreakTests and NestedGenericTests:
+// a broken file still has a tree that gives back its text, with missing tokens
+// of no width and skipped text as trivia, and errors that say what was
+// expected; and the well-formed shapes parse clean and give back their text.
+
+import Raven.Parsing
+import Raven.Syntax
+import RavenTestSupport
+import Sable.Syntax
+import Sable.Testing
+
+@test(arguments: [
+    // A missing ')'.
+    "package A\n\nshader S {\n    func M(] {\n    }\n}\n",
+    // Garbage where a member should start.
+    "package A\n\nshader S {\n    ??? !!\n    func M() {\n    }\n}\n",
+    // A statement that stops in the middle of an expression.
+    "package A\n\nshader S {\n    func M() {\n        val x = 1 +\n    }\n}\n",
+    // A brace not closed at the end of the file.
+    "package A\n\nshader S {\n    func M() {\n",
+    // A stray token between members.
+    "package A\n\nshader S {\n}\n\n)\n\nstruct P {\n    var x: float\n}\n",
+])
+fn anErroneousParseStillReproducesTheFile(_ source: String) {
+    let tree = parse(source)
+    expect(!tree.diagnostics.isEmpty)
+    assertEqualText(tree.root.fullText, source)
+}
+
+@test
+fn aBrokenLineIsOneErrorNotOnePerToken() {
+    let tree = parse("package A\n\nshader S {\n    ??? ?? !!! ++ --\n    var x: float\n}\n")
+    assertEqual(tree.diagnostics.count, 1)
+    assertEqual(tree.diagnostics[0].id, "RVN1001")
+    // Recovery goes on at the next line: the field after the garbage parses.
+    expect(first(.FieldDeclaration, in: tree.root) != none)
+    expect(tree.root.fullText.contains("var x: float"))
+}
+
+@test
+fn errorsNameWhatWasExpected() {
+    let tree = parse("package A\n\nshader S {\n    func M( {\n    }\n}\n")
+    expect(tree.diagnostics.contains(where: { $0.message.contains("expected") }))
+}
+
+@test
+fn aMissingTokenHasNoWidthAndTheTreeStaysWalkable() {
+    let source = "package A\n\nshader S {\n    func M() {\n        x = (1 + 2\n    }\n}\n"
+    let tree = parse(source)
+    expect(!tree.diagnostics.isEmpty)
+    assertEqualText(tree.root.fullText, source)
+    let missing = tree.root.tokens.filter({ $0.isMissing })
+    expect(!missing.isEmpty)
+    expect(missing.allSatisfy({ $0.span.length == 0 }))
+}
+
+// Seven characters that used to take the machine: an accessor list lets in a
+// '[' an accessor may have attributes in, which a scan then says no to, and
+// the loop made accessors for it until the memory ran out.
+@test(arguments: ["var t{[", "var t {[", "var t{ [", "var t{[]", "var t{[)", "package P\nvar t{["])
+fn aBracketAnAccessorListCannotUseStillEndsTheParse(_ source: String) {
+    let tree = parse(source)
+    expect(!tree.diagnostics.isEmpty)
+    assertEqualText(tree.root.fullText, source)
+}
+
+@test(arguments: ["func{[c()] {", "func{\n[n] {", "func{,\n[o] {", "func{ enum\n[F] {", "func{]\n[m]{", "func{\u{FFFD}[F()] {"])
+fn aBrokenAttributedBlockStillReproducesItsSource(_ source: String) {
+    assertEqualText(parse(source).root.fullText, source)
+}
+
+// ---- Round trips ------------------------------------------------------------------
+
+@test(arguments: [
+    "package Vixen.Test\n",
+    "package  A.B.C\n",
+    "package A.B\nimport X.Y\nimport static X.Z\n",
+    "package A.B\n\n// a comment\nimport X.Y\n",
+    "package A.B /* inline */ .C\n",
+    "package A.B\n\nshader Foo {\n\n}\n",
+    "package A.B\n\nshader Empty\n",
+    "package A.B\n\nshader First {\n\n}\n\nshader Second {\n\n}\n",
+    "package A.B\n\nshader Foo {\n    val len: int\n}\n",
+    "package A.B\n\nshader Foo {\n    const val Multiplier = 42\n}\n",
+    "package A.B\n\nshader Foo {\n    func Bar() {\n    }\n}\n",
+    "package A.B\n\nshader Foo {\n    func Answer() => 42\n}\n",
+    "package A.B\n\nshader Foo {\n    func Get(): int => 42\n}\n",
+    "package A.B\n\nshader Foo {\n    func M() {\n        return 42\n    }\n}\n",
+    "package A.B\n\nshader Foo {\n    func M() {\n        a.b.c\n    }\n}\n",
+    "package A.B\n\nshader Foo {\n    func M() {\n        print(x)\n    }\n}\n",
+    "package A.B\n\nshader Foo {\n    func M() {\n        a.b(x, y)\n    }\n}\n",
+    "package A.B\n\nshader Foo {\n    func M() {\n        x = 1 + 2\n    }\n}\n",
+    "package A.B\n\nshader Foo {\n    func M() {\n        val y = a < 42\n    }\n}\n",
+    "package A.B\n\nshader Foo {\n    func M() {\n        if (a) {\n        } else {\n        }\n    }\n}\n",
+    "package A.B\n\nshader Foo {\n    func M() {\n        val z = (a + b)\n    }\n}\n",
+    "package A.B\n\nshader Foo {\n    func M() {\n        repeat {\n            x += 1\n        } while (x < 4)\n    }\n}\n",
+    "package A.B\n\nshader Foo {\n    func M() {\n        val i = (int)b\n    }\n}\n",
+    "package A.B\n\nshader Foo {\n    func M() {\n        val s = self.b\n    }\n}\n",
+    "package A.B\n\nshader Foo {\n    func M() {\n        val s = base.b\n    }\n}\n",
+    "package A.B\n\nshader S : X, Y {\n\n}\n",
+    "package A.B\n\nshader Foo {\n    func Add(a: int, b: int) {\n    }\n}\n",
+    "package A.B\n\nshader Foo {\n    func Three(a: int, b: float, c: bool): int => 42\n}\n",
+    "package A.B\n\nprotocol P {\n\n}\n",
+    "package A.B\n\nprotocol P {\n    func Test()\n}\n",
+    "package A.B\n\nprotocol P {\n    func Get(): int\n}\n",
+    "package A.B\n\nprotocol P {\n    var Tint: float4\n}\n",
+    "package A.B\n\nprotocol P {\n    func First()\n    func Second(a: int): int\n}\n",
+    "package A.B\n\nprotocol P { func Test() }\n",
+    "package A.B\n\nshader Foo {\n    func Fragment([Semantic(\"TEXCOORD0\")] uv: float2) {\n    }\n}\n",
+    "package A.B\n\nshader Foo {\n    func Fragment([A] [B] uv: float2) {\n    }\n}\n",
+    "package A.B\n\nshader Foo {\n    func Vertex([Semantic(\"POSITION\")] p: float3, [Semantic(\"NORMAL\")] n: float3) {\n    }\n}\n",
+    "package A.B\n\nenum E {\n    A, B, C\n}\n",
+    "package A.B\n\nshader Foo {\n    init() {\n    }\n}\n",
+    "package A.B\n\nshader Foo {\n    init(x: int) => bar\n}\n",
+    "package A.B\n\nshader Foo {\n    func M() {\n        x = -a\n    }\n}\n",
+    "package A.B\n\nshader Foo {\n    func M() {\n        while (a) {\n        }\n    }\n}\n",
+    "package A.B\n\nshader Foo {\n    func M() {\n        val r = a..b\n    }\n}\n",
+    "package A.B\n\nshader Foo {\n    var prop {\n        get => test\n        set => test\n    }\n}\n",
+    "package A.B\n\nshader Foo {\n    var count: int => a\n}\n",
+    "package A.B\n\nshader Foo {\n    func M() {\n        val x = a ? b : c\n    }\n}\n",
+    "package A.B\n\nshader Foo {\n    val name = \"hello\"\n}\n",
+    "package A.B\n\nshader Foo {\n    func M() {\n        val s = \"a b c\"\n    }\n}\n",
+    "package A.B\n\nshader Foo {\n    func M() {\n        print(\"escaped: \\n \\t \\\" done\")\n    }\n}\n",
+    "package A.B\n\nshader Foo {\n    val empty = \"\"\n}\n",
+    "package A.B\n\nshader Foo {\n    func M() {\n        val p = (a, b)\n    }\n}\n",
+    "package A.B\n\nshader Foo {\n    func M() {\n        val p = (a, b, c)\n    }\n}\n",
+    "package A.B\n\nshader Foo {\n    func Swap(p: (int, int)) {\n    }\n}\n",
+    "package A.B\n\nshader Foo {\n    func Named(p: (x: int, y: float)) {\n    }\n}\n",
+    "package A.B\n\nshader Foo {\n    func M() {\n        val xs = [a, b, c]\n    }\n}\n",
+    "package A.B\n\nshader Foo {\n    func M() {\n        val xs = []\n    }\n}\n",
+    "package A.B\n\nshader Foo {\n    func M() {\n        val xs = [a, ..b, c]\n    }\n}\n",
+    "package A.B\n\nshader Foo {\n    val items: List<int>\n}\n",
+    "package A.B\n\nshader Foo {\n    val m: Map<int, float>\n}\n",
+    "package A.B\n\nshader Container : Base<int> {\n\n}\n",
+    "package A.B\n\nshader Box<T> {\n\n}\n",
+    "package A.B\n\nshader Pair<K, V> {\n\n}\n",
+    "package A.B\n\nshader Foo {\n    func Map<T>(x: T) {\n    }\n}\n",
+    "package A.B\n\nshader Box<T> where T : Base {\n\n}\n",
+    "package A.B\n\nshader Box<T> where T : Base, Other {\n\n}\n",
+    "package A.B\n\nshader Foo {\n    Vec operator +(a: Vec, b: Vec) => a\n}\n",
+    "package A.B\n\nshader Foo {\n    bool operator ==(a: Vec, b: Vec) {\n    }\n}\n",
+    "package A.B\n\nstruct FooBar {\n\n}\n",
+    "package A.B\n\nreadonly struct Messenger {\n    val userId: int\n}\n",
+    "package A.B\n\nshader Foo {\n    var xs: int[]\n}\n",
+    "package A.B\n\nshader Foo {\n    var xs: double[][]\n}\n",
+    "package A.B\n\nshader Foo {\n    func M() {\n        len = p[42]\n    }\n}\n",
+    "package A.B\n\nshader Foo {\n    func M() {\n        [Unroll] {\n        }\n    }\n}\n",
+    "package A.B\n\nshader Foo {\n    func M() {\n        [A] [B] {\n        }\n    }\n}\n",
+    "package A.B\n\nshader Foo {\n    func M() {\n        [Unroll(4)] {\n            a = 1\n        }\n    }\n}\n",
+])
+fn aWellFormedSourceRoundTripsWithNoDiagnostics(_ source: String) {
+    let tree = parse(source)
+    assertEqualText(tree.root.fullText, source)
+    expect(tree.diagnostics.isEmpty, "\(tree.diagnostics.count) diagnostics, the first \(tree.diagnostics.first.map({ "\($0)" }) ?? "")")
+}
+
+// The attributes of a block are in its slot, not only in the text: a fix
+// that put them back as trivia would pass the round trip above.
+@test
+fn anAttributedBlockCarriesItsAttributes() {
+    let tree = parse("package A.B\n\nshader Foo {\n    func M() {\n        [Unroll] {\n        }\n    }\n}\n")
+    expect(tree.diagnostics.isEmpty)
+    let attributed = all(.Block, in: tree.root).map({ BlockSyntax.cast($0)! }).filter({ !$0.attributeLists.isEmpty })
+    assertEqual(attributed.count, 1)
+    assertEqual(attributed[0].attributeLists.count, 1)
+    assertEqual(attributed[0].attributeLists[0].attributes[0].name.node.text, "Unroll")
+}
+
+@test(arguments: ["tests/fixtures/package_imports.rvn", "tests/fixtures/all_constructs.rvn", "Library/Example1.rvn"])
+fn aFixtureRoundTripsByteForByte(_ path: String) {
+    let text = readFile(path)
+    let tree = parse(text)
+    expect(tree.diagnostics.isEmpty)
+    assertEqualText(tree.root.fullText, text)
+}
+
+// ---- Line breaks ------------------------------------------------------------------
+
+let broken = "package A\n\nshader S {\n    var world: mat4\n\n    func Blend(\n        a: float3,\n        b: float3,\n        t: float\n    ): float3 {\n        return a * (1f - t) + b * t\n    }\n\n    [VertexShader]\n    [Semantic(\"SV_Position\")]\n    func Vertex(position: float3): float4 {\n        val mixed = Blend(\n            float3(1f, 0f, 0f),\n            float3(0f, 1f, 0f),\n            position.x\n        )\n\n        return world * float4(mixed, 1f)\n    }\n}\n"
+
+@test
+fn aBrokenParameterListAndCallParseAndKeepTheirLineBreaks() {
+    let tree = parse(broken, path: "Test.rvn")
+    expect(tree.diagnostics.isEmpty)
+    assertEqualText(tree.root.fullText, broken)
+}
+
+@test
+fn breakingASignatureDoesNotChangeIt() {
+    let tree = parse(broken, path: "Test.rvn")
+    let blend = all(.MethodDeclaration, in: tree.root).map({ MethodDeclarationSyntax.cast($0)! }).filter({ $0.identifier.text == "Blend" })
+    assertEqual(blend.count, 1)
+    var names: String[>..] = []
+    for parameter in blend[0].parameterList.parameters {
+        names.append(parameter.identifier.text)
+    }
+    assertEqual(names, ["a", "b", "t"])
+}
+
+@test(arguments: [
+    "func M(\n) {\n}\n",
+    "func M(\n    a: float\n) {\n}\n",
+    "func M(a: float,\n       b: float) {\n}\n",
+    "func M(\n\n    a: float,\n\n    b: float\n\n) {\n}\n",
+    "func M() {\n    f(\n    )\n}\n",
+    "func M() {\n    f(\n        1f,\n        2f\n    )\n}\n",
+    "func M() {\n    f(1f,\n      2f)\n}\n",
+    "func M() {\n    f(\n        g(\n            1f\n        )\n    )\n}\n",
+])
+fn lineBreaksLandWhereAListIsBroken(_ member: String) {
+    let source = "package A\n\nshader S {\n\(member)}\n"
+    let tree = parse(source, path: "Test.rvn")
+    expect(tree.diagnostics.isEmpty)
+    assertEqualText(tree.root.fullText, source)
+}
+
+@test(arguments: ["func M(a:\n float) {\n}\n", "func M() {\n    f(1f\n     2f)\n}\n"])
+fn aLineBreakInsideAnEntryIsStillATerminator(_ member: String) {
+    expect(!parse("package A\n\nshader S {\n\(member)}\n", path: "Test.rvn").diagnostics.isEmpty)
+}
+
+// ---- Nested generics ----------------------------------------------------------------
+
+fn findGeneric(_ tree: RavenSyntaxTree) -> GenericNameSyntax? {
+    guard let node = first(.GenericName, in: tree.root) else {
+        return none
+    }
+    return GenericNameSyntax.cast(node)
+}
+
+@test(arguments: ["Box<Box<float>>", "Box<Box<Box<float>>>", "Box<Box<float>, int>", "Box<int, Box<float>>", "Box< Box<float> >", "Box<Box<float> >", "A.B<A.B<float>>", "Box<Box<float>>[4]"])
+fn aNestedTypeArgumentParsesWithNoDiagnostics(_ type: String) {
+    let source = "package A\n\nshader S {\n    var value: \(type)\n}\n"
+    let tree = parse(source, path: "Test.rvn")
+    expect(tree.diagnostics.isEmpty)
+    assertEqualText(tree.root.fullText, source)
+}
+
+@test
+fn theSplitMakesTwoOrdinaryCloseAngleTokens() {
+    let tree = parse("package A\n\nshader S {\n    var value: Box<Box<float>>\n}\n")
+    expect(tree.diagnostics.isEmpty)
+    let outer = require(findGeneric(tree))
+    assertEqual(outer.typeArgumentList.arguments.count, 1)
+    let inner = require(GenericNameSyntax.cast(outer.typeArgumentList.arguments[0].node))
+    assertEqual(outer.identifier.text, "Box")
+    assertEqual(inner.identifier.text, "Box")
+    // A '>' each, side by side, together the source's '>>'.
+    assertEqual(inner.typeArgumentList.greaterThanToken.text, ">")
+    assertEqual(outer.typeArgumentList.greaterThanToken.text, ">")
+    assertEqual(inner.typeArgumentList.greaterThanToken.span.end, outer.typeArgumentList.greaterThanToken.span.start)
+}
+
+// The ambiguity the split must not settle the other way, pinned as the
+// tree's shape: the wrong reading parses clean too.
+@test(arguments: ["val x = a < b >> c", "val x = a < b>>c", "val x = a >> b < c"])
+fn aRightShiftAfterAComparisonIsStillAShift(_ statement: String) {
+    let source = "package A\n\nshader S {\n    func M() {\n        \(statement)\n    }\n}\n"
+    let tree = parse(source, path: "Test.rvn")
+    expect(tree.diagnostics.isEmpty)
+    assertEqualText(tree.root.fullText, source)
+    expect(findGeneric(tree) == none)
+    // One token, not two.
+    expect(goldenDump(tree.root.green).contains("Token(OperatorToken) \">>\""))
+}
+
+@test
+fn aNestedGenericWhereAnExpressionIsParsesAsOneName() {
+    let tree = parse("package A\n\nshader S {\n    func M() {\n        val x = Make<Box<float>>()\n    }\n}\n")
+    expect(tree.diagnostics.isEmpty)
+    expect(findGeneric(tree) != none)
+}
+
+// ---- Removed constructs -------------------------------------------------------------
+
+fn inMethod(_ body: String) -> String {
+    return "package A\n\nshader S {\n    func M() {\n\(body)\n    }\n}\n"
+}
+
+@test(arguments: [
+    "        val f = x => x",
+    "        val f = (x: int) => x",
+    "        val x = a ?? b",
+    "        x ??= 1",
+    "        val x = a!",
+    "        val o = { A = 1 }",
+    "        val c = 'a'",
+    "        using (val x = 1f) {\n        }",
+    "        using val x = 1f",
+    "        val x = Helper(out tint)",
+    "        val r = ref tint",
+    "        val x = Helper(ref tint)",
+    "        val x = .Foo",
+    "        val b = x is 5",
+    "        val b = x is > 5",
+    "        val b = x is not 5",
+    "        val b = x is > 0 and < 10",
+    "        val b = x is var y",
+    "        val b = x is _",
+    "        val r = x switch {\n            1 => a,\n            _ => b\n        }",
+    "        val y = x as int",
+    "        func Inner(): int {\n            return 1\n        }",
+    "        val x = 1;",
+    "        val x = ^1",
+    "        val t = (1f, 2f",
+    "        switch x) {\n        case 1:\n            break\n        }",
+])
+fn aRemovedConstructNoLongerParses(_ body: String) {
+    expect(!parse(inMethod(body)).diagnostics.isEmpty)
+}
+
+@test(arguments: [
+    "package A\n\nclass Widget {\n}\n",
+    "package A\n\nstruct F {\n    ~init() {\n    }\n}\n",
+    "package A\n\nstruct F {\n    func P.Q() {\n    }\n}\n",
+    "package A\n\nstruct F {\n    var P.Q: int\n}\n",
+    "package A\n\nstruct Point(x: float, y: float)\n",
+    "package A\n\nreadonly record struct Msg(a: int)\n",
+    "package A\n\nstruct F {\n    init(a: float) : base(a) {\n    }\n}\n",
+    "package A\n\nshader S {\n    var x: Foo::Bar\n}\n",
+    "package A\n\nshader S {\n    [property: Semantic(\"SV_Target\")]\n    var tint: float4\n}\n",
+    "package A\n\nstruct F {\n    var v: float\n\n    float self[i: int] => v\n}\n",
+    "package A\n\nstruct F {\n    var v: float\n\n    implicit operator float(x: F) => x.v\n}\n",
+    "package A\n\nstruct F {\n    var v: float\n\n    explicit operator int(x: F) => 1\n}\n",
+    "package A\n\nshader S {\n    val x: int?\n}\n",
+    "package A\n\nshader S {\n    func M() {\n        var s = 1f\n#if UseDetail\n        s = 2f\n#endif\n    }\n}\n",
+    "package A\n\nshader S {\n    func M(@pos: float4) {\n    }\n}\n",
+    "package A\n\nshader S {\n    public func M() {\n    }\n}\n",
+    "package A\n\nshader S {\n    private var x: float\n}\n",
+    "package A\n\nshader S {\n    protected func M() {\n    }\n}\n",
+    "package A\n\nabstract shader S {\n}\n",
+    "package A\n\npartial struct P {\n    var x: float\n}\n",
+    "package A\n\nglobal import B.C\n\nshader S {\n}\n",
+    "package A\n\nstruct Box<in T> {\n    var item: T\n}\n",
+    "package A\n\nstruct Box<out T> {\n    var item: T\n}\n",
+    "package A\n\nstruct F {\n    var v: float\n\n    bool operator true(x: F) => true\n}\n",
+])
+fn aRemovedDeclarationNoLongerParses(_ source: String) {
+    expect(!parse(source).diagnostics.isEmpty)
+}
+
+@test
+fn aStringLiteralStillParsesAsAttributesNeedIt() {
+    expect(parse("package A\n\nshader S {\n    [Semantic(\"SV_Target\")]\n    var tint: float4\n}\n").diagnostics.isEmpty)
+}
+
+// '$' is no token: an interpolated string is RVN1002 and the '$' trivia,
+// once, in an expression and in an attribute.
+@test(arguments: [
+    "package A\n\nshader S {\n    var tint: float4\n\n    func M() {\n        val s = $\"tint is {tint}\"\n    }\n}\n",
+    "package A\n\nshader S {\n    [Semantic($\"SV_Target{0}\")]\n    var tint: float4\n}\n",
+])
+fn anInterpolatedStringIsOneInvalidCharacter(_ source: String) {
+    let tree = parse(source, path: "Test.rvn")
+    assertEqual(tree.diagnostics.count, 1)
+    assertEqual(tree.diagnostics[0].id, "RVN1002")
+    assertEqual(tree.diagnostics[0].message, "Invalid character in input: '$'")
+}
