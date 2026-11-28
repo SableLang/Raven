@@ -7,21 +7,27 @@ module ReadmeExampleTests
 // The README is this package's, read from the root, and its examples are the
 // ```typescript blocks under a heading.
 //
-// Not here: theReadmeLanguageExampleReachesValidSpirv and the GLSL halves of
-// the two partial tests below wait for phase 4. The stream, compute, atomic
-// and group-shared examples (theReadmeStreamExampleCompilesAndTheStagesAgree,
+// theReadmeLanguageExampleReachesValidSpirv is
+// tests/Raven.CodeGen/ReadmeExampleCodeGenTests.sb, through this file's
+// helpers. Not here: the stream, compute, atomic and group-shared examples
+// (theReadmeStreamExampleCompilesAndTheStagesAgree,
 // theReadmeComputeExampleCompilesWithTheSizeItDeclares, theReadmeAtomic
 // ExampleCompactsThroughTheCounterItself, theReadmeGroupSharedExample
-// ReducesThroughOneTile) assert on the generated GLSL (phase 4), and this
-// package's README has no such sections.
+// ReducesThroughOneTile): this package's README has no such sections (Vixen's
+// has `### Streams`, `### Compute`, `### Atomics` and `### Workgroup-shared
+// memory`); they come when the README does.
 
+import CodeGenTestSupport
 import Raven.Binding
+import Raven.CodeGen.Targets
 import Raven.Diagnostics
 import Raven.IR
 import Raven.Lowering
 import Raven.Parsing
+import ReferenceTools
 import RavenTestSupport
 import SemanticTestSupport
+import SpirvTestSupport
 import Sable.Testing
 
 @test
@@ -33,10 +39,8 @@ fn theReadmeLanguageExampleCompilesCleanly() {
     expectEmpty(compilation.getDiagnostics())
 }
 
-// Partial: lowered and verified, one entry point per stage; the GLSL units
-// they become wait for phase 4.
 @test
-fn theReadmeLanguageExampleLowersToAVertexAndAFragmentStage() {
+fn theReadmeLanguageExampleReachesGlsl() {
     let irModule = lowerExample(readExample())
 
     var stages: ShaderStage[>..] = []
@@ -44,21 +48,40 @@ fn theReadmeLanguageExampleLowersToAVertexAndAFragmentStage() {
         stages.append(contentsOf: shader.entryPoints.map({ $0.stage }))
     }
     assertEqual(stages, [ShaderStage.Vertex, ShaderStage.Fragment])
+
+    let bag = DiagnosticBag()
+    let generated = TargetBackends.create("glsl")!.generate(irModule, bag)
+    let errors = bag.toArray().filter({ $0.isError })
+    expect(errors.isEmpty, listing(errors))
+
+    // One unit per stage, each a complete GLSL translation unit.
+    assertEqual(generated.map({ $0.stage }), [ShaderStage.Vertex, ShaderStage.Fragment])
+    for unit in generated {
+        expect(unit.code.hasPrefix("#version 450"), "\(unit.name) does not start with #version 450")
+        expectContains("void main() {", unit.code)
+    }
 }
 
-// Partial: parsed, bound, lowered and verified into one vertex stage
-// however it is laid out; the GLSL and SPIR-V wait for phase 4.
 @test
-fn theReadmeLineBreakExampleLowersHoweverItIsLaidOut() {
-    let irModule = lowerExample("package Vixen.Shaders\n\n" + readExample("### Line breaks"))
+fn theReadmeLineBreakExampleCompilesHoweverItIsLaidOut() async throws {
+    try skip(if: !validatorAvailable(), validatorMissing)
+    let source = "package Vixen.Shaders\n\n" + readExample("### Line breaks")
+    let irModule = lowerExample(source)
 
     let entryPoint = single(single(irModule.shaders).entryPoints)
     assertEqual(entryPoint.stage, ShaderStage.Vertex)
+
+    let glsl = single(generateClean(source))
+    assertEqual(glsl.stage, ShaderStage.Vertex)
+
+    for unit in generateClean(source, "spirv") {
+        await validate(unit)
+    }
 }
 
-// The example source, parsed and bound with no diagnostic, lowered and
-// verified with no error.
-fn lowerExample(_ source: String) -> IrModule {
+/// The example source, parsed and bound with no diagnostic, lowered and
+/// verified with no error.
+public fn lowerExample(_ source: String) -> IrModule {
     let tree = RavenSyntaxTree.parse(source, path: "README.rvn")
     expect(tree.diagnostics.isEmpty, listing(tree.diagnostics))
 
@@ -73,8 +96,8 @@ fn lowerExample(_ source: String) -> IrModule {
     return irModule
 }
 
-// The first ```typescript block after the heading.
-fn readExample(_ heading: String = "## Language Example") -> String {
+/// The first ```typescript block after the heading.
+public fn readExample(_ heading: String = "## Language Example") -> String {
     let readme = readFile("README.md")
     let sections = readme.split(heading)
     require(sections.count >= 2, "README has no '\(heading)' section.")

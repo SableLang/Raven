@@ -1,0 +1,64 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module MaterialRecordCodeGenTests
+
+// The code-generation tests of Vixen's MaterialRecordTests (what lowers is
+// tests/Raven.Lowering/MaterialRecordTests.sb, whose sources these take): a
+// `[MaterialIndex]` record is a read-only buffer of every material, read
+// through the index; without the marker the block is a uniform block.
+
+import CodeGenTestSupport
+import MaterialRecordTests
+import ReferenceTools
+import SemanticTestSupport
+import SpirvTestSupport
+import Sable.Testing
+
+@test
+fn everyPerMaterialReadGoesThroughTheIndex() {
+    let glsl = generateOne(indexed)
+
+    expectContains("struct SPerMaterialUniforms {", glsl)
+    expectContains("readonly buffer", glsl)
+    expectContains("SPerMaterialUniforms records[];", glsl)
+
+    expectContains(".records[materialIndex].tint", glsl)
+    expectContains(".records[materialIndex].roughness", glsl)
+}
+
+@test
+fn withoutTheMarkerAReadIsAMember() {
+    let glsl = generateOne(bound)
+
+    expectContains("uniform SPerMaterialUniforms {", glsl)
+    expectDoesNotContain("records[", glsl)
+}
+
+@test
+fn theModuleWrapsTheRecordInABufferBlock() async throws {
+    try skip(if: !validatorAvailable(), validatorMissing)
+    let listing = (await one(indexed)).code
+
+    expectContains("OpTypeRuntimeArray", listing)
+    expectContains("BufferBlock", listing)
+    expectContains("ArrayStride 32", listing)
+
+    // And the unmarked one is a Block, a different decoration and a
+    // different object.
+    let block = (await one(bound)).code
+    expectDoesNotContain("BufferBlock", block)
+    expectDoesNotContain("OpTypeRuntimeArray", block)
+}
+
+@test
+fn bothTargetsAcceptIt() async throws {
+    try skip(if: !validatorAvailable(), validatorMissing)
+    await validate(await one(indexed))
+
+    if glslCompiler() != none {
+        let unit = single(generateClean(indexed))
+        let spirv = await glslToSpirv(unit.code, unit.stage)
+        expect((spirv?.count ?? 0) > 0, "\(unit.name) compiled to no SPIR-V")
+    }
+}
