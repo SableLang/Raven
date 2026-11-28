@@ -1,0 +1,84 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module ReadmeExampleTests
+
+// The README's examples compile: a sample that does not is worse than none.
+// The README is this package's, read from the root, and its examples are the
+// ```typescript blocks under a heading.
+//
+// Not here: theReadmeLanguageExampleReachesValidSpirv and the GLSL halves of
+// the two partial tests below wait for phase 4. The stream, compute, atomic
+// and group-shared examples (theReadmeStreamExampleCompilesAndTheStagesAgree,
+// theReadmeComputeExampleCompilesWithTheSizeItDeclares, theReadmeAtomic
+// ExampleCompactsThroughTheCounterItself, theReadmeGroupSharedExample
+// ReducesThroughOneTile) assert on the generated GLSL (phase 4), and this
+// package's README has no such sections.
+
+import Raven.Binding
+import Raven.Diagnostics
+import Raven.IR
+import Raven.Lowering
+import Raven.Parsing
+import RavenTestSupport
+import SemanticTestSupport
+import Sable.Testing
+
+@test
+fn theReadmeLanguageExampleCompilesCleanly() {
+    let tree = RavenSyntaxTree.parse(readExample(), path: "README.rvn")
+    expectEmpty(tree.diagnostics)
+
+    let compilation = Compilation.create("Readme", [tree])
+    expectEmpty(compilation.getDiagnostics())
+}
+
+// Partial: lowered and verified, one entry point per stage; the GLSL units
+// they become wait for phase 4.
+@test
+fn theReadmeLanguageExampleLowersToAVertexAndAFragmentStage() {
+    let irModule = lowerExample(readExample())
+
+    var stages: ShaderStage[>..] = []
+    for shader in irModule.shaders {
+        stages.append(contentsOf: shader.entryPoints.map({ $0.stage }))
+    }
+    assertEqual(stages, [ShaderStage.Vertex, ShaderStage.Fragment])
+}
+
+// Partial: parsed, bound, lowered and verified into one vertex stage
+// however it is laid out; the GLSL and SPIR-V wait for phase 4.
+@test
+fn theReadmeLineBreakExampleLowersHoweverItIsLaidOut() {
+    let irModule = lowerExample("package Vixen.Shaders\n\n" + readExample("### Line breaks"))
+
+    let entryPoint = single(single(irModule.shaders).entryPoints)
+    assertEqual(entryPoint.stage, ShaderStage.Vertex)
+}
+
+// The example source, parsed and bound with no diagnostic, lowered and
+// verified with no error.
+fn lowerExample(_ source: String) -> IrModule {
+    let tree = RavenSyntaxTree.parse(source, path: "README.rvn")
+    expect(tree.diagnostics.isEmpty, listing(tree.diagnostics))
+
+    let compilation = Compilation.create("Readme", [tree])
+    expectEmpty(compilation.getDiagnostics())
+
+    let bag = DiagnosticBag()
+    let irModule = Lowerer.lower(compilation, bag)
+    expect(IrVerifier.verify(irModule, bag), "IR did not verify:\n\(listing(bag.toArray()))")
+    let errors = bag.toArray().filter({ $0.isError })
+    expect(errors.isEmpty, listing(errors))
+    return irModule
+}
+
+// The first ```typescript block after the heading.
+fn readExample(_ heading: String = "## Language Example") -> String {
+    let readme = readFile("README.md")
+    let sections = readme.split(heading)
+    require(sections.count >= 2, "README has no '\(heading)' section.")
+    let blocks = sections[1].split("```typescript\n")
+    require(blocks.count >= 2, "'\(heading)' has no ```typescript block.")
+    return "\(blocks[1].split("```")[0])"
+}

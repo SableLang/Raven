@@ -1,0 +1,706 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module LibraryTreeTests
+
+// The shipped shader library (Library/) as one tree: each file parses and
+// round-trips, the library binds as one compilation, and what the lowered
+// library holds. That the whole library lowers as the C# compiler lowers it,
+// in 35 variants, is tests/Raven.Lowering/IrSnapshotTests.sb; these are the
+// C# tests that assert on the IR of the lowered library (several partial:
+// the IR half of a test that then generates GLSL and SPIR-V).
+//
+// Not here: the tests that need .rvnlib references or LibraryBuilder (phase
+// 5: everyExportedLibraryFileExportsToARvnlib, aShaderCompilesAgainstThe
+// LibraryThroughReferences, aFunctionReachedThroughSeveralReferencesIsEmitted
+// Once, unreachedLibraryFunctionsAreNotEmitted, aReferencedLibraryFunction
+// LowersToWhatItsSourceDid), and those that read only the generated GLSL
+// (phase 4: everyShadingModelComposesIntoTheForwardPassAndReachesBothBackends,
+// aDiffuseModelReachesThePassThroughTheShadingModelThatSelectsIt,
+// every_shading_model_composes_into_the_resolve_and_reaches_both_backends,
+// the_resolve_samples_with_gradients_and_the_forward_pass_does_not,
+// a_sampling_feature_reaches_the_forward_pass_as_a_sample,
+// the_layered_surfaces_count_is_a_permutation_the_compilation_honours, and
+// the painted stack's two).
+
+import Raven.Binding
+import Raven.Diagnostics
+import Raven.IR
+import Raven.Lowering
+import Raven.Parsing
+import LoweringTestSupport
+import RavenTestSupport
+import SemanticTestSupport
+import Sable.Testing
+
+let packages = ["Core", "Shading", "Geometry", "DistanceFields", "IrradianceFields", "PunctualShadows", "VirtualShadows", "ScreenProbes", "SurfaceCache", "Reflections", "Material", "Pipeline", "Ui", "PostFx", "Vfx", "Terrain", "Water"]
+
+@test(arguments: libraryFiles())
+fn everyLibraryFileParsesAndRoundTrips(_ path: String) {
+    let source = readFile(path)
+    let tree = RavenSyntaxTree.parse(source, path: path)
+
+    expect(tree.diagnostics.isEmpty, "\(path) does not parse:\n\(listing(tree.diagnostics))")
+    assertEqualText(tree.root.fullText, source)
+}
+
+/// <summary>
+///     The whole library binds as one compilation.
+/// </summary>
+/// <remarks>
+///     One compilation over every file rather than one per file, because the files depend on each
+///     other: <c>Shading/Brdf.rvn</c> imports <c>Vixen.Shaders.Core</c>, so binding it alone
+///     would fail on a name that is not missing. This is also the stronger claim — that the
+///     library agrees with itself.
+/// </remarks>
+@test
+fn theWholeLibraryBindsAsOneCompilation() {
+    // A pipeline shader is a template, so its compose slot must be filled for the tree to bind:
+    // an unbound slot is RVN2073 by design, not a defect in the library.
+    let compilation = Compilation.create("Library", PermutationValues.empty, libraryComposition([]), libraryTrees())
+    let diagnostics = compilation.getDiagnostics()
+
+    expect(diagnostics.isEmpty, "The library does not bind cleanly:\n\(listing(diagnostics))")
+}
+
+/// <summary>
+///     Every shipped shader with an entry point reaches both backends, and the reference tools
+///     accept all of it.
+/// </summary>
+/// <remarks>
+///     <para>
+///         The strongest claim in this file, and the one § F exists to be able to make: every
+///         pipeline pass, UI shader, post-process effect and particle shader in the library
+///         compiles the whole way down, and <c>glslc</c> and <c>spirv-val</c> agree it is valid.
+///         Anything less is a library that parses.
+///     </para>
+///     <para>
+///         One compilation over the whole tree rather than per file, because that is how it ships
+///         and because it means a shader cannot pass by being compiled without the packages it
+///         imports. The default variant of each permutation is what gets generated — every
+///         combination would be thousands of modules, which is the effect cache's job, not a
+///         unit test's.
+///     </para>
+/// </remarks>
+// Partial: what the module holds; generating each entry point for both backends waits for phase 4.
+@test
+fn everyShippedShaderLowers() {
+    let irModule = lowerTree()
+
+    // Sanity: the tree really does contain the passes, so a refactor that stopped finding files
+    // cannot make this pass by lowering nothing.
+    let names = irModule.shaders.map({ $0.name })
+    for expected in ["ForwardPlus", "GBufferPass", "Deferred", "ClusterCulling", "DepthOnly", "ShadowCaster", "UiQuad", "Tonemap", "AutoExposure", "ParticleBillboard"] {
+        expectContains(expected, names)
+    }
+
+    var entryPoints = 0
+    for shader in irModule.shaders {
+        entryPoints += shader.entryPoints.count
+    }
+    expect(entryPoints >= 20, "Only \(entryPoints) entry points across the library.")
+}
+
+/// <summary>
+///     The clustered variant of `ForwardPlus` reaches both backends, and reads what the culling
+///     pass writes.
+/// </summary>
+/// <remarks>
+///     <para>
+///         Forward+ is two passes that have to agree on a buffer layout and on the arithmetic
+///         that finds a cluster in it, and they are in different files. This asserts the thing
+///         that would actually break: that the culler's output type and the shading pass's input
+///         type are the same type, and that the shading pass grew the cluster loop rather than
+///         keeping the uniform array.
+///     </para>
+///     <para>
+///         Off by default, so <see cref="EveryShippedShaderReachesBothBackends" /> compiles the
+///         uniform-array variant and never the clustered one — the same reason the cutout needs
+///         asking for by name.
+///     </para>
+/// </remarks>
+// Partial: the IR; the backends wait for phase 4.
+@test
+fn theClusteredVariantSharesTheCullingPasssLayout() {
+    let irModule = lowerTree(PermutationValues.parse(["UseClusteredLights=true"]))
+
+    let written = single(findShader(irModule, "ClusterCulling").bindings.filter({ $0.name == "clusters" }))
+    let read = single(findShader(irModule, "ForwardPlus").bindings.filter({ $0.name == "clusters" }))
+
+    // One type, not two structurally equal ones: the culler writes and the shading pass reads
+    // the same `ClusterLights`, which is what keeps a channel from being added to one side only.
+    expect(written.type == read.type)
+    expect(written.isWritable)
+    expect(!read.isWritable)
+
+    // The clustered loop is emitted and the uniform-array one is not, which is the permutation
+    // doing its job rather than a branch surviving into the variant.
+    _ = single(findShader(irModule, "ForwardPlus").functions.filter({ $0.name.contains("Clustered") }))
+}
+
+/// <summary>
+///     Every mode of the auto-exposure chain reaches both backends, including the one that writes
+///     a buffer.
+/// </summary>
+/// <remarks>
+///     <para>
+///         `Mode` picks between two dispatch shapes and only one is emitted, so the default
+///         variant compiles the reduction and never the adaptation — where the storage-buffer
+///         write lives, which is the whole reason the pass is compute rather than a fullscreen
+///         triangle. `FirstStep` is the same trap one level down: it folds the colour-space
+///         arithmetic away in every step but the first.
+///     </para>
+///     <para>
+///         Asserted on the bindings rather than only compiled, because "it reaches both
+///         backends" would also be true of a variant that quietly stopped writing anything.
+///     </para>
+/// </remarks>
+// Partial: the IR; the backends wait for phase 4.
+@test(arguments: [("Mode=0", "FirstStep=true"), ("Mode=0", "FirstStep=false"), ("Mode=1", "FirstStep=false")])
+fn everyAutoExposureModeLowersWithTheBindingsItWrites(_ mode: String, _ firstStep: String) {
+    let shader = findShader(lowerTree(PermutationValues.parse([mode, firstStep])), "AutoExposure")
+
+    if mode == "Mode=1" {
+        // The adaptation step is the one that outlives the frame: a storage buffer the next
+        // frame's tonemapper reads as a uniform, which no fragment stage could have written.
+        let buffer = single(shader.bindings.filter({ $0.name == "exposure" }))
+        expect(buffer.isWritable)
+    }
+
+    expect(shader.bindings.contains(where: { $0.kind == IrBindingKind.StorageImage }))
+}
+
+/// <summary>
+///     The cut-out passes reach both backends with the branch that <c>discard</c>s switched on.
+/// </summary>
+/// <remarks>
+///     <para>
+///         <c>AlphaTested</c> is off by default, so <see cref="EveryShippedShaderReachesBothBackends" />
+///         folds the whole cutout away before lowering ever sees it — which is exactly what a
+///         <c>[Permutation]</c> key is for, and exactly why the interesting variant needs
+///         asking for by name. Without this, the only <c>discard</c> the library ships would be
+///         dead code in every test that compiles it.
+///     </para>
+///     <para>
+///         Both passes, because they are separate shaders for the reasons
+///         <c>ShadowCaster.rvn</c> gives, and a cutout that works in the prepass and not in the
+///         shadow map is precisely the drift keeping them apart is meant to catch.
+///     </para>
+/// </remarks>
+// Partial: the IR; the backends wait for phase 4.
+@test
+fn theCutoutPassesDiscardWithAlphaTestingOn() {
+    let irModule = lowerTree(PermutationValues.parse(["AlphaTested=true"]))
+
+    for name in ["DepthOnly", "ShadowCaster"] {
+        let fragment = single(findShader(irModule, name).entryPoints.filter({ $0.stage == ShaderStage.Fragment }))
+        expect(fragment.function.discards, "\(name)'s cutout did not survive lowering.")
+    }
+}
+
+/// <summary>
+///     The cluster-traversal variant of <c>Culling</c> reaches both backends, and is the only
+///     variant that carries any workgroup-shared memory.
+/// </summary>
+/// <remarks>
+///     <para>
+///         Two claims, and the second is the one that would rot. The traversal is a permutation
+///         of the object cull rather than a shader of its own — improvement 3 of
+///         <c>docs/plan/22-virtualized-geometry.md</c> — so the object variant has to come out with no
+///         queue, no barrier and no shared storage at all, or every frame that is not doing
+///         virtualized geometry pays for the branch that is.
+///     </para>
+///     <para>
+///         Off by default, so <see cref="EveryShippedShaderReachesBothBackends" /> compiles the
+///         object variant and never this one — the same reason the clustered light loop needs
+///         asking for by name, and the same defect that found.
+///     </para>
+/// </remarks>
+// Partial: the IR; the backends wait for phase 4.
+@test
+fn theClusterTraversalVariantOwnsTheSharedMemory() {
+    let culling = findShader(lowerTree(PermutationValues.parse(["Clusters=true"])), "Culling")
+
+    let shared = single(culling.entryPoints).sharedVariables
+    assertEqual(shared.map({ $0.name }), ["queue", "pushed", "taken", "overflowed"])
+
+    // The output the traversal exists to produce, and the request buffer that makes streaming
+    // demand-driven rather than predictive.
+    expect(culling.bindings.contains(where: { $0.name == "visible" && $0.isWritable }))
+    expect(culling.bindings.contains(where: { $0.name == "requests" && $0.isWritable }))
+
+    // And the object variant carries none of it: the branch is folded before lowering, so the
+    // shared declarations are unreachable and no entry point declares them.
+    let objects = findShader(lowerTree(), "Culling")
+    expectEmpty(single(objects.entryPoints).sharedVariables)
+}
+
+/// <summary>
+///     The resolve takes its indirect diffuse from the same slot the forward pass does.
+/// </summary>
+/// <remarks>
+///     <para>
+///         The last place the two paths diverged. <c>ClusteredShading</c> made the direct light, the
+///         shadows and the ambient term one implementation, and the field stayed out of the resolve
+///         for a reason that was nothing to do with rendering: a slot has to resolve in every
+///         compilation that declares it, so declaring one here obliged every compilation of the
+///         library to bind it — including the ones compiling something else entirely.
+///     </para>
+///     <para>
+///         A slot naming its own default is what removed the obligation, so this checks both halves:
+///         the resolve reaches the composed field when the compilation binds one, and the whole
+///         library still compiles when nothing does.
+///     </para>
+/// </remarks>
+// Partial: the sources; what the resolve's GLSL reaches waits for phase 4.
+@test
+fn theForwardPassAndTheResolveDeclareOneIrradianceSlot() {
+    // The forward pass reaches it through the same slot name, which is what makes the two
+    // one decision rather than two that agree.
+    for pass in ["ForwardPlus.rvn", "VisibilityResolve.rvn"] {
+        expectContains("compose val irradiance: IIrradianceSource", readFile("Library/Pipeline/\(pass)"))
+    }
+}
+
+/// <summary>
+///     A composition naming only the slots a material chooses still compiles the whole library.
+/// </summary>
+/// <remarks>
+///     <para>
+///         <b>The obligation this removes was real and had bitten twice.</b>
+///         <c>MaterialCompiler.OptionalSlots</c> is a hand-kept list of slots the library declares
+///         that a material does not fill, and its own comment records the failure mode: a slot added
+///         to the library and not added there shows up as <c>RVN2073</c> the first time anything
+///         compiles a material. The <c>ScreenProbes</c> package landed without its line and every
+///         whole-library compilation in the golden suite refused.
+///     </para>
+///     <para>
+///         With the defaults in the library, the list stops being load-bearing: it is how a
+///         <em>project</em> chooses a real field over the neutral one, not how the library is kept
+///         compiling. This is the assertion that says so.
+///     </para>
+/// </remarks>
+@test
+fn aCompositionThatNamesNoOptionalSlotStillCompilesTheLibrary() {
+    let compilation = Compilation.create("Library", PermutationValues.empty, minimalComposition(), libraryTrees())
+    let diagnostics = compilation.getDiagnostics()
+
+    expect(diagnostics.isEmpty, listing(diagnostics))
+
+    // And the defaults are what filled them, rather than the slots having quietly disappeared.
+    let bag = DiagnosticBag()
+    let irModule = Lowerer.lower(compilation, bag)
+
+    expect(!bag.toArray().contains(where: { $0.isError }), listing(bag.toArray()))
+    expectNotEmpty(irModule.shaders)
+}
+
+/// <summary>
+///     Every material feature composes into a forward shader and reaches both backends.
+/// </summary>
+/// <remarks>
+///     <para>
+///         The end-to-end claim § F is for: a pipeline shader written once against
+///         <c>IMaterialSurface</c> and instantiated per material, with the feature's own
+///         parameters becoming the effect's descriptors. Run per feature rather than once,
+///         because each contributes a different interface and a merge that worked for one shape
+///         could fail for another — <c>NormalMapSurface</c> writes only the normal,
+///         <c>OcclusionSurface</c> reads what a previous feature left.
+///     </para>
+///     <para>
+///         This is what could not be emitted before <c>compose</c> learned to carry a feature's
+///         bindings; see <see cref="ComposeInterfaceTests" /> for the defect itself.
+///     </para>
+/// </remarks>
+// Partial: the IR; the backends wait for phase 4.
+@test(arguments: ["MetalRoughnessSurface", "SpecularGlossinessSurface", "NormalMapSurface", "EmissiveSurface", "OcclusionSurface", "AnisotropySurface", "ClearCoatSurface", "ClearCoatNormalMapSurface", "SheenSurface", "SubsurfaceSurface"])
+fn everyMaterialFeatureComposesByReferenceUnderItsOwnName(_ feature: String) {
+    let irModule = lowerMaterial(feature)
+
+    // The contract really is by-reference all the way to the IR, which is why `inout` exists.
+    var compute: IrFunction? = none
+    for shader in irModule.shaders {
+        for function in shader.functions {
+            if compute == none && function.name.hasSuffix("Compute") {
+                compute = function
+            }
+        }
+    }
+    expect(require(compute).parameters.last!.isByReference)
+
+    // The feature's own parameters are now the effect's, qualified by the feature that declares
+    // them so two features with a `strength` stay distinguishable.
+    let forward = findShader(irModule, "Forward")
+    expect(forward.bindings.contains(where: { $0.name.hasPrefix(feature + ".") }))
+}
+
+/// <summary>
+///     A shading model's own parameters reach the pass, qualified by the model that declares them.
+/// </summary>
+/// <remarks>
+///     A model is a shader with storage, not a free function, and this is the difference: a wrap
+///     width belongs to the lighting model rather than to a point on the surface, so it is a
+///     uniform on <c>SubsurfaceShading</c> and it has to arrive in the pass's block for a host to
+///     be able to set it.
+/// </remarks>
+@test(arguments: [("SubsurfaceShading", "SubsurfaceShading.wrap"), ("CelShading", "CelShading.steps")])
+fn aShadingModelsParametersReachThePass(_ model: String, _ parameter: String) {
+    let pass = findShader(lowerTree(composition: [("shading", model)]), "ForwardPlus")
+
+    expect(pass.bindings.contains(where: { $0.name == parameter }))
+}
+
+/// <summary>
+///     A material with several features composes through <c>CompositeSurface</c>, and each
+///     feature's parameters arrive under its own name.
+/// </summary>
+/// <remarks>
+///     <para>
+///         What a real material is: a workflow, a normal map and emission are three features and
+///         one slot, so the chain is what stands between "the library has features" and "a
+///         material can have more than one of them".
+///     </para>
+///     <para>
+///         The names are the contract the engine's <c>MaterialCompiler</c> predicts without a
+///         compiler in the process, so this pins them: a parameter is qualified by the path of
+///         types it was reached through, and the chain is part of that path.
+///     </para>
+/// </remarks>
+// Partial: the IR; the backends wait for phase 4.
+@test
+fn severalFeaturesComposeThroughTheChainUnderTheirOwnNames() {
+    let irModule = lowerTree(composition: [("surface", "CompositeSurface"), ("first", "MetalRoughnessSurface"), ("second", "NormalMapSurface"), ("third", "EmissiveSurface")])
+
+    let names = findShader(irModule, "ForwardPlus").bindings.map({ $0.name })
+
+    expectContains("CompositeSurface.MetalRoughnessSurface.baseColor", names)
+    expectContains("CompositeSurface.NormalMapSurface.normalTS", names)
+    expectContains("CompositeSurface.EmissiveSurface.emissiveColor", names)
+
+    // The slots the material did not use contributed nothing — which is what makes one chain
+    // able to stand in for every length.
+    expect(!names.contains(where: { $0.contains("IdentitySurface") }))
+}
+
+/// <summary>
+///     A layered material composes into the pass, and its layer count is a compile-time size.
+/// </summary>
+/// <remarks>
+///     Layering by array rather than by composition is what gives a layer parameters of its own:
+///     two composed copies of one feature would share its storage, so a two-layer terrain would
+///     have one base colour. The permutation is what keeps that from costing anything — a
+///     two-layer material's block holds two layers, not the maximum anyone might use.
+/// </remarks>
+// Partial: the IR; the backends wait for phase 4.
+@test(arguments: [2, 4])
+fn aLayeredMaterialSizesItsLayersByPermutation(_ count: Int) {
+    let irModule = lowerTree(PermutationValues.parse(["LayerCount=\(count)"]), composition: [("surface", "MaterialLayersSurface")])
+
+    let names = findShader(irModule, "ForwardPlus").bindings.map({ $0.name })
+
+    expect(names.contains(where: { $0.contains("MaterialLayersSurface.layers") }))
+}
+
+/// <summary>
+///     Two different surfaces blend into one material, and both reach the pass.
+/// </summary>
+/// <remarks>
+///     The heterogeneous half of layering, and the reason the two layers here are deliberately
+///     different features: composition binds a shader per <em>type</em>, so a blend of two
+///     metal-roughness layers would be one set of parameters read twice. This asserts the case
+///     that works; <c>MaterialCompilerTests</c> asserts the engine refuses the one that does not.
+/// </remarks>
+// Partial: the IR; the backends wait for phase 4.
+@test
+fn aBlendOfTwoDifferentSurfacesComposesUnderBothNames() {
+    let irModule = lowerTree(composition: [("surface", "BlendSurface"), ("under", "MetalRoughnessSurface"), ("over", "SpecularGlossinessSurface")])
+
+    let names = findShader(irModule, "ForwardPlus").bindings.map({ $0.name })
+
+    expectContains("BlendSurface.MetalRoughnessSurface.baseColor", names)
+    expectContains("BlendSurface.SpecularGlossinessSurface.specularColor", names)
+    expectContains("BlendSurface.blend", names)
+}
+
+/// <summary>
+///     A composition of the shape the engine's material compiler emits compiles.
+/// </summary>
+/// <remarks>
+///     <para>
+///         Every other test here binds slots the convenient way — bare, so one binding covers
+///         every shader that declares that name. <c>MaterialCompiler</c> does not: it qualifies
+///         every slot inside the material by the shader that declares it, leaves only the pass's
+///         own two bare so that one composition serves the forward and G-buffer passes alike, and
+///         fills the slots the material does not use with <c>IdentitySurface</c> rather than
+///         leaving them to a fallback.
+///     </para>
+///     <para>
+///         That shape is the thing neither project can check on its own — the engine has no
+///         compiler and this has no engine — so it is written out here exactly as the compiler
+///         produces it, for a material with three features. If the shape stops compiling, this is
+///         where it says so.
+///     </para>
+/// </remarks>
+// Partial: the IR; the backends wait for phase 4.
+@test
+fn theCompositionShapeTheEngineEmitsLowers() {
+    let irModule = lowerTree(composition: [
+        ("surface", "CompositeSurface"),
+        ("shading", "StandardShading"),
+        ("CompositeSurface.first", "MetalRoughnessSurface"),
+        ("CompositeSurface.second", "NormalMapSurface"),
+        ("CompositeSurface.third", "ClearCoatSurface"),
+        ("CompositeSurface.fourth", "IdentitySurface"),
+        ("CompositeSurface.fifth", "IdentitySurface"),
+        ("CompositeSurface.sixth", "IdentitySurface"),
+        ("CompositeSurface.seventh", "IdentitySurface"),
+        ("CompositeSurface.eighth", "IdentitySurface"),
+        ("BlendSurface.under", "IdentitySurface"),
+        ("BlendSurface.over", "IdentitySurface")
+    ])
+
+    let names = findShader(irModule, "ForwardPlus").bindings.map({ $0.name })
+
+    expectContains("CompositeSurface.MetalRoughnessSurface.baseColor", names)
+    expectContains("CompositeSurface.NormalMapSurface.normalTS", names)
+    expectContains("CompositeSurface.ClearCoatSurface.clearCoat", names)
+}
+
+/// <summary>
+///     The library declares exactly these <c>compose</c> slots, and no others.
+/// </summary>
+/// <remarks>
+///     <para>
+///         An inventory rather than a behaviour, and it earns its place because something outside
+///         this repository's compiler depends on it: <c>MaterialCompiler</c> in
+///         <c>Vixen.Rendering</c> writes a binding for every slot the library declares, because
+///         Raven rejects a compilation with an unfilled one wherever it is declared. It cannot
+///         discover them — it has no compiler in the process — so it holds a list, and a list is
+///         a thing that goes stale.
+///     </para>
+///     <para>
+///         So a slot added to the library fails here, next to the shader that added it, with the
+///         name of the file that has to be updated. Without it the failure arrives as
+///         <c>RVN2073</c> in whatever first tries to compile a material, which says the slot is
+///         unbound and nothing about who was supposed to bind it.
+///     </para>
+/// </remarks>
+@test
+fn theLibraryDeclaresExactlyTheSlotsTheEngineBinds() {
+    var declared: String[>..] = []
+    for path in libraryFiles() {
+        for line in readFile(path).split("\n") {
+            let trimmed = "\(line.trimmed())"
+            if trimmed.hasPrefix("compose val ") {
+                let slot = "\(trimmed.split("compose val ")[1].split(":")[0].trimmed())"
+                if !declared.contains(slot) {
+                    declared.append(slot)
+                }
+            }
+        }
+    }
+    declared.sort(by: { $0 < $1 })
+
+    // Slot names only: which shader declares which is the engine's business, and qualifying them
+    // here would make this fail every time a shader is renamed for reasons nothing depends on.
+    //
+    // ⚠ `waves` is the one slot with no entry in MaterialCompiler.OptionalSlots, and that is the
+    // decision this test exists to force somebody to make rather than an omission. Nothing
+    // compiles a *material* against `WaterMesh` — it is a pass of its own, composed by
+    // WaterMeshRenderer — so the material compiler has nothing to say about it, and the slot's
+    // own library default (`BufferedWaterWaves`) is what a compilation that says nothing gets.
+    assertEqual(declared, [
+        "directionalShadow", "distanceField", "eighth", "fifth", "first", "fourth", "irradiance", "miss",
+        "over", "punctualShadow", "second", "seventh", "shading", "sixth", "surface", "surfaceCache",
+        "third", "under", "waves"
+    ])
+}
+
+/// <summary>
+///     The forward pass and the resolve reach one light loop, one shadow term and one ambient term.
+/// </summary>
+/// <remarks>
+///     <para>
+///         <b>What the <c>ClusteredShading</c> extraction is for, asserted rather than described.</b>
+///         Two implementations of "every light that reaches this point" is two places for the
+///         definition to drift, and the way it drifts is one path getting a shadow the other does not
+///         — which reads as a lighting bug in the new path and is a duplication bug in both.
+///     </para>
+///     <para>
+///         Asserted on the emitted GLSL, because what matters is that the code is <em>there</em> in
+///         both. The base's functions are copied into each derived shader by name — that is how
+///         Raven's inheritance works — so the check is that both units contain the clustered lookup,
+///         the cascade selection and the split-sum ambient, and that neither declares them itself.
+///     </para>
+/// </remarks>
+// Partial: the sources; the GLSL of the two passes waits for phase 4.
+@test
+fn theLightLoopIsDeclaredOnceInTheSharedBase() {
+    // The source of truth is one file. Neither pass declares the loop itself — the base does — which
+    // is what stops the two from being edited apart.
+    let shared = readFile("Library/Pipeline/ClusteredShading.rvn")
+
+    expectContains("func Clustered(d: MaterialData, p: ShadingPoint", shared)
+    expectContains("func Shadow(p: ShadingPoint", shared)
+    expectContains("func Ambient(d: MaterialData, p: ShadingPoint", shared)
+
+    for file in ["ForwardPlus.rvn", "VisibilityResolve.rvn"] {
+        let pass = readFile("Library/Pipeline/\(file)")
+
+        expectDoesNotContain("func Clustered(", pass)
+        expectDoesNotContain("func Shadow(", pass)
+        expectDoesNotContain("func Ambient(", pass)
+
+        // Each keeps its own composition slots, because a composed model's parameters attach to the
+        // shader that declares the slot — and reaches the shared loop by overriding one hook.
+        expectContains("compose val shading: IShadingModel", pass)
+        expectContains("override func Shade(", pass)
+    }
+}
+
+/// <summary>
+///     A shader inherits its base's permutations, and reports them as its own.
+/// </summary>
+/// <remarks>
+///     <para>
+///         The gap the extraction found. Inheritance already merged a base's bindings and streams
+///         into the derived shader's interface — permutations were missed, because until now nothing
+///         had inherited one. A shader that reported none of them looks like a shader with no
+///         variants: the generated keys lose the names, and a host asking for <c>UseShadows</c> gets
+///         the default variant with no diagnostic anywhere.
+///     </para>
+///     <para>
+///         Only for inheritance. A <em>composed</em> shader's permutations stay its own, or one
+///         shader's variant space would be the product of every feature a material might bring.
+///     </para>
+/// </remarks>
+@test
+fn aShaderInheritsItsBasesPermutations() {
+    let pass = findShader(lowerTree(), "ForwardPlus")
+    let names = pass.permutations.map({ $0.name })
+
+    // Its own, and the base's.
+    expectContains("UseTransformRecords", names)
+    expectContains("UseClusteredLights", names)
+    expectContains("UseShadows", names)
+    expectContains("MaxLights", names)
+
+    // The resolve inherits the same ones, which is what lets a host ask for the same lighting.
+    let resolveNames = findShader(lowerTree(), "VisibilityResolve").permutations.map({ $0.name })
+
+    expectContains("UseClusteredLights", resolveNames)
+    expectContains("UseShadows", resolveNames)
+
+    // And a composed feature's are not hoisted: the surface below has its own and the pass does not
+    // gain them.
+    let composed = findShader(lowerTree(composition: [("shading", "CelShading")]), "ForwardPlus")
+    expectDoesNotContain("Steps", composed.permutations.map({ $0.name }))
+}
+
+// ---- Plumbing ---------------------------------------------------------------
+
+// The library's own packages' files, by path from the root, in the order of
+// their paths (the two examples at the root are LibraryExampleTests').
+fn libraryFiles() -> String[>..] {
+    var paths: String[>..] = []
+    for directory in packages {
+        paths.append(contentsOf: sources(under: "Library/\(directory)"))
+    }
+    paths.sort(by: { $0 < $1 })
+    return paths
+}
+
+// A tree of each, named by its file name.
+fn libraryTrees() -> RavenSyntaxTree[>..] {
+    return libraryFiles().map({ RavenSyntaxTree.parse(readFile($0), path: "\($0.split("/").last!)") })
+}
+
+// The slots every compilation of the library binds, and these after them:
+// C#'s LibraryComposition.With.
+fn libraryComposition(_ overrides: (String, String)[:]) -> ComposeBindings {
+    var bindings = chainBindings()
+    // The blend's two layers: declared, so they must be bound even by a
+    // compilation with no layered material in it. And the distance field, the
+    // irradiance field, the surface cache and the far field a pass reads.
+    bindings.append(("under", "IdentitySurface"))
+    bindings.append(("over", "IdentitySurface"))
+    bindings.append(("distanceField", "GlobalDistanceField"))
+    bindings.append(("irradiance", "IrradianceFieldProbes"))
+    bindings.append(("surfaceCache", "SurfaceCacheSource"))
+    bindings.append(("miss", "SkyMissSource"))
+    bindings.append(contentsOf: overrides)
+    return ComposeBindings.create(bindings)
+}
+
+// Only the slots a material chooses: C#'s LibraryComposition.Minimal.
+fn minimalComposition() -> ComposeBindings {
+    return ComposeBindings.create(chainBindings())
+}
+
+fn chainBindings() -> (String, String)[>..] {
+    var bindings: (String, String)[>..] = [("surface", "MetalRoughnessSurface"), ("shading", "StandardShading")]
+    for slot in ["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth"] {
+        bindings.append((slot, "IdentitySurface"))
+    }
+    return bindings
+}
+
+// The whole tree lowered with a default material bound, verified, with no
+// error: C#'s LowerTree.
+fn lowerTree(_ permutations: PermutationValues = PermutationValues.empty, composition: (String, String)[:] = []) -> IrModule {
+    let compilation = Compilation.create("Library", permutations, libraryComposition(composition), libraryTrees())
+    let diagnostics = compilation.getDiagnostics()
+    require(diagnostics.isEmpty, listing(diagnostics))
+
+    let bag = DiagnosticBag()
+    let irModule = Lowerer.lower(compilation, bag)
+    expect(IrVerifier.verify(irModule, bag), "The library's IR does not verify:\n\(listing(bag.toArray()))")
+    let errors = bag.toArray().filter({ $0.isError })
+    expect(errors.isEmpty, "The library does not lower cleanly:\n\(listing(errors))")
+    return irModule
+}
+
+// The library and a forward shader written once against the material
+// contract, its surface the feature: C#'s LowerMaterial.
+fn lowerMaterial(_ feature: String) -> IrModule {
+    var trees = libraryTrees()
+    trees.append(RavenSyntaxTree.parse(materialConsumer, path: "Forward.rvn"))
+    let compilation = Compilation.create("Material", PermutationValues.empty, libraryComposition([("surface", feature)]), trees)
+    let diagnostics = compilation.getDiagnostics()
+    require(diagnostics.isEmpty, "The material contract does not bind:\n\(listing(diagnostics))")
+
+    let bag = DiagnosticBag()
+    let irModule = Lowerer.lower(compilation, bag)
+    expect(IrVerifier.verify(irModule, bag), "The composed module does not verify:\n\(listing(bag.toArray()))")
+    expect(bag.isEmpty, listing(bag.toArray()))
+    return irModule
+}
+
+let materialConsumer = """
+    package Vixen.Shaders.Test
+
+    import Vixen.Shaders.Core
+    import Vixen.Shaders.Shading
+    import Vixen.Shaders.Material
+
+    shader Forward {
+        compose val surface: IMaterialSurface
+
+        var lightDirection: float3
+
+        [FragmentShader]
+        [Semantic("SV_Target")]
+        func Fragment(): float4 {
+            var d: MaterialData
+            MaterialDefaults.Reset(d)
+            surface.Compute(d)
+
+            val n = Math.SafeNormalize(d.normalWS)
+            val l = Math.SafeNormalize(-lightDirection)
+            val NdotL = saturate(dot(n, l))
+            val diff = DiffuseModels.Lambert(d.diffuseColor) * d.occlusion
+            return float4(diff * NdotL + d.emissive, d.alpha)
+        }
+    }
+
+    """
