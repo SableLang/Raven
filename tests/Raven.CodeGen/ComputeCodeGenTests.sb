@@ -6,12 +6,16 @@ module ComputeCodeGenTests
 // The code-generation half of Vixen's ComputeTests (the binding half is
 // tests/Raven.Binding/ComputeTests.sb, the lowering half
 // tests/Raven.Lowering/ComputeLoweringTests.sb): what each target does with
-// a workgroup size and a stage that has no pipeline interface.
-//
-// Not here (the reflection, phase 5): TheReflectionReportsTheComputeStage.
+// a workgroup size and a stage that has no pipeline interface; and what the
+// reflection says of it.
 
 import CodeGenTestSupport
 import Raven.Binding
+import Raven.Diagnostics
+import Raven.IR
+import Raven.Lowering
+import Raven.Parsing
+import Raven.Reflection
 import RavenTestSupport
 import ReferenceTools
 import SemanticTestSupport
@@ -59,4 +63,28 @@ fn aComputeStageDeclaresNoLocations() {
 
     let spirv = single(generateClean(example, "spirv")).code
     expectDoesNotContain("Location", spirv)
+}
+
+/// The reflection reports the stage, so a host binds these descriptors to a
+/// compute pipeline rather than a graphics one.
+@test
+fn theReflectionReportsTheComputeStage() {
+    let tree = RavenSyntaxTree.parse(example, path: "Test.rvn")
+    let compilation = Compilation.create("Test", [tree])
+    let irModule = Lowerer.lower(compilation, DiagnosticBag())
+
+    let reflection = ReflectionBuilder.describe(irModule.shaders[0], compilation.usedPermutationKeys)
+
+    assertEqual(reflection.stages, [ShaderStage.Compute])
+    expectContains(IrCapability.compute, reflection.requiredCapabilities)
+
+    let described = single(reflection.sets)
+    for binding in described.bindings {
+        assertEqual(binding.stages, ShaderStages.Compute)
+    }
+
+    // No vertex inputs and no outputs: a compute invocation is fed by no
+    // vertex buffer and writes to no render target.
+    expect(reflection.vertexInputs.isEmpty)
+    expect(reflection.outputs.isEmpty)
 }

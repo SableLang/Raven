@@ -1,0 +1,72 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module ReflectionTestSupport
+
+// What the tests of the reflection share: a source compiled, lowered and
+// verified with no error, then described; and the reflection's bindings
+// asked by name.
+
+import LoweringTestSupport
+import Raven.Binding
+import Raven.Diagnostics
+import Raven.IR
+import Raven.Lowering
+import Raven.Reflection
+import SemanticTestSupport
+import Sable.Testing
+
+/// A compilation of a source and its lowered module.
+public struct LoweredCompilation {
+    public let compilation: Compilation
+    public let irModule: IrModule
+}
+
+/// The source bound with no diagnostic, lowered and verified with no error.
+public fn compileAndLower(_ source: String, _ values: PermutationValues = PermutationValues.empty, compose: ComposeBindings = ComposeBindings.empty) -> LoweredCompilation {
+    let compilation = compileCleanly(source, values, compose)
+    let bag = DiagnosticBag()
+    let irModule = Lowerer.lower(compilation, bag)
+    _ = IrVerifier.verify(irModule, bag)
+    expectDoesNotContain(bag.toArray(), { $0.isError })
+    return LoweredCompilation(compilation: compilation, irModule: irModule)
+}
+
+/// The reflection of one shader of the source, with the keys the
+/// compilation read: C#'s `Describe`.
+public fn describe(_ source: String, _ values: PermutationValues = PermutationValues.empty, compose: ComposeBindings = ComposeBindings.empty, shader: String = "S") -> RavenReflection {
+    let compiled = compileAndLower(source, values, compose: compose)
+    return ReflectionBuilder.describe(findShader(compiled.irModule, shader), compiled.compilation.usedPermutationKeys)
+}
+
+/// Every binding of every set, in order.
+public fn allBindings(_ reflection: RavenReflection) -> BindingInfo[>..] {
+    var bindings: BindingInfo[>..] = []
+    for described in reflection.sets {
+        bindings.append(contentsOf: described.bindings)
+    }
+    return bindings
+}
+
+/// The one binding of that name.
+public fn bindingNamed(_ reflection: RavenReflection, _ name: String) -> BindingInfo {
+    let found = allBindings(reflection).filter({ $0.name == name })
+    require(found.count == 1, "\(found.count) bindings named '\(name)' in [\(allBindings(reflection).map({ $0.name }).joined(separator: ", "))]")
+    return found[0]
+}
+
+/// The set of the one binding of that name.
+public fn setOf(_ reflection: RavenReflection, _ name: String) -> Int {
+    for described in reflection.sets {
+        if described.bindings.contains(where: { $0.name == name }) {
+            return described.resourceSet
+        }
+    }
+    require(false, "no binding named '\(name)'")
+    return -1
+}
+
+/// Whether some binding has that name and descriptor type.
+public fn hasBinding(_ reflection: RavenReflection, _ name: String, _ type: DescriptorType) -> Bool {
+    return allBindings(reflection).contains(where: { $0.name == name && $0.type == type })
+}

@@ -10,9 +10,7 @@ module ComposeInterfaceTests
 //
 // AComposedFeaturesResourcesAreDescriptorsOfTheConsumer (BindingPlan) and
 // AComposedFeatureReachesBothBackends are in
-// tests/Raven.CodeGen/ComposeInterfaceCodeGenTests.sb. Not here (phase 5):
-// ACollidingNameIsQualifiedInTheReflection (the reflection's parameters; its
-// glslc half is one assertion after them, so it waits whole).
+// tests/Raven.CodeGen/ComposeInterfaceCodeGenTests.sb.
 
 import CodeGenTestSupport
 import Raven.Binding
@@ -21,6 +19,7 @@ import Raven.Diagnostics
 import Raven.IR
 import Raven.Lowering
 import Raven.Parsing
+import Raven.Reflection
 import LoweringTestSupport
 import ReferenceTools
 import SemanticTestSupport
@@ -217,6 +216,51 @@ fn aShaderWithoutSlotsIsUnchanged() {
 
     let shader = findShader(lowerComposed(plain, []), "Lit")
     assertEqual(bindingNames(shader), ["baseColor", "roughness"])
+}
+
+/// The reflection reports a contributed binding under a qualified name.
+/// Features are authored apart and collide (three in
+/// `Material/MaterialSurface.rvn` declare a `strength`); two entries of one
+/// name is a host writing the wrong offset, and nothing would have said so.
+@test
+fn aCollidingNameIsQualifiedInTheReflection() async throws {
+    let collides = """
+        package A
+
+        protocol IDiffuse {
+            func Diffuse(albedo: float3): float3
+        }
+
+        shader Tinted : IDiffuse {
+            var tint: float3
+
+            func Diffuse(albedo: float3): float3 => albedo * tint
+        }
+
+        shader Lit {
+            compose val diffuse: IDiffuse
+
+            var tint: float3
+
+            [FragmentShader]
+            [Semantic("SV_Target")]
+            func Fragment(): float4 {
+                return float4(diffuse.Diffuse(tint), 1f)
+            }
+        }
+
+        """
+
+    let reflection = ReflectionBuilder.describe(findShader(lowerComposed(collides, ["diffuse=Tinted"]), "Lit"))
+
+    assertEqual(reflection.parameters.map({ $0.name }), ["tint", "Tinted.tint"])
+
+    // Distinct offsets, the thing a host would have got wrong.
+    expect(reflection.parameters[0].offset != reflection.parameters[1].offset)
+
+    // And the GLSL still compiles: its identifiers are made unique apart
+    // from these names.
+    try await assertGlslCompiles(generateClean(collides, "glsl", PermutationValues.empty, ComposeBindings.parse(["diffuse=Tinted"])))
 }
 
 // --- Plumbing ----------------------------------------------------------------

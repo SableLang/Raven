@@ -5,15 +5,16 @@ module SharedBindingCodeGenTests
 
 // The code-generation half of Vixen's SharedBindingTests (the lowering half is
 // tests/Raven.Lowering/SharedBindingTests.sb): `[Shared]`, one resource for
-// the whole compilation, as both backends declare it.
-//
-// Not here: Two_features_that_name_one_table_get_one_binding,
-// An_unshared_binding_is_still_one_per_feature (BindingPlan, phase 5),
-// The_reflection_reports_one (reflection, phase 5).
+// the whole compilation, as the plan, both backends and the reflection have
+// it.
 
 import CodeGenTestSupport
 import Raven.Binding
 import Raven.CodeGen
+import Raven.IR
+import Raven.Reflection
+import LoweringTestSupport
+import ReflectionTestSupport
 import ReferenceTools
 import SemanticTestSupport
 import Sable.Testing
@@ -73,6 +74,41 @@ let surfaces = """
 
 /// Both features' variables reach the one declaration, in both backends.
 ///
+/// Two features declaring the table get one binding, under the name they
+/// both wrote: the bare name, not a path, as the name is how the
+/// declarations are known to be one resource and what a host binds against.
+@test
+fn twoFeaturesThatNameOneTableGetOneBinding() {
+    let table = single(plan(surfaces).filter({ $0.kind == .Texture }))
+
+    assertEqual(table.name, "textures")
+    expect(table.resourceSet == .PerFrame)
+    assertEqual(table.aliases.count, 1)
+}
+
+/// And an unshared binding beside it still gets one per feature, still
+/// qualified: the control. Three features' `strength` are three values, and
+/// sharing them is a material where one slider moves three.
+@test
+fn anUnsharedBindingIsStillOnePerFeature() {
+    let samplers = plan(surfaces).filter({ $0.kind == .Sampler })
+
+    assertEqual(samplers.map({ $0.name }), ["Composite.BaseColor.linear", "Composite.NormalMap.linear"])
+    for sampler in samplers {
+        expect(sampler.aliases.isEmpty)
+    }
+}
+
+/// The reflection reports one binding, which the host binds against.
+@test
+fn theReflectionReportsOne() {
+    let lowered = compileAndLower(surfaces, compose: bindings())
+    let reflection = ReflectionBuilder.describe(findShader(lowered.irModule, "Pass"), lowered.compilation.usedPermutationKeys)
+
+    assertEqual(bindingNamed(reflection, "textures").count, 0)
+    assertEqual(allBindings(reflection).filter({ $0.type == .Sampler }).count, 2)
+}
+
 /// The half easy to leave out: collapsing the plan is not enough, as each
 /// feature's body was compiled against its own variable, so the second
 /// feature's sample refers to something the emitter never declared. Counted
@@ -123,6 +159,11 @@ fn compiled(_ source: String, _ target: String) -> GeneratedSource {
     require(backendErrors.isEmpty, "Expected no code generation errors, got:\n\(listing(backendErrors))")
     require(generation.units.count == 1, "expected one unit, got \(generation.units.count)")
     return generation.units[0]
+}
+
+// The pass's plan.
+fn plan(_ source: String) -> PlannedBinding[>..] {
+    return BindingPlan.of(findShader(compileAndLower(source, compose: bindings()).irModule, "Pass"))
 }
 
 fn lines(_ text: String) -> String[>..] {

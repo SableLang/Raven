@@ -8,11 +8,8 @@ module StreamCodeGenTests
 // partial tests): the locations, interpolation and storage both backends give
 // a stream.
 //
-// Partial, waiting for phase 5: ParametersAreLocatedAfterTheStreams
-// (StreamPlan.ParameterBase and the reflection's vertex inputs) and
-// AFragmentOutputStaysAtLocationZero (StreamPlan.OutputBase); their GLSL
-// halves are here. Not ported: TheTwoStagesAgreeOnEveryLocation, which is
-// StreamPlan's every location against the GLSL (phase 5).
+// ParametersAreLocatedAfterTheStreams and AFragmentOutputStaysAtLocationZero
+// hold StreamPlan and the reflection against the GLSL too.
 
 import CodeGenTestSupport
 import Raven.Binding
@@ -22,6 +19,7 @@ import Raven.CodeGen.Spirv
 import Raven.Diagnostics
 import Raven.IR
 import LoweringTestSupport
+import Raven.Reflection
 import ReferenceTools
 import SemanticTestSupport
 import SpirvInterface
@@ -58,18 +56,32 @@ let source = """
     """
 
 /// The parameters are located after the streams: the two streams take 0 and
-/// 1, so `position` is 2. Partial: C# also asks StreamPlan for the base and
-/// the reflection for the vertex input's location (phase 5).
+/// 1, so `position` is 2. Adding a stream renumbers the vertex attributes,
+/// and the reflection is where that must show, as the engine builds its
+/// vertex layout from it.
 @test
 fn parametersAreLocatedAfterTheStreams() {
-    expectContains("layout(location = 2) in vec3 in_position", glslFor(lower(source), .Vertex))
+    let irModule = lower(source)
+    let shader = findShader(irModule, "Lit")
+
+    assertEqual(StreamPlan.parameterBase(shader), 2)
+    expectContains("layout(location = 2) in vec3 in_position", glslFor(irModule, .Vertex))
+
+    // A vertex-stage stream read would be an attribute too; here the vertex
+    // stage only writes, so the layout is the parameter alone, shifted.
+    let position = single(ReflectionBuilder.describe(shader, []).vertexInputs)
+    assertEqual(position.name, "position")
+    assertEqual(position.location, 2)
 }
 
-/// A fragment output stays at location 0, whatever the streams took.
-/// Partial: C# also asks StreamPlan for the output base (phase 5).
+/// A fragment output stays at location 0, whatever the streams took: it is a
+/// render-target index, not an interstage location.
 @test
 fn aFragmentOutputStaysAtLocationZero() {
-    expectContains("layout(location = 0) out vec4 out_result", glslFor(lower(source), .Fragment))
+    let irModule = lower(source)
+
+    assertEqual(StreamPlan.outputBase(findShader(irModule, "Lit"), .Fragment), 0)
+    expectContains("layout(location = 0) out vec4 out_result", glslFor(irModule, .Fragment))
 }
 
 /// SPIR-V decorates the same locations, matched by name as the two modules

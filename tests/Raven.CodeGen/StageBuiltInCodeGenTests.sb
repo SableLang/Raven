@@ -6,17 +6,14 @@ module StageBuiltInCodeGenTests
 // The code-generation half of Vixen's StageBuiltInTests (the binding half is
 // tests/Raven.Binding/StageBuiltInTests.sb): the `[Semantic]`s the pipeline
 // supplies, which GLSL threads through as its own variables and SPIR-V
-// decorates `BuiltIn` rather than `Location`.
-//
-// Not here: The_vertex_layout_holds_only_what_the_host_binds,
-// It_is_absent_from_the_vertex_layout_the_host_binds (the reflection's vertex
-// inputs, phase 5). A_shader_can_be_drawn_with_no_vertex_buffer_at_all is
-// partial: its generation of both targets is here, its reflection half waits
-// for phase 5.
+// decorates `BuiltIn` rather than `Location`, and the reflection leaves out of
+// the vertex layout.
 
 import CodeGenTestSupport
 import Raven.Binding
 import Raven.CodeGen
+import Raven.Reflection
+import LoweringTestSupport
 import ReferenceTools
 import SemanticTestSupport
 import Sable.Testing
@@ -54,6 +51,17 @@ fn aBuiltInConsumesNoLocationSoTheAttributesKeepTheirs() {
 
     // main threads GLSL's own variables straight through, in parameter order.
     expectContains("Vertex(gl_VertexIndex, in_offset, gl_InstanceIndex)", unit.code)
+}
+
+/// The reflection's list is the vertex layout, so a value the host does not
+/// supply is absent from it rather than listed with a placeholder location.
+@test
+fn theVertexLayoutHoldsOnlyWhatTheHostBinds() {
+    let reflection = ReflectionBuilder.describe(findShader(lower(fullscreen), "S"))
+
+    let input = single(reflection.vertexInputs)
+    assertEqual(input.name, "offset")
+    assertEqual(input.location, 0)
 }
 
 /// The two decorations exclude each other, which is why the location had to
@@ -110,8 +118,7 @@ fn theDispatchIdsStillWorkTheWayTheyDid() {
 }
 
 /// The point of SV_VertexID: a full-screen triangle binds nothing and derives
-/// everything. Partial: the C# test also asks the reflection for an empty
-/// vertex layout (phase 5); here both targets generate.
+/// everything.
 @test
 fn aShaderCanBeDrawnWithNoVertexBufferAtAll() {
     let triangle = """
@@ -133,6 +140,11 @@ fn aShaderCanBeDrawnWithNoVertexBufferAtAll() {
         }
 
         """
+
+    // Nothing at all: `uv` is a stream this stage writes, an output, and the
+    // only input is a built-in the pipeline supplies. That empty list is the
+    // vertex layout.
+    expect(ReflectionBuilder.describe(findShader(lower(triangle), "S")).vertexInputs.isEmpty)
 
     _ = generateClean(triangle)
     _ = generateClean(triangle, "spirv")
@@ -185,6 +197,16 @@ fn spirVDecoratesTheBooleanBuiltInFrontFacing() async throws {
 
     expectContains("OpDecorate %in_frontFacing BuiltIn FrontFacing", listing)
     expectDoesNotContain("OpDecorate %in_frontFacing Location", listing)
+}
+
+/// Only what a vertex buffer feeds: a fragment built-in was never a
+/// candidate, but the list is the vertex layout, and a claim about it is
+/// worth pinning.
+@test
+fn itIsAbsentFromTheVertexLayoutTheHostBinds() {
+    let reflection = ReflectionBuilder.describe(findShader(lower(twoSided), "S"))
+
+    assertEqual(reflection.vertexInputs.map({ $0.name }), ["position", "normal"])
 }
 
 let stippled = """

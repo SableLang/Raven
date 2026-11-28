@@ -5,12 +5,11 @@ module TupleTests
 
 // Vixen's TupleTests: a tuple is a struct the compiler names by its shape, so
 // a function can return two values and two tuples of one shape are one type.
-//
-// Not here: A_tuple_binding_reflects_its_elements_with_offsets (reflection,
-// phase 5).
 
 import CodeGenTestSupport
+import LoweringTestSupport
 import Raven.CodeGen
+import Raven.Reflection
 import ReferenceTools
 import SemanticTestSupport
 import SpirvTestSupport
@@ -114,4 +113,33 @@ fn bothBackendsEmitATuple() async throws {
     let unit = single(generateClean(split))
     let spirv = await glslToSpirv(unit.code, unit.stage)
     expect((spirv?.count ?? 0) > 0, "\(unit.name) compiled to no SPIR-V")
+}
+
+/// A tuple in a uniform block lays out and reflects like any other struct, so
+/// the host can write its elements by generated offset.
+@test
+fn aTupleBindingReflectsItsElementsWithOffsets() {
+    let shader = findShader(
+        lower(
+            """
+            package A
+
+            shader S {
+                var pair: (x: float, y: float)
+
+                [FragmentShader]
+                func Fragment(): float4 {
+                    return float4(pair.x, pair.y, 0, 1)
+                }
+            }
+
+            """
+        ),
+        "S"
+    )
+
+    let members = single(ReflectionBuilder.describe(shader).sets).bindings[0].members
+
+    assertEqual(members.map({ $0.name }), ["pair", "pair.x", "pair.y"])
+    assertEqual(members.map({ $0.offset }), [0, 0, 4])
 }

@@ -8,12 +8,12 @@ module BindlessTextureCodeGenTests
 // descriptors rather than of memory. Three things must hold together, each
 // invisible alone: the type is a runtime array with no `ArrayStride`, the
 // module declares the capabilities that make it legal, and the index is
-// non-uniform, or a driver may read one descriptor for a whole subgroup.
-//
-// Not here (the reflection, phase 5): The_reflection_reports_a_count_of_zero,
-// A_bindless_marker_puts_the_table_in_set_four.
+// non-uniform, or a driver may read one descriptor for a whole subgroup. And
+// what the reflection says of it.
 
 import CodeGenTestSupport
+import Raven.Reflection
+import ReflectionTestSupport
 import ReferenceTools
 import SemanticTestSupport
 import SpirvTestSupport
@@ -184,6 +184,23 @@ fn theExtensionIsOnlyDeclaredWhereItIsUsed() {
 
 // --- The set a table lives in -----------------------------------------------
 
+/// It reaches the reflection as a binding of count zero: what the RHI reads
+/// (`DescriptorBinding.Count == 0` on a texture is an unbounded array sized
+/// from the device; on a storage buffer, a runtime-sized array in one
+/// descriptor).
+@test
+fn theReflectionReportsACountOfZero() {
+    let reflection = describe(source)
+    let textures = bindingNamed(reflection, "textures")
+
+    assertEqual(textures.count, 0)
+    expect(textures.type == .SampledTexture)
+
+    // Beside a bounded one, so the zero is the array's and not every
+    // texture's.
+    assertEqual(bindingNamed(reflection, "linear").count, 1)
+}
+
 /// A table of its own, in set 4.
 let set4 = """
     package A
@@ -213,6 +230,20 @@ fn theModuleDecoratesTheTableWithSetFour() async throws {
     expectContains("OpDecorate \(idNamed(listing, "linear")) DescriptorSet 0", listing)
 
     await validate(unit)
+}
+
+/// `[Bindless]` is set 4, and the sampler beside it is still set 0. Sets 0 to
+/// 3 are written per frame from a content-addressed allocator; a table's
+/// thousands of descriptors in set 0 would be written again whenever a
+/// uniform block moved. The sampler is the control: an ordinary binding,
+/// where a host already looks for it.
+@test
+fn aBindlessMarkerPutsTheTableInSetFour() {
+    let reflection = describe(set4)
+
+    assertEqual(setOf(reflection, "textures"), 4)
+    assertEqual(bindingNamed(reflection, "textures").count, 0)
+    assertEqual(setOf(reflection, "linear"), 0)
 }
 
 /// The GLSL says so too.

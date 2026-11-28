@@ -9,14 +9,10 @@ module StreamTests
 // mentions.
 //
 // The tests that check only the generated code are in
-// tests/Raven.CodeGen/StreamCodeGenTests.sb. Not ported (phase 5):
-// TheTwoStagesAgreeOnEveryLocation (StreamPlan),
-// AVertexStreamReadIsAVertexAttribute (reflection),
-// ALibraryCannotExportABodyThatUsesAStream (LibraryBuilder); the StreamPlan
-// and reflection halves of ParametersAreLocatedAfterTheStreams and
-// AFragmentOutputStaysAtLocationZero (their GLSL halves are in
-// StreamCodeGenTests, partial). AStreamIsNotABinding is partial: its
-// reflection half waits for phase 5.
+// tests/Raven.CodeGen/StreamCodeGenTests.sb, with
+// ParametersAreLocatedAfterTheStreams and AFragmentOutputStaysAtLocationZero.
+// Not ported (phase 5): ALibraryCannotExportABodyThatUsesAStream
+// (LibraryBuilder).
 
 import Raven.Binding
 import Raven.CodeGen
@@ -26,6 +22,8 @@ import Raven.IR
 import Raven.Lowering
 import Raven.Parsing
 import LoweringTestSupport
+import Raven.Reflection
+import ReflectionTestSupport
 import SemanticTestSupport
 import Sable.Testing
 
@@ -176,13 +174,72 @@ fn aPartialWriteReadsToo() {
     _ = single(vertex.streamOutputs)
 }
 
-/// A stream is not a binding. Partial: the reflection half waits for phase 5.
+/// A stream is not a binding: nothing of it reaches a descriptor set.
 @test
 fn aStreamIsNotABinding() {
     let shader = litOf(lower(source))
 
     // The one binding is the uniform `scale`, not the two streams.
     assertEqual(shader.bindings.map({ $0.name }), ["scale"])
+
+    let reflection = ReflectionBuilder.describe(shader, [])
+    var members: String[>..] = []
+    for binding in allBindings(reflection) {
+        members.append(contentsOf: binding.members.map({ $0.name }))
+    }
+    expectDoesNotContain("normalWS", members)
+    expect(reflection.parameters.filter({ $0.name.contains("normalWS") }).isEmpty)
+}
+
+/// The writing stage's location for a stream is the reading stage's: the
+/// reason a stream's location is planned from the shader, not the stage.
+@test
+fn theTwoStagesAgreeOnEveryLocation() {
+    let irModule = lower(source)
+    let shader = litOf(irModule)
+
+    let vertex = glslFor(irModule, .Vertex)
+    let fragment = glslFor(irModule, .Fragment)
+
+    for planned in StreamPlan.of(shader) {
+        let lanes = lanesOf(planned.stream)
+        expectContains("layout(location = \(planned.location)) out vec\(lanes) out_\(planned.stream.name)", vertex)
+        expectContains("layout(location = \(planned.location)) in vec\(lanes) in_\(planned.stream.name)", fragment)
+    }
+}
+
+fn lanesOf(_ stream: IrStream) -> Int {
+    if case .Vector(_, let size) = stream.type {
+        return size
+    }
+    require(false, "\(stream.name) is not a vector")
+    return 0
+}
+
+/// A stream the vertex stage reads is a vertex attribute (there is no earlier
+/// stage), and the engine sees it in the vertex layout with the parameters.
+@test
+fn aVertexStreamReadIsAVertexAttribute() {
+    let irModule = lower(
+        """
+        package A
+
+        shader Lit {
+            stream var tangent: float3
+
+            [VertexShader]
+            func Vertex([Semantic("POSITION")] position: float3): float4 {
+                return float4(tangent.x, position.y, position.z, 1f)
+            }
+        }
+
+        """
+    )
+
+    let reflection = ReflectionBuilder.describe(litOf(irModule), [])
+
+    assertEqual(reflection.vertexInputs.map({ $0.name }), ["tangent", "position"])
+    assertEqual(reflection.vertexInputs.map({ $0.location }), [0, 1])
 }
 
 // --- Diagnostics -------------------------------------------------------------

@@ -5,16 +5,16 @@ module DynamicOffsetTests
 
 // Vixen's DynamicOffsetTests: `[DynamicOffset]`, said by the shader where the
 // engine used to infer it from the set index (`[PerDraw]` answered both where
-// a binding lives and whether its contents change between draws).
-//
-// Not here (reflection, phase 5): TheReflectionReportsTheBlock,
-// AnUnmarkedPerDrawBlockIsNotDynamic.
+// a binding lives and whether its contents change between draws). Any marked
+// uniform marks the set's block: a set's loose uniforms are one binding,
+// bound once, so where its bytes are is the block's.
 
 import Raven.Binding
 import Raven.Diagnostics
 import Raven.IR
 import Raven.Lowering
 import Raven.Parsing
+import Raven.Reflection
 import SemanticTestSupport
 import Sable.Testing
 
@@ -34,6 +34,21 @@ let lit = """
     }
     """
 
+let plain = """
+    package A
+
+    shader Plain {
+        [PerDraw] var lightCount: int = 0
+
+        [PerMaterial] var tint: float3
+
+        [FragmentShader]
+        func Main(): float4 {
+            return float4(tint * float(lightCount), 1f)
+        }
+    }
+    """
+
 /// The marker survives lowering, on the binding the author wrote it on.
 @test
 fn theMarkerReachesTheIr() {
@@ -45,6 +60,34 @@ fn theMarkerReachesTheIr() {
     // answer is assembled by the reflection, not by each member saying it.
     expect(!findBinding(irModule, "probeIndex").isDynamicOffset)
     expect(!findBinding(irModule, "tint").isDynamicOffset)
+}
+
+/// The reflection reports the set's block as dynamic, and its other sets as
+/// not.
+@test
+fn theReflectionReportsTheBlock() {
+    let reflection = describeSource(lit)
+
+    expect(block(reflection, 3).isDynamicOffset)
+    expect(!block(reflection, 2).isDynamicOffset)
+}
+
+/// And an unmarked per-draw block is not dynamic, the answer the old
+/// inference could not give: the same shader, set and stage, only the
+/// attribute different, and under the old rule both came back dynamic.
+@test
+fn anUnmarkedPerDrawBlockIsNotDynamic() {
+    expect(!block(describeSource(plain), 3).isDynamicOffset)
+}
+
+fn describeSource(_ source: String) -> RavenReflection {
+    return ReflectionBuilder.describe(single(lowerSource(source).shaders))
+}
+
+// The uniform block of one set.
+fn block(_ reflection: RavenReflection, _ index: Int) -> BindingInfo {
+    let described = single(reflection.sets.filter({ $0.resourceSet == index }))
+    return single(described.bindings.filter({ $0.type == .UniformBuffer }))
 }
 
 fn lowerSource(_ source: String) -> IrModule {

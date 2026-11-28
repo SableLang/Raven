@@ -8,12 +8,15 @@ module SizedArrayCodeGenTests
 // tests/Raven.Lowering/SizedArrayLoweringTests.sb): `float4[4]`, `mat4[N]`, as
 // both backends write them.
 //
-// Not here: TheReflectionReportsTheStride (reflection, phase 5),
-// ASizedArrayCrossesALibraryBoundary (LibraryBuilder and `.rvnlib`, phase 5).
+// Not here: ASizedArrayCrossesALibraryBoundary (LibraryBuilder and `.rvnlib`,
+// phase 5).
 
 import CodeGenTestSupport
 import Raven.Binding
+import LoweringTestSupport
 import Raven.CodeGen
+import Raven.Reflection
+import ReflectionTestSupport
 import ReferenceTools
 import SemanticTestSupport
 import Sable.Testing
@@ -197,4 +200,27 @@ fn referenceToolsAcceptEveryShape() async throws {
             await validate(unit)
         }
     }
+}
+
+/// Every array in a uniform block reports an `arrayStride`, and std140 rounds
+/// it to 16: what std430 drops, and the rule that surprises people (a
+/// `float` costs four bytes an element on the host and sixteen in the block).
+/// The reflection and the SPIR-V decoration come from one `ShaderLayout`.
+@test
+fn theReflectionReportsTheStride() {
+    let reflection = ReflectionBuilder.describe(single(lower(probe).shaders))
+    var members: MemberInfo[>..] = []
+    for binding in allBindings(reflection) {
+        members.append(contentsOf: binding.members)
+    }
+
+    let offsets = single(members.filter({ $0.name == "offsets" }))
+    assertEqual(offsets.arrayStride, 16)
+    assertEqual(offsets.size, 64)
+
+    // A float array pays the same 16 an element: the std140 round-up.
+    let weights = single(members.filter({ $0.name == "weights" }))
+    assertEqual(weights.arrayStride, 16)
+    assertEqual(weights.size, 128)
+    assertEqual(weights.offset, 64)
 }

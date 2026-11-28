@@ -8,11 +8,14 @@ module WritableResourceCodeGenTests
 // tests/Raven.Lowering/WritableResourceLoweringTests.sb): `Buffer<T>` and
 // `RWBuffer<T>` as GLSL's std430 blocks and SPIR-V's runtime arrays.
 //
-// Not here: TheReflectionReportsStd430AndTheHostsCount (reflection, phase 5),
-// ABufferTypeCrossesALibraryBoundary (LibraryBuilder and `.rvnlib`, phase 5).
+// Not here: ABufferTypeCrossesALibraryBoundary (LibraryBuilder and `.rvnlib`,
+// phase 5).
 
 import CodeGenTestSupport
+import LoweringTestSupport
 import Raven.CodeGen
+import Raven.Reflection
+import ReflectionTestSupport
 import ReferenceTools
 import SemanticTestSupport
 import Sable.Testing
@@ -110,4 +113,26 @@ fn referenceToolsAcceptBothTargets() async throws {
     for unit in generateClean(simulate, "spirv") {
         await validate(unit)
     }
+}
+
+/// A storage buffer is laid out std430, the reason it is not a bigger
+/// uniform: std140 rounds an array's stride to 16, std430 does not, so a
+/// host's `Particle[]` uploads as a straight copy.
+@test
+fn theReflectionReportsStd430AndTheHostsCount() {
+    let reflection = ReflectionBuilder.describe(single(lower(simulate).shaders))
+
+    let particles = bindingNamed(reflection, "particles")
+    expect(particles.type == .StorageBuffer)
+    expect(particles.isWritable)
+
+    // Count 0 is the schema's "the host decides"; size is one element's
+    // stride, as the block has none of its own.
+    assertEqual(particles.count, 0)
+    assertEqual(particles.size, 32)
+
+    // The offsets are the element's, from the start of one element.
+    assertEqual(particles.members.map({ $0.offset }), [0, 0, 12, 16, 28])
+
+    expect(!bindingNamed(reflection, "spawn").isWritable)
 }

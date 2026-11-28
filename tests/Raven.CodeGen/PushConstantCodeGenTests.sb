@@ -5,9 +5,13 @@ module PushConstantCodeGenTests
 
 // The code-generation half of Vixen's PushConstantTests (what binds is
 // tests/Raven.Lowering/PushConstantTests.sb): one push-constant block per
-// shader, in no descriptor set, std430.
+// shader, in no descriptor set, std430; and the plan and the reflection of
+// it.
 
 import CodeGenTestSupport
+import LoweringTestSupport
+import Raven.IR
+import Raven.Reflection
 import ReferenceTools
 import SemanticTestSupport
 import Sable.Testing
@@ -34,6 +38,33 @@ let sprite = """
     }
 
     """
+
+@test
+fn aMarkedFieldBecomesAPushConstantRatherThanADescriptor() {
+    let shader = findShader(lower(sprite), "S")
+
+    assertEqual(BindingPlan.pushConstants(shader).map({ $0.name }), ["offset", "scale"])
+
+    // And is absent from the descriptor plan: it has no (set, binding) for a
+    // host to bind to.
+    expect(!BindingPlan.of(shader).contains(where: { $0.kind == .PushConstant || $0.members.contains(where: { $0.kind == .PushConstant }) }))
+
+    // The uniform block is still there, still at binding 0: adding a push
+    // constant renumbers nothing.
+    let block = single(BindingPlan.of(shader))
+    assertEqual(block.binding, 0)
+    assertEqual(block.members.map({ $0.name }), ["tint"])
+}
+
+@test
+fn theReflectionReportsOneRangeWithStd430Offsets() {
+    let range = single(ReflectionBuilder.describe(findShader(lower(sprite), "S")).pushConstants)
+
+    assertEqual(range.name, "SPushConstants")
+    assertEqual(range.offset, 0)
+    assertEqual(range.size, 16)
+    assertEqual(range.members.map({ "\($0.name) \($0.offset)" }), ["offset 0", "scale 8"])
+}
 
 @test
 fn glslDeclaresOneBlockWithNoSetOrBinding() {

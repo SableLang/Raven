@@ -9,20 +9,14 @@ module MaterialRecordTests
 // in their data. Set 2 stays set 2.
 //
 // The C# tests assert on BindingPlan (a block's IsRecord and RecordIndex), the
-// reflection and the emitted code. What lowering decides of it is which
-// binding is the index (IrBinding's isMaterialIndex, which BindingPlan
-// reads), so the four below are partial, each on the IR binding, their
-// BindingPlan half waiting for phase 5: The_marker_makes_the_block_a_record,
-// Without_it_the_block_is_a_block,
-// A_conditional_marker_follows_its_permutation and
-// An_unsupplied_condition_is_a_block.
+// reflection and the emitted code; these also hold the IR binding lowering
+// marks as the index (IrBinding's isMaterialIndex, which BindingPlan reads).
 //
 // The code-generation tests (Every_per_material_read_goes_through_the_index,
 // Without_the_marker_a_read_is_a_member,
 // The_module_wraps_the_record_in_a_buffer_block, Both_targets_accept_it) are
 // tests/Raven.CodeGen/MaterialRecordCodeGenTests.sb, over this file's
-// sources. Not yet: The_reflection_reports_a_storage_buffer
-// (ReflectionBuilder, phase 5).
+// sources.
 
 import Raven.Binding
 import Raven.Diagnostics
@@ -30,6 +24,8 @@ import Raven.IR
 import Raven.Lowering
 import Raven.Parsing
 import LoweringTestSupport
+import Raven.Reflection
+import ReflectionTestSupport
 import SemanticTestSupport
 import Sable.Testing
 
@@ -67,22 +63,30 @@ public let bound = """
 
     """
 
-/// The marker makes its binding the per-draw index the record is read
-/// through. Partial of The_marker_makes_the_block_a_record.
+/// The marker turns the per-material block into a record, at the same
+/// binding, read through the per-draw index.
 @test
-fn theMarkerMakesItsBindingTheRecordIndex() {
+fn theMarkerMakesTheBlockARecord() {
     let index = single(indexBindings(shader(indexed)))
-
     assertEqual(index.name, "materialIndex")
     expect(index.resourceSet == .PerDraw)
+
+    let block = materialBlock(plan(indexed))
+    expect(block.isRecord)
+    assertEqual(block.binding, 0)
+    assertEqual(block.recordIndex!.name, "materialIndex")
 }
 
-/// Without it, no binding is an index, so the block stays a block: the path
-/// GL, WebGL2 and every device without bindless runs. Partial of
-/// Without_it_the_block_is_a_block.
+/// Without it, nothing changes at all: the control, and the one that matters
+/// most, as the non-record path is what GL, WebGL2 and every device without
+/// bindless runs.
 @test
-fn withoutItNoBindingIsTheRecordIndex() {
+fn withoutItTheBlockIsABlock() {
     expectEmpty(indexBindings(shader(bound)))
+
+    let block = materialBlock(plan(bound))
+    expect(!block.isRecord)
+    expect(block.recordIndex == none)
 }
 
 /// The same shader, with the marker made conditional on a permutation.
@@ -107,20 +111,46 @@ let conditional = """
 /// A conditional marker makes one shader both, chosen per variant (records for
 /// a bindless device, a set per material for GL, WebGL2 and MoltenVK below
 /// argument-buffer tier 2). Gating on the field being used does not work: a
-/// binding survives its last reader folding away. Partial, on the IR binding.
+/// binding survives its last reader folding away.
 @test(arguments: [true, false])
 fn aConditionalMarkerFollowsItsPermutation(_ enabled: Bool) {
     let values = PermutationValues.create([("UseRecords", ConstantValue.Bool(enabled))]).ok!
     let index = single(shader(conditional, values).bindings.filter({ $0.name == "materialIndex" }))
-
     assertEqual(index.isMaterialIndex, enabled)
+
+    assertEqual(materialBlock(plan(conditional, values)).isRecord, enabled)
 }
 
 /// An unsupplied condition is the fallback, the safe half of the pair.
-/// Partial of An_unsupplied_condition_is_a_block.
 @test
-fn anUnsuppliedConditionMakesNoRecordIndex() {
+fn anUnsuppliedConditionIsABlock() {
     expectEmpty(indexBindings(shader(conditional)))
+
+    expect(!materialBlock(plan(conditional, PermutationValues.empty)).isRecord)
+}
+
+/// The reflection reports a storage buffer, with the offsets it was emitted
+/// at. The host builds a descriptor-set layout from this, and a uniform
+/// buffer for a shader reading a BufferBlock is a descriptor of the wrong
+/// type no API checks; a record laid out std140 would put every member where
+/// the shader does not read it.
+@test
+fn theReflectionReportsAStorageBuffer() {
+    let record = bindingNamed(ReflectionBuilder.describe(shader(indexed)), "SPerMaterialUniforms")
+
+    expect(record.type == .StorageBuffer)
+    assertEqual(record.count, 0)
+
+    // The offsets both backends laid the record out at. This record packs
+    // the same under either rule (a float4, then a float at 16), so the rule
+    // is not observable here, only in a record whose members are not aligned.
+    assertEqual(record.members[0].offset, 0)
+    assertEqual(record.members[1].offset, 16)
+
+    let block = bindingNamed(ReflectionBuilder.describe(shader(bound)), "SPerMaterialUniforms")
+
+    expect(block.type == .UniformBuffer)
+    assertEqual(block.count, 1)
 }
 
 // --- The fixture -------------------------------------------------------------
@@ -138,6 +168,15 @@ fn shader(_ source: String, _ values: PermutationValues = PermutationValues.empt
     expectDoesNotContain(bag.toArray(), { $0.isError })
 
     return findShader(irModule, "S")
+}
+
+fn plan(_ source: String, _ values: PermutationValues = PermutationValues.empty) -> PlannedBinding[>..] {
+    return BindingPlan.of(shader(source, values))
+}
+
+// The per-material block of a plan.
+fn materialBlock(_ plan: PlannedBinding[:]) -> PlannedBinding {
+    return single(plan.filter({ $0.isBlock && $0.resourceSet == .PerMaterial }))
 }
 
 fn indexBindings(_ shader: IrShader) -> IrBinding[>..] {

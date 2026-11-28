@@ -6,8 +6,7 @@ module DepthTextureTests
 // Vixen's DepthTextureTests: a depth texture read by comparison through a
 // comparison sampler. The generated GLSL and SPIR-V are in
 // tests/Raven.CodeGen/DepthTextureCodeGenTests.sb; the reflection's
-// descriptor types (The_reflection_reports_a_depth_texture_and_a_comparison_sampler,
-// An_ordinary_texture_and_sampler_are_unaffected) wait for phase 5.
+// descriptor types are here.
 
 import Raven.Binding
 import Raven.Diagnostics
@@ -15,6 +14,8 @@ import Raven.IR
 import Raven.Lowering
 import Raven.Parsing
 import LoweringTestSupport
+import Raven.Reflection
+import ReflectionTestSupport
 import SemanticTestSupport
 import Sable.Testing
 
@@ -110,4 +111,45 @@ fn anImplicitComparisonOutsideAFragmentStageIsReported() {
     )
 
     expectContains(diagnostics, { $0.id == "RVN3013" })
+}
+
+/// The reflection reports both halves as their own descriptor types, which
+/// is the point of the pair.
+@test
+fn theReflectionReportsADepthTextureAndAComparisonSampler() {
+    let reflection = ReflectionBuilder.describe(findShader(lower(shadowed), "Shadowed"))
+
+    expect(bindingNamed(reflection, "shadowMap").type == .DepthTexture)
+    expect(bindingNamed(reflection, "shadowSampler").type == .ComparisonSampler)
+}
+
+/// The negative half, the one a flag would have failed: an ordinary texture
+/// and sampler still report as ordinary. A change that made every sampled
+/// texture a depth one would pass the test above and break every material.
+@test
+fn anOrdinaryTextureAndSamplerAreUnaffected() {
+    let shader = findShader(
+        lower(
+            """
+            package A
+
+            shader Plain {
+                var albedo: Texture2D
+
+                var albedoSampler: Sampler
+
+                [FragmentShader]
+                func Fragment([Semantic("TEXCOORD0")] uv: float2): float4 {
+                    return albedo.Sample(albedoSampler, uv)
+                }
+            }
+
+            """
+        ),
+        "Plain"
+    )
+    let reflection = ReflectionBuilder.describe(shader)
+
+    expect(bindingNamed(reflection, "albedo").type == .SampledTexture)
+    expect(bindingNamed(reflection, "albedoSampler").type == .Sampler)
 }
