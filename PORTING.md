@@ -11,7 +11,22 @@ conventions, the state of every C# file, and what Sable lacks. Each phase extend
 | 3 | IR and lowering (`IR/`, `Lowering/`, `CodeGen/CallGraph`, `Reflection/ShaderLayout`) | done (linking referenced libraries came with phase 5; the tests that generate code, reflect or link were ported in their phases) |
 | 4 | SPIR-V and GLSL code generation (`CodeGen/`), and the reflection plans they read (`BindingPlan`, `StreamPlan`, `StageInterface`) | done (the tests that also reflect, build or reference a library were ported in phase 5) |
 | 5 | Reflection and artefacts (`Reflection/`, `Artefacts/`), references (`RavenReference`, `Symbols/Metadata/`, linking) | done |
-| 6 | Command line and transpiler (`Vixen.Raven.Cli`, `Vixen.Raven.Transpile`) | the command line done (`Raven.Cli`, the `raven` executable); the transpiler (the `essl` target) ported apart, and merged with it |
+| 6 | Command line and transpiler (`Vixen.Raven.Cli`, `Vixen.Raven.Transpile`) | done: the command line (`Raven.Cli`, the `raven` executable) and the transpiler (`Raven.Transpile`, the `essl` target); the library built by both CLIs compared byte for byte; the timing |
+
+**Summary.** Every C# project of Vixen's Raven is ported: `Vixen.Raven` (but `SyntaxRewriter`,
+which nothing uses), the parts of `Vixen.Core.Syntax` it needs (the rest is Sable.Syntax),
+`Vixen.Raven.Transpile`, `Vixen.Raven.Cli` (the `raven` executable), and the tests of
+`Vixen.Raven.Tests` and `Vixen.Raven.Transpile.Tests` (but the ANTLR differential tests, replaced
+by the C# compiler as oracle, `GoldenFileTests` and `DiagnosticCoverageTests`; the tables below).
+The C# compiler is the oracle throughout: the trees and syntax diagnostics of 251 files and 976
+mutants, the IR, GLSL, SPIR-V, GLSL ES, reflection, `.rvnfx` and `.rvnlib` of the corpus and of
+the library in 34 variants, all byte for byte (`tests/snapshots/`); and the whole library built
+by both command lines, 7398 files the same. The Sable CLI compiles the library in about a quarter
+of the C# CLI's time and a third of its memory (the timing, below). The package depends on the
+Sable toolchain alone (`package.sb`: `dependencies: []`; SPIRV-Cross, for `essl` only, is
+opened at run time if it is there). Fourteen compiler and library gaps are worked around, each
+marked and listed under "Compiler and stdlib gaps"; what was not run is under "Not done, not
+verified".
 
 The C# source is the Vixen checkout at commit `7d70c4fc` (2026-11-16); the snapshots in
 `tests/snapshots/` were written from it.
@@ -28,7 +43,7 @@ Raven.Text  ←  Raven.Diagnostics  ←  Raven.Syntax  ←  Raven.Parsing  ←  
                                                                                   Raven.IR, Raven.Reflection  ←  Raven.CodeGen  ←  Raven.CodeGen.Glsl, Raven.CodeGen.Spirv  ←  Raven.CodeGen.Targets
 Raven.Json  ←  Raven.Binding                               Raven.Lowering, Raven.Reflection, Raven.CodeGen  ←  Raven.Artefacts
                                                                                   Raven.CodeGen.Targets, Raven.IR  ←  Raven.Transpile
-                                                          Raven.Artefacts, Raven.CodeGen.Targets  ←  Raven.Cli  ←  src/bin/raven.sb (the executable)
+                                                          Raven.Artefacts, Raven.Transpile  ←  Raven.Cli  ←  src/bin/raven.sb (the executable)
 ```
 
 | Module | What | C# |
@@ -203,7 +218,59 @@ needs SPIRV-Cross, so without it those cases skip. **All match, byte for byte**:
 nothing, as in C#) and `Library.essl`. Only the new files were added: the tool was run into a
 temporary directory, and everything else it wrote was the same as `tests/snapshots/` (`diff -r`).
 
-The counts with `--doc` after phase 5: see "Not done, not verified".
+### The library built by the command line (phase 6)
+
+`tools/library-build/build-library.py <raven> <out>` compiles the whole of `Library/` with a
+`raven` executable as Vixen's build compiles shaders (`build/Build.Shaders.cs`, CheckShaders): a
+shader's import closure, followed from the `import` lines, is one compilation given with
+`--source`, and `--shader` picks what is written. Its 133 jobs: the whole library as one
+compilation (LibraryCompileWorkTests' compilation) for `spirv`, `glsl` and `essl`, with
+`--emit-effect --emit-reflection --emit-ir` (and `--emit-listing`); each of the 17 packages'
+closure as a `.rvnlib` (`--emit-library`); and each of the 113 `Library/<Package>/<F>.rvn` as
+CheckShaders compiles one (`--target spirv --shader <F> --emit-effect --emit-reflection`). Every
+job binds the compose slots as LibraryTreeTests does (CheckShaders binds none: its shaders have
+no slot, but Pipeline's do; a binding no slot takes is ignored, by both compilers). Each job's
+status and both streams are kept, and `--compare <a> <b>` compares two builds file by file.
+
+Run with the C# CLI (`Vixen.Raven.Cli`, Release, built with `--artifacts-path` outside the Vixen
+checkout) and with `target/release/raven` (`RAVEN_SPIRV_CROSS` naming the same SPIRV-Cross the
+C# loads): **all 7398 files are the same, byte for byte**: 3225 `.rvnfx`, 3225 `.reflect.json`,
+3 `.rvnlib` (Core, Geometry, Shading: the other 14 packages are refused by the export checks,
+RVN5001/5002/5006/5007/5008, with the same diagnostics), 262 `.spv`, 141 `.glsl`, 141 `.spvasm`,
+2 `.ir`, and the 133 statuses, standard outputs and error outputs (55 jobs fail in both, the same
+way: 29 files declare no entry point, 11 name a `--shader` the file does not declare, the
+whole-library `essl` job is refused by the ES 3.00 gate (RVN4001) and SPIRV-Cross (RVN4002), and
+the rest are the refused libraries). The comparison is not a test: it needs `dotnet` and Vixen.
+
+### Timing (phase 6)
+
+`tools/library-build/time-library.py [--runs N] <raven-a> <raven-b>` runs the same jobs with two
+executables, taking turns, after one unmeasured run of each, and prints the median wall time and
+the median peak resident set size (each child's own, by `wait4`). Not a test. The C# CLI is
+`dotnet build -c Release` of `Vixen.Raven.Cli` (an apphost over the JIT, as `dotnet run` and
+CheckShaders run it; not ReadyToRun or AOT); the Sable one `sable build --release`
+(`opt-level` 3, ThinLTO, the release profile's defaults). macOS, Apple silicon, 10 cores, a shared
+machine (load average 4 to 10 while measuring): two runs of 5 each, a few minutes apart.
+
+Medians of each run (run 1 / run 2; load average 4 to 8 during the first, 3 to 12 during the
+second):
+
+| Job | C# time | Sable time | Sable/C# time | C# peak RSS | Sable peak RSS |
+|---|---|---|---|---|---|
+| whole library, one compilation, `spirv` (+ effects, reflection, IR, listings) | 1.312 / 1.237 s | 0.337 / 0.323 s | 0.26 / 0.26 | 328 / 328 MB | 103 / 103 MB |
+| whole library, one compilation, `glsl` (+ effects, reflection, IR) | 1.201 / 1.165 s | 0.335 / 0.327 s | 0.28 / 0.28 | 296 / 296 MB | 101 / 101 MB |
+| all 132 jobs but `essl` (132 processes, time summed, RSS the largest) | 62.0 / 66.9 s | 7.98 / 8.45 s | 0.13 / 0.13 | 328 / 267 MB | 104 / 105 MB |
+
+The ranges within a run were narrow (whole-library jobs within 0.1 s for C#, 0.03 s for Sable).
+The target, within 1.2x of C#, is met by a wide margin: the Sable CLI takes about a
+quarter of C#'s time and a third of its memory for one compilation of the whole library, and an
+eighth of its time for the build's 132 processes, where .NET's start and JIT (0.17 s for the C# CLI
+on `lambert.rvn` alone, against under 0.01 s) are paid per process. So nothing was profiled or
+optimised, and no compiler or library gap stands in the way. What this does not say: how C# does
+warm, in one long-lived process (a host compiling again and again), which these runs do not
+measure.
+
+The counts with `--doc` after phase 6: see "Not done, not verified".
 
 ## Conventions (C# → Sable)
 
@@ -522,8 +589,7 @@ Kept although odd, to be the same:
 | `Artefacts/LibraryBuilder.cs` | `src/Raven.Artefacts/LibraryBuilder.sb` | ported (phase 5) |
 | `PublicAPI.Shipped.txt`, `PublicAPI.Unshipped.txt` | — | dropped: Sable's access levels are the API |
 
-Every file of `Vixen.Raven` is ported but `Syntax/SyntaxRewriter.cs` (above); phase 6 is the
-command line and the transpiler.
+Every file of `Vixen.Raven` is ported but `Syntax/SyntaxRewriter.cs` (above).
 
 ### Vixen.Raven.Transpile
 
@@ -543,13 +609,15 @@ command line and the transpiler.
 | `CrossCompilerRequirement` | `tests/Raven.Transpile/CrossCompilerRequirement.sb` (`requireSpirvCross()`) | ported |
 | `EsslOracle` | `tests/Raven.Transpile/EsslOracle.sb` (`validator()`, `validate`), over `ReferenceTools` | ported |
 | — | `tests/Raven.Transpile/EsslSnapshotTests.sb` | new: the C# essl target as oracle (the essl snapshots) |
+
 ### Vixen.Raven.Cli
 
 | C# file | Sable | State |
 |---|---|---|
-| `ExitCode.cs`, `CompileRequest.cs`, `CompileDriver.cs`, `RavenCommand.cs` | `src/Raven.Cli/` of the same names | ported (phase 6; the ESSL registration waits for the transpiler: one marked line in `RavenCommand.create`) |
+| `ExitCode.cs`, `CompileRequest.cs`, `CompileDriver.cs`, `RavenCommand.cs` | `src/Raven.Cli/` of the same names | ported (phase 6; `RavenCommand.create` registers the `essl` target, `EsslBackend.register()`, as C#'s did) |
 | `Program.cs` | `src/bin/raven.sb` | ported |
 | `Vixen.Raven.Cli.csproj` | `package.sb`'s `targets:` | ported |
+| — (Vixen's `build/Build.Shaders.cs`, CheckShaders, compiles shaders with the CLI) | `tools/library-build/build-library.py`, `time-library.py` | new: the whole library built with a `raven`, two builds compared, two `raven`s timed (above) |
 
 ### Vixen.Core.Syntax
 
@@ -607,7 +675,7 @@ command line and the transpiler.
 | `ReflectionTests`, `LibraryReflectionTests` | `tests/Raven.Reflection/` of the same names (`ReflectionTestSupport.sb` what they share) | ported, every test (29, 5); LibraryReflectionTests compares every `Library/**/*.reflect.json` |
 | `CompiledEffectTests`, `CompiledLibraryTests` | `tests/Raven.Artefacts/` of the same names (`ArtefactTestSupport.sb` what they share) | ported, every test (18 and 2 new; 24 and 4 new, of the departures) |
 | — | `tests/Raven.Artefacts/ReflectionSnapshotTests.sb`, `LibrarySnapshotTests.sb` | new: the C# reflection and artefact writers as oracle (the artefact snapshots) |
-| `CliTests` | `tests/Raven.Cli/CliTests.sb` | ported (phase 6), every test but `The_essl_target_is_registered_and_writes_gles`, which comes with the transpiler; in process through `RavenCommand.run` and `CompileDriver.run` with strings for the writers, each in its own temporary directory; and 7 new: the colour rule, every option reaching the request, `--help`, `--shader`, `--capabilities` and a bad define, a named file's effect, reflection and IR, and `theBuiltExecutableRunsTheCommand`, which runs `target/<profile>/raven` as a child process and skips, saying so, when it is not built or is older than `src/` (`sable test` does not build it) |
+| `CliTests` | `tests/Raven.Cli/CliTests.sb` | ported (phase 6), every test (`theEsslTargetIsRegisteredAndWritesGles` skips, with the loader's reason, without SPIRV-Cross); in process through `RavenCommand.run` and `CompileDriver.run` with strings for the writers, each in its own temporary directory; and 7 new: the colour rule, every option reaching the request, `--help`, `--shader`, `--capabilities` and a bad define, a named file's effect, reflection and IR, and `theBuiltExecutableRunsTheCommand`, which runs `target/<profile>/raven` as a child process and skips, saying so, when it is not built or is older than `src/` (`sable test` does not build it) |
 | `LibraryCompileWorkTests` | `tests/Raven.Cli/LibraryCompileWorkTests.sb` | ported (phase 6), both tests: SSA values against green nodes (each counted once, by identity), never time. The library here is 28 485 values against 210 379 nodes, 0.135 a node (C#'s comment said 28 276 against 184 915 when it was written; the trees here have more nodes for the same text, a list slot always being a list, conventions above) |
 
 The C# tests use `Vixen.Fuzz`'s raven target, which is not ported; its findings are rows of the
@@ -1084,27 +1152,22 @@ has another name.
 
 ## Not done, not verified
 
-- Phase 6, the transpiler: `CrossCompilationTests` and `EsslSnapshotTests` ran here with
-  `RAVEN_SPIRV_CROSS` naming Silk.NET.SPIRV.Cross.Native 2.23.0's `osx-arm64` library, and once
-  without it (the skip path: 10 tests skip with the loader's reason, and with
-  `VIXEN_REQUIRE_SPIRV_CROSS=1` they fail). The tests of `tests/Raven.Transpile/` with `--doc`:
-  156 (12 + 137 + 7 doc examples): with the library 155 pass in each of the three modes and the
-  one test of the path without it skips; without it 146 pass and 10 skip. Not run: SPIRV-Cross from a system install (none here: no Homebrew
-  `spirv-cross` and no header on disk, so `spirv_cross_c.h`'s values were checked against
-  Silk.NET's managed binding instead), Linux, Windows (`spirv-cross-c-shared.dll`) or WASI
-  (there is no library to open, and every unit would be RVN4002); the glslangValidator skip path
-  (it is installed); the whole suite after this phase (only the module's tests). The command line
-  (`Vixen.Raven.Cli`, `CliTests`' `The_essl_target_is_registered_and_writes_gles`) is another
-  agent's; it calls `EsslBackend.register()`.
-- Phase 1 has no executable: the command line is phase 6.
-- Phase 6, the command line: ported apart from the transpiler, whose `essl` target is registered
-  in `RavenCommand.create` at the line marked `// phase 6 merge: EsslBackend.register()`, with
-  CliTests' `The_essl_target_is_registered_and_writes_gles`, at the merge. Tested on macOS only, in
-  the three modes and with `--doc`; the colour output was checked by `colourIsUsedOnlyWhereItIsWelcome`
-  (in process) and not on a real terminal; the Windows path of the executable (`raven.exe`) was not
-  run. The comparison with the C# executable was run by hand (the C# CLI built with
-  `--artifacts-path` outside the Vixen checkout), not as a test: it needs `dotnet` and Vixen.
-  `CliTests.theBuiltExecutableRunsTheCommand` runs only after a `sable build`.
+- Phase 6: the command line, the transpiler and the leftovers (ReadmeExampleTests' four, the
+  audit of the six phase 1 syntax classes) were ported by three agents in parallel from a common
+  brief, and merged; checked by running the tests, by the essl snapshots, and by building the whole
+  library with both CLIs (all the same), not each test read against its C# by a second person.
+  The whole suite with `--doc` after the merge: 3303 tests (doc examples among them), 3302 passing and 1 skipped (`withoutTheLibraryAUnitIsRefusedWithTheLoadersReason`, as the library loads) in each of the three modes (default, `SABLE_GENERICS=unspecialised`, `SABLE_CHECK_SHARED=1`; macOS, with `RAVEN_SPIRV_CROSS` set and `target/release/raven` built, so `theBuiltExecutableRunsTheCommand` ran); the whole suite was not run without `RAVEN_SPIRV_CROSS`, only the transpiler's and the CLI's tests (194 with their doc examples: 183 pass and 11 skip with the loader's reason). The essl tests ran with
+  `RAVEN_SPIRV_CROSS` naming Silk.NET.SPIRV.Cross.Native 2.23.0's `osx-arm64` library (the one the
+  C# loads), and the transpiler's tests once without it (10 skip with the loader's reason; with
+  `VIXEN_REQUIRE_SPIRV_CROSS=1` they fail). Not run: SPIRV-Cross from a system install (none here,
+  and no header on disk: `spirv_cross_c.h`'s values were checked against Silk.NET's managed
+  binding), Linux, Windows (`raven.exe`, `spirv-cross-c-shared.dll`) or WASI (no library to open:
+  every essl unit would be RVN4002); the glslangValidator skip path (it is installed); the colour
+  of diagnostics on a real terminal (`colourIsUsedOnlyWhereItIsWelcome` checks the rule in
+  process). `CliTests.theBuiltExecutableRunsTheCommand` runs only after a `sable build` (`sable
+  test` does not build the executable), and skips, saying so, before. The CLI comparison with C#
+  (21 command lines, by the CLI's agent, and the library build above) and the timing are scripts
+  run by hand, not tests: they need `dotnet` and Vixen.
 - Phase 5: the reflection and effect half and the library half were ported by two agents in
   parallel from a common brief and merged; checked by running the tests and against the C#
   compiler by the artefact snapshots (all match), not each test read against its C# by a second

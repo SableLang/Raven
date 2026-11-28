@@ -13,21 +13,24 @@ diagnostics (codes and messages) and recovery — and is tested against it.
 | Phase | What | State |
 |---|---|---|
 | 1 | Text, diagnostics, syntax tree, lexer, parser, incremental reparse | **ported** |
-| 2 | Symbols and binding | not yet |
-| 3 | IR and lowering | not yet |
-| 4 | SPIR-V and GLSL code generation | not yet |
-| 5 | Reflection and artefacts | not yet |
-| 6 | Command line and transpiler | not yet |
+| 2 | Symbols and binding | **ported** |
+| 3 | IR and lowering | **ported** |
+| 4 | SPIR-V and GLSL code generation | **ported** |
+| 5 | Reflection and artefacts (`.rvnfx`, `.rvnlib`), references and linking | **ported** |
+| 6 | Command line (`raven`) and transpiler (the `essl` target) | **ported** |
 
-The parser's trees and diagnostics match the C# parser's on every file of the shader library
-(`Library/`, 115 shaders) and on the fixtures and test cases, which `tests/snapshots/` holds as the
-C# compiler wrote them. [PORTING.md](PORTING.md) has the layout, the conventions, the state of each
-C# file, and what Sable still lacks.
+Every phase is checked against the C# compiler on the shader library (`Library/`, 115 files) and
+on the fixtures and test cases: the trees and diagnostics, the IR, the GLSL, SPIR-V and GLSL ES,
+the reflection and the `.rvnfx` and `.rvnlib` bytes, which `tests/snapshots/` holds as the C#
+compiler wrote them; and the whole library built by both command lines is the same, file for file.
+[PORTING.md](PORTING.md) has the layout, the conventions, the state of each C# file, the timing,
+and what Sable still lacks.
 
 ```sh
 sable test                              # every test
 sable test SnapshotTests                # the parser against the C# parser's trees
-tools/snapshots/make-snapshots.sh       # write the C# trees again (needs dotnet and Vixen)
+tools/snapshots/make-snapshots.sh       # write the C# snapshots again (needs dotnet and Vixen)
+tools/library-build/build-library.py target/release/raven out   # build Library/ with the CLI
 ```
 
 ## The command line
