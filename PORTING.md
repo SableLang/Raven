@@ -11,7 +11,7 @@ conventions, the state of every C# file, and what Sable lacks. Each phase extend
 | 3 | IR and lowering (`IR/`, `Lowering/`, `CodeGen/CallGraph`, `Reflection/ShaderLayout`) | done (linking referenced libraries came with phase 5; the tests that generate code, reflect or link were ported in their phases) |
 | 4 | SPIR-V and GLSL code generation (`CodeGen/`), and the reflection plans they read (`BindingPlan`, `StreamPlan`, `StageInterface`) | done (the tests that also reflect, build or reference a library were ported in phase 5) |
 | 5 | Reflection and artefacts (`Reflection/`, `Artefacts/`), references (`RavenReference`, `Symbols/Metadata/`, linking) | done |
-| 6 | Command line and transpiler (`Vixen.Raven.Cli`, `Vixen.Raven.Transpile`) | not yet |
+| 6 | Command line and transpiler (`Vixen.Raven.Cli`, `Vixen.Raven.Transpile`) | the transpiler done (`Raven.Transpile`, the `essl` target); the command line in progress |
 
 The C# source is the Vixen checkout at commit `7d70c4fc` (2026-11-16); the snapshots in
 `tests/snapshots/` were written from it.
@@ -27,6 +27,7 @@ a module imports only those before it:
 Raven.Text  ←  Raven.Diagnostics  ←  Raven.Syntax  ←  Raven.Parsing  ←  Raven.Binding  ←  Raven.IR  ←  Raven.Reflection  ←  Raven.Lowering
                                                                                   Raven.IR, Raven.Reflection  ←  Raven.CodeGen  ←  Raven.CodeGen.Glsl, Raven.CodeGen.Spirv  ←  Raven.CodeGen.Targets
 Raven.Json  ←  Raven.Binding                               Raven.Lowering, Raven.Reflection, Raven.CodeGen  ←  Raven.Artefacts
+                                                                                  Raven.CodeGen.Targets, Raven.IR  ←  Raven.Transpile
 ```
 
 | Module | What | C# |
@@ -43,6 +44,7 @@ Raven.Json  ←  Raven.Binding                               Raven.Lowering, Rav
 | `Raven.CodeGen.Glsl` | `GlslBackend`, `GlslOptions`, `GlslEmitter`, `GlslTypes`, `GlslIntrinsics` | `CodeGen/Glsl/` |
 | `Raven.CodeGen.Spirv` | `SpirvBackend`, `SpirvOptions`, `SpirvEmitter` (and `+Instructions`), `SpirvModule`, `SpirvInstruction`, `SpirvOp`, `SpirvEnums`, `SpirvIntrinsics`, `SpirvNames`, `SpirvTypes` | `CodeGen/Spirv/` |
 | `Raven.CodeGen.Targets` | `TargetBackends`, the table of backends by name: a module of its own, as it names both backends and each imports `Raven.CodeGen` | `ITargetBackend.cs`'s `TargetBackends` |
+| `Raven.Transpile` | `EsslBackend` (the `essl` target, registered into `TargetBackends` by `EsslBackend.register()`), `SpirvCrossTranspiler` (SPIRV-Cross's C API bound at run time with Sable.Interop's `DynamicLibrary`) and `SpirvCrossError`, `GlslDialect`, `CombinedSampler`, `TranspiledShader` (phase 6). No module before it names it, as no C# project before `Vixen.Raven.Transpile` did | `Vixen.Raven.Transpile` |
 | `Raven.Lowering` | `Lowerer` (in parts: `+Types`, `+Statements`, `+Expressions`, `+Inheritance`, `+Stages`, `+Linking`), `Monomorphiser`, `ImportPruner`, `LoweringResult`, `LibraryIrCodec` (`LibraryIrEncoder`, `LibraryIrDecoder`, `IrNames`), and the compilation's entry points (`Compilation+Lowering.sb`) | `Lowering/`, `Artefacts/LibraryIrCodec.cs` |
 | `Raven.Binding` | The symbols (`Symbols/`: the hierarchy, built-in types, intrinsics, conversions, source symbols and their checks in `Symbols/Source/`, the symbols read from a library in `Symbols/Metadata/`), the binder and bound trees (`Binding/`), `Compilation` (with its references), `RavenReference`, `SemanticModel`, `SymbolInfo`/`TypeInfo`, `PermutationValues`, `ComposeBindings`, `GlslBuiltIns`'s names, and the library artefact's model and format (`Artefacts/`: `CompiledLibrary`, `LibraryIr`, `CompiledLibraryFormat`, `ArtefactError`) | `Vixen.Raven/Symbols`, `Binding`, `Compilation.cs`, `SemanticModel.cs`, `SymbolInfo.cs`, `PermutationValues.cs`, `ComposeBindings.cs`, `CodeGen/Glsl/GlslBuiltIns.cs` (the set) |
 
@@ -58,7 +60,8 @@ The plan for phase 6:
 
 | Module | C# |
 |---|---|
-| executable target | `Vixen.Raven.Cli`, `Vixen.Raven.Transpile` (an `.executable` in `package.sb`) |
+| executable target | `Vixen.Raven.Cli` (an `.executable` in `package.sb`), which calls `EsslBackend.register()` at its start |
+| `Raven.Transpile` | `Vixen.Raven.Transpile` (done) |
 
 Data:
 
@@ -93,6 +96,7 @@ nice $SABLE test              # every test (see the counts under phase 5's snaps
 nice $SABLE test --doc        # and the doc examples
 SABLE_GENERICS=unspecialised nice $SABLE test
 SABLE_CHECK_SHARED=1 nice $SABLE test
+RAVEN_SPIRV_CROSS=.../libspirv-cross.dylib nice $SABLE test   # the essl tests need SPIRV-Cross's C library (else they skip)
 nice $SABLE test --coverage   # lines and branches of src/
 nice $SABLE fmt src tests     # format; --check to check
 tools/snapshots/make-snapshots.sh   # write tests/snapshots/ again from the C# compiler (trees, IR, GLSL, SPIR-V, artefacts)
@@ -181,6 +185,21 @@ consumer's IR, GLSL and SPIR-V. The JSON is System.Text.Json's in every detail t
 property order, computed properties (`IsMatrix`, `QualifiedName`), nulls written or left out as
 each format's options say, `[Flags]` names (`"Vertex, Fragment"`), and its escaping (`\u003C`,
 `\u00E9`, surrogate pairs), which `Raven.Json.DotNetJson` reproduces.
+
+### The essl snapshots (phase 6)
+
+The C# essl target (`Vixen.Raven.Transpile`) is the oracle the same way. With `--essl` the tool
+(which then references `Vixen.Raven.Transpile.csproj`, and registers the internal `EsslBackend`
+by reflection, as the C# CLI registers it) also writes `tests/snapshots/essl/`: for each corpus
+file it generated code for, `<file>.essl`, and for the library in the first variant,
+`Library.essl` (66 units, 72 RVN4001 refusals and the RVN4003 notes): each unit `== <name>
+<stage>` and its GLSL ES 3.00, then each backend diagnostic after a `!`, as `<file>.glsl` is. The
+C# binds the same SPIRV-Cross (`Silk.NET.SPIRV.Cross.Native` 2.23.0's library) that
+`RAVEN_SPIRV_CROSS` names here. `EsslSnapshotTests` (`tests/Raven.Transpile/`) compares; a unit
+needs SPIRV-Cross, so without it those cases skip. **All match, byte for byte**: 136 corpus files
+(9 have code; one, `lambert.rvn`, has units, the rest bind or lower to no shader and generate
+nothing, as in C#) and `Library.essl`. Only the new files were added: the tool was run into a
+temporary directory, and everything else it wrote was the same as `tests/snapshots/` (`diff -r`).
 
 The counts with `--doc` after phase 5: see "Not done, not verified".
 
@@ -311,6 +330,26 @@ The counts with `--doc` after phase 5: see "Not done, not verified".
 ## Departures from C#
 
 Deliberate, and each tested:
+
+- **Phase 6.** SPIRV-Cross's C API is bound as the program runs (`DynamicLibrary.open`, the
+  `spvc_*` functions by name, their C signatures; the option, enum and struct values those of
+  `spirv_cross_c.h`, checked against Silk.NET's binding of the same library), where C# used
+  Silk.NET's binding and loader. The library is looked for as `SpirvCrossTranspiler.candidates()`
+  says: the file `RAVEN_SPIRV_CROSS` names, then `libspirv-cross-c-shared` (and `.0`) and
+  `libspirv-cross` (`.dylib`, `.so`; on Windows `spirv-cross-c-shared.dll`, `spirv-cross.dll` and
+  their `lib` forms) through the system loader, then in `/opt/homebrew/lib` and `/usr/local/lib`.
+  `tryLoad()` gives `(loaded, reason)`, C#'s `TryLoad(out reason)`; the reason is the loader's
+  for each file tried.
+- Without the library, `EsslBackend` reports RVN4002 for each unit with that reason
+  (`withoutTheLibraryAUnitIsRefusedWithTheLoadersReason`); C#'s `Cross.GetApi()` threw out of the
+  backend. A missing `spirv` backend is `fatalError` with C#'s message, where C# threw.
+- `EsslBackend.annotate` ends its lines with `\n` on every platform; C# used
+  `Environment.NewLine` (the same on macOS and Linux, `\r\n` on Windows).
+- The tests' promise variable keeps C#'s name, `VIXEN_REQUIRE_SPIRV_CROSS`: set to `1` or
+  `true`, a test that would skip for want of SPIRV-Cross fails instead. Without
+  `glslangValidator` a test that runs it skips with the reason, as phase 4's do; C# failed
+  (`theOracleIsInstalledSoThisFileMeansSomething` skips too).
+- `CombinedSampler.isFetch` (the pair has no sampler) is new; C# compared `Sampler.Length == 0`.
 
 - **Phase 5.** `LibraryIr` (in Raven.Binding, by the cycle above) holds Raven.IR's
   `IrTypeKind`, `IrTextureDimension`, `IrUnaryOp`, `IrBinaryOp`, `IrConversionKind` and
@@ -461,6 +500,25 @@ Kept although odd, to be the same:
 
 Every file of `Vixen.Raven` is ported but `Syntax/SyntaxRewriter.cs` (above); phase 6 is the
 command line and the transpiler.
+
+### Vixen.Raven.Transpile
+
+| C# file | Sable | State |
+|---|---|---|
+| `GlslDialect.cs` | `src/Raven.Transpile/GlslDialect.sb` (`version`, `describe()`) | ported |
+| `TranspiledShader.cs` | `src/Raven.Transpile/TranspiledShader.sb` (`CombinedSampler`, `TranspiledShader`) | ported |
+| `SpirvCrossTranspiler.cs` | `src/Raven.Transpile/SpirvCrossTranspiler.sb` (`SpirvCrossError`, `SpirvCrossTranspiler`, and the bound API, `SpirvCross`) | ported (bound at run time; departures) |
+| `EsslBackend.cs` | `src/Raven.Transpile/EsslBackend.sb` | ported (`Refuses` and `Annotate` as C#'s) |
+| `Vixen.Raven.Transpile.csproj` | — | dropped: no package; the library is found at run time |
+
+### Vixen.Raven.Transpile.Tests
+
+| C# test | Sable | State |
+|---|---|---|
+| `CrossCompilationTests` | `tests/Raven.Transpile/CrossCompilationTests.sb` | ported, every test (11), and `withoutTheLibraryAUnitIsRefusedWithTheLoadersReason` new |
+| `CrossCompilerRequirement` | `tests/Raven.Transpile/CrossCompilerRequirement.sb` (`requireSpirvCross()`) | ported |
+| `EsslOracle` | `tests/Raven.Transpile/EsslOracle.sb` (`validator()`, `validate`), over `ReferenceTools` | ported |
+| — | `tests/Raven.Transpile/EsslSnapshotTests.sb` | new: the C# essl target as oracle (the essl snapshots) |
 
 ### Vixen.Core.Syntax
 
@@ -881,6 +939,60 @@ internal error: SIL verification failed: @Main.main$closure0 bb4: upcast of Main
 Used: the doc example of `MetadataParameterSymbol` (`src/Raven.Binding/Symbols/Metadata/MetadataMembers.sb`,
 marked): the `is` test is an `assert` of its own. Undo: join the two asserts.
 
+### `catch-let-converts-error`
+
+In a function that throws one error type, a `do`/`catch let error` whose body tries a call that
+throws another does not lower; `catch { … error … }` does, and so does `catch let error` in a
+function that throws nothing.
+
+```sable
+module Main
+
+@derive(Debug)
+struct Outer: Error {
+    let message: String
+    fn description() -> String {
+        return message
+    }
+}
+
+@derive(Debug)
+struct Inner: Error {
+    fn description() -> String {
+        return "inner"
+    }
+}
+
+fn openIt() throws(Inner) -> Int {
+    throw Inner()
+}
+
+fn load() throws(Outer) -> Int {
+    do {
+        var n = 0
+        n = try openIt()
+        return n
+    } catch let error {
+        throw Outer(message: error.description())
+    }
+}
+
+fn main() {
+    do {
+        _ = try load()
+    } catch let error {
+        print(error.message)
+    }
+}
+```
+
+```
+error[S7000]: SIL lowering does not handle an error of type Main.Inner converted to Main.Outer yet
+```
+
+Used: `src/Raven.Transpile/SpirvCrossTranspiler.sb`, `SpirvCross.load()` (marked): `catch`, with
+the implicit `error`. Undo: `catch let error`.
+
 ### Not gaps
 
 - `T[>..]` has no `insert(_:at:)` or `remove(at:)` by design: a grow-only array grows
@@ -894,6 +1006,18 @@ marked): the `is` test is an `assert` of its own. Undo: join the two asserts.
 
 ## Not done, not verified
 
+- Phase 6, the transpiler: `CrossCompilationTests` and `EsslSnapshotTests` ran here with
+  `RAVEN_SPIRV_CROSS` naming Silk.NET.SPIRV.Cross.Native 2.23.0's `osx-arm64` library, and once
+  without it (the skip path: 10 tests skip with the loader's reason, and with
+  `VIXEN_REQUIRE_SPIRV_CROSS=1` they fail). The tests of `tests/Raven.Transpile/` with `--doc`:
+  156 (12 + 137 + 7 doc examples): with the library 155 pass in each of the three modes and the
+  one test of the path without it skips; without it 146 pass and 10 skip. Not run: SPIRV-Cross from a system install (none here: no Homebrew
+  `spirv-cross` and no header on disk, so `spirv_cross_c.h`'s values were checked against
+  Silk.NET's managed binding instead), Linux, Windows (`spirv-cross-c-shared.dll`) or WASI
+  (there is no library to open, and every unit would be RVN4002); the glslangValidator skip path
+  (it is installed); the whole suite after this phase (only the module's tests). The command line
+  (`Vixen.Raven.Cli`, `CliTests`' `The_essl_target_is_registered_and_writes_gles`) is another
+  agent's; it calls `EsslBackend.register()`.
 - Phase 1 has no executable: the command line is phase 6.
 - Phase 5: the reflection and effect half and the library half were ported by two agents in
   parallel from a common brief and merged; checked by running the tests and against the C#
