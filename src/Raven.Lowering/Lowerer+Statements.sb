@@ -1,0 +1,258 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.Lowering
+
+import Raven.Binding
+import Raven.IR
+
+extension Lowerer {
+    fn lowerStatement(_ statement: BoundStatement) {
+        if let block = statement as? BoundBlockStatement {
+            // Scopes are resolved, so a nested block adds nothing: it is
+            // flattened into the one around it, and what follows a
+            // terminator is dropped.
+            for nested in block.statements {
+                if currentBlockIsTerminated {
+                    break
+                }
+                lowerStatement(nested)
+            }
+        } else if let declaration = statement as? BoundLocalDeclarationStatement {
+            lowerLocalDeclaration(declaration)
+        } else if let expression = statement as? BoundExpressionStatement {
+            lowerExpressionForEffect(expression.expression)
+        } else if let conditional = statement as? BoundIfStatement {
+            lowerIf(conditional)
+        } else if let loop = statement as? BoundWhileStatement {
+            // `while (false)` never runs; `while (true)` is a real loop.
+            if let known = loop.condition.constantValue()?.asBool, !known {
+                return
+            }
+            emitLoop({ self.lowerExpression(loop.condition) }, { self.lowerStatement(loop.body) }, none, true)
+        } else if let loop = statement as? BoundRepeatStatement {
+            emitLoop({ self.lowerExpression(loop.condition) }, { self.lowerStatement(loop.body) }, none, false)
+        } else if let loop = statement as? BoundForStatement {
+            lowerFor(loop)
+        } else if let returned = statement as? BoundReturnStatement {
+            if let value = returned.expression {
+                emit(IrStatement.Return(lowerExpression(value)))
+            } else if isConstructingSelf {
+                // A bare `return` in a constructor hands back the value built.
+                emit(IrStatement.Return(load(selfPlace!)))
+            } else {
+                emit(IrStatement.Return(none))
+            }
+        } else if statement is BoundBreakStatement {
+            emit(IrStatement.Break)
+        } else if statement is BoundContinueStatement {
+            emit(IrStatement.Continue)
+        } else if statement is BoundDiscardStatement {
+            // Noted against the function: whether its stage may discard is
+            // known once every body is lowered.
+            if discards[function] == none {
+                discards[function] = statement.syntax
+            }
+            emit(IrStatement.Discard)
+        } else if statement is BoundNoOpStatement {
+            return
+        } else if let switchStatement = statement as? BoundSwitchStatement {
+            lowerSwitch(switchStatement)
+        } else {
+            reportUnsupported(statement, "This statement")
+        }
+    }
+
+    fn lowerIf(_ conditional: BoundIfStatement) {
+        // A known condition drops the branch not taken rather than leave it
+        // to the driver: a [Permutation] key turned off emits no code, no
+        // uniforms and no branch. The dead branch was still bound, so it is
+        // still type-checked.
+        if let known = conditional.condition.constantValue()?.asBool {
+            if known {
+                lowerStatement(conditional.consequence)
+            } else if let live = conditional.alternative {
+                lowerStatement(live)
+            }
+            return
+        }
+        let condition = lowerExpression(conditional.condition)
+        let then = emitInto({ self.lowerStatement(conditional.consequence) })
+        var otherwise: IrBlock? = none
+        if let alternative = conditional.alternative {
+            otherwise = emitInto({ self.lowerStatement(alternative) })
+        }
+        emit(IrStatement.If(IrIfStatement(condition, then, otherwise)))
+    }
+
+    fn lowerLocalDeclaration(_ declaration: BoundLocalDeclarationStatement) {
+        let type = lowerType(declaration.local.type, declaration.syntax)
+        if type.isVoid {
+            return
+        }
+        let variable = function.addLocal(declaration.local.name, type)
+        variables[SymbolKey(declaration.local)] = variable
+        if let initializer = declaration.initializer {
+            emit(.Store(IrStoreInstruction(IrPlace(variable), lowerExpression(initializer))))
+        }
+    }
+
+    // A structured loop, each part emitted into its own block.
+    fn emitLoop(_ condition: () -> IrValue, _ body: () -> Void, _ step: (() -> Void)?, _ testBeforeBody: Bool) {
+        let previous = currentBlock
+        let conditionBlock = IrBlock()
+        currentBlock = conditionBlock
+        let conditionValue = condition()
+        currentBlock = previous
+        let bodyBlock = emitInto(body)
+        var stepBlock: IrBlock? = none
+        if let continueStep = step {
+            stepBlock = emitInto(continueStep)
+        }
+        emit(IrStatement.Loop(IrLoopStatement(conditionBlock, conditionValue, bodyBlock, stepBlock, testBeforeBody)))
+    }
+
+    // `for (i in …)`: a range is a counted loop over its bounds, an array a
+    // loop over its indices.
+    fn lowerFor(_ loop: BoundForStatement) {
+        let elementType = lowerType(loop.iterationVariable.type, loop.syntax)
+        if elementType.isVoid {
+            return
+        }
+        let iteration = function.addLocal(loop.iterationVariable.name, elementType)
+        variables[SymbolKey(loop.iterationVariable)] = iteration
+        if let range = loop.sequence as? BoundRangeExpression {
+            lowerRangeFor(range, iteration, elementType, loop)
+            return
+        }
+        if loop.sequence.type() is ArrayTypeSymbol {
+            lowerArrayFor(iteration, loop)
+            return
+        }
+        reportUnsupported(loop, "Iterating a value of type '\(loop.sequence.type().toDisplayString())'")
+    }
+
+    fn lowerRangeFor(_ range: BoundRangeExpression, _ iteration: IrVariable, _ elementType: IrType, _ loop: BoundForStatement) {
+        // i = start
+        let start = range.left == none ? constant(elementType, .Int(0)) : lowerExpression(range.left!)
+        emit(.Store(IrStoreInstruction(IrPlace(iteration), start)))
+        // The bound is worked out once, not every turn.
+        let limit = function.addLocal("\(iteration.name)#limit", elementType)
+        let end = range.right == none ? constant(elementType, .Int(0)) : lowerExpression(range.right!)
+        emit(.Store(IrStoreInstruction(IrPlace(limit), end)))
+        emitLoop({
+            let current = self.load(IrPlace(iteration))
+            let bound = self.load(IrPlace(limit))
+            return self.emit(IrType.bool, { .Binary(IrBinaryInstruction($0, .LessThanOrEqual, current, bound)) })
+        }, { self.lowerStatement(loop.body) }, {
+            let current = self.load(IrPlace(iteration))
+            let one = self.constant(elementType, .Int(1))
+            let next = self.emit(elementType, { .Binary(IrBinaryInstruction($0, .Add, current, one)) })
+            self.emit(.Store(IrStoreInstruction(IrPlace(iteration), next)))
+        }, true)
+    }
+
+    fn lowerArrayFor(_ iteration: IrVariable, _ loop: BoundForStatement) {
+        let arrayType = lowerType(loop.sequence.type(), loop.syntax)
+        if arrayType.isVoid {
+            return
+        }
+        // The sequence gets storage, so the loop can index it again and
+        // again.
+        var source = tryGetPlace(loop.sequence)
+        if source == none {
+            let temporary = function.addLocal("\(iteration.name)#source", arrayType)
+            emit(.Store(IrStoreInstruction(IrPlace(temporary), lowerExpression(loop.sequence))))
+            source = IrPlace(temporary)
+        }
+        let index = function.addLocal("\(iteration.name)#index", IrType.int)
+        emit(.Store(IrStoreInstruction(IrPlace(index), constant(IrType.int, .Int(0)))))
+        let sequence = source!
+        emitLoop({
+            let current = self.load(IrPlace(index))
+            let length = self.emit(IrType.int, { .Intrinsic(IrIntrinsicInstruction($0, .ArrayLength, [self.load(sequence)])) })
+            return self.emit(IrType.bool, { .Binary(IrBinaryInstruction($0, .LessThan, current, length)) })
+        }, {
+            let current = self.load(IrPlace(index))
+            let element = self.load(sequence.with(.Index(current)))
+            self.emit(.Store(IrStoreInstruction(IrPlace(iteration), element)))
+            self.lowerStatement(loop.body)
+        }, {
+            let current = self.load(IrPlace(index))
+            let one = self.constant(IrType.int, .Int(1))
+            let next = self.emit(IrType.int, { .Binary(IrBinaryInstruction($0, .Add, current, one)) })
+            self.emit(.Store(IrStoreInstruction(IrPlace(index), next)))
+        }, true)
+    }
+
+    // ---- switch -------------------------------------------------------------
+
+    // A `switch`, as an if-else chain of equality tests.
+    fn lowerSwitch(_ statement: BoundSwitchStatement) {
+        let governingType = lowerType(statement.governingExpression.type(), statement.syntax)
+        let governing = lowerExpression(statement.governingExpression)
+        // Kept in a local, so each test reads it rather than working it out.
+        let subject = function.addLocal("switch", governingType)
+        emit(.Store(IrStoreInstruction(IrPlace(subject), governing)))
+        var cases: BoundSwitchSection[>..] = []
+        var fallback: BoundSwitchSection? = none
+        for section in statement.sections {
+            if section.isDefault {
+                if fallback == none {
+                    fallback = section
+                }
+            } else {
+                cases.append(section)
+            }
+        }
+        // Built back to front, so each section's else is the chain so far.
+        var otherwise: IrBlock? = none
+        if let last = fallback {
+            otherwise = emitInto({ self.lowerSection(last) })
+        }
+        var i = cases.count - 1
+        while i >= 0 {
+            let section = cases[i]
+            let tail = otherwise
+            otherwise = emitInto({ self.lowerCase(section, subject, tail) })
+            i -= 1
+        }
+        if let chain = otherwise {
+            emit(IrStatement.Block(chain))
+        }
+    }
+
+    fn lowerCase(_ section: BoundSwitchSection, _ subject: IrVariable, _ tail: IrBlock?) {
+        // A section with no labels is never selected: dropping it says so
+        // without a constant false.
+        if section.labels.isEmpty {
+            if let rest = tail {
+                emit(IrStatement.Block(rest))
+            }
+            return
+        }
+        var test: IrValue? = none
+        for label in section.labels {
+            let equal = emit(IrType.bool, { .Binary(IrBinaryInstruction($0, .Equal, self.load(IrPlace(subject)), self.lowerExpression(label))) })
+            if let sofar = test {
+                test = emit(IrType.bool, { .Binary(IrBinaryInstruction($0, .LogicalOr, sofar, equal)) })
+            } else {
+                test = equal
+            }
+        }
+        let body = emitInto({ self.lowerSection(section) })
+        emit(IrStatement.If(IrIfStatement(test!, body, tail)))
+    }
+
+    // A section's body, its trailing `break` dropped.
+    fn lowerSection(_ section: BoundSwitchSection) {
+        let statements = section.statements
+        var count = statements.count
+        if count > 0 && statements[count - 1] is BoundBreakStatement {
+            count -= 1
+        }
+        for i in 0..<count {
+            lowerStatement(statements[i])
+        }
+    }
+}

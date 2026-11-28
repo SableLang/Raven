@@ -1,0 +1,190 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.Lowering
+
+import Raven.Binding
+import Raven.Diagnostics
+import Raven.IR
+import Sable.Syntax
+
+extension Lowerer {
+    static var float4: IrType => IrType.Vector(.Float, 4)
+
+    // A semantic type, lowered; one with no GPU representation is reported
+    // (RVN3001) and is void.
+    fn lowerType(_ symbol: TypeSymbol, _ syntax: SyntaxNode?) -> IrType {
+        var type = symbol
+        // Substitution first, before the cache: inside `Box<float4>` a `T` is
+        // an f32, and the next instantiation must not get the cached answer.
+        if let map = substitution {
+            if !map.isEmpty {
+                type = map.substitute(type)
+            }
+        }
+        // Two uses of one instantiation reach one struct, and a constructed
+        // symbol is made at each use: the canonical one keys the table.
+        if let constructed = type as? ConstructedNamedTypeSymbol, let made = monomorphiser {
+            type = made.canonical(constructed)
+        }
+        let key = SymbolKey(type)
+        if let cached = typeCache[key] {
+            return cached
+        }
+        let lowered = lowerTypeCore(type, syntax)
+        typeCache[key] = lowered
+        return lowered
+    }
+
+    fn lowerTypeCore(_ type: TypeSymbol, _ syntax: SyntaxNode?) -> IrType {
+        // The binder reported this one.
+        if type.isErrorType {
+            return IrType.void
+        }
+        if let primitive = type as? PrimitiveTypeSymbol {
+            return lowerPrimitive(primitive, syntax)
+        }
+        if let builtIn = type as? BuiltInNamedTypeSymbol {
+            return match builtIn.specialType {
+                case .Texture2D             => IrType.Texture(.Texture2D, Lowerer.float4)
+                case .Texture3D             => IrType.Texture(.Texture3D, Lowerer.float4)
+                case .TextureCube           => IrType.Texture(.Cube, Lowerer.float4)
+                case .Sampler               => IrType.Sampler
+                case .AccelerationStructure => IrType.AccelerationStructure
+                case .DepthTexture2D        => IrType.DepthTexture
+                case .ComparisonSampler     => IrType.ComparisonSampler
+                default                     => notRepresentable(type, syntax)
+            }
+        }
+        if let array = type as? ArrayTypeSymbol, array.rank == 1 {
+            let element = lowerType(array.elementType, syntax)
+            return element.isVoid ? notRepresentable(type, syntax) : IrType.Array(element, array.length)
+        }
+        // A storage buffer is a runtime-sized array in the IR; its block is
+        // the backends', its layout the binding kind's.
+        if let buffer = type as? BufferTypeSymbol {
+            let element = lowerType(buffer.elementType, syntax)
+            return element.isVoid ? notRepresentable(type, syntax) : IrType.Array(element, none)
+        }
+        // The texture type the built-in Texture2D is, the element its sampled
+        // type.
+        if let sampled = type as? SampledTextureTypeSymbol {
+            let element = lowerType(sampled.elementType, syntax)
+            return element.isVoid ? notRepresentable(type, syntax) : IrType.Texture(.Texture2D, element)
+        }
+        // The format is on the symbol (the binder folded `[Format]` in), and
+        // travels in the type to both backends. With none, RVN2123 refused
+        // the declaration.
+        if let image = type as? StorageImageTypeSymbol {
+            guard let format = image.format else {
+                return notRepresentable(type, syntax)
+            }
+            return IrType.StorageImage(image.isVolume ? .Texture3D : .Texture2D, lowerType(image.elementType, syntax), format)
+        }
+        if let named = type as? NamedTypeSymbol {
+            // An enum is its underlying integer, its constants folded.
+            if named.typeKind == .Enum {
+                return IrType.int
+            }
+            if let structType = structs[SymbolKey(named)] {
+                return .Struct(structType)
+            }
+        }
+        if let tuple = type as? TupleTypeSymbol {
+            return lowerTuple(tuple, syntax)
+        }
+        return notRepresentable(type, syntax)
+    }
+
+    fn lowerPrimitive(_ type: PrimitiveTypeSymbol, _ syntax: SyntaxNode?) -> IrType {
+        let kind = type.typeKind
+        if kind == .Void {
+            return IrType.void
+        }
+        if kind == .Scalar {
+            return lowerScalarType(type.specialType, type, syntax)
+        }
+        if kind == .Vector || kind == .Matrix {
+            guard let component = Lowerer.lowerScalar(type.componentSpecialType) else {
+                return notRepresentable(type, syntax)
+            }
+            return kind == .Vector ? IrType.Vector(component, type.componentCount) : IrType.Matrix(component, type.rows, type.columns)
+        }
+        return notRepresentable(type, syntax)
+    }
+
+    fn lowerScalarType(_ special: SpecialType, _ type: TypeSymbol, _ syntax: SyntaxNode?) -> IrType {
+        if let scalar = Lowerer.lowerScalar(special) {
+            return .Scalar(scalar)
+        }
+        return notRepresentable(type, syntax)
+    }
+
+    // Every scalar Raven has maps straight through.
+    static fn lowerScalar(_ type: SpecialType) -> IrScalarType? {
+        return match type {
+            case .Bool   => IrScalarType.Bool
+            case .Int    => IrScalarType.Int
+            case .UInt   => IrScalarType.UInt
+            case .Float  => IrScalarType.Float
+            case .Double => IrScalarType.Double
+            case .Int64  => IrScalarType.Int64
+            case .UInt64 => IrScalarType.UInt64
+            default      => none
+        }
+    }
+
+    // A tuple, as a struct of its elements, made once per shape.
+    fn lowerTuple(_ tuple: TupleTypeSymbol, _ syntax: SyntaxNode?) -> IrType {
+        let key = SymbolKey(tuple)
+        if let existing = tuples[key] {
+            return .Struct(existing)
+        }
+        var fields: IrField[>..] = []
+        for member in tuple.getMembers() {
+            guard let field = member as? FieldSymbol else {
+                continue
+            }
+            let elementType = lowerType(field.type(), syntax)
+            if elementType.isVoid {
+                // The element's own diagnostic is reported.
+                return IrType.void
+            }
+            fields.append(IrField(field.name, elementType))
+        }
+        let name = Lowerer.tupleName(fields)
+        // A linked library's copy of the shape, reused: a tuple has no
+        // declaration to match on, and its name is its structural identity.
+        if let linked = importedStructsByName[name] {
+            tuples[key] = linked
+            return .Struct(linked)
+        }
+        let structType = IrStructType(name)
+        structType.setFields(fields)
+        tuples[key] = structType
+        _ = structuralStructs.insert(structType)
+        irModule.add(structType)
+        return .Struct(structType)
+    }
+
+    // A name for a tuple's shape that is an identifier: `Tuple_f32_i32`.
+    static fn tupleName(_ fields: IrField[:]) -> String {
+        return "Tuple_" + fields.map({ Lowerer.identifier($0.type.name) }).joined(separator: "_")
+    }
+
+    static fn identifier(_ name: String) -> String {
+        var cleaned = ""
+        for c in name {
+            cleaned += c.isLetter || c.isDigit ? "\(c)" : "_"
+        }
+        while cleaned.contains("__") {
+            cleaned = cleaned.replacing("__", with: "_")
+        }
+        return cleaned.trimmed(where: { $0 == '_' })
+    }
+
+    fn notRepresentable(_ type: TypeSymbol, _ syntax: SyntaxNode?) -> IrType {
+        diagnostics.add(LoweringDiagnostics.typeNotRepresentable, locationOf(syntax), [type.toDisplayString()])
+        return IrType.void
+    }
+}

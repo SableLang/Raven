@@ -1,0 +1,375 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.Lowering
+
+// What each stage does with its shader's interface, worked out once every
+// body is lowered: which streams it reads and writes, which inputs and
+// render targets it uses, which workgroup storage it touches; and the
+// refusals that hang on which stage reaches what. (In C#'s Lowerer.cs.)
+
+import Raven.Binding
+import Raven.Diagnostics
+import Raven.IR
+import Sable.Collections
+import Sable.Syntax
+
+extension Lowerer {
+    // For every entry point, which of its shader's `groupshared` variables
+    // it reaches; a stage other than compute that reaches one is refused.
+    fn resolveSharedVariables() {
+        for shader in irModule.shaders {
+            if shader.sharedVariables.isEmpty {
+                continue
+            }
+            var declared = Set<IrVariable>()
+            for shared in shader.sharedVariables {
+                _ = declared.insert(shared.variable)
+            }
+            for entryPoint in shader.entryPoints {
+                var touched = Set<IrVariable>()
+                for reached in CallGraph.reachable(entryPoint.function) {
+                    for instruction in reached.body.instructions() {
+                        if let place = instruction.place {
+                            if declared.contains(place.root) {
+                                _ = touched.insert(place.root)
+                            }
+                        }
+                    }
+                }
+                // Declaration order, as the author wrote them.
+                entryPoint.setSharedVariables(shader.sharedVariables.filter({ touched.contains($0.variable) }))
+                if entryPoint.stage == .Compute {
+                    continue
+                }
+                for shared in entryPoint.sharedVariables {
+                    diagnostics.add(LoweringDiagnostics.workgroupStorageOutsideCompute, locationOf(syntaxOf(shared.variable)), ["the group-shared variable '\(shared.name)'", entryPoint.stage.name, entryPoint.function.name])
+                }
+            }
+        }
+    }
+
+    // Refuses a barrier a stage other than compute reaches.
+    fn reportBarriersOutsideComputeStages() {
+        var said = Set<IrFunction>()
+        for shader in irModule.shaders {
+            for entryPoint in shader.entryPoints {
+                if entryPoint.stage == .Compute {
+                    continue
+                }
+                for reached in CallGraph.reachable(entryPoint.function) {
+                    if !Lowerer.containsIntrinsic(reached.body, [.ControlBarrier, .MemoryBarrierShared]) || !said.insert(reached) {
+                        continue
+                    }
+                    diagnostics.add(LoweringDiagnostics.workgroupStorageOutsideCompute, locationOf(barriers[reached]), ["a barrier", entryPoint.stage.name, entryPoint.function.name])
+                }
+            }
+        }
+    }
+
+    // Warns about a derivative-implied sample a stage other than fragment
+    // reaches: both kinds, as a shadow lookup takes its level of detail
+    // from the quad as a colour sample does.
+    fn reportImplicitLodOutsideFragmentStages() {
+        var said = Set<IrFunction>()
+        for shader in irModule.shaders {
+            for entryPoint in shader.entryPoints {
+                if entryPoint.stage == .Fragment {
+                    continue
+                }
+                for reached in CallGraph.reachable(entryPoint.function) {
+                    if !Lowerer.containsIntrinsic(reached.body, [.SampleTexture, .SampleTextureCompare]) || !said.insert(reached) {
+                        continue
+                    }
+                    diagnostics.add(LoweringDiagnostics.implicitLodOutsideFragmentStage, locationOf(implicitSamples[reached]), [entryPoint.stage.name, entryPoint.function.name])
+                }
+            }
+        }
+    }
+
+    static fn containsIntrinsic(_ block: IrBlock, _ wanted: IrIntrinsic[:]) -> Bool {
+        for instruction in block.instructions() {
+            if case .Intrinsic(let call) = instruction {
+                if wanted.contains(call.intrinsic) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    // For every entry point, which of its shader's streams are inputs and
+    // which outputs: an input is one whose first use, in execution order, is
+    // a read. A stream written that nothing reads is private.
+    fn resolveStreamDirections() {
+        for shader in irModule.shaders {
+            if shader.streams.isEmpty {
+                continue
+            }
+            var streams = Set<IrVariable>()
+            for stream in shader.streams {
+                _ = streams.insert(stream.variable)
+            }
+            // Every stage's answer first: whether anything reads a stream is
+            // the shader's question, not one stage's.
+            var resolved: ResolvedStreams[>..] = []
+            var readSomewhere = Set<IrVariable>()
+            for entryPoint in shader.entryPoints {
+                let uses = StreamUses(streams)
+                uses.walk(entryPoint.function.body)
+                // Declaration order, so a plan's locations ascend.
+                resolved.append(ResolvedStreams(entryPoint: entryPoint, inputs: shader.streams.filter({ uses.firstUseIsRead[$0.variable] ?? false }), outputs: shader.streams.filter({ uses.written.contains($0.variable) })))
+                for (variable, isRead) in uses.firstUseIsRead {
+                    if isRead {
+                        _ = readSomewhere.insert(variable)
+                    }
+                }
+            }
+            for entry in resolved {
+                // A stream nothing reads is still written, so it becomes a
+                // private global rather than disappearing.
+                var privates: IrStream[>..] = []
+                if Lowerer.hasDownstreamStage(shader, entry.entryPoint.stage) {
+                    privates = entry.outputs.filter({ !readSomewhere.contains($0.variable) })
+                }
+                entry.entryPoint.setStreams(entry.inputs, entry.outputs.filter({ !privates.contains($0) }), privates)
+                reportUnusableStreams(shader, entry.entryPoint)
+                reportUnconsumedStreams(shader, entry.entryPoint)
+            }
+        }
+    }
+
+    // For every fragment stage that returns a struct of render targets,
+    // which members its code writes: an unwritten one is not an output.
+    fn resolveWrittenTargets() {
+        for shader in irModule.shaders {
+            for entryPoint in shader.entryPoints {
+                if entryPoint.stage != .Fragment || entryPoint.outputs.count < 2 {
+                    continue
+                }
+                guard let targets = entryPoint.function.returnType.structType else {
+                    continue
+                }
+                var written = Set<Int>()
+                var wholesale = false
+                for reached in CallGraph.reachable(entryPoint.function) {
+                    for instruction in reached.body.instructions() {
+                        guard case .Store(let store) = instruction else {
+                            continue
+                        }
+                        // By name, so a linked library's copy of the struct
+                        // counts too; the looser match only keeps targets.
+                        guard let rooted = store.place.root.type.structType, rooted.name == targets.name else {
+                            continue
+                        }
+                        if !store.place.chain.isEmpty, case .Field(let index) = store.place.chain[0] {
+                            _ = written.insert(index)
+                        } else {
+                            wholesale = true
+                        }
+                    }
+                }
+                if wholesale || written.isEmpty || written.count == entryPoint.outputs.count {
+                    continue
+                }
+                entryPoint.setOutputs(entryPoint.outputs.filter({ $0.member != none && written.contains($0.member!) }))
+            }
+        }
+    }
+
+    // For every entry point, which of its own parameters its code reads.
+    fn resolveInputUses() {
+        for shader in irModule.shaders {
+            for entryPoint in shader.entryPoints {
+                let parameters = entryPoint.function.parameters
+                if parameters.isEmpty {
+                    continue
+                }
+                var touched = Set<IrVariable>()
+                for instruction in entryPoint.function.body.instructions() {
+                    if let place = instruction.place {
+                        _ = touched.insert(place.root)
+                    } else if case .Call(let call) = instruction {
+                        for argument in call.arguments {
+                            if let reference = argument.reference {
+                                _ = touched.insert(reference)
+                            }
+                        }
+                    }
+                }
+                // By position: an input is its parameter.
+                var read: Bool[>..] = []
+                for i in 0..<entryPoint.inputs.count {
+                    read.append(touched.contains(parameters[i]))
+                }
+                entryPoint.setInputsRead(read)
+            }
+        }
+    }
+
+    // Whether the shader declares a stage that could read what this one
+    // writes.
+    static fn hasDownstreamStage(_ shader: IrShader, _ stage: ShaderStage) -> Bool {
+        for other in shader.entryPoints {
+            if downstream(other.stage) > downstream(stage) {
+                return true
+            }
+        }
+        return false
+    }
+
+    // A stage's place in the pipeline; compute has none.
+    static fn downstream(_ stage: ShaderStage) -> Int {
+        return match stage {
+            case .Vertex   => 1
+            case .Geometry => 2
+            case .Fragment => 3
+            default        => 0
+        }
+    }
+
+    // Refuses a stream a compute stage touches, either way; its privates
+    // too, as every stream of a compute stage is private.
+    fn reportUnusableStreams(_ shader: IrShader, _ entryPoint: IrEntryPoint) {
+        if entryPoint.stage != .Compute {
+            return
+        }
+        var all = entryPoint.streamInputs
+        all.append(contentsOf: entryPoint.streamOutputs)
+        all.append(contentsOf: entryPoint.privateStreams)
+        for stream in Lowerer.distinct(all) {
+            diagnostics.add(LoweringDiagnostics.streamInComputeStage, locationOf(syntaxOf(stream.variable)), [stream.name, entryPoint.function.name])
+        }
+    }
+
+    // Warns about a stream a fragment stage writes: nothing after it reads
+    // one, so it is private, the usual case.
+    fn reportUnconsumedStreams(_ shader: IrShader, _ entryPoint: IrEntryPoint) {
+        if entryPoint.stage != .Fragment {
+            return
+        }
+        var all = entryPoint.streamOutputs
+        all.append(contentsOf: entryPoint.privateStreams)
+        for stream in Lowerer.distinct(all) {
+            diagnostics.add(LoweringDiagnostics.streamNotConsumed, locationOf(syntaxOf(stream.variable)), [stream.name, entryPoint.function.name])
+        }
+    }
+
+    static fn distinct(_ streams: IrStream[:]) -> IrStream[>..] {
+        var seen = Set<IrStream>()
+        var result: IrStream[>..] = []
+        for stream in streams {
+            if seen.insert(stream) {
+                result.append(stream)
+            }
+        }
+        return result
+    }
+
+    // Refuses a `discard` a stage other than fragment reaches.
+    fn reportDiscardsOutsideFragmentStages() {
+        var said = Set<IrFunction>()
+        for shader in irModule.shaders {
+            for entryPoint in shader.entryPoints {
+                if entryPoint.stage == .Fragment {
+                    continue
+                }
+                for reached in CallGraph.reachable(entryPoint.function) {
+                    if !reached.discards || !said.insert(reached) {
+                        continue
+                    }
+                    diagnostics.add(LoweringDiagnostics.discardOutsideFragmentStage, locationOf(discards[reached]), [entryPoint.stage.name, entryPoint.function.name])
+                }
+            }
+        }
+    }
+
+    fn syntaxOf(_ variable: IrVariable) -> SyntaxNode? {
+        return globalFields[variable]?.declaringSyntax()
+    }
+}
+
+// One stage's streams, resolved.
+struct ResolvedStreams {
+    let entryPoint: IrEntryPoint
+    let inputs: IrStream[>..]
+    let outputs: IrStream[>..]
+}
+
+// A walk of a body in execution order, recording for each stream whether
+// its first use reads it, and which it writes. A call is followed into the
+// callee, as a stream is declared on the shader so that any function the
+// stage calls may use it.
+final class StreamUses {
+    let streams: Set<IrVariable>
+    var firstUseIsRead: [IrVariable: Bool] = [:]
+    var written: Set<IrVariable> = Set<IrVariable>()
+    var active: Set<IrFunction> = Set<IrFunction>()
+
+    init(_ streams: Set<IrVariable>) {
+        self.streams = streams
+    }
+
+    // First use wins: a later read of a stream the stage wrote wants the
+    // value it made.
+    fn note(_ root: IrVariable, _ isRead: Bool) {
+        if firstUseIsRead[root] == none {
+            firstUseIsRead[root] = isRead
+        }
+        if !isRead {
+            _ = written.insert(root)
+        }
+    }
+
+    fn walk(_ block: IrBlock) {
+        for statement in block.statements {
+            walk(statement)
+        }
+    }
+
+    fn walk(_ statement: IrStatement) {
+        match statement {
+            case .Block(let block) => walk(block)
+            case .Instruction(let instruction) => walk(instruction)
+            case .If(let conditional) => {
+                walk(conditional.then)
+                if let otherwise = conditional.otherwise {
+                    walk(otherwise)
+                }
+            }
+            case .Loop(let loop) => {
+                walk(loop.condition)
+                walk(loop.body)
+                if let step = loop.step {
+                    walk(step)
+                }
+            }
+            default => { }
+        }
+    }
+
+    fn walk(_ instruction: IrInstruction) {
+        match instruction {
+            case .Load(let load) => {
+                if streams.contains(load.place.root) {
+                    note(load.place.root, true)
+                }
+            }
+            case .Store(let store) => {
+                if streams.contains(store.place.root) {
+                    // A partial write (a lane, a column) keeps the rest, so it
+                    // reads before it writes.
+                    note(store.place.root, !store.place.chain.isEmpty)
+                    _ = written.insert(store.place.root)
+                }
+            }
+            case .Call(let call) => {
+                if active.insert(call.function) {
+                    walk(call.function.body)
+                    _ = active.remove(call.function)
+                }
+            }
+            default => { }
+        }
+    }
+}

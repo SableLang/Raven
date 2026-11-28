@@ -1,0 +1,265 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.Lowering
+
+import Raven.Binding
+import Sable.Collections
+
+/// One instantiation to emit: a generic type or method, its arguments given.
+public struct Instantiation {
+    /// The type, for a type's instantiation.
+    public let type: ConstructedNamedTypeSymbol?
+    /// The method, for a generic method's.
+    public let method: SubstitutedMethodSymbol?
+    /// What its type parameters stand for.
+    public let map: TypeMap
+}
+
+/// Finds every instantiation a compilation uses, so lowering emits one
+/// concrete copy of each and never an open generic: from each declaration's
+/// signatures and bodies, then from each instantiation's, to a fixed point.
+/// A nesting deeper than 16 is given up on (`overflowed`), as `Box<Box<…>>`
+/// built by recursion has no fixed point.
+public final class Monomorphiser {
+    static let maxDepth: Int = 16
+
+    var types: [String: ConstructedNamedTypeSymbol] = [:]
+    var methods: [String: SubstitutedMethodSymbol] = [:]
+    var canonicalMembers: [String: Symbol] = [:]
+    var ordered: Instantiation[>..] = []
+    var pending: Instantiation[>..] = []
+    var pendingDepths: Int[>..] = []
+    var next: Int = 0
+    let bodiesOf: (Symbol) -> BoundBody[>..]
+
+    /// Whether some instantiation nested deeper than it expands.
+    public var overflowed: Bool = false
+
+    public init(_ bodiesOf: @escaping (Symbol) -> BoundBody[>..]) {
+        self.bodiesOf = bodiesOf
+    }
+
+    /// Every instantiation found, in the order found.
+    public var instantiations: Instantiation[>..] => ordered
+
+    /// The one symbol of an instantiation: the first made of those equal to
+    /// it, as a constructed type is made afresh at each use.
+    public fn canonical(_ type: ConstructedNamedTypeSymbol) -> ConstructedNamedTypeSymbol {
+        return types[Monomorphiser.key(type)] ?? type
+    }
+
+    /// The one symbol for a member of an instantiation, so its declaration
+    /// and every call reach one function; the member itself otherwise.
+    public fn canonical(_ member: Symbol) -> Symbol {
+        guard let key = Monomorphiser.memberKey(member) else {
+            return member
+        }
+        if let made = canonicalMembers[key] {
+            return made
+        }
+        canonicalMembers[key] = member
+        return member
+    }
+
+    // A member of an instantiation's identity, or none for a member of an
+    // ordinary type.
+    static fn memberKey(_ member: Symbol) -> String? {
+        if let method = member as? SubstitutedMethodSymbol {
+            if !method.typeArguments.isEmpty {
+                return key(method)
+            }
+            if let container = method.containingSymbol as? ConstructedNamedTypeSymbol {
+                return "\(key(container))::\(signature(method))"
+            }
+            return none
+        }
+        if let property = member as? SubstitutedPropertySymbol {
+            if let container = property.containingSymbol as? ConstructedNamedTypeSymbol {
+                return "\(key(container))::\(property.originalDefinition.name)"
+            }
+        }
+        return none
+    }
+
+    static fn signature(_ method: SubstitutedMethodSymbol) -> String {
+        let definition = method.originalDefinition
+        return "\(definition.name)(\(definition.parameters().map({ $0.type().toDisplayString() }).joined(separator: ",")))"
+    }
+
+    /// Walks a declaration's signatures and bodies for the instantiations
+    /// they reach.
+    public fn seed(_ type: NamedTypeSymbol) {
+        for member in type.getMembers() {
+            signature(member, none, 0)
+            bodies(member, none, 0)
+        }
+    }
+
+    /// Walks every instantiation found, and theirs, to a fixed point.
+    public fn close() {
+        while next < pending.count {
+            let work = pending[next]
+            let depth = pendingDepths[next]
+            next += 1
+            if depth >= Monomorphiser.maxDepth {
+                overflowed = true
+                continue
+            }
+            if let constructed = work.type {
+                for member in constructed.getMembers() {
+                    signature(member, work.map, depth + 1)
+                    bodies(member, work.map, depth + 1)
+                }
+                continue
+            }
+            signature(work.method!, work.map, depth + 1)
+            bodies(work.method!, work.map, depth + 1)
+        }
+    }
+
+    fn signature(_ member: Symbol, _ through: TypeMap?, _ depth: Int) {
+        if let field = member as? FieldSymbol {
+            reach(field.type(), through, depth)
+        } else if let property = member as? PropertySymbol {
+            reach(property.type(), through, depth)
+        } else if let method = member as? MethodSymbol {
+            reach(method.returnType(), through, depth)
+            for parameter in method.parameters() {
+                reach(parameter.type(), through, depth)
+            }
+        }
+    }
+
+    // A body is bound once, against the open definition; what it reaches is
+    // read through the map.
+    fn bodies(_ member: Symbol, _ through: TypeMap?, _ depth: Int) {
+        for body in bodiesOf(Monomorphiser.definition(member)) {
+            for node in body.body.descendantsAndSelf() {
+                if let expression = node as? BoundExpression {
+                    reach(expression.type(), through, depth)
+                    if let invocation = expression as? BoundInvocationExpression, let generic = invocation.method as? SubstitutedMethodSymbol {
+                        reachMethod(generic, through, depth)
+                    }
+                } else if let declaration = node as? BoundLocalDeclarationStatement {
+                    reach(declaration.local.type, through, depth)
+                }
+            }
+        }
+    }
+
+    fn reach(_ symbol: TypeSymbol, _ through: TypeMap?, _ depth: Int) {
+        var type = symbol
+        if let map = through {
+            type = map.substitute(symbol)
+        }
+        if let constructed = type as? ConstructedNamedTypeSymbol, constructed.typeKind == .Struct {
+            let arguments = constructed.typeArguments()
+            if arguments.contains(where: { Monomorphiser.isOpen($0) }) {
+                return
+            }
+            for argument in arguments {
+                reach(argument, none, depth)
+            }
+            add(constructed, depth)
+        } else if let array = type as? ArrayTypeSymbol {
+            reach(array.elementType, none, depth)
+        } else if let buffer = type as? BufferTypeSymbol {
+            reach(buffer.elementType, none, depth)
+        } else if let tuple = type as? TupleTypeSymbol {
+            for element in tuple.elementTypes {
+                reach(element, none, depth)
+            }
+        }
+    }
+
+    // A generic method's instantiation: its arguments through the map, and
+    // only when they are all closed.
+    fn reachMethod(_ method: SubstitutedMethodSymbol, _ through: TypeMap?, _ depth: Int) {
+        if method.typeArguments.isEmpty {
+            return
+        }
+        var arguments: TypeSymbol[>..] = []
+        for argument in method.typeArguments {
+            arguments.append(through?.substitute(argument) ?? argument)
+        }
+        if arguments.contains(where: { Monomorphiser.isOpen($0) }) {
+            return
+        }
+        for argument in arguments {
+            reach(argument, none, depth)
+        }
+        var same = arguments.count == method.typeArguments.count
+        if same {
+            for (i, argument) in arguments.enumerated() {
+                if !argument.equals(method.typeArguments[i]) {
+                    same = false
+                    break
+                }
+            }
+        }
+        let definition = method.originalDefinition
+        let resolved = same ? method : SubstitutedMethodSymbol(definition, method.containingSymbol, TypeMap(definition.typeParameters(), arguments), arguments)
+        let key = Monomorphiser.key(resolved)
+        if methods[key] != none {
+            return
+        }
+        methods[key] = resolved
+        enqueue(Instantiation(type: none, method: resolved, map: TypeMap(definition.typeParameters(), arguments)), depth)
+    }
+
+    fn add(_ constructed: ConstructedNamedTypeSymbol, _ depth: Int) {
+        let key = Monomorphiser.key(constructed)
+        if types[key] != none {
+            return
+        }
+        types[key] = constructed
+        enqueue(Instantiation(type: constructed, method: none, map: TypeMap(constructed.originalDefinition().typeParameters(), constructed.typeArguments())), depth)
+    }
+
+    fn enqueue(_ work: Instantiation, _ depth: Int) {
+        ordered.append(work)
+        pending.append(work)
+        pendingDepths.append(depth)
+    }
+
+    static fn isOpen(_ type: TypeSymbol) -> Bool {
+        if type is TypeParameterSymbol {
+            return true
+        }
+        if let array = type as? ArrayTypeSymbol {
+            return isOpen(array.elementType)
+        }
+        if let buffer = type as? BufferTypeSymbol {
+            return isOpen(buffer.elementType)
+        }
+        if let tuple = type as? TupleTypeSymbol {
+            return tuple.elementTypes.contains(where: { Monomorphiser.isOpen($0) })
+        }
+        if let named = type as? NamedTypeSymbol, named.isConstructed {
+            return named.typeArguments().contains(where: { Monomorphiser.isOpen($0) })
+        }
+        return false
+    }
+
+    static fn definition(_ member: Symbol) -> Symbol {
+        if let method = member as? SubstitutedMethodSymbol {
+            return method.originalDefinition
+        }
+        if let field = member as? SubstitutedFieldSymbol {
+            return field.originalDefinition
+        }
+        if let property = member as? SubstitutedPropertySymbol {
+            return property.originalDefinition
+        }
+        return member
+    }
+
+    static fn key(_ type: ConstructedNamedTypeSymbol) -> String {
+        return "\(type.originalDefinition().toDisplayString())<\(type.typeArguments().map({ $0.toDisplayString() }).joined(separator: ","))>"
+    }
+
+    static fn key(_ method: SubstitutedMethodSymbol) -> String {
+        return "\(method.originalDefinition.toDisplayString())<\(method.typeArguments.map({ $0.toDisplayString() }).joined(separator: ","))>"
+    }
+}

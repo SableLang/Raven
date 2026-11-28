@@ -1,0 +1,144 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.Lowering
+
+// Inheritance, flattened: a derived type takes its bases' storage into its
+// own layout, first, and a copy of each body it inherits and does not
+// override, emitted for it. A call is resolved by the receiver's static
+// type, so `override` is chosen once per derived type at compile time, as
+// monomorphisation chooses for generics; no target has dynamic dispatch.
+
+import Raven.Binding
+import Raven.IR
+import Sable.Collections
+
+extension Lowerer {
+    // The bases of a type, nearest first, up to a protocol or an error.
+    package static fn baseChain(_ type: NamedTypeSymbol) -> NamedTypeSymbol[>..] {
+        var chain: NamedTypeSymbol[>..] = []
+        var current = type.baseType()
+        while let base = current {
+            if base.isErrorType || base.typeKind == .Protocol {
+                break
+            }
+            chain.append(base)
+            current = base.baseType()
+        }
+        return chain
+    }
+
+    static fn isSelfOrBase(_ candidate: NamedTypeSymbol?, _ type: NamedTypeSymbol) -> Bool {
+        guard let wanted = candidate else {
+            return false
+        }
+        if wanted.equals(type) {
+            return true
+        }
+        for base in baseChain(type) {
+            if wanted.equals(base) {
+                return true
+            }
+        }
+        return false
+    }
+
+    // The fields a type's storage holds: its bases', base to derived, then
+    // its own.
+    static fn layoutFields(_ type: NamedTypeSymbol) -> FieldSymbol[>..] {
+        var fields: FieldSymbol[>..] = []
+        let bases = baseChain(type)
+        var i = bases.count - 1
+        while i >= 0 {
+            fields.append(contentsOf: declaredStorage(bases[i]))
+            i -= 1
+        }
+        fields.append(contentsOf: declaredStorage(type))
+        return fields
+    }
+
+    static fn declaredStorage(_ type: NamedTypeSymbol) -> FieldSymbol[>..] {
+        var fields: FieldSymbol[>..] = []
+        for member in type.getMembers() {
+            if let field = member as? FieldSymbol, !field.isConst(), !field.isCompose(), !field.isStream() {
+                fields.append(field)
+            }
+        }
+        return fields
+    }
+
+    // The bodies a type inherits and does not declare, with each copy's
+    // name.
+    fn inheritedBodies(_ type: NamedTypeSymbol) -> MemberBody[>..] {
+        let bases = Lowerer.baseChain(type)
+        if bases.isEmpty {
+            return []
+        }
+        var result: MemberBody[>..] = []
+        var taken = Set<String>()
+        for entry in memberBodies(type, false) {
+            _ = taken.insert(entry.name)
+        }
+        var seen = Set<String>()
+        for baseType in bases {
+            for entry in memberBodies(baseType, false) {
+                // By signature, not name: two overloads are two members, and
+                // the derived type may override one.
+                guard let method = entry.member as? MethodSymbol, seen.insert(Lowerer.signature(method)) else {
+                    continue
+                }
+                if let implementation = Lowerer.findImplementation(type, method), implementation !== method {
+                    // Overridden: the derived type's own pass emits it.
+                    continue
+                }
+                result.append(MemberBody(name: Lowerer.unique(&taken, "\(type.name)_\(functionName(baseType, method))"), member: entry.member, body: entry.body))
+            }
+        }
+        return result
+    }
+
+    static fn signature(_ method: MethodSymbol) -> String {
+        return "\(method.name)(\(method.parameters().map({ $0.type().toDisplayString() }).joined(separator: ",")))"
+    }
+
+    fn declareInheritedFunctions(_ type: NamedTypeSymbol) {
+        let selfType = type.typeKind == .Struct ? structs[SymbolKey(type)] : none
+        let previous = currentSelfType
+        currentSelfType = type
+        for entry in inheritedBodies(type) {
+            declareFunction(entry.name, entry.body, entry.member, type, Lowerer.selfTypeFor(entry.body, selfType))
+        }
+        currentSelfType = previous
+    }
+
+    fn lowerInheritedFunctions(_ type: NamedTypeSymbol, _ add: (IrFunction) -> Void) {
+        let selfType = type.typeKind == .Struct ? structs[SymbolKey(type)] : none
+        let previous = currentSelfType
+        currentSelfType = type
+        for entry in inheritedBodies(type) {
+            add(lowerFunction(entry.name, entry.body, entry.member, type, Lowerer.selfTypeFor(entry.body, selfType)))
+        }
+        currentSelfType = previous
+    }
+
+    // A derived shader takes its bases' interface (bindings, streams,
+    // permutations), its own names unqualified, as the author reads them.
+    fn mergeInheritedInterfaces(_ types: NamedTypeSymbol[:]) {
+        for type in types {
+            if type.typeKind != .Shader {
+                continue
+            }
+            guard let shader = shaders[SymbolKey(type)] else {
+                continue
+            }
+            let bases = Lowerer.baseChain(type)
+            var i = bases.count - 1
+            while i >= 0 {
+                if let source = shaders[SymbolKey(bases[i])] {
+                    Lowerer.mergeInterface(shader, source, false)
+                }
+                i -= 1
+            }
+        }
+    }
+}

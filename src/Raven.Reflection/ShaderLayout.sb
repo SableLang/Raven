@@ -1,0 +1,118 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.Reflection
+
+// Phase 3 brings only the layout rules, as lowering's push-constant check
+// measures a block with them; the rest of Reflection/ is phase 5's.
+
+import Raven.IR
+
+/// The packing rules a block is laid out by.
+@derive(Equatable, Hashable, Debug)
+public enum LayoutRule {
+    /// A uniform buffer's: arrays, structs and matrix columns round up to 16
+    /// bytes.
+    Std140
+    /// A storage buffer's (and a push-constant block's): as std140, less the
+    /// round-up to 16, so a `float[]` packs at 4 bytes.
+    Std430
+}
+
+/// The one implementation of the packing rules: what the backends decorate,
+/// what reflection reports and what a host writes all come from it.
+///
+/// ```sable
+/// let float3 = IrType.Vector(.Float, 3)
+/// assert(ShaderLayout.alignment(float3) == 16 && ShaderLayout.size(float3) == 12)
+/// let (offsets, size) = ShaderLayout.members([float3, IrType.float])
+/// assert(offsets == [0, 12] && size == 16)
+/// assert(ShaderLayout.arrayStride(IrType.Array(IrType.float, 4), .Std140) == 16)
+/// assert(ShaderLayout.arrayStride(IrType.Array(IrType.float, 4), .Std430) == 4)
+/// ```
+public enum ShaderLayout {
+    public static fn alignment(_ type: IrType, _ rule: LayoutRule = .Std140) -> Int {
+        return match type {
+            case .Scalar(let scalar) => scalarSize(scalar)
+            // Two lanes align to twice the component; three and four to four
+            // times, which is why a vec3 leaves a hole behind it.
+            case .Vector(let component, let size) => scalarSize(component) * (size <= 1 ? 1 : size == 2 ? 2 : 4)
+            case .Matrix(_, _, _) => matrixStride(type, rule)
+            // The round-up to 16 here is what std430 drops.
+            case .Array(let element, _) => round(alignment(element, rule), rule)
+            case .Struct(let structType) => structAlignment(structType, rule)
+            default => 4
+        }
+    }
+
+    static fn structAlignment(_ structType: IrStructType, _ rule: LayoutRule) -> Int {
+        var widest = 0
+        for field in structType.fields {
+            let a = alignment(field.type, rule)
+            if a > widest {
+                widest = a
+            }
+        }
+        return round(structType.fields.isEmpty ? 4 : widest, rule)
+    }
+
+    public static fn size(_ type: IrType, _ rule: LayoutRule = .Std140) -> Int {
+        return match type {
+            case .Scalar(let scalar) => scalarSize(scalar)
+            case .Vector(let component, let size) => scalarSize(component) * size
+            case .Matrix(_, _, let columns) => matrixStride(type, rule) * columns
+            case .Array(_, let length) => arrayStride(type, rule) * (length ?? 0)
+            case .Struct(let structType) => members(structType.fields.map({ $0.type }), rule).1
+            default => 4
+        }
+    }
+
+    /// The gap between a matrix's columns: a column is a vector of its rows,
+    /// rounded as an array element is.
+    public static fn matrixStride(_ matrix: IrType, _ rule: LayoutRule = .Std140) -> Int {
+        return round(alignment(matrix.columnType, rule), rule)
+    }
+
+    /// The gap between an array's elements.
+    public static fn arrayStride(_ array: IrType, _ rule: LayoutRule = .Std140) -> Int {
+        guard case .Array(let element, _) = array else {
+            return 0
+        }
+        let size = size(element, rule)
+        let alignment = alignment(element, rule)
+        return round(size > alignment ? size : alignment, rule)
+    }
+
+    /// The byte offset of each of a run of members laid out in order, and the
+    /// block's size.
+    public static fn members(_ members: IrType[:], _ rule: LayoutRule = .Std140) -> (Int[>..], Int) {
+        var offsets: Int[>..] = []
+        var offset = 0
+        var widest = 0
+        for member in members {
+            let a = alignment(member, rule)
+            if a > widest {
+                widest = a
+            }
+            offset = roundUp(offset, a)
+            offsets.append(offset)
+            offset += size(member, rule)
+        }
+        let blockAlignment = round(members.isEmpty ? 4 : widest, rule)
+        return (offsets, roundUp(offset, blockAlignment))
+    }
+
+    // std140 rounds an aggregate's alignment up to 16; std430 keeps it.
+    static fn round(_ alignment: Int, _ rule: LayoutRule) -> Int {
+        return rule == .Std140 ? roundUp(alignment, 16) : alignment
+    }
+
+    // Four bytes, or eight for the 64-bit scalars.
+    static fn scalarSize(_ scalar: IrScalarType) -> Int {
+        return scalar.is64Bit ? 8 : 4
+    }
+
+    static fn roundUp(_ value: Int, _ alignment: Int) -> Int {
+        return (value + alignment - 1) / alignment * alignment
+    }
+}

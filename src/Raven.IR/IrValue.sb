@@ -1,0 +1,221 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.IR
+
+/// A value one instruction defines. Ids are unique within a function and
+/// never reused, so the instructions are in SSA form; what mutates is memory,
+/// reached through an `IrPlace`.
+///
+/// ```sable
+/// assert("\(IrValue(3, IrType.float))" == "%3")
+/// ```
+@derive(Equatable, Hashable)
+public struct IrValue: Formattable {
+    public let id: Int
+    public let type: IrType
+
+    public init(_ id: Int, _ type: IrType) {
+        self.id = id
+        self.type = type
+    }
+
+    public fn format(_ spec: FormatSpec) -> String {
+        return spec.padded("%\(id)")
+    }
+}
+
+/// Where a variable lives, which decides how a backend declares it.
+@derive(Equatable, Hashable, Debug)
+public enum IrVariableKind {
+    /// A shader-level global: a binding, a stream, workgroup storage.
+    Global
+    Parameter
+    Local
+}
+
+/// A named storage slot. Locals stay in memory rather than in SSA values: the
+/// backends want declarations they can name. A variable is itself (`==` is
+/// `===`).
+///
+/// ```sable
+/// assert("\(IrVariable("albedo", IrType.Sampler, .Global))" == "@albedo")
+/// assert("\(IrVariable("n", IrType.float, .Parameter, byReference: true))" == "&n")
+/// assert("\(IrVariable("i", IrType.int, .Local))" == "!i")
+/// ```
+public final class IrVariable: Equatable, Hashable, Formattable {
+    public let name: String
+    public let type: IrType
+    public let kind: IrVariableKind
+    /// A parameter the caller passes by reference (`inout`). Its type stays
+    /// the referent's: the IR has no pointer types.
+    public let isByReference: Bool
+
+    public init(_ name: String, _ type: IrType, _ kind: IrVariableKind, byReference: Bool = false) {
+        self.name = name
+        self.type = type
+        self.kind = kind
+        self.isByReference = byReference
+    }
+
+    var sigil: String {
+        get {
+            return match kind {
+                case .Global    => "@"
+                // `&`, so a dump shows which parameters the caller sees
+                // writes through.
+                case .Parameter => isByReference ? "&" : "$"
+                case .Local     => "!"
+            }
+        }
+    }
+
+    public fn format(_ spec: FormatSpec) -> String {
+        return spec.padded("\(sigil)\(name)")
+    }
+
+    public operator == (lhs: IrVariable, rhs: IrVariable) -> Bool {
+        return lhs === rhs
+    }
+
+    public fn hash(into hasher: inout Hasher) {
+        name.hash(into: &hasher)
+    }
+}
+
+/// One step of a place's access chain.
+///
+/// ```sable
+/// let v = IrType.Vector(.Float, 4)
+/// assert(IrAccess.Swizzle([0, 1]).resultType(v) == IrType.Vector(.Float, 2))
+/// assert(IrAccess.Swizzle([2]).resultType(v) == IrType.float)
+/// assert("\(IrAccess.Swizzle([3, 2]))" == ".wz" && "\(IrAccess.Field(1))" == ".1")
+/// ```
+public union IrAccess: Formattable {
+    /// A struct's field, by index.
+    Field(Int)
+    /// An array's element, a vector's lane or a matrix's column, by a value.
+    /// `m[i]` is a column, as SPIR-V's access chain and GLSL's `[]` give it.
+    Index(IrValue)
+    /// Lanes of a vector: one is a scalar, more a shorter vector.
+    Swizzle(Int[>..])
+}
+
+extension IrAccess {
+    /// The type this step reaches from the input's, void when it does not
+    /// apply.
+    public fn resultType(_ input: IrType) -> IrType {
+        return match self {
+            case .Field(let index)        => IrAccess.fieldType(input, index)
+            case .Index(_)                => IrAccess.elementType(input)
+            case .Swizzle(let components) => IrAccess.swizzleType(input, components.count)
+        }
+    }
+
+    static fn fieldType(_ input: IrType, _ index: Int) -> IrType {
+        if case .Struct(let structType) = input {
+            if index >= 0 && index < structType.fields.count {
+                return structType.fields[index].type
+            }
+        }
+        return IrType.void
+    }
+
+    static fn elementType(_ input: IrType) -> IrType {
+        return match input {
+            case .Array(let element, _)       => element
+            case .Vector(let component, _)    => IrType.Scalar(component)
+            case .Matrix(_, _, _)             => input.columnType
+            default                           => IrType.void
+        }
+    }
+
+    static fn swizzleType(_ input: IrType, _ count: Int) -> IrType {
+        if case .Vector(let component, _) = input {
+            return count == 1 ? IrType.Scalar(component) : IrType.Vector(component, count)
+        }
+        return IrType.void
+    }
+
+    /// The index value, for an index step.
+    public var index: IrValue? {
+        get {
+            if case .Index(let value) = self {
+                return value
+            }
+            return none
+        }
+    }
+
+    public fn format(_ spec: FormatSpec) -> String {
+        let text = match self {
+            case .Field(let index)        => ".\(index)"
+            case .Index(let value)        => "[\(value)]"
+            case .Swizzle(let components) => "." + components.map({ IrAccess.lane($0) }).joined(separator: "")
+        }
+        return spec.padded(text)
+    }
+
+    static fn lane(_ component: Int) -> String {
+        return match component {
+            case 0  => "x"
+            case 1  => "y"
+            case 2  => "z"
+            default => "w"
+        }
+    }
+}
+
+/// A storage location: a variable and a chain of accesses into it, SPIR-V's
+/// access chain and a source target's `a.b[i].xy`.
+///
+/// ```sable
+/// let s = IrStructType("S")
+/// s.setFields([IrField("v", IrType.Vector(.Float, 4))])
+/// let place = IrPlace(IrVariable("s", IrType.Struct(s), .Local)).with(.Field(0)).with(.Swizzle([0, 1]))
+/// assert(place.type == IrType.Vector(.Float, 2) && "\(place)" == "!s.0.xy")
+/// ```
+public struct IrPlace: Formattable {
+    public let root: IrVariable
+    public let chain: IrAccess[>..]
+
+    public init(_ root: IrVariable, _ chain: IrAccess[:] = []) {
+        self.root = root
+        self.chain = chain.toArray()
+    }
+
+    /// The type of the storage it designates.
+    public var type: IrType {
+        get {
+            var type = root.type
+            for access in chain {
+                type = access.resultType(type)
+            }
+            return type
+        }
+    }
+
+    /// It with one more step.
+    public fn with(_ access: IrAccess) -> IrPlace {
+        var steps = chain
+        steps.append(access)
+        return IrPlace(root, steps)
+    }
+
+    /// The values its index steps read.
+    public var indices: IrValue[>..] {
+        get {
+            var values: IrValue[>..] = []
+            for access in chain {
+                if let index = access.index {
+                    values.append(index)
+                }
+            }
+            return values
+        }
+    }
+
+    public fn format(_ spec: FormatSpec) -> String {
+        return spec.padded("\(root)" + chain.map({ "\($0)" }).joined(separator: ""))
+    }
+}

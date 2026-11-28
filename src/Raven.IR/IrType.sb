@@ -1,0 +1,355 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.IR
+
+/// The closed set of shapes an IR type takes.
+@derive(Equatable, Hashable, Debug)
+public enum IrTypeKind {
+    Void
+    Bool
+    Int
+    UInt
+    Float
+    Double
+    /// A 64-bit signed integer: optional on every target, so a reported
+    /// capability.
+    Int64
+    /// A 64-bit unsigned integer.
+    UInt64
+    Vector
+    Matrix
+    Array
+    Struct
+    Texture
+    Sampler
+    /// A texture a shader stores into: no sampler, no mips, a texel format.
+    StorageImage
+    /// The ray-tracing hierarchy a ray query traverses.
+    AccelerationStructure
+    /// A shadow map: a depth image, read through a comparison sampler.
+    DepthTexture
+    /// The comparison sampler a depth texture is read through.
+    ComparisonSampler
+}
+
+/// How many coordinates a texture is sampled with.
+@derive(Equatable, Hashable, Debug)
+public enum IrTextureDimension {
+    Texture2D
+    Texture3D
+    Cube
+}
+
+/// A scalar type.
+///
+/// ```sable
+/// assert(IrScalarType.Float.name == "f32")
+/// assert(IrScalarType.UInt64.isUnsigned && IrScalarType.UInt64.is64Bit)
+/// ```
+@derive(Equatable, Hashable, Debug)
+public enum IrScalarType {
+    Void
+    Bool
+    Int
+    UInt
+    Int64
+    UInt64
+    Float
+    Double
+}
+
+extension IrScalarType {
+    /// Its kind.
+    public var kind: IrTypeKind {
+        get {
+            return match self {
+                case .Void   => IrTypeKind.Void
+                case .Bool   => IrTypeKind.Bool
+                case .Int    => IrTypeKind.Int
+                case .UInt   => IrTypeKind.UInt
+                case .Int64  => IrTypeKind.Int64
+                case .UInt64 => IrTypeKind.UInt64
+                case .Float  => IrTypeKind.Float
+                case .Double => IrTypeKind.Double
+            }
+        }
+    }
+
+    /// The IR dump's spelling: `f32`.
+    public var name: String {
+        get {
+            return match self {
+                case .Void   => "void"
+                case .Bool   => "bool"
+                case .Int    => "i32"
+                case .UInt   => "u32"
+                case .Int64  => "i64"
+                case .UInt64 => "u64"
+                case .Float  => "f32"
+                case .Double => "f64"
+            }
+        }
+    }
+
+    /// Whether it is an integer of either width and either signedness.
+    public var isInteger: Bool => self == .Int || self == .UInt || self == .Int64 || self == .UInt64
+
+    /// Whether it is unsigned, which decides half of SPIR-V's integer opcodes.
+    public var isUnsigned: Bool => self == .UInt || self == .UInt64
+
+    /// Whether it is 64 bits wide: eight bytes of layout, and a capability.
+    public var is64Bit: Bool => self == .Int64 || self == .UInt64 || self == .Double
+}
+
+/// One field of an `IrStructType`.
+public struct IrField {
+    public let name: String
+    public let type: IrType
+
+    public init(_ name: String, _ type: IrType) {
+        self.name = name
+        self.type = type
+    }
+}
+
+/// A user-declared aggregate. Its identity is nominal: two structs of the
+/// same fields are two types, so it equals only itself (`===`). Its fields
+/// are set after it is made, so structs may refer to each other.
+///
+/// ```sable
+/// let a = IrStructType("Light")
+/// a.setFields([IrField("color", IrType.Vector(.Float, 3)), IrField("range", IrType.float)])
+/// assert(a.indexOf("range") == 1 && a.indexOf("x") == -1)
+/// assert(IrType.Struct(a) != IrType.Struct(IrStructType("Light")))
+/// ```
+public final class IrStructType: Equatable, Hashable {
+    var fieldList: IrField[>..] = []
+
+    /// Its name, which the IR dump and the backends write.
+    public let name: String
+
+    public init(_ name: String) {
+        self.name = name
+    }
+
+    /// Its fields, in order.
+    public var fields: IrField[>..] => fieldList
+
+    /// The index of the field of that name, or -1.
+    public fn indexOf(_ fieldName: String) -> Int {
+        for (i, field) in fieldList.enumerated() {
+            if field.name == fieldName {
+                return i
+            }
+        }
+        return -1
+    }
+
+    /// Sets its fields, once every struct they may name exists.
+    public fn setFields(_ fields: IrField[:]) {
+        fieldList = fields.toArray()
+    }
+
+    public operator == (lhs: IrStructType, rhs: IrStructType) -> Bool {
+        return lhs === rhs
+    }
+
+    public fn hash(into hasher: inout Hasher) {
+        name.hash(into: &hasher)
+    }
+}
+
+/// A type of the target-independent IR: much smaller than a `TypeSymbol`,
+/// only what every GPU target represents, so a backend matches on it
+/// exhaustively and anything else is refused during lowering. Equality is
+/// structural but for a struct, which is nominal.
+///
+/// C# had a class per shape; here each is a case (PORTING.md, departures).
+///
+/// ```sable
+/// let v = IrType.Vector(.Float, 4)
+/// assert(v.name == "vec<f32,4>" && v == IrType.Vector(.Float, 4))
+/// assert(IrType.Matrix(.Float, 2, 3).name == "mat<f32,2,3>")
+/// assert(IrType.Matrix(.Float, 2, 3).columnType == IrType.Vector(.Float, 2))
+/// assert(IrType.Array(IrType.int, none).name == "array<i32>")
+/// assert(IrType.Sampler.isOpaque && !IrType.float.isOpaque)
+/// assert(v.componentType == .Float && IrType.Sampler.componentType == .Void)
+/// ```
+@derive(Equatable, Hashable)
+public union IrType: Formattable {
+    /// A scalar.
+    Scalar(IrScalarType)
+    /// A vector of 2 to 4 lanes: its component and size.
+    Vector(IrScalarType, Int)
+    /// A matrix: its component, rows and columns. Named rows first (Raven's
+    /// `mat2x3` is 2 rows by 3 columns); stored column-major, so `m[i]` is a
+    /// column.
+    Matrix(IrScalarType, Int, Int)
+    /// An array: its element and length, none for a runtime-sized one.
+    Array(IrType, Int?)
+    /// A struct.
+    Struct(IrStructType)
+    /// A sampled texture: its dimension and what a sample returns.
+    Texture(IrTextureDimension, IrType)
+    /// A storage image: its dimension, what a load returns and a store takes
+    /// (four components), and its GLSL format qualifier (`rgba16f`).
+    StorageImage(IrTextureDimension, IrType, String)
+    /// A sampler.
+    Sampler
+    /// A ray-tracing acceleration structure.
+    AccelerationStructure
+    /// A depth image, read only by comparison.
+    DepthTexture
+    /// A comparison sampler.
+    ComparisonSampler
+}
+
+extension IrType {
+    public static var void: IrType => IrType.Scalar(.Void)
+    public static var bool: IrType => IrType.Scalar(.Bool)
+    public static var int: IrType => IrType.Scalar(.Int)
+    public static var uint: IrType => IrType.Scalar(.UInt)
+    public static var int64: IrType => IrType.Scalar(.Int64)
+    public static var uint64: IrType => IrType.Scalar(.UInt64)
+    public static var float: IrType => IrType.Scalar(.Float)
+    public static var double: IrType => IrType.Scalar(.Double)
+
+    /// Its shape.
+    public var kind: IrTypeKind {
+        get {
+            return match self {
+                case .Scalar(let scalar)        => scalar.kind
+                case .Vector(_, _)              => IrTypeKind.Vector
+                case .Matrix(_, _, _)           => IrTypeKind.Matrix
+                case .Array(_, _)               => IrTypeKind.Array
+                case .Struct(_)                 => IrTypeKind.Struct
+                case .Texture(_, _)             => IrTypeKind.Texture
+                case .StorageImage(_, _, _)     => IrTypeKind.StorageImage
+                case .Sampler                   => IrTypeKind.Sampler
+                case .AccelerationStructure     => IrTypeKind.AccelerationStructure
+                case .DepthTexture              => IrTypeKind.DepthTexture
+                case .ComparisonSampler         => IrTypeKind.ComparisonSampler
+            }
+        }
+    }
+
+    /// The stable, target-neutral spelling the IR dump uses.
+    public var name: String {
+        get {
+            return match self {
+                case .Scalar(let scalar)                   => scalar.name
+                case .Vector(let component, let size)      => "vec<\(component.name),\(size)>"
+                case .Matrix(let component, let r, let c)  => "mat<\(component.name),\(r),\(c)>"
+                case .Array(let element, let length)       => IrType.arrayName(element, length)
+                case .Struct(let structType)               => structType.name
+                case .Texture(let dimension, _)            => IrType.textureName(dimension)
+                case .StorageImage(let dimension, _, let f) => "image\(dimension == .Texture3D ? "3d" : "2d")<\(f)>"
+                case .Sampler                              => "sampler"
+                case .AccelerationStructure                => "accelerationstructure"
+                case .DepthTexture                         => "depthtexture2d"
+                case .ComparisonSampler                    => "comparisonsampler"
+            }
+        }
+    }
+
+    static fn arrayName(_ element: IrType, _ length: Int?) -> String {
+        if let n = length {
+            return "array<\(element.name),\(n)>"
+        }
+        return "array<\(element.name)>"
+    }
+
+    static fn textureName(_ dimension: IrTextureDimension) -> String {
+        return match dimension {
+            case .Texture2D => "texture2d"
+            case .Texture3D => "texture3d"
+            case .Cube      => "texturecube"
+        }
+    }
+
+    public fn format(_ spec: FormatSpec) -> String {
+        return spec.padded(name)
+    }
+
+    /// The scalar it is, or none.
+    public var scalar: IrScalarType? {
+        get {
+            if case .Scalar(let scalar) = self {
+                return scalar
+            }
+            return none
+        }
+    }
+
+    /// The struct it is, or none.
+    public var structType: IrStructType? {
+        get {
+            if case .Struct(let structType) = self {
+                return structType
+            }
+            return none
+        }
+    }
+
+    public var isVoid: Bool => kind == .Void
+
+    /// Bool, an integer or a real.
+    public var isScalar: Bool => scalar != none && !isVoid
+
+    /// An integer scalar of either width and either signedness.
+    public var isInteger: Bool => scalar?.isInteger ?? false
+
+    /// An unsigned scalar.
+    public var isUnsigned: Bool => scalar?.isUnsigned ?? false
+
+    /// A 64-bit scalar.
+    public var is64Bit: Bool => scalar?.is64Bit ?? false
+
+    /// A handle to something the driver owns (an image, a sampler, an
+    /// acceleration structure): no value representation, so it cannot be
+    /// copied, assigned or kept in function storage. The one list of them,
+    /// so the backends cannot drift apart.
+    public var isOpaque: Bool {
+        get {
+            let k = kind
+            return k == .Texture || k == .Sampler || k == .StorageImage || k == .AccelerationStructure || k == .DepthTexture || k == .ComparisonSampler
+        }
+    }
+
+    /// Scalar (not bool), vector or matrix: what arithmetic applies to.
+    public var isNumeric: Bool => (isScalar && kind != .Bool) || kind == .Vector || kind == .Matrix
+
+    /// The scalar each lane holds; the type itself when it is scalar, void
+    /// when it has no lanes.
+    public var componentType: IrScalarType {
+        get {
+            return match self {
+                case .Scalar(let scalar)       => scalar
+                case .Vector(let component, _) => component
+                case .Matrix(let component, _, _) => component
+                default                        => IrScalarType.Void
+            }
+        }
+    }
+
+    /// A matrix's row: as many lanes as it has columns.
+    public var rowType: IrType {
+        get {
+            if case .Matrix(let component, _, let columns) = self {
+                return .Vector(component, columns)
+            }
+            return IrType.void
+        }
+    }
+
+    /// A matrix's column, which `m[i]` gives: as many lanes as it has rows.
+    public var columnType: IrType {
+        get {
+            if case .Matrix(let component, let rows, _) = self {
+                return .Vector(component, rows)
+            }
+            return IrType.void
+        }
+    }
+}

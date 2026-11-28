@@ -1,0 +1,155 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.Lowering
+
+import Raven.IR
+import Sable.Collections
+
+/// Drops the linked-in library structs and functions nothing in the
+/// compilation reaches: referencing a library must not enlarge a shader that
+/// uses one function of it. Until references come (phase 5) nothing is
+/// imported, and it does nothing.
+///
+/// ```sable
+/// let irModule = IrModule("M")
+/// let used = IrFunction("used", IrType.void)
+/// let unused = IrFunction("unused", IrType.void)
+/// let main = IrFunction("main", IrType.void)
+/// main.body.add(IrInstruction.Call(IrCallInstruction(none, used, [])))
+/// irModule.add(main)
+/// irModule.add(used)
+/// irModule.add(unused)
+/// var imported = Set<IrFunction>()
+/// _ = imported.insert(used)
+/// _ = imported.insert(unused)
+/// ImportPruner.prune(irModule, Set<IrStructType>(), imported)
+/// assert(irModule.functions.map({ $0.name }) == ["main", "used"])
+/// ```
+public enum ImportPruner {
+    /// Removes every imported struct and function the compilation's own code
+    /// does not reach.
+    public static fn prune(_ irModule: IrModule, _ importedStructs: Set<IrStructType>, _ importedFunctions: Set<IrFunction>) {
+        if importedStructs.isEmpty && importedFunctions.isEmpty {
+            return
+        }
+        let keptFunctions = reachableFunctions(irModule, importedFunctions)
+        let keptStructs = usedStructs(irModule, keptFunctions, importedStructs)
+        irModule.prune({ !importedStructs.contains($0) || keptStructs.contains($0) }, { !importedFunctions.contains($0) || keptFunctions.contains($0) })
+    }
+
+    // Every function the compilation's own code reaches, imports included.
+    static fn reachableFunctions(_ irModule: IrModule, _ imported: Set<IrFunction>) -> Set<IrFunction> {
+        var reached = Set<IrFunction>()
+        var pending: IrFunction[>..] = []
+        for function in irModule.allFunctions {
+            if !imported.contains(function) {
+                _ = reached.insert(function)
+                pending.append(function)
+            }
+        }
+        // A binding's declared default is a statement of the shader, and it
+        // can call a function.
+        for shader in irModule.shaders {
+            pending.append(contentsOf: CallGraph.calls(shader.initializer))
+        }
+        var next = 0
+        while next < pending.count {
+            let function = pending[next]
+            next += 1
+            _ = reached.insert(function)
+            for called in CallGraph.calls(function.body) {
+                if !reached.contains(called) {
+                    pending.append(called)
+                }
+            }
+        }
+        return reached
+    }
+
+    // Every struct a kept function's signature, storage or values name, a
+    // struct the compilation declares, or a shader's interface, and the
+    // structs their fields hold.
+    static fn usedStructs(_ irModule: IrModule, _ keptFunctions: Set<IrFunction>, _ imported: Set<IrStructType>) -> Set<IrStructType> {
+        let used = UsedStructs()
+        for structType in irModule.structs {
+            if !imported.contains(structType) {
+                used.note(.Struct(structType))
+            }
+        }
+        for function in keptFunctions {
+            used.note(function.returnType)
+            for variable in function.parameters {
+                used.note(variable.type)
+            }
+            for variable in function.locals {
+                used.note(variable.type)
+            }
+            // A struct can come as a value's type alone: a call's result.
+            used.noteValues(function.body)
+        }
+        for shader in irModule.shaders {
+            for binding in shader.bindings {
+                used.note(binding.type)
+            }
+            for entryPoint in shader.entryPoints {
+                for input in entryPoint.inputs {
+                    used.note(input.type)
+                }
+                for output in entryPoint.outputs {
+                    used.note(output.type)
+                }
+            }
+        }
+        return used.structs
+    }
+}
+
+final class UsedStructs {
+    var structs: Set<IrStructType> = Set<IrStructType>()
+
+    init() { }
+
+    fn note(_ type: IrType) {
+        match type {
+            case .Struct(let structType) => {
+                // A struct's fields bring their types with it.
+                if structs.insert(structType) {
+                    for field in structType.fields {
+                        note(field.type)
+                    }
+                }
+            }
+            case .Array(let element, _) => note(element)
+            case .Texture(_, let sampled) => note(sampled)
+            case .StorageImage(_, let texel, _) => note(texel)
+            default => { }
+        }
+    }
+
+    fn noteValues(_ block: IrBlock) {
+        for statement in block.statements {
+            match statement {
+                case .Instruction(let instruction) => {
+                    if let result = instruction.result {
+                        note(result.type)
+                    }
+                    for operand in instruction.operands {
+                        note(operand.type)
+                    }
+                }
+                case .If(let conditional) => note(conditional.condition.type)
+                case .Loop(let loop) => note(loop.conditionValue.type)
+                case .Return(let value) => {
+                    if let returned = value {
+                        note(returned.type)
+                    }
+                }
+                default => { }
+            }
+            for nested in statement.blocks {
+                noteValues(nested)
+            }
+        }
+    }
+}

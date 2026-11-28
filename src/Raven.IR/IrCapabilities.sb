@@ -1,0 +1,164 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.IR
+
+import Raven.Binding
+import Sable.Collections
+
+/// The names of the target features a module can require, so a host can gate
+/// on them.
+public enum IrCapability {
+    public static let float64: String = "Float64"
+    /// A 64-bit integer anywhere: a type, not an operation.
+    public static let int64: String = "Int64"
+    /// An atomic read-modify-write on a 64-bit integer.
+    public static let int64Atomics: String = "Int64Atomics"
+    public static let texture3D: String = "Texture3D"
+    public static let textureCube: String = "TextureCube"
+    public static let geometry: String = "Geometry"
+    public static let compute: String = "Compute"
+    /// Writing into a texture: a storage image.
+    public static let storageImage: String = "StorageImage"
+    /// A storage image whose format is outside the list every device offers.
+    public static let storageImageExtendedFormats: String = "StorageImageExtendedFormats"
+    /// Tracing rays inline: an acceleration structure, or a `Trace` on one.
+    public static let rayQuery: String = "RayQuery"
+}
+
+/// Which target features a lowered module needs, in ordinal order.
+///
+/// ```sable
+/// let shader = IrShader("S")
+/// shader.add(IrBinding(IrVariable("t", IrType.Texture(.Cube, IrType.Vector(.Float, 4)), .Global), .Texture, 0, none))
+/// let module = IrModule("M")
+/// module.add(shader)
+/// assert(IrCapabilities.of(module) == ["TextureCube"])
+/// ```
+public enum IrCapabilities {
+    public static fn of(_ irModule: IrModule) -> String[>..] {
+        var needed = Set<String>()
+        for shader in irModule.shaders {
+            collect(shader, &needed)
+        }
+        // A free function is reachable only through a shader, so the above
+        // covers it; a struct is not, as one may be used only by a uniform.
+        for structType in irModule.structs {
+            for field in structType.fields {
+                collectType(field.type, &needed)
+            }
+        }
+        return sorted(needed)
+    }
+
+    public static fn of(_ shader: IrShader) -> String[>..] {
+        var needed = Set<String>()
+        collect(shader, &needed)
+        return sorted(needed)
+    }
+
+    static fn sorted(_ names: Set<String>) -> String[>..] {
+        var all = names.toArray()
+        all.sort(by: { $0 < $1 })
+        return all
+    }
+
+    static fn collect(_ shader: IrShader, _ needed: inout Set<String>) {
+        for binding in shader.bindings {
+            collectType(binding.variable.type, &needed)
+        }
+        // Workgroup storage is no binding, and as able to be a `double[]`.
+        for shared in shader.sharedVariables {
+            collectType(shared.variable.type, &needed)
+        }
+        for entryPoint in shader.entryPoints {
+            if entryPoint.stage == .Geometry {
+                _ = needed.insert(IrCapability.geometry)
+            } else if entryPoint.stage == .Compute {
+                _ = needed.insert(IrCapability.compute)
+            }
+            for io in entryPoint.inputs {
+                collectType(io.type, &needed)
+            }
+            for output in entryPoint.outputs {
+                collectType(output.type, &needed)
+            }
+            // Only what the entry point reaches: a helper nothing calls
+            // requires nothing.
+            for function in CallGraph.reachable(entryPoint.function) {
+                collectFunction(function, &needed)
+            }
+        }
+    }
+
+    static fn collectFunction(_ function: IrFunction, _ needed: inout Set<String>) {
+        collectType(function.returnType, &needed)
+        for parameter in function.parameters {
+            collectType(parameter.type, &needed)
+        }
+        for local in function.locals {
+            collectType(local.type, &needed)
+        }
+        for instruction in function.body.instructions() {
+            collectInstruction(instruction, &needed)
+        }
+    }
+
+    static fn collectInstruction(_ instruction: IrInstruction, _ needed: inout Set<String>) {
+        // The two whose opcode asks for what their types do not: a 64-bit
+        // atomic needs Int64Atomics as well as Int64, and a trace needs
+        // RayQuery though its result is only a float4.
+        if case .Atomic(let atomic) = instruction {
+            if atomic.place.type.isScalar && atomic.place.type.is64Bit {
+                _ = needed.insert(IrCapability.int64Atomics)
+            }
+        } else if case .Intrinsic(let intrinsic) = instruction {
+            if intrinsic.intrinsic == .TraceRayQuery {
+                _ = needed.insert(IrCapability.rayQuery)
+            }
+        }
+        // Every value is typed, so its type is enough: an operand was some
+        // instruction's result.
+        if let result = instruction.result {
+            collectType(result.type, &needed)
+        }
+    }
+
+    static fn collectType(_ type: IrType, _ needed: inout Set<String>) {
+        match type {
+            case .Scalar(let scalar) => {
+                if scalar == .Double {
+                    _ = needed.insert(IrCapability.float64)
+                } else if scalar == .Int64 || scalar == .UInt64 {
+                    _ = needed.insert(IrCapability.int64)
+                }
+            }
+            case .Vector(let component, _) => collectType(.Scalar(component), &needed)
+            case .Matrix(let component, _, _) => collectType(.Scalar(component), &needed)
+            case .Array(let element, _) => collectType(element, &needed)
+            case .Texture(let dimension, let sampled) => {
+                if dimension == .Texture3D {
+                    _ = needed.insert(IrCapability.texture3D)
+                } else if dimension == .Cube {
+                    _ = needed.insert(IrCapability.textureCube)
+                }
+                collectType(sampled, &needed)
+            }
+            case .StorageImage(let dimension, let texel, let format) => {
+                _ = needed.insert(IrCapability.storageImage)
+                if ImageFormats.lookup(format)?.requiresExtendedFormats ?? false {
+                    _ = needed.insert(IrCapability.storageImageExtendedFormats)
+                }
+                if dimension == .Texture3D {
+                    _ = needed.insert(IrCapability.texture3D)
+                }
+                collectType(texel, &needed)
+            }
+            case .AccelerationStructure => _ = needed.insert(IrCapability.rayQuery)
+            // Not into a struct: its fields are collected once from the
+            // module's structs, and a walk here would loop on one that holds
+            // itself.
+            default => { }
+        }
+    }
+}

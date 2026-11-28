@@ -1,0 +1,240 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.IR
+
+import Raven.Binding
+import Sable.Text
+
+/// Writes a module or a function as stable, readable text: the IR's golden
+/// form, which makes a change in lowering visible in review.
+///
+/// ```sable
+/// let function = IrFunction("Half", IrType.float)
+/// let x = function.addParameter("x", IrType.float)
+/// let loaded = function.newValue(IrType.float)
+/// function.body.add(IrInstruction.Load(IrLoadInstruction(loaded, IrPlace(x))))
+/// let half = function.newValue(IrType.float)
+/// function.body.add(IrInstruction.Constant(IrConstantInstruction(half, .Float(0.5))))
+/// let product = function.newValue(IrType.float)
+/// function.body.add(IrInstruction.Binary(IrBinaryInstruction(product, .Multiply, loaded, half)))
+/// function.body.add(IrStatement.Return(product))
+/// assert(IrPrinter.print(function) == "func Half($x : f32) : f32\n  %0 = load $x : f32\n  %1 = const 0.5f : f32\n  %2 = multiply %0, %1 : f32\n  return %2\nend\n")
+/// ```
+public enum IrPrinter {
+    /// The module: its structs, its free functions, then its shaders.
+    public static fn print(_ irModule: IrModule) -> String {
+        let writer = IrWriter()
+        writer.line("module \(irModule.name)")
+        for structType in irModule.structs {
+            writer.blank()
+            printStruct(writer, structType)
+        }
+        for function in irModule.functions {
+            writer.blank()
+            printFunction(writer, function)
+        }
+        for shader in irModule.shaders {
+            writer.blank()
+            printShader(writer, shader)
+        }
+        return writer.text()
+    }
+
+    /// One function.
+    public static fn print(_ function: IrFunction) -> String {
+        let writer = IrWriter()
+        printFunction(writer, function)
+        return writer.text()
+    }
+
+    static fn printStruct(_ writer: IrWriter, _ structType: IrStructType) {
+        writer.line("struct \(structType.name)")
+        writer.indent()
+        for field in structType.fields {
+            writer.line("\(field.name) : \(field.type.name)")
+        }
+        writer.outdent()
+        writer.line("end")
+    }
+
+    static fn printShader(_ writer: IrWriter, _ shader: IrShader) {
+        writer.line("shader \(shader.name)")
+        writer.indent()
+        // What it can be varied by: folded out of every body by now, so the
+        // dump is the one place it shows.
+        for parameter in shader.valueParameters {
+            writer.line("parameter \(parameter.name) : \(parameter.type.name)")
+        }
+        for permutation in shader.permutations {
+            let value = permutation.defaultValue == none ? "" : " = \(formatConstant(permutation.defaultValue))"
+            writer.line("permutation \(permutation.name) : \(permutation.type.name)\(value)")
+        }
+        for binding in shader.bindings {
+            let semantic = binding.semantic == none ? "" : " semantic \"\(binding.semantic!)\""
+            writer.line("binding \("\(binding.kind)".lowercased()) \(binding.variable) : \(binding.type.name) slot \(binding.slot)\(semantic)")
+        }
+        // The globals that are not bindings: a body names them like any
+        // other, so a dump without them loads from what nothing declared.
+        for stream in shader.streams {
+            writer.line("stream \(stream.variable) : \(stream.type.name)")
+        }
+        for shared in shader.sharedVariables {
+            writer.line("groupshared \(shared.variable) : \(shared.type.name)")
+        }
+        for entryPoint in shader.entryPoints {
+            let output = entryPoint.outputs.isEmpty ? "" : " -> " + entryPoint.outputs.map({ IrPrinter.describe($0) }).joined(separator: ", ")
+            let inputs = entryPoint.inputs.map({ IrPrinter.describe($0) }).joined(separator: ", ")
+            writer.line("entry \(entryPoint.stage.name) \(entryPoint.function.name)(\(inputs))\(output)")
+        }
+        if !shader.initializer.statements.isEmpty {
+            writer.blank()
+            writer.line("init")
+            writer.indent()
+            printStatements(writer, shader.initializer)
+            writer.outdent()
+            writer.line("end")
+        }
+        for function in shader.functions {
+            writer.blank()
+            printFunction(writer, function)
+        }
+        writer.outdent()
+        writer.line("end")
+    }
+
+    static fn describe(_ io: IrStageIo) -> String {
+        let semantic = io.semantic == none ? "" : " \"\(io.semantic!)\""
+        return "\(io.name) : \(io.type.name)\(semantic)"
+    }
+
+    static fn printFunction(_ writer: IrWriter, _ function: IrFunction) {
+        let parameters = function.parameters.map({ "\($0) : \($0.type.name)" }).joined(separator: ", ")
+        writer.line("func \(function.name)(\(parameters)) : \(function.returnType.name)")
+        writer.indent()
+        for local in function.locals {
+            writer.line("local \(local) : \(local.type.name)")
+        }
+        printStatements(writer, function.body)
+        writer.outdent()
+        writer.line("end")
+    }
+
+    static fn printStatements(_ writer: IrWriter, _ block: IrBlock) {
+        for statement in block.statements {
+            printStatement(writer, statement)
+        }
+    }
+
+    static fn printBlock(_ writer: IrWriter, _ block: IrBlock) {
+        writer.indent()
+        printStatements(writer, block)
+        writer.outdent()
+    }
+
+    static fn printStatement(_ writer: IrWriter, _ statement: IrStatement) {
+        match statement {
+            case .Block(let block) => printStatements(writer, block)
+            case .Instruction(let instruction) => writer.line(format(instruction))
+            case .If(let conditional) => {
+                writer.line("if \(conditional.condition)")
+                printBlock(writer, conditional.then)
+                if let otherwise = conditional.otherwise {
+                    writer.line("else")
+                    printBlock(writer, otherwise)
+                }
+                writer.line("end")
+            }
+            case .Loop(let loop) => {
+                writer.line("loop")
+                writer.indent()
+                writer.line("cond")
+                printBlock(writer, loop.condition)
+                writer.line("test \(loop.conditionValue) \(loop.testBeforeBody ? "before-body" : "after-body")")
+                writer.line("body")
+                printBlock(writer, loop.body)
+                if let step = loop.step {
+                    writer.line("step")
+                    printBlock(writer, step)
+                }
+                writer.outdent()
+                writer.line("end")
+            }
+            case .Return(let value) => writer.line(value == none ? "return" : "return \(value!)")
+            case .Break => writer.line("break")
+            case .Continue => writer.line("continue")
+            case .Discard => writer.line("discard")
+        }
+    }
+
+    /// One instruction as the dump writes it: `%2 = multiply %0, %1 : f32`.
+    public static fn format(_ instruction: IrInstruction) -> String {
+        let body = match instruction {
+            case .Constant(let i)    => "const \(formatConstant(i.value))"
+            case .Load(let i)        => "load \(i.place)"
+            case .Store(let i)       => "store \(i.place), \(i.value)"
+            case .ArrayLength(let i) => "length \(i.place)"
+            case .Atomic(let i)      => "atomic.\(i.op.name) \(i.place), \(i.value)" + (i.comparand == none ? "" : ", \(i.comparand!)")
+            case .Unary(let i)       => "\(i.op.name) \(i.operand)"
+            case .Binary(let i)      => "\(i.op.name) \(i.left), \(i.right)"
+            case .Convert(let i)     => "convert.\(i.conversionKind.name) \(i.operand)"
+            case .Intrinsic(let i)   => "intrinsic.\(i.intrinsic.name) \(join(i.arguments))".trimmedEnd()
+            case .Call(let i)        => "call \(i.function.name)(\(i.arguments.map({ "\($0)" }).joined(separator: ", ")))"
+            case .Construct(let i)   => "construct \(join(i.arguments))".trimmedEnd()
+            case .Extract(let i)     => "extract \(i.source)\(i.chain.map({ "\($0)" }).joined(separator: ""))"
+            case .Select(let i)      => "select \(i.condition), \(i.whenTrue), \(i.whenFalse)"
+        }
+        if let result = instruction.result {
+            return "\(result) = \(body) : \(result.type.name)"
+        }
+        return body
+    }
+
+    static fn join(_ values: IrValue[:]) -> String {
+        return values.map({ "\($0)" }).joined(separator: ", ")
+    }
+
+    /// A constant as the dump writes it: `zero`, `true`, `0.5f`, `2`.
+    public static fn formatConstant(_ value: ConstantValue?) -> String {
+        guard let constant = value else {
+            return "zero"
+        }
+        return match constant {
+            case .Bool(let flag) => flag ? "true" : "false"
+            case .Float(_)       => "\(constant)f"
+            default              => "\(constant)"
+        }
+    }
+}
+
+// The dump's text, a line at a time, two spaces an indent.
+final class IrWriter {
+    let builder: TextBuilder = TextBuilder()
+    var depth: Int = 0
+
+    init() { }
+
+    fn indent() {
+        depth += 1
+    }
+
+    fn outdent() {
+        depth -= 1
+    }
+
+    fn line(_ text: String) {
+        for _ in 0..<depth * 2 {
+            builder.append(' ')
+        }
+        builder.append(text)
+        builder.append('\n')
+    }
+
+    fn blank() {
+        builder.append('\n')
+    }
+
+    fn text() -> String {
+        return builder.build()
+    }
+}

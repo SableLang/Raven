@@ -1,0 +1,77 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.IR
+
+import Sable.Collections
+
+/// Which functions an entry point reaches. Every backend needs it (a stage
+/// is the functions it calls), and so does lowering's stage checks, which is
+/// why it is here rather than with the backends as in C#.
+///
+/// ```sable
+/// let helper = IrFunction("helper", IrType.void)
+/// let main = IrFunction("main", IrType.void)
+/// main.body.add(IrInstruction.Call(IrCallInstruction(none, helper, [])))
+/// assert(CallGraph.reachable(main).map({ $0.name }) == ["main", "helper"])
+/// assert(CallGraph.inCallOrder(main).map({ $0.name }) == ["helper", "main"])
+/// ```
+public enum CallGraph {
+    /// The functions a block calls, in order, as often as it calls them.
+    public static fn calls(_ block: IrBlock) -> IrFunction[>..] {
+        var found: IrFunction[>..] = []
+        collect(block, &found)
+        return found
+    }
+
+    static fn collect(_ block: IrBlock, _ found: inout IrFunction[>..]) {
+        for statement in block.statements {
+            if case .Instruction(let instruction) = statement {
+                if case .Call(let call) = instruction {
+                    found.append(call.function)
+                }
+                continue
+            }
+            for nested in statement.blocks {
+                collect(nested, &found)
+            }
+        }
+    }
+
+    /// The entry and every function it reaches, breadth first.
+    public static fn reachable(_ entry: IrFunction) -> IrFunction[>..] {
+        var reached = Set<IrFunction>()
+        var order: IrFunction[>..] = []
+        var pending: IrFunction[>..] = [entry]
+        var next = 0
+        while next < pending.count {
+            let function = pending[next]
+            next += 1
+            if !reached.insert(function) {
+                continue
+            }
+            order.append(function)
+            pending.append(contentsOf: calls(function.body))
+        }
+        return order
+    }
+
+    /// The reachable functions, every callee before its callers: the order
+    /// a target that declares before use emits them in.
+    public static fn inCallOrder(_ entry: IrFunction) -> IrFunction[>..] {
+        var ordered: IrFunction[>..] = []
+        var visited = Set<IrFunction>()
+        visit(entry, &ordered, &visited)
+        return ordered
+    }
+
+    static fn visit(_ function: IrFunction, _ ordered: inout IrFunction[>..], _ visited: inout Set<IrFunction>) {
+        if !visited.insert(function) {
+            return
+        }
+        for callee in calls(function.body) {
+            visit(callee, &ordered, &visited)
+        }
+        ordered.append(function)
+    }
+}

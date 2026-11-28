@@ -1,0 +1,46 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.Lowering
+
+// The compilation's lowering entry points. In C# a caller went to
+// `Lowerer.Lower(compilation, bag)`; that stays, and these say the same from
+// the compilation, which cannot itself name the lowerer: Raven.Lowering
+// comes after Raven.Binding, and modules may not refer to each other in a
+// circle.
+
+import Raven.Binding
+import Raven.Diagnostics
+import Raven.IR
+
+extension Compilation {
+    /// The compilation, lowered (`Lowerer.lower`): what the target cannot take
+    /// goes in the bag. Not verified.
+    ///
+    /// ```sable
+    /// let tree = RavenSyntaxTree.parse("package A\n\nstruct Light {\n    var color: float3\n}\n", path: "L.rvn")
+    /// let bag = DiagnosticBag()
+    /// let lowered = Compilation.create("Test", [tree]).lower(bag)
+    /// assert(bag.isEmpty && lowered.structs[0].name == "Light")
+    /// ```
+    public fn lower(_ diagnostics: DiagnosticBag) -> IrModule {
+        return Lowerer.lower(self, diagnostics)
+    }
+
+    /// The compilation, lowered and verified: what binding, lowering and the
+    /// verifier report, in the order of each; the module whatever was
+    /// reported.
+    ///
+    /// ```sable
+    /// let tree = RavenSyntaxTree.parse("package A\n\nshader S {\n    [FragmentShader]\n    func Fragment(): float4 => float4(1)\n}\n", path: "S.rvn")
+    /// let (lowered, diagnostics) = Compilation.create("Test", [tree]).lowerAndVerify()
+    /// assert(diagnostics.isEmpty && lowered.shaders.count == 1)
+    /// ```
+    public fn lowerAndVerify() -> (IrModule, Diagnostic[>..]) {
+        let bag = DiagnosticBag()
+        bag.add(contentsOf: getDiagnostics())
+        let lowered = Lowerer.lower(self, bag)
+        _ = IrVerifier.verify(lowered, bag)
+        return (lowered, bag.toArray())
+    }
+}

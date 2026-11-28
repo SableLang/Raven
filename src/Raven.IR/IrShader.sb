@@ -1,0 +1,285 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.IR
+
+import Raven.Binding
+
+/// What a binding is to the host.
+@derive(Equatable, Hashable, Debug)
+public enum IrBindingKind {
+    Uniform
+    Texture
+    Sampler
+    /// A storage buffer: a block of its own, laid out std430, holding one
+    /// runtime-sized array.
+    StorageBuffer
+    StorageImage
+    /// The ray-tracing hierarchy a ray query traverses.
+    AccelerationStructure
+    /// A member of the one small block the host writes into the command
+    /// buffer.
+    PushConstant
+}
+
+/// One resource a shader expects from the host. Slots count per kind, in
+/// declaration order.
+public final class IrBinding {
+    public let variable: IrVariable
+    public let kind: IrBindingKind
+    public let slot: Int
+    /// Whether the shader may store into it: a `RWBuffer` or a storage image.
+    public let isWritable: Bool
+    public let resourceSet: ResourceSet
+    /// The initialiser the author wrote (`var exposure: float = 1f`), for
+    /// the host to fill the block with; none when there was none.
+    public let defaultValue: ConstantValue?
+    public let semantic: String?
+    /// The host-visible name: the variable's, unless a shader it composes
+    /// gave it (`Fog.density`).
+    public let name: String
+    /// One resource for the whole compilation, recognised by its name
+    /// (`[Shared]`), rather than one per shader that declares it.
+    public let isShared: Bool
+    /// The index of the material record a draw reads.
+    public let isMaterialIndex: Bool
+    /// Bound at an offset the host moves per draw (`[DynamicOffset]`).
+    public let isDynamicOffset: Bool
+
+    public init(_ variable: IrVariable, _ kind: IrBindingKind, _ slot: Int, _ semantic: String?, resourceSet: ResourceSet = .PerMaterial, name: String? = none, writable: Bool = false, defaultValue: ConstantValue? = none, shared: Bool = false, materialIndex: Bool = false, dynamicOffset: Bool = false) {
+        self.variable = variable
+        self.kind = kind
+        self.slot = slot
+        self.semantic = semantic
+        self.resourceSet = resourceSet
+        self.name = name ?? variable.name
+        self.isWritable = writable
+        self.defaultValue = defaultValue
+        self.isShared = shared
+        self.isMaterialIndex = materialIndex
+        self.isDynamicOffset = dynamicOffset
+    }
+
+    public var type: IrType => variable.type
+}
+
+/// One value of a stage's interface: an input (a parameter) or an output.
+public struct IrStageIo {
+    /// The interface variable's name.
+    public let name: String
+    public let type: IrType
+    public let semantic: String?
+    /// For a fragment stage's render target, the index of its member in the
+    /// returned struct; none otherwise.
+    public let member: Int?
+    public let interpolation: InterpolationMode
+
+    public init(_ name: String, _ type: IrType, _ semantic: String?, member: Int? = none, interpolation: InterpolationMode = .Smooth) {
+        self.name = name
+        self.type = type
+        self.semantic = semantic
+        self.member = member
+        self.interpolation = interpolation
+    }
+}
+
+/// An interstage value a shader declares with `stream`: written by one
+/// stage, read by a later one. A stream is itself (`==` is `===`).
+public final class IrStream: Equatable, Hashable, Formattable {
+    public let variable: IrVariable
+    /// How the rasteriser interpolates it.
+    public let interpolation: InterpolationMode
+
+    public init(_ variable: IrVariable, _ interpolation: InterpolationMode = .Smooth) {
+        self.variable = variable
+        self.interpolation = interpolation
+    }
+
+    public var name: String => variable.name
+    public var type: IrType => variable.type
+
+    public fn format(_ spec: FormatSpec) -> String {
+        return spec.padded(name)
+    }
+
+    public operator == (lhs: IrStream, rhs: IrStream) -> Bool {
+        return lhs === rhs
+    }
+
+    public fn hash(into hasher: inout Hasher) {
+        variable.hash(into: &hasher)
+    }
+}
+
+/// Storage one workgroup shares, declared `groupshared`.
+public final class IrSharedVariable: Formattable {
+    public let variable: IrVariable
+
+    public init(_ variable: IrVariable) {
+        self.variable = variable
+    }
+
+    public var name: String => variable.name
+    public var type: IrType => variable.type
+
+    public fn format(_ spec: FormatSpec) -> String {
+        return spec.padded(name)
+    }
+}
+
+/// A `[Permutation]` key the shader declares, with its default.
+public struct IrPermutation {
+    public let name: String
+    public let type: IrType
+    public let defaultValue: ConstantValue?
+
+    public init(_ name: String, _ type: IrType, _ defaultValue: ConstantValue?) {
+        self.name = name
+        self.type = type
+        self.defaultValue = defaultValue
+    }
+}
+
+/// A `val` type parameter the shader declares (`shader Blur<val Taps: int>`).
+public struct IrValueParameter {
+    public let name: String
+    public let type: IrType
+
+    public init(_ name: String, _ type: IrType) {
+        self.name = name
+        self.type = type
+    }
+}
+
+/// An entry point: a stage, its function, and its interface, which lowering
+/// narrows once every body is known (the streams each stage reads and
+/// writes, the inputs it reads, the render targets it writes).
+public final class IrEntryPoint {
+    var outputList: IrStageIo[>..]
+    var streamInputList: IrStream[>..] = []
+    var streamOutputList: IrStream[>..] = []
+    var privateStreamList: IrStream[>..] = []
+    var sharedList: IrSharedVariable[>..] = []
+    var inputsReadList: Bool[>..] = []
+
+    public let stage: ShaderStage
+    public let function: IrFunction
+    public let inputs: IrStageIo[>..]
+    /// The workgroup size, on a compute stage and nowhere else.
+    public let workgroupSize: WorkgroupSize?
+
+    public init(_ stage: ShaderStage, _ function: IrFunction, _ inputs: IrStageIo[:], _ outputs: IrStageIo[:], _ workgroupSize: WorkgroupSize? = none) {
+        self.stage = stage
+        self.function = function
+        self.inputs = inputs.toArray()
+        self.outputList = outputs.toArray()
+        self.workgroupSize = workgroupSize
+        self.inputsReadList = inputs.map({ _ in true })
+    }
+
+    /// Its outputs, in location order; none when it returns nothing.
+    public var outputs: IrStageIo[>..] => outputList
+
+    /// Its one output, when it has exactly one.
+    public var output: IrStageIo? => outputList.count == 1 ? outputList[0] : none
+
+    /// The shader's streams it reads, in declaration order.
+    public var streamInputs: IrStream[>..] => streamInputList
+
+    /// The streams it writes that a later stage reads.
+    public var streamOutputs: IrStream[>..] => streamOutputList
+
+    /// The streams it writes that no stage of the shader reads: they take no
+    /// location and are private globals.
+    public var privateStreams: IrStream[>..] => privateStreamList
+
+    /// The shader's `groupshared` variables its reachable code touches, in
+    /// declaration order.
+    public var sharedVariables: IrSharedVariable[>..] => sharedList
+
+    /// Which of its inputs its code reads, by position.
+    public var inputsRead: Bool[>..] => inputsReadList
+
+    public fn readsInput(_ index: Int) -> Bool {
+        return inputsReadList[index]
+    }
+
+    package fn setInputsRead(_ read: Bool[:]) {
+        inputsReadList = read.toArray()
+    }
+
+    package fn setStreams(_ inputs: IrStream[:], _ outputs: IrStream[:], _ privates: IrStream[:]) {
+        streamInputList = inputs.toArray()
+        streamOutputList = outputs.toArray()
+        privateStreamList = privates.toArray()
+    }
+
+    package fn setSharedVariables(_ shared: IrSharedVariable[:]) {
+        sharedList = shared.toArray()
+    }
+
+    package fn setOutputs(_ pruned: IrStageIo[:]) {
+        outputList = pruned.toArray()
+    }
+}
+
+/// A lowered shader: its bindings, its functions, its entry points, and what
+/// it may be varied by.
+public final class IrShader: Formattable {
+    var bindingList: IrBinding[>..] = []
+    var entryPointList: IrEntryPoint[>..] = []
+    var functionList: IrFunction[>..] = []
+    var permutationList: IrPermutation[>..] = []
+    var sharedList: IrSharedVariable[>..] = []
+    var streamList: IrStream[>..] = []
+    var valueParameterList: IrValueParameter[>..] = []
+
+    public let name: String
+    /// The stores that give bindings their declared defaults.
+    public let initializer: IrBlock = IrBlock()
+
+    public init(_ name: String) {
+        self.name = name
+    }
+
+    public var bindings: IrBinding[>..] => bindingList
+    public var functions: IrFunction[>..] => functionList
+    public var entryPoints: IrEntryPoint[>..] => entryPointList
+    /// Its interstage values, in declaration order.
+    public var streams: IrStream[>..] => streamList
+    public var sharedVariables: IrSharedVariable[>..] => sharedList
+    public var permutations: IrPermutation[>..] => permutationList
+    public var valueParameters: IrValueParameter[>..] => valueParameterList
+
+    public fn format(_ spec: FormatSpec) -> String {
+        return spec.padded(name)
+    }
+
+    public fn add(_ binding: IrBinding) {
+        bindingList.append(binding)
+    }
+
+    public fn add(_ function: IrFunction) {
+        functionList.append(function)
+    }
+
+    public fn add(_ entryPoint: IrEntryPoint) {
+        entryPointList.append(entryPoint)
+    }
+
+    public fn add(_ permutation: IrPermutation) {
+        permutationList.append(permutation)
+    }
+
+    public fn add(_ shared: IrSharedVariable) {
+        sharedList.append(shared)
+    }
+
+    public fn add(_ stream: IrStream) {
+        streamList.append(stream)
+    }
+
+    public fn add(_ parameter: IrValueParameter) {
+        valueParameterList.append(parameter)
+    }
+}

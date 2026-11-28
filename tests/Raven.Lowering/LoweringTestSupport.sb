@@ -1,0 +1,110 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module LoweringTestSupport
+
+// What the tests of lowering share: Vixen's LoweringTestBase. A source is
+// parsed, bound with no diagnostic, lowered and verified; a test asks the
+// module, a function's dump, or the diagnostics.
+
+import Raven.Binding
+import Raven.Diagnostics
+import Raven.IR
+import Raven.Lowering
+import Raven.Parsing
+import SemanticTestSupport
+import Sable.Testing
+
+/// A module and what lowering and the verifier reported.
+public struct LoweredModule {
+    public let irModule: IrModule
+    public let diagnostics: Diagnostic[>..]
+}
+
+/// The source lowered and verified, which must bind and lower cleanly:
+/// C#'s `Lower`.
+public fn lower(_ source: String) -> IrModule {
+    let lowered = lowerWithDiagnostics(source)
+    expect(lowered.diagnostics.isEmpty, "Expected no lowering diagnostics, got:\n\(listing(lowered.diagnostics))")
+    return lowered.irModule
+}
+
+/// The source lowered and verified, with whatever that reported; it must
+/// bind cleanly.
+public fn lowerWithDiagnostics(_ source: String) -> LoweredModule {
+    let compilation = compileCleanly(source, PermutationValues.empty, ComposeBindings.empty)
+    let bag = DiagnosticBag()
+    let lowered = Lowerer.lower(compilation, bag)
+    _ = IrVerifier.verify(lowered, bag)
+    return LoweredModule(irModule: lowered, diagnostics: bag.toArray())
+}
+
+/// The source lowered with these permutation values, verified, which must
+/// bind and lower cleanly.
+public fn lower(_ source: String, _ values: PermutationValues) -> IrModule {
+    let compilation = compileCleanly(source, values, ComposeBindings.empty)
+    let bag = DiagnosticBag()
+    let lowered = Lowerer.lower(compilation, bag)
+    _ = IrVerifier.verify(lowered, bag)
+    expect(bag.isEmpty, "Expected no lowering diagnostics, got:\n\(listing(bag.toArray()))")
+    return lowered
+}
+
+/// What lowering alone reports, not verifying, bound or not: C#'s
+/// `LoweringDiagnosticsOf`.
+public fn loweringDiagnosticsOf(_ source: String, _ compose: ComposeBindings = ComposeBindings.empty) -> Diagnostic[>..] {
+    let tree = RavenSyntaxTree.parse(source, path: "Test.rvn")
+    expect(tree.diagnostics.isEmpty, "syntax errors: \(listing(tree.diagnostics))")
+    let compilation = Compilation.create("Test", PermutationValues.empty, compose, [tree])
+    let bag = DiagnosticBag()
+    _ = Lowerer.lower(compilation, bag)
+    return bag.toArray()
+}
+
+/// A compilation of the source that binds with no diagnostic.
+public fn compileCleanly(_ source: String, _ values: PermutationValues, _ compose: ComposeBindings) -> Compilation {
+    let tree = RavenSyntaxTree.parse(source, path: "Test.rvn")
+    expect(tree.diagnostics.isEmpty, "syntax errors: \(listing(tree.diagnostics))")
+    let compilation = Compilation.create("Test", values, compose, [tree])
+    let semantic = compilation.getDiagnostics()
+    expect(semantic.isEmpty, "Expected no semantic diagnostics, got:\n\(listing(semantic))")
+    return compilation
+}
+
+/// The one function of that name, printed.
+public fn printFunction(_ irModule: IrModule, _ name: String) -> String {
+    return IrPrinter.print(findFunction(irModule, name))
+}
+
+/// The one function of that name in the module, a shader's or not.
+public fn findFunction(_ irModule: IrModule, _ name: String) -> IrFunction {
+    let found = irModule.allFunctions.filter({ $0.name == name })
+    require(found.count == 1, "\(found.count) functions named '\(name)' in [\(irModule.allFunctions.map({ $0.name }).joined(separator: ", "))]")
+    return found[0]
+}
+
+/// The one shader of that name.
+public fn findShader(_ irModule: IrModule, _ name: String) -> IrShader {
+    let found = irModule.shaders.filter({ $0.name == name })
+    require(found.count == 1, "\(found.count) shaders named '\(name)'")
+    return found[0]
+}
+
+/// The one struct of that name.
+public fn findStruct(_ irModule: IrModule, _ name: String) -> IrStructType {
+    let found = irModule.structs.filter({ $0.name == name })
+    require(found.count == 1, "\(found.count) structs named '\(name)'")
+    return found[0]
+}
+
+/// The instructions of a function's body, nested ones too, in order.
+public fn instructions(_ function: IrFunction) -> IrInstruction[>..] {
+    return function.body.instructions()
+}
+
+/// What the verifier says of the module, as messages.
+public fn verifierMessages(_ irModule: IrModule) -> String[>..] {
+    let bag = DiagnosticBag()
+    _ = IrVerifier.verify(irModule, bag)
+    return bag.toArray().map({ $0.message })
+}

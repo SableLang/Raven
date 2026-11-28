@@ -1,0 +1,168 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.IR
+
+import Sable.Collections
+
+/// A function: a signature, its local storage and a structured body. It owns
+/// value numbering, so `%0` means one thing throughout it and nothing outside
+/// it. A function is itself (`==` is `===`).
+///
+/// ```sable
+/// let function = IrFunction("Shade", IrType.float)
+/// let x = function.addParameter("x", IrType.float)
+/// let local = function.addLocal("x", IrType.float)
+/// assert(local.name == "x#1" && x.kind == .Parameter)
+/// let value = function.newValue(IrType.float)
+/// assert(value.id == 0 && function.valueCount == 1)
+/// assert("\(function)" == "Shade(f32) : f32")
+/// ```
+public final class IrFunction: Equatable, Hashable, Formattable {
+    var parameterList: IrVariable[>..] = []
+    var localList: IrVariable[>..] = []
+    var names: Set<String> = Set<String>()
+    var nextValue: Int = 0
+
+    public let name: String
+    public let returnType: IrType
+    /// The body; empty for a declaration with none.
+    public let body: IrBlock = IrBlock()
+    /// Whether its floating-point arithmetic may not be fused (a multiply
+    /// and an add rounded once): per function, never passed to a callee.
+    public var noContraction: Bool = false
+
+    public init(_ name: String, _ returnType: IrType) {
+        self.name = name
+        self.returnType = returnType
+    }
+
+    public var parameters: IrVariable[>..] => parameterList
+    public var locals: IrVariable[>..] => localList
+
+    /// How many values it defines; also the next free id.
+    public var valueCount: Int => nextValue
+
+    /// Whether any path through it throws the fragment away. Worked out each
+    /// time: a body is still being built while it is lowered.
+    public var discards: Bool => IrFunction.containsDiscard(body)
+
+    static fn containsDiscard(_ block: IrBlock) -> Bool {
+        for statement in block.statements {
+            if case .Discard = statement {
+                return true
+            }
+            for nested in statement.blocks {
+                if containsDiscard(nested) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    public fn format(_ spec: FormatSpec) -> String {
+        return spec.padded("\(name)(\(parameterList.map({ $0.type.name }).joined(separator: ", "))) : \(returnType.name)")
+    }
+
+    /// The next value, of the type.
+    public fn newValue(_ type: IrType) -> IrValue {
+        let value = IrValue(nextValue, type)
+        nextValue += 1
+        return value
+    }
+
+    /// Raises the numbering's mark, so a function rebuilt from a compiled
+    /// library hands out ids its body does not use.
+    public fn reserveValues(_ count: Int) {
+        if count > nextValue {
+            nextValue = count
+        }
+    }
+
+    public fn addParameter(_ name: String, _ type: IrType, byReference: Bool = false) -> IrVariable {
+        let variable = IrVariable(name, type, .Parameter, byReference: byReference)
+        parameterList.append(variable)
+        _ = names.insert(name)
+        return variable
+    }
+
+    /// A local, its name made unique against the function's other locals and
+    /// parameters (`x#1`), so the dump and the backends are unambiguous.
+    public fn addLocal(_ name: String, _ type: IrType) -> IrVariable {
+        var unique = name
+        var suffix = 1
+        while names.contains(unique) {
+            unique = "\(name)#\(suffix)"
+            suffix += 1
+        }
+        let variable = IrVariable(unique, type, .Local)
+        localList.append(variable)
+        _ = names.insert(unique)
+        return variable
+    }
+
+    public operator == (lhs: IrFunction, rhs: IrFunction) -> Bool {
+        return lhs === rhs
+    }
+
+    public fn hash(into hasher: inout Hasher) {
+        name.hash(into: &hasher)
+    }
+}
+
+/// The whole compilation, lowered: what the backends take. None of them
+/// reads the bound tree or the syntax.
+public final class IrModule: Formattable {
+    var structList: IrStructType[>..] = []
+    var functionList: IrFunction[>..] = []
+    var shaderList: IrShader[>..] = []
+
+    public let name: String
+
+    public init(_ name: String) {
+        self.name = name
+    }
+
+    public var structs: IrStructType[>..] => structList
+
+    /// The functions no shader owns: free functions and struct methods.
+    public var functions: IrFunction[>..] => functionList
+
+    public var shaders: IrShader[>..] => shaderList
+
+    /// Every function of the module, the shaders' too.
+    public var allFunctions: IrFunction[>..] {
+        get {
+            var all = functionList
+            for shader in shaderList {
+                all.append(contentsOf: shader.functions)
+            }
+            return all
+        }
+    }
+
+    public fn format(_ spec: FormatSpec) -> String {
+        return spec.padded(name)
+    }
+
+    public fn add(_ structType: IrStructType) {
+        structList.append(structType)
+    }
+
+    public fn add(_ function: IrFunction) {
+        functionList.append(function)
+    }
+
+    public fn add(_ shader: IrShader) {
+        shaderList.append(shader)
+    }
+
+    /// Drops every struct and function the tests reject, in place: linking
+    /// brings a library's whole IR, and only what something reached belongs
+    /// in the output.
+    package fn prune(_ keepStruct: (IrStructType) -> Bool, _ keepFunction: (IrFunction) -> Bool) {
+        structList = structList.filter({ keepStruct($0) })
+        functionList = functionList.filter({ keepFunction($0) })
+    }
+}

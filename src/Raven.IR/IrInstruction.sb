@@ -1,0 +1,462 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.IR
+
+import Raven.Binding
+
+/// A compile-time constant made a value; no value is the type's zero.
+public struct IrConstantInstruction {
+    public let result: IrValue
+    public let value: ConstantValue?
+
+    public init(_ result: IrValue, _ value: ConstantValue?) {
+        self.result = result
+        self.value = value
+    }
+}
+
+/// Reads the storage a place designates.
+public struct IrLoadInstruction {
+    public let result: IrValue
+    public let place: IrPlace
+
+    public init(_ result: IrValue, _ place: IrPlace) {
+        self.result = result
+        self.place = place
+    }
+}
+
+/// The element count of a runtime-sized array, a storage buffer's. It takes
+/// a place: an unsized array cannot be loaded, and both targets name the
+/// block member (`data.length()`, `OpArrayLength`).
+public struct IrArrayLengthInstruction {
+    public let result: IrValue
+    public let place: IrPlace
+
+    public init(_ result: IrValue, _ place: IrPlace) {
+        self.result = result
+        self.place = place
+    }
+}
+
+/// An indivisible read-modify-write of one scalar integer in writable
+/// storage. It takes a place, as a loaded copy cannot be atomic; its result
+/// is always the old value, which is what makes an atomic add an allocator.
+public struct IrAtomicInstruction {
+    public let result: IrValue
+    public let op: IrAtomicOp
+    public let place: IrPlace
+    /// What is added, combined or written.
+    public let value: IrValue
+    /// What the storage must equal for a compare-exchange to write.
+    public let comparand: IrValue?
+
+    public init(_ result: IrValue, _ op: IrAtomicOp, _ place: IrPlace, _ value: IrValue, _ comparand: IrValue? = none) {
+        self.result = result
+        self.op = op
+        self.place = place
+        self.value = value
+        self.comparand = comparand
+    }
+}
+
+/// Writes a value into the storage a place designates.
+public struct IrStoreInstruction {
+    public let place: IrPlace
+    public let value: IrValue
+
+    public init(_ place: IrPlace, _ value: IrValue) {
+        self.place = place
+        self.value = value
+    }
+}
+
+public struct IrUnaryInstruction {
+    public let result: IrValue
+    public let op: IrUnaryOp
+    public let operand: IrValue
+
+    public init(_ result: IrValue, _ op: IrUnaryOp, _ operand: IrValue) {
+        self.result = result
+        self.op = op
+        self.operand = operand
+    }
+}
+
+public struct IrBinaryInstruction {
+    public let result: IrValue
+    public let op: IrBinaryOp
+    public let left: IrValue
+    public let right: IrValue
+
+    public init(_ result: IrValue, _ op: IrBinaryOp, _ left: IrValue, _ right: IrValue) {
+        self.result = result
+        self.op = op
+        self.left = left
+        self.right = right
+    }
+}
+
+/// A change of representation, always explicit in the IR.
+public struct IrConvertInstruction {
+    public let result: IrValue
+    public let conversionKind: IrConversionKind
+    public let operand: IrValue
+
+    public init(_ result: IrValue, _ kind: IrConversionKind, _ operand: IrValue) {
+        self.result = result
+        self.conversionKind = kind
+        self.operand = operand
+    }
+}
+
+/// A built-in operation resolved to an opcode; none of a result for a store
+/// to an image or a barrier.
+public struct IrIntrinsicInstruction {
+    public let result: IrValue?
+    public let intrinsic: IrIntrinsic
+    public let arguments: IrValue[>..]
+
+    public init(_ result: IrValue?, _ intrinsic: IrIntrinsic, _ arguments: IrValue[:]) {
+        self.result = result
+        self.intrinsic = intrinsic
+        self.arguments = arguments.toArray()
+    }
+}
+
+/// One argument of a call: a value, or a variable passed by reference.
+///
+/// A by-reference argument is a whole variable, never a place: lowering
+/// copies a chained place into a temporary first, as SPIR-V wants a memory
+/// object declaration for a pointer argument.
+///
+/// ```sable
+/// let local = IrVariable("n#inout", IrType.float, .Local)
+/// assert("\(IrArgument.byReference(local))" == "&n#inout")
+/// assert("\(IrArgument.of(IrValue(4, IrType.float)))" == "%4")
+/// ```
+public struct IrArgument: Formattable {
+    /// The value, when it is passed by value.
+    public let value: IrValue?
+    /// The variable whose storage is passed, when it is by reference.
+    public let reference: IrVariable?
+
+    init(_ value: IrValue?, _ reference: IrVariable?) {
+        self.value = value
+        self.reference = reference
+    }
+
+    public static fn of(_ value: IrValue) -> IrArgument {
+        return IrArgument(value, none)
+    }
+
+    public static fn byReference(_ variable: IrVariable) -> IrArgument {
+        return IrArgument(none, variable)
+    }
+
+    public var isByReference: Bool => reference != none
+
+    public var type: IrType {
+        get {
+            if let v = value {
+                return v.type
+            }
+            return reference!.type
+        }
+    }
+
+    public fn format(_ spec: FormatSpec) -> String {
+        if let variable = reference {
+            return spec.padded("&\(variable.name)")
+        }
+        return spec.padded("\(value!)")
+    }
+}
+
+/// A call to another function of the module.
+public struct IrCallInstruction {
+    public let result: IrValue?
+    public let function: IrFunction
+    public let arguments: IrArgument[>..]
+
+    public init(_ result: IrValue?, _ function: IrFunction, _ arguments: IrArgument[:]) {
+        self.result = result
+        self.function = function
+        self.arguments = arguments.toArray()
+    }
+}
+
+/// Builds an aggregate from its parts: a vector from lanes, a matrix from its
+/// columns, a struct from its fields, an array from its elements.
+public struct IrConstructInstruction {
+    public let result: IrValue
+    public let arguments: IrValue[>..]
+
+    public init(_ result: IrValue, _ arguments: IrValue[:]) {
+        self.result = result
+        self.arguments = arguments.toArray()
+    }
+}
+
+/// Reads part of a value that has no storage (a call's result); the
+/// addressable case is a load.
+public struct IrExtractInstruction {
+    public let result: IrValue
+    public let source: IrValue
+    public let chain: IrAccess[>..]
+
+    public init(_ result: IrValue, _ source: IrValue, _ chain: IrAccess[:]) {
+        self.result = result
+        self.source = source
+        self.chain = chain.toArray()
+    }
+}
+
+/// Picks one of two values, both evaluated (SPIR-V's `OpSelect`).
+public struct IrSelectInstruction {
+    public let result: IrValue
+    public let condition: IrValue
+    public let whenTrue: IrValue
+    public let whenFalse: IrValue
+
+    public init(_ result: IrValue, _ condition: IrValue, _ whenTrue: IrValue, _ whenFalse: IrValue) {
+        self.result = result
+        self.condition = condition
+        self.whenTrue = whenTrue
+        self.whenFalse = whenFalse
+    }
+}
+
+/// An operation. Most define a value; a store and a call or intrinsic of no
+/// result define none.
+///
+/// C# had a class per instruction; here each is a case with its struct
+/// (PORTING.md, departures).
+public union IrInstruction {
+    Constant(IrConstantInstruction)
+    Load(IrLoadInstruction)
+    ArrayLength(IrArrayLengthInstruction)
+    Atomic(IrAtomicInstruction)
+    Store(IrStoreInstruction)
+    Unary(IrUnaryInstruction)
+    Binary(IrBinaryInstruction)
+    Convert(IrConvertInstruction)
+    Intrinsic(IrIntrinsicInstruction)
+    Call(IrCallInstruction)
+    Construct(IrConstructInstruction)
+    Extract(IrExtractInstruction)
+    Select(IrSelectInstruction)
+}
+
+extension IrInstruction {
+    /// The value it defines, or none.
+    public var result: IrValue? {
+        get {
+            return match self {
+                case .Constant(let i)    => i.result
+                case .Load(let i)        => i.result
+                case .ArrayLength(let i) => i.result
+                case .Atomic(let i)      => i.result
+                case .Store(_)           => none
+                case .Unary(let i)       => i.result
+                case .Binary(let i)      => i.result
+                case .Convert(let i)     => i.result
+                case .Intrinsic(let i)   => i.result
+                case .Call(let i)        => i.result
+                case .Construct(let i)   => i.result
+                case .Extract(let i)     => i.result
+                case .Select(let i)      => i.result
+            }
+        }
+    }
+
+    /// The values it reads, for verification and later passes. A
+    /// by-reference argument names storage, not a value, so it is none of
+    /// them.
+    public var operands: IrValue[>..] {
+        get {
+            var values: IrValue[>..] = []
+            match self {
+                case .Constant(_)        => { }
+                case .Load(let i)        => values.append(contentsOf: i.place.indices)
+                case .ArrayLength(let i) => values.append(contentsOf: i.place.indices)
+                case .Atomic(let i)      => {
+                    values.append(i.value)
+                    if let compared = i.comparand {
+                        values.append(compared)
+                    }
+                    values.append(contentsOf: i.place.indices)
+                }
+                case .Store(let i)       => {
+                    values.append(i.value)
+                    values.append(contentsOf: i.place.indices)
+                }
+                case .Unary(let i)       => values.append(i.operand)
+                case .Binary(let i)      => {
+                    values.append(i.left)
+                    values.append(i.right)
+                }
+                case .Convert(let i)     => values.append(i.operand)
+                case .Intrinsic(let i)   => values.append(contentsOf: i.arguments)
+                case .Call(let i)        => {
+                    for argument in i.arguments {
+                        if let value = argument.value {
+                            values.append(value)
+                        }
+                    }
+                }
+                case .Construct(let i)   => values.append(contentsOf: i.arguments)
+                case .Extract(let i)     => {
+                    values.append(i.source)
+                    for access in i.chain {
+                        if let index = access.index {
+                            values.append(index)
+                        }
+                    }
+                }
+                case .Select(let i)      => {
+                    values.append(i.condition)
+                    values.append(i.whenTrue)
+                    values.append(i.whenFalse)
+                }
+            }
+            return values
+        }
+    }
+
+    /// The place it reads or writes in place, for a load, a store, an atomic
+    /// or an array length.
+    public var place: IrPlace? {
+        get {
+            return match self {
+                case .Load(let i)        => i.place
+                case .ArrayLength(let i) => i.place
+                case .Atomic(let i)      => i.place
+                case .Store(let i)       => i.place
+                default                  => none
+            }
+        }
+    }
+}
+
+/// A two-way branch with a structured merge.
+public struct IrIfStatement {
+    public let condition: IrValue
+    public let then: IrBlock
+    /// The `else` block, or none.
+    public let otherwise: IrBlock?
+
+    public init(_ condition: IrValue, _ then: IrBlock, _ otherwise: IrBlock?) {
+        self.condition = condition
+        self.then = then
+        self.otherwise = otherwise
+    }
+}
+
+/// A structured loop. `condition` holds the instructions that work out
+/// `conditionValue` on every turn; `step` is what a `for` runs before testing
+/// again, and where a `continue` lands.
+public struct IrLoopStatement {
+    public let condition: IrBlock
+    public let conditionValue: IrValue
+    public let body: IrBlock
+    /// C#'s `Continue`.
+    public let step: IrBlock?
+    /// False for `repeat … while`, whose body runs first.
+    public let testBeforeBody: Bool
+
+    public init(_ condition: IrBlock, _ conditionValue: IrValue, _ body: IrBlock, _ step: IrBlock?, _ testBeforeBody: Bool) {
+        self.condition = condition
+        self.conditionValue = conditionValue
+        self.body = body
+        self.step = step
+        self.testBeforeBody = testBeforeBody
+    }
+}
+
+/// A step of a function's body. Control flow stays structured (no basic
+/// blocks), as SPIR-V's shaders and the source targets want it.
+public union IrStatement {
+    /// A nested sequence.
+    Block(IrBlock)
+    Instruction(IrInstruction)
+    If(IrIfStatement)
+    Loop(IrLoopStatement)
+    /// A return, of a value or none.
+    Return(IrValue?)
+    Break
+    Continue
+    /// Ends the invocation writing nothing: SPIR-V's `OpKill`, a terminator.
+    Discard
+}
+
+extension IrStatement {
+    /// Whether it ends its block: a return, a break, a continue or a discard.
+    public var isTerminator: Bool {
+        get {
+            return match self {
+                case .Return(_), .Break, .Continue, .Discard => true
+                default                                      => false
+            }
+        }
+    }
+
+    /// The blocks directly in it, in order: a block itself, an if's two, a
+    /// loop's three.
+    public var blocks: IrBlock[>..] {
+        get {
+            return match self {
+                case .Block(let block) => [block]
+                case .If(let conditional) => conditional.otherwise == none ? [conditional.then] : [conditional.then, conditional.otherwise!]
+                case .Loop(let loop) => loop.step == none ? [loop.condition, loop.body] : [loop.condition, loop.body, loop.step!]
+                default => []
+            }
+        }
+    }
+}
+
+/// A sequence of statements.
+public final class IrBlock {
+    var items: IrStatement[>..] = []
+
+    public init() { }
+
+    /// Its statements, in order.
+    public var statements: IrStatement[>..] => items
+
+    /// Appends a statement.
+    public fn add(_ statement: IrStatement) {
+        items.append(statement)
+    }
+
+    /// Appends an instruction.
+    public fn add(_ instruction: IrInstruction) {
+        items.append(.Instruction(instruction))
+    }
+
+    /// Appends statements.
+    public fn add(contentsOf statements: IrStatement[:]) {
+        items.append(contentsOf: statements)
+    }
+
+    /// It, and every block in it, depth first: what a walk over a body that
+    /// does not care about nesting visits.
+    public fn instructions() -> IrInstruction[>..] {
+        var all: IrInstruction[>..] = []
+        collect(&all)
+        return all
+    }
+
+    fn collect(_ all: inout IrInstruction[>..]) {
+        for statement in items {
+            if case .Instruction(let instruction) = statement {
+                all.append(instruction)
+            } else {
+                for block in statement.blocks {
+                    block.collect(&all)
+                }
+            }
+        }
+    }
+}

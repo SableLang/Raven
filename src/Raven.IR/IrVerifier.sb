@@ -1,0 +1,484 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.IR
+
+import Raven.Binding
+import Raven.Diagnostics
+import Sable.Collections
+
+/// Checks that a module is consistent before a backend sees it: every value
+/// defined before it is used and in scope, every operation's types agreeing,
+/// every value-returning function returning, the shaders' bindings and entry
+/// points well formed. What it finds is `RVN3010`, but for two `[Shared]`
+/// declarations that disagree (`RVN3011`).
+///
+/// ```sable
+/// let module = IrModule("Test")
+/// let function = IrFunction("f", IrType.float)
+/// module.add(function)
+/// let bag = DiagnosticBag()
+/// assert(!IrVerifier.verify(module, bag))
+/// assert(bag.toArray()[0].message == "function 'f' can finish without returning a f32")
+/// ```
+public enum IrVerifier {
+    /// Whether the module is well formed; what is wrong goes in the bag.
+    public static fn verify(_ irModule: IrModule, _ diagnostics: DiagnosticBag) -> Bool {
+        let before = diagnostics.count
+        for structType in irModule.structs {
+            var names = Set<String>()
+            for field in structType.fields {
+                if !names.insert(field.name) {
+                    report(diagnostics, "struct '\(structType.name)' declares '\(field.name)' more than once")
+                }
+            }
+        }
+        StructLayoutWalk(diagnostics).run(irModule)
+        for function in irModule.allFunctions {
+            FunctionVerifier(function, diagnostics).verify()
+        }
+        for shader in irModule.shaders {
+            verifyShader(shader, diagnostics)
+        }
+        return diagnostics.count == before
+    }
+
+    static fn verifyShader(_ shader: IrShader, _ diagnostics: DiagnosticBag) {
+        var slots = Set<String>()
+        for binding in shader.bindings {
+            if !slots.insert("\(binding.kind) \(binding.slot)") {
+                report(diagnostics, "shader '\(shader.name)' reuses \(binding.kind) slot \(binding.slot) for '\(binding.name)'")
+            }
+        }
+        // A shared binding is one resource however many features declare it,
+        // so two declarations that disagree about kind or set are not one.
+        var groups: [String: String[>..]] = [:]
+        var order: String[>..] = []
+        for binding in shader.bindings {
+            if !binding.isShared {
+                continue
+            }
+            let shape = "\(binding.kind) in \(binding.resourceSet)"
+            if var shapes = groups[binding.name] {
+                if !shapes.contains(shape) {
+                    shapes.append(shape)
+                    groups[binding.name] = shapes
+                }
+            } else {
+                groups[binding.name] = [shape]
+                order.append(binding.name)
+            }
+        }
+        for name in order {
+            let shapes = groups[name]!
+            if shapes.count > 1 {
+                diagnostics.add(LoweringDiagnostics.sharedBindingsDisagree, Location.nowhere, [name, shader.name, shapes.joined(separator: ", ")])
+            }
+        }
+        var stages = Set<ShaderStage>()
+        for entryPoint in shader.entryPoints {
+            if !stages.insert(entryPoint.stage) {
+                report(diagnostics, "shader '\(shader.name)' has two \(entryPoint.stage) entry points")
+            }
+            if !shader.functions.contains(entryPoint.function) {
+                report(diagnostics, "entry point '\(entryPoint.function.name)' is not a function of shader '\(shader.name)'")
+            }
+            if entryPoint.inputs.count != entryPoint.function.parameters.count {
+                report(diagnostics, "entry point '\(entryPoint.function.name)' declares \(entryPoint.inputs.count) inputs but takes \(entryPoint.function.parameters.count) parameters")
+            }
+            verifyWorkgroupSize(entryPoint, diagnostics)
+        }
+    }
+
+    // A compute entry point carries a usable workgroup size and no other
+    // stage carries one.
+    static fn verifyWorkgroupSize(_ entryPoint: IrEntryPoint, _ diagnostics: DiagnosticBag) {
+        let name = entryPoint.function.name
+        if entryPoint.stage != .Compute {
+            if entryPoint.workgroupSize != none {
+                report(diagnostics, "\(entryPoint.stage) entry point '\(name)' carries a workgroup size")
+            }
+            return
+        }
+        guard let size = entryPoint.workgroupSize else {
+            report(diagnostics, "compute entry point '\(name)' has no workgroup size")
+            return
+        }
+        if size.isInvalid {
+            report(diagnostics, "compute entry point '\(name)' has workgroup size \(size)")
+        }
+    }
+
+    static fn report(_ diagnostics: DiagnosticBag, _ message: String) {
+        diagnostics.add(LoweringDiagnostics.malformedIr, Location.nowhere, [message])
+    }
+}
+
+// Whether laying out each struct terminates: a struct whose fields reach it
+// again (through arrays and other structs) has no finite size, and the
+// report names the route, as RVN2008 does, trimmed to where the cycle
+// closes.
+final class StructLayoutWalk {
+    let diagnostics: DiagnosticBag
+    var settled: Set<IrStructType> = Set<IrStructType>()
+    var opened: Set<IrStructType> = Set<IrStructType>()
+    var reported: Set<IrStructType> = Set<IrStructType>()
+    var owners: IrStructType[>..] = []
+    var hops: String[>..] = []
+
+    init(_ diagnostics: DiagnosticBag) {
+        self.diagnostics = diagnostics
+    }
+
+    fn run(_ irModule: IrModule) {
+        for structType in irModule.structs {
+            walk(structType)
+        }
+    }
+
+    fn walk(_ structType: IrStructType) {
+        if !settled.insert(structType) {
+            return
+        }
+        _ = opened.insert(structType)
+        for field in structType.fields {
+            descend(structType, field, field.type)
+        }
+        _ = opened.remove(structType)
+    }
+
+    fn descend(_ owner: IrStructType, _ field: IrField, _ type: IrType) {
+        match type {
+            case .Array(let element, _) => descend(owner, field, element)
+            case .Struct(let held) => {
+                owners.append(owner)
+                hops.append("\(owner.name).\(field.name): \(held.name)")
+                if opened.contains(held) {
+                    reportCycle(held)
+                } else {
+                    walk(held)
+                }
+                _ = owners.removeLast()
+                _ = hops.removeLast()
+            }
+            default => { }
+        }
+    }
+
+    fn reportCycle(_ held: IrStructType) {
+        if !reported.insert(held) {
+            return
+        }
+        var start = 0
+        for (i, owner) in owners.enumerated() {
+            if owner === held {
+                start = i
+                break
+            }
+        }
+        var route: String[>..] = []
+        for i in start..<hops.count {
+            route.append(hops[i])
+        }
+        IrVerifier.report(diagnostics, "laying out struct '\(held.name)' never terminates: " + route.joined(separator: " → "))
+    }
+}
+
+// The checks of one function's body.
+final class FunctionVerifier {
+    let function: IrFunction
+    let diagnostics: DiagnosticBag
+    var defined: Set<Int> = Set<Int>()
+    var everDefined: Set<Int> = Set<Int>()
+    var loopDepth: Int = 0
+
+    init(_ function: IrFunction, _ diagnostics: DiagnosticBag) {
+        self.function = function
+        self.diagnostics = diagnostics
+    }
+
+    fn verify() {
+        verifyBlock(function.body)
+        if !function.returnType.isVoid && !FunctionVerifier.alwaysReturns(function.body) {
+            report("function '\(function.name)' can finish without returning a \(function.returnType.name)")
+        }
+    }
+
+    // Values defined in a block go out of scope when it closes: structured
+    // control flow has no dominance across branches.
+    fn verifyBlock(_ block: IrBlock) {
+        var introduced: Int[>..] = []
+        for statement in block.statements {
+            verifyStatement(statement, &introduced)
+        }
+        for id in introduced {
+            _ = defined.remove(id)
+        }
+    }
+
+    fn verifyStatement(_ statement: IrStatement, _ introduced: inout Int[>..]) {
+        match statement {
+            case .Block(let nested) => verifyBlock(nested)
+            case .Instruction(let instruction) => verifyInstruction(instruction, &introduced)
+            case .If(let conditional) => {
+                requireDefined(conditional.condition)
+                requireType(conditional.condition, IrType.bool, "'if' condition")
+                verifyBlock(conditional.then)
+                if let otherwise = conditional.otherwise {
+                    verifyBlock(otherwise)
+                }
+            }
+            case .Loop(let loop) => {
+                // The condition's values live long enough to test them.
+                var conditionValues: Int[>..] = []
+                for nested in loop.condition.statements {
+                    verifyStatement(nested, &conditionValues)
+                }
+                requireDefined(loop.conditionValue)
+                requireType(loop.conditionValue, IrType.bool, "loop condition")
+                loopDepth += 1
+                verifyBlock(loop.body)
+                if let step = loop.step {
+                    verifyBlock(step)
+                }
+                loopDepth -= 1
+                for id in conditionValues {
+                    _ = defined.remove(id)
+                }
+            }
+            case .Return(let returned) => {
+                if let value = returned {
+                    requireDefined(value)
+                    requireType(value, function.returnType, "return from '\(function.name)'")
+                } else if !function.returnType.isVoid {
+                    report("'\(function.name)' returns \(function.returnType.name) but a return has no value")
+                }
+            }
+            case .Break => {
+                if loopDepth == 0 {
+                    report("'break' outside a loop")
+                }
+            }
+            case .Continue => {
+                if loopDepth == 0 {
+                    report("'continue' outside a loop")
+                }
+            }
+            case .Discard => { }
+        }
+    }
+
+    fn verifyInstruction(_ instruction: IrInstruction, _ introduced: inout Int[>..]) {
+        for operand in instruction.operands {
+            requireDefined(operand)
+        }
+        match instruction {
+            case .Load(let load) => {
+                verifyPlace(load.place)
+                requireSame(load.result.type, load.place.type, "load result")
+            }
+            case .Store(let store) => {
+                verifyPlace(store.place)
+                requireSame(store.place.type, store.value.type, "store")
+            }
+            case .Atomic(let atomic) => verifyAtomic(atomic)
+            case .ArrayLength(let length) => {
+                verifyPlace(length.place)
+                // Only a runtime-sized array: a sized one folds to a constant
+                // in the binder.
+                var isBuffer = false
+                if case .Array(_, let n) = length.place.type {
+                    isBuffer = n == none
+                }
+                if !isBuffer {
+                    report("\(length.result) takes the length of \(length.place.type.name), which is not a buffer")
+                }
+                requireSame(IrType.int, length.result.type, "array length result")
+            }
+            case .Binary(let binary) => verifyBinary(binary)
+            case .Unary(let unary) => requireSame(unary.result.type, unary.operand.type, "'\(unary.op)'")
+            case .Convert(let convert) => {
+                if convert.result.type == convert.operand.type {
+                    report("\(convert.result) converts \(convert.operand.type.name) to itself")
+                }
+            }
+            case .Select(let select) => {
+                requireType(select.condition, IrType.bool, "'select' condition")
+                requireSame(select.result.type, select.whenTrue.type, "'select' branches")
+                requireSame(select.result.type, select.whenFalse.type, "'select' branches")
+            }
+            case .Call(let call) => verifyCall(call)
+            case .Construct(let construct) => verifyConstruct(construct)
+            case .Extract(let extract) => {
+                var type = extract.source.type
+                for access in extract.chain {
+                    type = access.resultType(type)
+                }
+                requireSame(extract.result.type, type, "'extract' result")
+            }
+            default => { }
+        }
+        guard let result = instruction.result else {
+            return
+        }
+        if !everDefined.insert(result.id) {
+            report("%\(result.id) is defined more than once in '\(function.name)'")
+        }
+        _ = defined.insert(result.id)
+        introduced.append(result.id)
+    }
+
+    // Scalar integers only, of either width: neither target has an atomic on
+    // a float without an extension, nor on a vector at all.
+    fn verifyAtomic(_ atomic: IrAtomicInstruction) {
+        verifyPlace(atomic.place)
+        let placeType = atomic.place.type
+        if !(placeType.isScalar && placeType.isInteger) {
+            report("\(atomic.result) is an atomic on \(placeType.name), which is not a scalar integer")
+        }
+        requireSame(placeType, atomic.value.type, "atomic '\(atomic.op)' operand")
+        requireSame(placeType, atomic.result.type, "atomic '\(atomic.op)' result")
+        if let comparand = atomic.comparand {
+            requireSame(placeType, comparand.type, "atomic comparand")
+        } else if atomic.op == .CompareExchange {
+            report("\(atomic.result) is a compare-exchange with nothing to compare against")
+        }
+    }
+
+    fn verifyBinary(_ binary: IrBinaryInstruction) {
+        let op = binary.op
+        if op == .MatrixMultiply {
+            // The binder checked the shapes; here only the components agree.
+            if binary.left.type.componentType != binary.right.type.componentType {
+                report("\(binary.result) multiplies \(binary.left.type.name) by \(binary.right.type.name)")
+            }
+        } else if op.isComparison {
+            requireSame(binary.left.type, binary.right.type, "'\(op)' operands")
+            if binary.result.type.componentType != .Bool {
+                report("\(binary.result) compares but does not produce a boolean")
+            }
+        } else if op == .ShiftLeft || op == .ShiftRight || op == .UnsignedShiftRight {
+            requireSame(binary.result.type, binary.left.type, "'\(op)' result")
+        } else {
+            requireSame(binary.left.type, binary.right.type, "'\(op)' operands")
+            requireSame(binary.result.type, binary.left.type, "'\(op)' result")
+        }
+    }
+
+    fn verifyCall(_ call: IrCallInstruction) {
+        let callee = call.function
+        if call.arguments.count != callee.parameters.count {
+            report("call to '\(callee.name)' passes \(call.arguments.count) arguments but it takes \(callee.parameters.count)")
+            return
+        }
+        for (i, argument) in call.arguments.enumerated() {
+            let parameter = callee.parameters[i]
+            requireSame(parameter.type, argument.type, "argument \(i) of '\(callee.name)'")
+            // Direction agrees both ways: a value passed by reference loses
+            // the callee's write; a reference passed by value is a pointer
+            // where SPIR-V wants a value.
+            if parameter.isByReference != argument.isByReference {
+                report("argument \(i) of '\(callee.name)' is passed \(argument.isByReference ? "by reference" : "by value") but the parameter is \(parameter.isByReference ? "by reference" : "by value")")
+            }
+            // Copy-in, copy-out goes through a function's temporary.
+            if let reference = argument.reference {
+                if reference.kind != .Local {
+                    report("argument \(i) of '\(callee.name)' passes \(reference.kind) '\(reference.name)' by reference; only a local can be")
+                }
+            }
+        }
+        if let result = call.result {
+            requireSame(result.type, callee.returnType, "result of '\(callee.name)'")
+        } else if !callee.returnType.isVoid {
+            report("call to '\(callee.name)' discards its \(callee.returnType.name) result")
+        }
+    }
+
+    fn verifyConstruct(_ construct: IrConstructInstruction) {
+        match construct.result.type {
+            case .Vector(_, let size) => {
+                var lanes = 0
+                for argument in construct.arguments {
+                    if case .Vector(_, let part) = argument.type {
+                        lanes += part
+                    } else {
+                        lanes += 1
+                    }
+                }
+                if lanes != size {
+                    report("\(construct.result) builds a \(construct.result.type.name) from \(lanes) components")
+                }
+            }
+            case .Struct(let structType) => {
+                if construct.arguments.count != structType.fields.count {
+                    report("\(construct.result) builds '\(structType.name)' from \(construct.arguments.count) values but it has \(structType.fields.count) fields")
+                }
+            }
+            case .Array(let element, _) => {
+                for argument in construct.arguments {
+                    requireSame(element, argument.type, "array element")
+                }
+            }
+            default => { }
+        }
+    }
+
+    fn verifyPlace(_ place: IrPlace) {
+        var type = place.root.type
+        for access in place.chain {
+            let next = access.resultType(type)
+            if next.isVoid && !type.isVoid {
+                report("access '\(access)' is not valid on \(type.name) in '\(function.name)'")
+                return
+            }
+            type = next
+        }
+    }
+
+    fn requireDefined(_ value: IrValue) {
+        if !defined.contains(value.id) {
+            report("\(value) is used in '\(function.name)' before it is defined, or outside its scope")
+        }
+    }
+
+    fn requireType(_ value: IrValue, _ expected: IrType, _ what: String) {
+        if value.type != expected {
+            report("\(what) is \(value.type.name), expected \(expected.name)")
+        }
+    }
+
+    fn requireSame(_ left: IrType, _ right: IrType, _ what: String) {
+        if left != right {
+            report("\(what): \(left.name) does not match \(right.name)")
+        }
+    }
+
+    // Whether every path through the block returns. A discard ends the
+    // invocation, so it counts; a loop never does, as its condition may be
+    // false on entry.
+    static fn alwaysReturns(_ block: IrBlock) -> Bool {
+        for statement in block.statements {
+            match statement {
+                case .Return(_), .Discard => return true
+                case .If(let conditional) => {
+                    if let otherwise = conditional.otherwise {
+                        if alwaysReturns(conditional.then) && alwaysReturns(otherwise) {
+                            return true
+                        }
+                    }
+                }
+                case .Block(let nested) => {
+                    if alwaysReturns(nested) {
+                        return true
+                    }
+                }
+                default => { }
+            }
+        }
+        return false
+    }
+
+    fn report(_ message: String) {
+        IrVerifier.report(diagnostics, message)
+    }
+}
