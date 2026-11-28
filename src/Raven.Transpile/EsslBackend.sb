@@ -1,0 +1,188 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.Transpile
+
+import Raven.Binding
+import Raven.CodeGen
+import Raven.CodeGen.Targets
+import Raven.Diagnostics
+import Raven.IR
+
+/// The `essl` target: SPIR-V, then SPIRV-Cross, then GLSL ES.
+///
+/// A backend rather than a command of its own, so everything the command
+/// line does per target (`--shader`, `--define`, `--compose`, the file
+/// names, the diagnostics) applies to it. It does not walk the IR: it runs
+/// the SPIR-V backend and translates what that wrote (ADR-012: the
+/// canonical module is the one thing emitted by hand, a dialect is a
+/// translation of it).
+///
+/// Registered from the command line (`EsslBackend.register()`), not in
+/// `TargetBackends`' own table: the compiler's modules do not depend on this
+/// one, nor on SPIRV-Cross.
+///
+/// ```sable
+/// let shader = IrShader("Reduce")
+/// let function = IrFunction("Main", IrType.void)
+/// shader.add(function)
+/// shader.add(IrEntryPoint(.Compute, function, [], [], WorkgroupSize(x: 8, y: 8, z: 1)))
+/// let irModule = IrModule("Test")
+/// irModule.add(shader)
+/// let bag = DiagnosticBag()
+/// let units = EsslBackend(.Essl300).generate(irModule, bag)
+/// assert(units.isEmpty)
+/// assert(bag.toArray().count == 1 && bag.toArray()[0].message == "The compute entry point 'Reduce.comp' cannot be expressed in ESSL 3.00")
+/// EsslBackend.register()
+/// assert(TargetBackends.create("essl")?.fileExtension == ".glsl")
+/// ```
+public final class EsslBackend: TargetBackend {
+    /// The name the command line accepts for this target.
+    public static let targetName: String = "essl"
+
+    let dialect: GlslDialect
+
+    public init(_ dialect: GlslDialect = .Essl300) {
+        self.dialect = dialect
+    }
+
+    public var name: String => EsslBackend.targetName
+
+    /// `.glsl`, as the Vulkan GLSL backend's: the file is GLSL, and which
+    /// dialect is its first line.
+    public var fileExtension: String => ".glsl"
+
+    /// Adds this backend to `TargetBackends`, at ES 3.00. Idempotent, so a
+    /// host that registers on every compile rather than once is not wrong.
+    public static fn register() {
+        TargetBackends.register(EsslBackend.targetName, { EsslBackend() })
+    }
+
+    public fn generate(_ irModule: IrModule, _ diagnostics: DiagnosticBag) -> GeneratedSource[>..] {
+        // The canonical module first: what the SPIR-V backend refuses is
+        // refused in its own words, and if it made nothing the diagnostics
+        // say why. Through the table, as C# went through the factory.
+        guard let spirv = TargetBackends.create("spirv") else {
+            fatalError("The spirv backend is not registered, so essl has no input.")
+        }
+        let modules = spirv.generate(irModule, diagnostics)
+
+        // Keyed by the name the SPIR-V backend writes, `<shader>.<stage
+        // suffix>`: a unit carries a name and a stage, not its shader, and a
+        // lookup does not split a shader name that has a dot in it.
+        var shaders: [String: IrShader] = [:]
+        for shader in irModule.shaders {
+            for entryPoint in shader.entryPoints {
+                shaders["\(shader.name).\(ShaderStageNames.suffix(entryPoint.stage))"] = shader
+            }
+        }
+
+        var generated: GeneratedSource[>..] = []
+        for unit in modules {
+            if let reason = refuses(unit, shaders[unit.name]) {
+                // RVN4001, not a transpile failure: the module is valid, and
+                // the target version has no such thing.
+                diagnostics.add(BackendDiagnostics.notExpressible, Location.nowhere, [reason, dialect.describe()])
+                continue
+            }
+            guard let binary = unit.binary else {
+                // Not through SpirvBackend, a binary target; but a listing
+                // here would be dropped silently, and a dropped stage links
+                // against a stale shader.
+                diagnostics.add(BackendDiagnostics.notImplemented, Location.nowhere, ["A source-level module ('\(unit.name)')", EsslBackend.targetName])
+                continue
+            }
+            do {
+                let transpiled = try SpirvCrossTranspiler.transpile(binary, dialect, unit.stage)
+                generated.append(GeneratedSource(unit.name, unit.stage, EsslBackend.annotate(transpiled, unit)))
+            } catch {
+                diagnostics.add(BackendDiagnostics.notImplemented, Location.nowhere, ["'\(unit.name)' (\(error.message))", EsslBackend.targetName])
+            }
+        }
+        return generated
+    }
+
+    // What this dialect cannot express of a unit, as RVN4001's {0}, or none.
+    // Asked here because SPIRV-Cross does not ask: it emits a compute shader,
+    // or a `layout(std430) buffer`, under `#version 300 es`, which fails at
+    // glCompileShader on a device rather than at build time. The version each
+    // thing arrived in: compute, storage buffers and storage images are 3.1;
+    // geometry and tessellation 3.2; a ray query, a double or a 64-bit
+    // integer are in no GLSL ES, so refused at every dialect. A unit whose
+    // shader is not found is not refused beyond its stage: the worst case is
+    // a file the ES front end rejects, not a shader dropped from a build.
+    fn refuses(_ unit: GeneratedSource, _ shader: IrShader?) -> String? {
+        let version = dialect.version
+        let minimum: U32 = match unit.stage {
+            case .Compute  => 310
+            case .Geometry => 320
+            default        => 0
+        }
+        if version < minimum {
+            return "The \(unit.stage.name) entry point '\(unit.name)'"
+        }
+        guard let shader = shader else {
+            return none
+        }
+        for capability in IrCapabilities.of(shader) {
+            var needed: U32 = 0
+            if capability == IrCapability.compute || capability == IrCapability.storageImage {
+                needed = 310
+            } else if capability == IrCapability.geometry {
+                needed = 320
+            } else if capability == IrCapability.rayQuery || capability == IrCapability.float64 || capability == IrCapability.int64 || capability == IrCapability.int64Atomics {
+                needed = U32.max
+            }
+            if version < needed {
+                return "'\(unit.name)', which needs \(capability),"
+            }
+        }
+
+        // Not a capability (SPIR-V has no feature bit for a storage buffer,
+        // it is a block), but GLSL ES has a version for it.
+        if version < 310 && shader.bindings.contains(where: { $0.kind == .StorageBuffer }) {
+            return "'\(unit.name)', which reads a storage buffer,"
+        }
+
+        // Nor is an array of textures, found by the oracle at two versions.
+        // A sized one is legal from 3.2: before, a sampler array is indexed
+        // only by a constant expression, and every array the engine declares
+        // is indexed by a material or draw index. An unsized one (bindless)
+        // is legal at no version ("GL_EXT_nonuniform_qualifier is only
+        // supported in Vulkan GLSL"), which agrees with the GL backend's
+        // having no bindless at any profile.
+        var sized = 0
+        for binding in shader.bindings {
+            if binding.kind != .Texture {
+                continue
+            }
+            if case .Array(_, let length) = binding.variable.type {
+                if length == none {
+                    return "'\(unit.name)', which reads a bindless texture array,"
+                }
+                sized += 1
+            }
+        }
+        if version < 320 && sized > 0 {
+            return "'\(unit.name)', which indexes an array of textures,"
+        }
+        return none
+    }
+
+    // The combined samplers written into the file as a comment after the
+    // `#version` line, because the source does not say that `uniform highp
+    // sampler2D albedo;` stands for a pair, nor which sampler is in it. Lines
+    // end with "\n" (C# used Environment.NewLine; PORTING.md, departures).
+    static fn annotate(_ transpiled: TranspiledShader, _ unit: GeneratedSource) -> String {
+        if transpiled.combinedSamplers.isEmpty {
+            return transpiled.source
+        }
+        let header = transpiled.combinedSamplers.map({ pair in
+            return pair.isFetch ? "//   \(pair.name) = \(pair.image) (no sampler — a fetch)" : "//   \(pair.name) = \(pair.image) + \(pair.sampler)"
+        }).joined(separator: "\n")
+        guard let (first, rest) = transpiled.source.splitOnce("\n") else {
+            return transpiled.source
+        }
+        return "\(first)\n\n// Combined by SPIRV-Cross for '\(unit.name)', which GL has no way to keep apart:\n\(header)\n\(rest)"
+    }
+}

@@ -1,0 +1,51 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module EsslOracle
+
+// A real GLSL ES front end, the oracle for everything CrossCompilationTests
+// claims: Vixen's EsslOracle. glslangValidator and not glslc: glslc compiles
+// to SPIR-V with Vulkan semantics on, which accepts `layout(set = …)` and
+// separate textures and samplers, the very constructs whose refusal is the
+// point. glslangValidator with no target flag reads the `#version 300 es`
+// line and applies GLSL ES 3.00's rules, as a phone does. It is a reference
+// front end, not a driver: it does not catch a vendor's limits.
+//
+// Found on PATH (and /opt/homebrew/bin, /usr/local/bin), never downloaded,
+// as ReferenceTools' tools are. Without it a test is skipped with the
+// reason, as phase 4's tests are (C# failed; PORTING.md, departures).
+
+import Raven.Binding
+import ReferenceTools
+import Sable.IO
+import Sable.Testing
+
+/// Where glslangValidator is, or none when it is not installed.
+public fn validator() -> String? {
+    return findTool("glslangValidator")
+}
+
+/// What to tell the reader when the oracle cannot run.
+public let howToInstall: String = "glslangValidator (brew install glslang, apt-get install glslang-tools) is the GLSL ES front end this suite checks its output against. It is not a build dependency."
+
+/// What the front end said of a shader: whether it compiled, and
+/// everything it wrote.
+public struct Verdict {
+    public let accepted: Bool
+    public let log: String
+}
+
+/// Runs the ES front end over one shader, its `#version` line first. The
+/// file's extension is the stage, which is how glslangValidator tells it.
+public fn validate(_ source: String, _ stage: ShaderStage) async -> Verdict {
+    guard let tool = validator() else {
+        require(false, howToInstall)
+        return Verdict(accepted: false, log: howToInstall)
+    }
+    let directory = try! Temp.directory(startingWith: "raven-essl-")
+    let path = directory.path.appending("shader.\(stageFlag(stage))")
+    try! File.write(path, source)
+    let result = await run(tool, ["\(path)"])
+    _ = try? directory.remove()
+    return Verdict(accepted: result.exitCode == 0, log: result.log)
+}

@@ -1,0 +1,430 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.Transpile
+
+import Raven.Binding
+import Sable.IO
+import Sable.Interop
+
+/// SPIRV-Cross said "no", in its own words: C#'s `SpirvCrossException`. An
+/// error rather than a diagnostic, because the transpiler does not know
+/// which shader it is translating; `EsslBackend` puts the name in front and
+/// makes it an RVN4002.
+///
+/// ```sable
+/// let error = SpirvCrossError("SPIRV-Cross would not create a context.")
+/// assert(error.description() == "SPIRV-Cross would not create a context.")
+/// ```
+@derive(Equatable, Debug)
+public struct SpirvCrossError: Error {
+    /// What is wrong, as C# said it.
+    public let message: String
+
+    public init(_ message: String) {
+        self.message = message
+    }
+
+    public fn description() -> String {
+        return message
+    }
+}
+
+/// Cross-compiles a SPIR-V module to GLSL through SPIRV-Cross, whose C API
+/// (`spvc_*`) is bound as the program runs (`DynamicLibrary`): nothing of it
+/// is linked, and a machine without it can still compile every other
+/// target.
+///
+/// ADR-012's other half: Raven's own backends are SPIR-V and Vulkan GLSL,
+/// and every further dialect is this translation, not another emitter.
+/// Raven's Vulkan GLSL is refused by a GL or GLES front end three ways (a
+/// separate `texture2D` and `sampler`; `layout(set = …)`; no default
+/// `precision` for `float` in a fragment shader), and SPIRV-Cross fixes all
+/// three from the module rather than the text: it combines the samplers by
+/// rewriting the SPIR-V, which is why it can say which pairs it made
+/// (`CombinedSampler`). It does not do the clip-space and depth-range
+/// fixup: that is the runtime's wrapped `main`, a convention rather than a
+/// dialect.
+///
+/// The library is found as `tryLoad` says. Without it `transpile` fails
+/// with the loader's reason, and a module that is not whole words fails
+/// before it is looked for:
+///
+/// ```sable
+/// do {
+///     _ = try SpirvCrossTranspiler.transpile([3, 2, 35], .Essl300, .Fragment)
+///     assert(false)
+/// } catch {
+///     assert(error.message == "A SPIR-V module is a whole number of 32-bit words; this is 3 bytes.")
+/// }
+/// let (loaded, reason) = SpirvCrossTranspiler.tryLoad()
+/// assert(loaded == (reason == none))
+/// ```
+public enum SpirvCrossTranspiler {
+    /// The environment variable that names the library's file, tried first.
+    public static let libraryVariable: String = "RAVEN_SPIRV_CROSS"
+
+    /// Whether SPIRV-Cross's C library can be loaded here, and what the
+    /// loader said when it could not. Loading rather than looking for a
+    /// file, because "the file is there" and "the loader took it" are
+    /// different claims and only the second matters. Not cached: the system
+    /// loader caches.
+    public static fn tryLoad() -> (loaded: Bool, reason: String?) {
+        do {
+            _ = try SpirvCross.load()
+            return (loaded: true, reason: none)
+        } catch {
+            return (loaded: false, reason: error.message)
+        }
+    }
+
+    /// The files the library is looked for under, in order: the one
+    /// `RAVEN_SPIRV_CROSS` names, then the platform's names through the
+    /// system loader, then in `/opt/homebrew/lib` and `/usr/local/lib`
+    /// (where a GUI-launched process does not look on macOS).
+    ///
+    /// ```sable
+    /// let names = SpirvCrossTranspiler.candidates()
+    /// assert(names.contains(where: { $0.contains("spirv-cross") }))
+    /// ```
+    public static fn candidates() -> String[>..] {
+        var found: String[>..] = []
+        if let named = Environment.variable(SpirvCrossTranspiler.libraryVariable) {
+            if !named.trimmed().isEmpty {
+                found.append(named)
+            }
+        }
+        var names: String[>..] = []
+        if Platform.os == "windows" {
+            names = ["spirv-cross-c-shared.dll", "libspirv-cross-c-shared.dll", "spirv-cross.dll", "libspirv-cross.dll"]
+        } else if Platform.os == "macos" {
+            names = ["libspirv-cross-c-shared.dylib", "libspirv-cross-c-shared.0.dylib", "libspirv-cross.dylib"]
+        } else {
+            names = ["libspirv-cross-c-shared.so", "libspirv-cross-c-shared.so.0", "libspirv-cross.so"]
+        }
+        found.append(contentsOf: names)
+        if Platform.os != "windows" {
+            for directory in ["/opt/homebrew/lib", "/usr/local/lib"] {
+                for name in names {
+                    found.append("\(directory)/\(name)")
+                }
+            }
+        }
+        return found
+    }
+
+    /// Cross-compiles one SPIR-V module, as the bytes `SpirvBackend` wrote,
+    /// to the dialect; the stage tells its varyings from its interface.
+    /// Gives the source and the texture/sampler pairs combined to get it;
+    /// throws SPIRV-Cross's refusal, or the loader's when there is no
+    /// library.
+    public static fn transpile(_ spirv: U8[:], _ dialect: GlslDialect, _ stage: ShaderStage) throws(SpirvCrossError) -> TranspiledShader {
+        if spirv.count == 0 || spirv.count % 4 != 0 {
+            throw SpirvCrossError("A SPIR-V module is a whole number of 32-bit words; this is \(spirv.count) bytes.")
+        }
+        var words: U32[>..] = []
+        var at = 0
+        while at < spirv.count {
+            words.append(U32(spirv[at]) | (U32(spirv[at + 1]) << 8) | (U32(spirv[at + 2]) << 16) | (U32(spirv[at + 3]) << 24))
+            at += 4
+        }
+        let api = try SpirvCross.load()
+        let created = writing({ api.contextCreate($0) })
+        if created.result != 0 || created.value.isNull {
+            throw SpirvCrossError("SPIRV-Cross would not create a context.")
+        }
+        let context = created.value
+        defer {
+            api.contextDestroy(context)
+        }
+        let count = CSize(words.count)
+        let parsed = words.withPointer { first in
+            return writing({ api.parseSpirv(context, first, count, $0) })
+        }
+        try check(api, context, parsed.result, "parse")
+        let made = writing({ api.createCompiler(context, SpirvCross.backendGlsl, parsed.value, SpirvCross.takeOwnership, $0) })
+        try check(api, context, made.result, "create the GLSL compiler for")
+        let compiler = made.value
+        try configure(api, context, compiler, dialect)
+
+        // Before the combining pass, and not optional: a `texture.Load(…)`
+        // lowers to OpImageFetch on a bare image with no sampler, which has
+        // no GLSL spelling (`texelFetch` takes a sampler2D), and SPIRV-Cross
+        // refuses the whole module ("texelFetch without sampler was found,
+        // but no dummy sampler has been created") unless this makes the
+        // sampler that fetch is combined with. Three library shaders take
+        // this path (`Culling`, `HiZReduce`, `NearestReduce`).
+        var dummy: U32 = 0
+        let dummyResult = Memory.withPointer(to: &dummy) { api.buildDummySampler(compiler, $0) }
+        try check(api, context, dummyResult, "create the fetch sampler for")
+
+        // Before the compile: this rewrites the module, replacing each
+        // (image, sampler) pair the code uses with one combined object.
+        try check(api, context, api.buildCombined(compiler), "combine the samplers of")
+        let combined = try nameCombinedSamplers(api, context, compiler)
+        try nameVaryingsByLocation(api, context, compiler, stage)
+
+        let compiled = writing({ api.compile(compiler, $0) })
+        try check(api, context, compiled.result, "compile")
+        if compiled.value.isNull {
+            throw SpirvCrossError("SPIRV-Cross returned no source and no error.")
+        }
+        return TranspiledShader(source: text(compiled.value), combinedSamplers: combined)
+    }
+
+    // The options that make the output a GLSL ES program rather than a
+    // Vulkan one, each chosen against glslangValidator. Their results are
+    // not checked, as C# did not.
+    static fn configure(_ api: SpirvCross, _ context: RawPtr<Opaque>, _ compiler: RawPtr<Opaque>, _ dialect: GlslDialect) throws(SpirvCrossError) {
+        let made = writing({ api.createOptions(compiler, $0) })
+        try check(api, context, made.result, "read the options of")
+        let options = made.value
+        _ = api.setUint(options, SpirvCross.optionGlslVersion, dialect.version)
+        _ = api.setBool(options, SpirvCross.optionGlslEs, 1)
+        // GL_ARB_shading_language_420pack lets desktop GLSL write
+        // `layout(binding = …)` before 4.2; ES has it at no version, and
+        // left on, the qualifier is a syntax error on 300 es.
+        _ = api.setBool(options, SpirvCross.optionGlslEnable420Pack, 0)
+        // The engine links a vertex and a fragment shader into one program,
+        // so the separable form (gl_PerVertex redeclared, a location on
+        // every varying) buys nothing and costs ES 3.0.
+        _ = api.setBool(options, SpirvCross.optionGlslSeparateShaderObjects, 0)
+        // highp rather than SPIRV-Cross's mediump, for correctness: mediump
+        // is a 10-bit mantissa on a phone, and ES 3.0 guarantees highp in
+        // the fragment stage.
+        _ = api.setBool(options, SpirvCross.optionGlslEsDefaultFloatPrecisionHighp, 1)
+        _ = api.setBool(options, SpirvCross.optionGlslEsDefaultIntPrecisionHighp, 1)
+        try check(api, context, api.installOptions(compiler, options), "install options on")
+    }
+
+    // Gives every combined object the name of the texture it came from.
+    // Without this the uniform is `_112` (SPIRV-Cross names it by its id),
+    // and every GL profile below 3.1 binds samplers by name after the link:
+    // an unnamed pair is a texture nothing can bind, silently unit zero. A
+    // texture with one pair takes its own name, so the GLSL identifier is
+    // the one the reflection reports; one read through two samplers gives
+    // both `image_sampler`, deterministically.
+    static fn nameCombinedSamplers(_ api: SpirvCross, _ context: RawPtr<Opaque>, _ compiler: RawPtr<Opaque>) throws(SpirvCrossError) -> CombinedSampler[>..] {
+        var pairs = RawPtr<Opaque>.null
+        var count: CSize = 0
+        let result = Memory.withPointer(to: &pairs) { list in
+            return Memory.withPointer(to: &count) { size in
+                return api.getCombined(compiler, list, size)
+            }
+        }
+        try check(api, context, result, "list the combined samplers of")
+        var raw: (id: U32, image: String, sampler: String)[>..] = []
+        var imageUses: [String: Int] = [:]
+        let fields = pairs.cast(to: U32.self)
+        var index = 0
+        while index < Int(count) {
+            // spvc_combined_image_sampler: combined_id, image_id, sampler_id.
+            var combinedId: U32 = 0
+            var imageId: U32 = 0
+            var samplerId: U32 = 0
+            unsafe {
+                combinedId = fields.load(at: index * 3)
+                imageId = fields.load(at: index * 3 + 1)
+                samplerId = fields.load(at: index * 3 + 2)
+            }
+            let image = nameOf(api, compiler, imageId, "texture")
+            let sampler = samplerId == 0 ? "" : nameOf(api, compiler, samplerId, "sampler")
+            raw.append((id: combinedId, image: image, sampler: sampler))
+            imageUses[image] = (imageUses[image] ?? 0) + 1
+            index += 1
+        }
+        var named: CombinedSampler[>..] = []
+        for pair in raw {
+            let name = imageUses[pair.image] == 1 || pair.sampler.isEmpty ? pair.image : "\(pair.image)_\(pair.sampler)"
+            setName(api, compiler, pair.id, name)
+            named.append(CombinedSampler(name: name, image: pair.image, sampler: pair.sampler))
+        }
+        return named
+    }
+
+    // Gives every cross-stage varying a name of its location, so the two
+    // stages agree. SPIRV-Cross does not: with separate shader objects off
+    // it drops a varying's `layout(location = …)` (a compile error below ES
+    // 3.10) but keeps the module's names, and Raven names one stream
+    // `out_normalWS` where it is written and `in_normalWS` where it is read;
+    // below ES 3.10 a varying links by name, so the program would not link.
+    // No per-stage front end sees it (glslangValidator -l over the pair exits
+    // 0); CrossCompilationTests asserts the interface itself. The location,
+    // because both stages already agree on it (StreamPlan). A vertex input
+    // keeps its name (attributes bind by name) and a fragment output its
+    // name and location (ES 3.00 allows that).
+    static fn nameVaryingsByLocation(_ api: SpirvCross, _ context: RawPtr<Opaque>, _ compiler: RawPtr<Opaque>, _ stage: ShaderStage) throws(SpirvCrossError) {
+        if stage == .Compute {
+            return
+        }
+        let made = writing({ api.createResources(compiler, $0) })
+        try check(api, context, made.result, "reflect the interface of")
+        if stage != .Vertex {
+            try renameByLocation(api, context, compiler, made.value, SpirvCross.resourceStageInput)
+        }
+        if stage != .Fragment {
+            try renameByLocation(api, context, compiler, made.value, SpirvCross.resourceStageOutput)
+        }
+    }
+
+    // Renames one side of the stage interface to `vary_<location>`.
+    static fn renameByLocation(_ api: SpirvCross, _ context: RawPtr<Opaque>, _ compiler: RawPtr<Opaque>, _ resources: RawPtr<Opaque>, _ type: CInt) throws(SpirvCrossError) {
+        var list = RawPtr<Opaque>.null
+        var count: CSize = 0
+        let result = Memory.withPointer(to: &list) { items in
+            return Memory.withPointer(to: &count) { size in
+                return api.resourceList(resources, type, items, size)
+            }
+        }
+        try check(api, context, result, "list the stage interface of")
+        var index = 0
+        while index < Int(count) {
+            // spvc_reflected_resource: id, base_type_id, type_id (U32s), then
+            // the name's pointer: 24 bytes where a pointer is 8, 16 where 4.
+            var id: U32 = 0
+            unsafe {
+                id = list.load(as: U32.self, byteOffset: index * SpirvCross.reflectedResourceSize)
+            }
+            let location = api.getDecoration(compiler, id, SpirvCross.decorationLocation)
+            setName(api, compiler, id, "vary_\(location)")
+            index += 1
+        }
+    }
+
+    // A declaration's name, or a stable stand-in where the module has none.
+    static fn nameOf(_ api: SpirvCross, _ compiler: RawPtr<Opaque>, _ id: U32, _ kind: String) -> String {
+        let name = api.getName(compiler, id)
+        let found = name.isNull ? "" : text(name.cast(to: Opaque.self))
+        return found.isEmpty ? "vixen_\(kind)\(id)" : found
+    }
+
+    static fn setName(_ api: SpirvCross, _ compiler: RawPtr<Opaque>, _ id: U32, _ name: String) {
+        name.withCString { api.setName(compiler, id, $0.pointer) }
+    }
+
+    // A non-success result made SPIRV-Cross's own message. The message is
+    // the context's, overwritten by the next failure, so it is read here.
+    static fn check(_ api: SpirvCross, _ context: RawPtr<Opaque>, _ result: CInt, _ what: String) throws(SpirvCrossError) {
+        if result == 0 {
+            return
+        }
+        let error = api.lastError(context)
+        let message = error.isNull ? "" : text(error.cast(to: Opaque.self))
+        let said = message.trimmed().isEmpty ? ", and said nothing about why." : ": \(message)"
+        throw SpirvCrossError("SPIRV-Cross could not \(what) this module (\(SpirvCross.resultName(result)))\(said)")
+    }
+}
+
+// The C string at a pointer SPIRV-Cross gave, copied.
+fn text(_ pointer: RawPtr<Opaque>) -> String {
+    unsafe {
+        return CStr.viewing(pointer.cast(to: CChar.self)).string
+    }
+}
+
+// Calls a C function that writes a pointer where it is told, and gives what
+// it returned and what it wrote.
+fn writing(_ body: (RawPtr<RawPtr<Opaque>>) -> CInt) -> (result: CInt, value: RawPtr<Opaque>) {
+    var value = RawPtr<Opaque>.null
+    let result = Memory.withPointer(to: &value) { body($0) }
+    return (result: result, value: value)
+}
+
+// SPIRV-Cross's C API (spirv_cross_c.h), the functions this uses, looked up
+// in the library. Handles are pointers; enums are C ints; spvc_bool is an
+// unsigned char; a SpvId is a U32.
+struct SpirvCross {
+    let library: DynamicLibrary
+    let contextCreate: (RawPtr<RawPtr<Opaque>>) -> CInt
+    let contextDestroy: (RawPtr<Opaque>) -> ()
+    let lastError: (RawPtr<Opaque>) -> RawPtr<CChar>
+    let parseSpirv: (RawPtr<Opaque>, RawPtr<U32>, CSize, RawPtr<RawPtr<Opaque>>) -> CInt
+    let createCompiler: (RawPtr<Opaque>, CInt, RawPtr<Opaque>, CInt, RawPtr<RawPtr<Opaque>>) -> CInt
+    let createOptions: (RawPtr<Opaque>, RawPtr<RawPtr<Opaque>>) -> CInt
+    let setUint: (RawPtr<Opaque>, CInt, CUnsignedInt) -> CInt
+    let setBool: (RawPtr<Opaque>, CInt, U8) -> CInt
+    let installOptions: (RawPtr<Opaque>, RawPtr<Opaque>) -> CInt
+    let buildDummySampler: (RawPtr<Opaque>, RawPtr<U32>) -> CInt
+    let buildCombined: (RawPtr<Opaque>) -> CInt
+    let getCombined: (RawPtr<Opaque>, RawPtr<RawPtr<Opaque>>, RawPtr<CSize>) -> CInt
+    let getName: (RawPtr<Opaque>, U32) -> RawPtr<CChar>
+    let setName: (RawPtr<Opaque>, U32, RawPtr<CChar>) -> ()
+    let createResources: (RawPtr<Opaque>, RawPtr<RawPtr<Opaque>>) -> CInt
+    let resourceList: (RawPtr<Opaque>, CInt, RawPtr<RawPtr<Opaque>>, RawPtr<CSize>) -> CInt
+    let getDecoration: (RawPtr<Opaque>, U32, CInt) -> CUnsignedInt
+    let compile: (RawPtr<Opaque>, RawPtr<RawPtr<Opaque>>) -> CInt
+
+    // SPVC_BACKEND_GLSL and SPVC_CAPTURE_MODE_TAKE_OWNERSHIP.
+    static let backendGlsl: CInt = 1
+    static let takeOwnership: CInt = 1
+    // SPVC_COMPILER_OPTION_GLSL_*: the GLSL bit (0x2000000) and the number.
+    static let optionGlslSeparateShaderObjects: CInt = 0x2000006
+    static let optionGlslEnable420Pack: CInt = 0x2000007
+    static let optionGlslVersion: CInt = 0x2000008
+    static let optionGlslEs: CInt = 0x2000009
+    static let optionGlslEsDefaultFloatPrecisionHighp: CInt = 0x200000B
+    static let optionGlslEsDefaultIntPrecisionHighp: CInt = 0x200000C
+    // SPVC_RESOURCE_TYPE_STAGE_INPUT, _STAGE_OUTPUT.
+    static let resourceStageInput: CInt = 3
+    static let resourceStageOutput: CInt = 4
+    // SpvDecorationLocation.
+    static let decorationLocation: CInt = 30
+    // sizeof(spvc_reflected_resource): three U32s and a pointer, aligned.
+    static let reflectedResourceSize: Int = Platform.pointerWidth == 64 ? 24 : 16
+
+    // A spvc_result by the name C#'s Silk.NET binding gave it (C# wrote the
+    // enum's name into its messages); another number as itself.
+    static fn resultName(_ result: CInt) -> String {
+        return match result {
+            case 0  => "Success"
+            case -1 => "ErrorInvalidSpirv"
+            case -2 => "ErrorUnsupportedSpirv"
+            case -3 => "ErrorOutOfMemory"
+            case -4 => "ErrorInvalidArgument"
+            default => "\(result)"
+        }
+    }
+
+    // The first of the candidates that loads and has the C API, or why
+    // none did: each file and what the loader said of it.
+    static fn load() throws(SpirvCrossError) -> SpirvCross {
+        var reasons: String[>..] = []
+        for candidate in SpirvCrossTranspiler.candidates() {
+            // GAP: catch-let-converts-error (`catch`, not `catch let error`)
+            do {
+                var library = DynamicLibrary.program
+                unsafe {
+                    library = try DynamicLibrary.open(candidate)
+                }
+                return try SpirvCross.bind(library)
+            } catch {
+                reasons.append(error.description())
+            }
+        }
+        throw SpirvCrossError("SPIRV-Cross's C library could not be loaded (set \(SpirvCrossTranspiler.libraryVariable) to its file): \(reasons.joined(separator: "; "))")
+    }
+
+    static fn bind(_ library: DynamicLibrary) throws(LibraryError) -> SpirvCross {
+        unsafe {
+            let contextCreate: (RawPtr<RawPtr<Opaque>>) -> CInt = try library.function("spvc_context_create")
+            let contextDestroy: (RawPtr<Opaque>) -> () = try library.function("spvc_context_destroy")
+            let lastError: (RawPtr<Opaque>) -> RawPtr<CChar> = try library.function("spvc_context_get_last_error_string")
+            let parseSpirv: (RawPtr<Opaque>, RawPtr<U32>, CSize, RawPtr<RawPtr<Opaque>>) -> CInt = try library.function("spvc_context_parse_spirv")
+            let createCompiler: (RawPtr<Opaque>, CInt, RawPtr<Opaque>, CInt, RawPtr<RawPtr<Opaque>>) -> CInt = try library.function("spvc_context_create_compiler")
+            let createOptions: (RawPtr<Opaque>, RawPtr<RawPtr<Opaque>>) -> CInt = try library.function("spvc_compiler_create_compiler_options")
+            let setUint: (RawPtr<Opaque>, CInt, CUnsignedInt) -> CInt = try library.function("spvc_compiler_options_set_uint")
+            let setBool: (RawPtr<Opaque>, CInt, U8) -> CInt = try library.function("spvc_compiler_options_set_bool")
+            let installOptions: (RawPtr<Opaque>, RawPtr<Opaque>) -> CInt = try library.function("spvc_compiler_install_compiler_options")
+            let buildDummySampler: (RawPtr<Opaque>, RawPtr<U32>) -> CInt = try library.function("spvc_compiler_build_dummy_sampler_for_combined_images")
+            let buildCombined: (RawPtr<Opaque>) -> CInt = try library.function("spvc_compiler_build_combined_image_samplers")
+            let getCombined: (RawPtr<Opaque>, RawPtr<RawPtr<Opaque>>, RawPtr<CSize>) -> CInt = try library.function("spvc_compiler_get_combined_image_samplers")
+            let getName: (RawPtr<Opaque>, U32) -> RawPtr<CChar> = try library.function("spvc_compiler_get_name")
+            let setName: (RawPtr<Opaque>, U32, RawPtr<CChar>) -> () = try library.function("spvc_compiler_set_name")
+            let createResources: (RawPtr<Opaque>, RawPtr<RawPtr<Opaque>>) -> CInt = try library.function("spvc_compiler_create_shader_resources")
+            let resourceList: (RawPtr<Opaque>, CInt, RawPtr<RawPtr<Opaque>>, RawPtr<CSize>) -> CInt = try library.function("spvc_resources_get_resource_list_for_type")
+            let getDecoration: (RawPtr<Opaque>, U32, CInt) -> CUnsignedInt = try library.function("spvc_compiler_get_decoration")
+            let compile: (RawPtr<Opaque>, RawPtr<RawPtr<Opaque>>) -> CInt = try library.function("spvc_compiler_compile")
+            return SpirvCross(library: library, contextCreate: contextCreate, contextDestroy: contextDestroy, lastError: lastError, parseSpirv: parseSpirv, createCompiler: createCompiler, createOptions: createOptions, setUint: setUint, setBool: setBool, installOptions: installOptions, buildDummySampler: buildDummySampler, buildCombined: buildCombined, getCombined: getCombined, getName: getName, setName: setName, createResources: createResources, resourceList: resourceList, getDecoration: getDecoration, compile: compile)
+        }
+    }
+}
