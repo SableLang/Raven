@@ -1,0 +1,117 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module TupleTests
+
+// Vixen's TupleTests: a tuple is a struct the compiler names by its shape, so
+// a function can return two values and two tuples of one shape are one type.
+//
+// Not here: A_tuple_binding_reflects_its_elements_with_offsets (reflection,
+// phase 5).
+
+import CodeGenTestSupport
+import Raven.CodeGen
+import ReferenceTools
+import SemanticTestSupport
+import SpirvTestSupport
+import Sable.Testing
+
+let split = """
+    package A
+
+    shader S {
+        var tint: float4
+
+        func Split(v: float4): (rgb: float3, a: float) {
+            return (float3(v.x, v.y, v.z), v.w)
+        }
+
+        [FragmentShader]
+        func Fragment(): float4 {
+            val parts = Split(tint)
+            return float4(parts.rgb * parts.a, 1)
+        }
+    }
+
+    """
+
+@test
+fn aFunctionCanReturnTwoValues() {
+    let glsl = generateOne(split)
+
+    expectContains("struct Tuple_vec_f32_3_f32 {", glsl)
+    expectContains("Tuple_vec_f32_3_f32 Split(vec4 v)", glsl)
+}
+
+@test
+fn aNamedElementKeepsItsName() {
+    let glsl = generateOne(split)
+
+    expectContains("vec3 rgb;", glsl)
+    expectContains("float a;", glsl)
+}
+
+@test
+fn anUnnamedElementIsReachableAsItemN() {
+    let glsl = generateOne("""
+        package A
+
+        shader S {
+            var tint: float4
+
+            func Pair(): (float, float) {
+                return (tint.x, tint.y)
+            }
+
+            [FragmentShader]
+            func Fragment(): float4 {
+                val p = Pair()
+                return float4(p.Item1, p.Item2, 0, 1)
+            }
+        }
+
+        """)
+
+    expectContains("float Item1;", glsl)
+    expectContains("float Item2;", glsl)
+}
+
+/// Structural, so two functions returning `(float, float)` share one struct
+/// rather than declaring it twice.
+@test
+fn twoTuplesOfTheSameShapeShareOneStruct() {
+    let glsl = generateOne("""
+        package A
+
+        shader S {
+            var tint: float4
+
+            func First(): (float, float) => (tint.x, tint.y)
+
+            func Second(): (float, float) => (tint.z, tint.w)
+
+            [FragmentShader]
+            func Fragment(): float4 {
+                val a = First()
+                val b = Second()
+                return float4(a.Item1, a.Item2, b.Item1, b.Item2)
+            }
+        }
+
+        """)
+
+    assertEqual(glsl.count(of: "struct Tuple_f32_f32 {"), 1)
+}
+
+/// Both backends emit a tuple a reference tool accepts.
+@test
+fn bothBackendsEmitATuple() async throws {
+    try skip(if: !validatorAvailable(), validatorMissing)
+    expect(!(await one(split)).code.isEmpty)
+
+    try skip(if: glslCompiler() == none, oracleMissing)
+
+    let unit = single(generateClean(split))
+    let spirv = await glslToSpirv(unit.code, unit.stage)
+    expect((spirv?.count ?? 0) > 0, "\(unit.name) compiled to no SPIR-V")
+}

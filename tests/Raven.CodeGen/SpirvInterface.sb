@@ -1,0 +1,175 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module SpirvInterface
+
+// Vixen's SpirvInterface: the host-visible interface of a SPIR-V module, read
+// out of its disassembly. Every number here is one the engine depends on:
+// which descriptor a resource is at, where a member sits in its block, which
+// location an attribute takes. Two modules compiled from one source must agree
+// on each, or the host writes into the wrong place on one of them.
+
+import Sable.Collections
+
+/// The interface of one module: `descriptors` is a resource's name to its
+/// `(set, binding)` (written `"set, binding"`), `members` a block's name to
+/// `index.decoration` to the value, `locations` a stage variable's name to
+/// its location, and `executionModel` the entry point's (`Fragment`).
+public struct SpirvInterface {
+    public let descriptors: SortedDictionary<String, String>
+    public let members: SortedDictionary<String, SortedDictionary<String, String>>
+    public let locations: SortedDictionary<String, Int>
+    public let executionModel: String
+
+    /// Reads the interface out of a `spirv-dis` listing. By names rather than
+    /// ids, as the two compilers number ids in their own order. A uniform
+    /// block's variable may be unnamed (glslang leaves it `%_`), so a block is
+    /// named by the struct in its pointer type, which both spell the same as
+    /// both take it from the block's name.
+    public static fn read(_ disassembly: String) -> SpirvInterface {
+        var names: [String: String] = [:]
+        var sets: [String: Int] = [:]
+        var bindings: [String: Int] = [:]
+        var locations: [String: Int] = [:]
+        var members = SortedDictionary<String, SortedDictionary<String, String>>()
+        var executionModel = ""
+
+        for raw in lines(disassembly) {
+            let tokens = raw.splitWhitespace()
+            if tokens.count >= 4 && tokens[1] == "=" && tokens[2] == "OpVariable" {
+                // %albedo = OpVariable %_ptr_UniformConstant_18 UniformConstant
+                names[tokens[0]] = blockOf(tokens[3]) ?? bare(tokens[0])
+            } else if tokens.count >= 2 && tokens[0] == "OpEntryPoint" {
+                // OpEntryPoint Fragment %main "main" ...
+                executionModel = tokens[1]
+            } else if tokens.count == 4 && tokens[0] == "OpDecorate" && tokens[2] == "DescriptorSet" {
+                sets[tokens[1]] = number(tokens[3])
+            } else if tokens.count == 4 && tokens[0] == "OpDecorate" && tokens[2] == "Binding" {
+                bindings[tokens[1]] = number(tokens[3])
+            } else if tokens.count == 4 && tokens[0] == "OpDecorate" && tokens[2] == "Location" {
+                locations[tokens[1]] = number(tokens[3])
+            } else if tokens.count >= 4 && tokens[0] == "OpMemberDecorate" && memberDecorations.contains(tokens[3]) {
+                // OpMemberDecorate %LitPerViewUniforms 0 MatrixStride 16
+                let block = bare(tokens[1])
+                var decorations = members[block] ?? SortedDictionary<String, String>()
+                decorations["\(tokens[2]).\(tokens[3])"] = tokens.count > 4 ? tokens[4] : ""
+                members[block] = decorations
+            }
+        }
+
+        // Decorations come before the OpVariable they decorate, so the names
+        // are resolved once everything is read.
+        var descriptors = SortedDictionary<String, String>()
+        for (id, setNumber) in sets {
+            descriptors[names[id] ?? bare(id)] = "\(setNumber), \(bindings[id] ?? -1)"
+        }
+        var located = SortedDictionary<String, Int>()
+        for (id, location) in locations {
+            located[names[id] ?? bare(id)] = location
+        }
+        return SpirvInterface(descriptors: descriptors, members: members, locations: located, executionModel: executionModel)
+    }
+
+    /// Every laid-out struct of a module, as member name to offset and, for an
+    /// array member, its stride, keyed by what the struct holds rather than by
+    /// its name.
+    ///
+    /// Beside `members`, which reads offsets too, for two reasons both silent
+    /// on a storage buffer: `ArrayStride` is an `OpDecorate` on the array
+    /// type, never an `OpMemberDecorate`, so `read` never sees it; and the two
+    /// front ends name the struct differently (Raven's `Sample.Std430`,
+    /// glslang's `Sample_0`). So a struct is keyed by its member names in
+    /// order (`position|age|weights|tint`), which both take from the source;
+    /// only structs with an `Offset` are given, which keeps the undecorated
+    /// function-local copy of the same struct out.
+    public static fn layout(_ disassembly: String) -> SortedDictionary<String, String> {
+        var memberNames: [String: SortedDictionary<Int, String>] = [:]
+        var memberTypes: [String: String[>..]] = [:]
+        var offsets: [String: SortedDictionary<Int, String>] = [:]
+        var strides: [String: String] = [:]
+
+        for raw in lines(disassembly) {
+            let tokens = raw.splitWhitespace()
+            if tokens.count >= 4 && tokens[0] == "OpMemberName" {
+                // OpMemberName %Sample 2 "weights"
+                var named = memberNames[tokens[1]] ?? SortedDictionary<Int, String>()
+                var parts: String[>..] = []
+                for i in 3..<tokens.count {
+                    parts.append(tokens[i])
+                }
+                named[number(tokens[2])] = parts.joined(separator: " ").trimmed(where: { $0 == '"' })
+                memberNames[tokens[1]] = named
+            } else if tokens.count >= 3 && tokens[1] == "=" && tokens[2] == "OpTypeStruct" {
+                // %11 = OpTypeStruct %7 %5 %9 %10
+                var types: String[>..] = []
+                for i in 3..<tokens.count {
+                    types.append(tokens[i])
+                }
+                memberTypes[tokens[0]] = types
+            } else if tokens.count == 5 && tokens[0] == "OpMemberDecorate" && tokens[3] == "Offset" {
+                // OpMemberDecorate %Sample 1 Offset 12
+                var byIndex = offsets[tokens[1]] ?? SortedDictionary<Int, String>()
+                byIndex[number(tokens[2])] = tokens[4]
+                offsets[tokens[1]] = byIndex
+            } else if tokens.count == 4 && tokens[0] == "OpDecorate" && tokens[2] == "ArrayStride" {
+                // OpDecorate %_arr_float_uint_3 ArrayStride 4: on the array type, never the member.
+                strides[tokens[1]] = tokens[3]
+            }
+        }
+
+        var layout = SortedDictionary<String, String>()
+        for (type, byIndex) in offsets {
+            guard let names = memberNames[type], let types = memberTypes[type] else {
+                continue
+            }
+            let signature = names.values.joined(separator: "|")
+            for entry in byIndex {
+                let name = names[entry.key] ?? "\(entry.key)"
+                layout["\(signature) :: \(name).Offset"] = entry.value
+                if entry.key < types.count {
+                    if let stride = strides[types[entry.key]] {
+                        layout["\(signature) :: \(name).ArrayStride"] = stride
+                    }
+                }
+            }
+        }
+        return layout
+    }
+}
+
+// The decorations worth comparing: not all of them, as `Block` and
+// `RelaxedPrecision` say nothing of where bytes land, and glslang emits some
+// Raven has no reason to.
+let memberDecorations: String[>..] = ["Offset", "MatrixStride", "ArrayStride", "ColMajor", "RowMajor"]
+
+fn lines(_ text: String) -> String[>..] {
+    return text.replacing("\r\n", with: "\n").split("\n", omittingEmpty: false)
+}
+
+// An id without its `%`.
+fn bare(_ id: String) -> String {
+    return id.trimmingPrefix("%")
+}
+
+// The block name in a pointer type, or none where the pointer is not to a
+// block: `%_ptr_Uniform_LitPerViewUniforms` is `LitPerViewUniforms`; a pointer
+// to an unnamed type, `%_ptr_UniformConstant_18`, ends in an id (an opaque
+// resource, which has a name of its own).
+fn blockOf(_ pointer: String) -> String? {
+    let start = "%_ptr_Uniform_"
+    if !pointer.hasPrefix(start) {
+        return none
+    }
+    let tail = pointer.trimmingPrefix(start)
+    var allDigits = true
+    for c in tail {
+        if !c.isAsciiDigit {
+            allDigits = false
+        }
+    }
+    return !tail.isEmpty && !allDigits ? tail : none
+}
+
+fn number(_ text: String) -> Int {
+    return (try? Int.parse(text)) ?? -1
+}

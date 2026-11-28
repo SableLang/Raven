@@ -1,0 +1,241 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module StageBuiltInCodeGenTests
+
+// The code-generation half of Vixen's StageBuiltInTests (the binding half is
+// tests/Raven.Binding/StageBuiltInTests.sb): the `[Semantic]`s the pipeline
+// supplies, which GLSL threads through as its own variables and SPIR-V
+// decorates `BuiltIn` rather than `Location`.
+//
+// Not here: The_vertex_layout_holds_only_what_the_host_binds,
+// It_is_absent_from_the_vertex_layout_the_host_binds (the reflection's vertex
+// inputs, phase 5). A_shader_can_be_drawn_with_no_vertex_buffer_at_all is
+// partial: its generation of both targets is here, its reflection half waits
+// for phase 5.
+
+import CodeGenTestSupport
+import Raven.Binding
+import Raven.CodeGen
+import ReferenceTools
+import SemanticTestSupport
+import Sable.Testing
+
+let fullscreen = """
+    package A
+
+    shader S {
+        var tint: float4
+
+        [VertexShader]
+        [Semantic("SV_Position")]
+        func Vertex([Semantic("SV_VertexID")] id: int, offset: float2, [Semantic("SV_InstanceID")] instance: int): float4 {
+            val x = float((id & 1) * 2) + offset.x + float(instance)
+            val y = float(id & 2) + offset.y
+            return float4(x - 1f, y - 1f, 0f, 1f)
+        }
+
+        [FragmentShader]
+        [Semantic("SV_Target")]
+        func Fragment(): float4 => tint
+    }
+
+    """
+
+/// A built-in takes no location, so the attributes keep theirs: `offset` is
+/// the second parameter but the only attribute, so location 0.
+@test
+fn aBuiltInConsumesNoLocationSoTheAttributesKeepTheirs() {
+    let unit = unitOf(generateClean(fullscreen), ".vert")
+
+    expectContains("layout(location = 0) in vec2 in_offset;", unit.code)
+    expectDoesNotContain("in_id", unit.code)
+    expectDoesNotContain("in_instance", unit.code)
+
+    // main threads GLSL's own variables straight through, in parameter order.
+    expectContains("Vertex(gl_VertexIndex, in_offset, gl_InstanceIndex)", unit.code)
+}
+
+/// The two decorations exclude each other, which is why the location had to
+/// be skipped rather than left unused.
+@test
+fn spirVDecoratesItBuiltInRatherThanLocation() async throws {
+    try skip(if: findTool("spirv-dis") == none, oracleMissing)
+    let listing = await disassemble(unitOf(generateClean(fullscreen, "spirv"), ".vert").binary!)
+
+    expectContains("OpDecorate %in_id BuiltIn VertexIndex", listing)
+    expectContains("OpDecorate %in_instance BuiltIn InstanceIndex", listing)
+    expectContains("OpDecorate %in_offset Location 0", listing)
+}
+
+/// The vertex table is open: an unrecognised semantic is an ordinary
+/// attribute, as `POSITION` and `NORMAL` always were.
+@test
+fn anUnrecognisedVertexSemanticIsStillAnAttribute() {
+    let unit = single(generateClean("""
+        package A
+
+        shader S {
+            [VertexShader]
+            [Semantic("SV_Position")]
+            func Vertex([Semantic("POSITION")] p: float3, [Semantic("NORMAL")] n: float3): float4 {
+                return float4(p + n, 1)
+            }
+        }
+
+        """))
+
+    expectContains("layout(location = 0) in vec3 in_p;", unit.code)
+    expectContains("layout(location = 1) in vec3 in_n;", unit.code)
+}
+
+/// The compute table, which the vertex one was added beside, is unchanged.
+@test
+fn theDispatchIdsStillWorkTheWayTheyDid() {
+    let unit = single(generateClean("""
+        package A
+
+        shader S {
+            var data: RWBuffer<float>
+
+            [ComputeShader(8)]
+            func Main([Semantic("SV_DispatchThreadID")] id: uint3) {
+                data[int(id.x)] = 1f
+            }
+        }
+
+        """))
+
+    expectContains("Main(gl_GlobalInvocationID)", unit.code)
+}
+
+/// The point of SV_VertexID: a full-screen triangle binds nothing and derives
+/// everything. Partial: the C# test also asks the reflection for an empty
+/// vertex layout (phase 5); here both targets generate.
+@test
+fn aShaderCanBeDrawnWithNoVertexBufferAtAll() {
+    let triangle = """
+        package A
+
+        shader S {
+            stream var uv: float2
+
+            [VertexShader]
+            [Semantic("SV_Position")]
+            func Vertex([Semantic("SV_VertexID")] id: int): float4 {
+                uv = float2(float((id & 1) * 2), float(id & 2))
+                return float4(uv.x * 2f - 1f, uv.y * 2f - 1f, 0f, 1f)
+            }
+
+            [FragmentShader]
+            [Semantic("SV_Target")]
+            func Fragment(): float4 => float4(uv.x, uv.y, 0f, 1f)
+        }
+
+        """
+
+    _ = generateClean(triangle)
+    _ = generateClean(triangle, "spirv")
+}
+
+let twoSided = """
+    package A
+
+    shader S {
+        stream var normalWS: float3
+
+        [VertexShader]
+        [Semantic("SV_Position")]
+        func Vertex(position: float3, normal: float3): float4 {
+            normalWS = normal
+            return float4(position, 1f)
+        }
+
+        [FragmentShader]
+        [Semantic("SV_Target")]
+        func Fragment([Semantic("SV_IsFrontFace")] frontFacing: bool): float4 {
+            var surface = normalize(normalWS)
+
+            if (!frontFacing) {
+                surface = -surface
+            }
+
+            return float4(surface, 1f)
+        }
+    }
+
+    """
+
+@test
+fn glslThreadsGlFrontFacingThroughAndDeclaresNoInputForIt() {
+    let unit = unitOf(generateClean(twoSided), ".frag")
+
+    expectContains("Fragment(gl_FrontFacing)", unit.code)
+    expectDoesNotContain("in_frontFacing", unit.code)
+
+    // The stream keeps location 0: a built-in took nothing, here as on the
+    // vertex stage.
+    expectContains("layout(location = 0) in vec3 in_normalWS;", unit.code)
+}
+
+@test
+fn spirVDecoratesTheBooleanBuiltInFrontFacing() async throws {
+    try skip(if: findTool("spirv-dis") == none, oracleMissing)
+    let listing = await disassemble(unitOf(generateClean(twoSided, "spirv"), ".frag").binary!)
+
+    expectContains("OpDecorate %in_frontFacing BuiltIn FrontFacing", listing)
+    expectDoesNotContain("OpDecorate %in_frontFacing Location", listing)
+}
+
+let stippled = """
+    package A
+
+    shader S {
+        stream var fade: float
+
+        [VertexShader]
+        [Semantic("SV_Position")]
+        func Vertex(position: float3): float4 {
+            fade = position.y
+            return float4(position, 1f)
+        }
+
+        [FragmentShader]
+        [Semantic("SV_Target")]
+        func Fragment([Semantic("SV_Position")] fragment: float4): float4 {
+            val noise = frac(52.9829189f * frac(dot(fragment.xy, float2(0.06711056f, 0.00583715f))))
+
+            if (noise >= fade) {
+                discard
+            }
+
+            return float4(1f, 1f, 1f, 1f)
+        }
+    }
+
+    """
+
+@test
+fn glslThreadsGlFragCoordThroughAndDeclaresNoInputForIt() {
+    let unit = unitOf(generateClean(stippled), ".frag")
+
+    expectContains("Fragment(gl_FragCoord)", unit.code)
+    expectDoesNotContain("in_fragment", unit.code)
+
+    // The stream keeps location 0: the built-in took nothing.
+    expectContains("layout(location = 0) in float in_fade;", unit.code)
+}
+
+@test
+fn spirVDecoratesTheFragmentPositionBuiltInFragCoord() async throws {
+    try skip(if: findTool("spirv-dis") == none, oracleMissing)
+    let listing = await disassemble(unitOf(generateClean(stippled, "spirv"), ".frag").binary!)
+
+    expectContains("OpDecorate %in_fragment BuiltIn FragCoord", listing)
+    expectDoesNotContain("OpDecorate %in_fragment Location", listing)
+}
+
+// The one unit whose name ends so.
+fn unitOf(_ units: GeneratedSource[:], _ suffix: String) -> GeneratedSource {
+    return single(units.filter({ $0.name.hasSuffix(suffix) }))
+}

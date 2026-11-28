@@ -1,0 +1,198 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module ConventionTests
+
+// Vixen's ConventionTests: the conventions the generated code holds to, and
+// how they meet the host's (ADR-003): a matrix in a block is column-major with
+// an explicit stride, a transform is written matrix on the left, a matrix is
+// built from its columns, a fragment's origin is the upper left, and nothing
+// touches the depth range.
+//
+// Not here: The_reflection_agrees_about_the_matrix_stride_and_shape
+// (reflection, phase 5).
+
+import CodeGenTestSupport
+import Raven.CodeGen
+import SemanticTestSupport
+import Sable.Testing
+
+let transform = """
+    package A
+
+    shader S {
+        var world: mat4
+
+        [VertexShader]
+        [Semantic("SV_Position")]
+        func Vertex(position: float3): float4 {
+            return world * float4(position, 1)
+        }
+    }
+
+    """
+
+// ---- Matrices ---------------------------------------------------------------
+
+@test
+fn aMatrixInABlockIsColumnMajorWithAnExplicitStride() {
+    let listing = generateOne(transform, "spirv")
+    let block = blockOf(listing)
+
+    expectContains("OpMemberDecorate \(block) 0 ColMajor", listing)
+    expectContains("OpMemberDecorate \(block) 0 MatrixStride 16", listing)
+    expectDoesNotContain("RowMajor", listing)
+}
+
+/// GLSL loads the uniform into a local first, so the operand order is read
+/// through that local's declared type rather than off the matrix's name.
+@test
+fn aTransformIsWrittenMatrixOnTheLeft() {
+    expectContains("OpMatrixTimesVector", generateOne(transform, "spirv"))
+
+    let glsl = generateOne(transform)
+    let product = single(lines(glsl).filter({ $0.contains(" * ") }))
+    let left = product.split("(")[1].split(" ")[0]
+
+    expectContains("mat4 \(left) = world;", glsl)
+}
+
+@test
+fn aVectorOnTheLeftIsADifferentOperationAndStillCompiles() {
+    let listing = generateOne(transform.replacing("world * float4(position, 1)", with: "float4(position, 1) * world"), "spirv")
+
+    expectContains("OpVectorTimesMatrix", listing)
+    expectDoesNotContain("OpMatrixTimesVector", listing)
+}
+
+@test
+fn aMatrixIsConstructedFromItsColumns() {
+    let body = "        val m = mat3(1, 2, 3, 4, 5, 6, 7, 8, 9)\n        return float4(m[0], 1)"
+
+    // GLSL's own mat3(...) fills columns, so passing the scalars straight
+    // through is what makes the two languages agree.
+    expectContains("mat3(1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0)", generatePixel(body))
+
+    // SPIR-V has no flat form, so it groups the nine scalars into three
+    // vectors of three, which OpTypeMatrix reads as columns.
+    let listing = generatePixelSpirv(body, "    var v: float3\n")
+    let matrix = single(lines(listing).filter({ $0.contains("OpTypeMatrix") }))
+    let words = matrix.split(" ")
+
+    let column = words[words.count - 2]
+    assertEqual(listing.count(of: "OpCompositeConstruct \(column) %"), 3)
+    expectContains("OpCompositeConstruct \(words[0]) ", listing)
+}
+
+// ---- The reconciliation with ADR-003 ----------------------------------------
+
+/// The shader sees the transpose of the host's matrix, so the shader's
+/// `m * v` is the host's `mul(v, M)`: the host is row-major and writes the
+/// translation as the last row, the shader reads columns, and no instruction
+/// transposes anything.
+@test
+fn theShaderSeesTheTransposeOfTheHostsMatrixSoMTimesVIsMulVM() {
+    let listing = generateOne(transform, "spirv")
+    let block = blockOf(listing)
+
+    // What the module says about how to read the bytes.
+    expectContains("OpMemberDecorate \(block) 0 ColMajor", listing)
+    let stride = strideOf(listing, block)
+    assertEqual(stride, 16)
+
+    // A host matrix, row-major: M[r, c] at float index r * 4 + c, so the
+    // translation is the last row, M41..M43.
+    var host: F32[>..] = []
+    for r in 0..<4 {
+        for c in 0..<4 {
+            host.append(F32(r * 4 + c + 1))
+        }
+    }
+
+    var bytes: F32[>..] = []
+    for r in 0..<4 {
+        for c in 0..<4 {
+            bytes.append(host[r * 4 + c])
+        }
+    }
+
+    // The shader's read: column j starts at stride * j, one lane per row.
+    let lanes = stride / 4
+    var shader: F32[>..] = []
+    for _ in 0..<16 {
+        shader.append(0)
+    }
+    for j in 0..<4 {
+        for i in 0..<4 {
+            shader[i * 4 + j] = bytes[j * lanes + i]
+        }
+    }
+
+    // Which makes it the transpose, for free.
+    for r in 0..<4 {
+        for c in 0..<4 {
+            assertEqual(shader[c * 4 + r], host[r * 4 + c])
+        }
+    }
+
+    let v: F32[>..] = [2, 3, 5, 1]
+
+    // The shader's `m * v`: matrix times column vector.
+    var gpu: F32[>..] = [0, 0, 0, 0]
+    for i in 0..<4 {
+        for k in 0..<4 {
+            gpu[i] += shader[i * 4 + k] * v[k]
+        }
+    }
+
+    // The host's `mul(v, M)`: row vector times matrix.
+    var cpu: F32[>..] = [0, 0, 0, 0]
+    for c in 0..<4 {
+        for k in 0..<4 {
+            cpu[c] += v[k] * host[k * 4 + c]
+        }
+    }
+
+    assertEqual(cpu, gpu)
+}
+
+// ---- Fragment origin --------------------------------------------------------
+
+@test
+fn aFragmentShaderDeclaresTheUpperLeftOrigin() {
+    let listing = generatePixelSpirv("        return float4(1, 0, 0, 1)")
+
+    expectContains("OriginUpperLeft", listing)
+    expectDoesNotContain("OriginLowerLeft", listing)
+}
+
+@test
+fn nothingIsEmittedThatTouchesTheDepthRange() {
+    let listing = generatePixelSpirv("        return float4(1, 0, 0, 1)")
+
+    expectDoesNotContain("DepthReplacing", listing)
+    expectDoesNotContain("FragDepth", listing)
+}
+
+// ---- Helpers ----------------------------------------------------------------
+
+// A body in a fragment shader, as SPIR-V's listing.
+fn generatePixelSpirv(_ body: String, _ members: String = "") -> String {
+    return generateOne(pixelShader(body, members: members), "spirv")
+}
+
+fn lines(_ text: String) -> String[>..] {
+    return text.split("\n", omittingEmpty: false)
+}
+
+// The id of the one struct decorated Block.
+fn blockOf(_ listing: String) -> String {
+    return single(lines(listing).filter({ $0.hasSuffix(" Block") })).split(" ")[1]
+}
+
+// The matrix stride of a block's first member.
+fn strideOf(_ listing: String, _ block: String) -> Int {
+    let line = single(lines(listing).filter({ $0.hasPrefix("OpMemberDecorate \(block) 0 MatrixStride ") }))
+    let words = line.split(" ")
+    return try! Int.parse(words[words.count - 1])
+}

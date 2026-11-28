@@ -1,0 +1,117 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module TextureIntrinsicCodeGenTests
+
+// The code-generation half of Vixen's TextureIntrinsicTests (the binding half
+// is tests/Raven.Binding/TextureIntrinsicTests.sb): `SampleLevel` as GLSL's
+// `textureLod` and SPIR-V's explicit-lod sample, `GetDimensions` as the
+// samplerless `textureSize` and a declared image query.
+
+import CodeGenTestSupport
+import Raven.CodeGen
+import ReferenceTools
+import SemanticTestSupport
+import SpirvTestSupport
+import Sable.Testing
+
+// A vertex stage sampling by an explicit level, as it has no derivatives to
+// pick one.
+let vertex = """
+    package A
+
+    shader S {
+        var height: Texture2D
+        var linear: Sampler
+
+        [VertexShader]
+        [Semantic("SV_Position")]
+        func Vertex(position: float3): float4 {
+            val h = height.SampleLevel(linear, position.xy, 2f)
+            return float4(position.x, h.r, position.z, 1)
+        }
+    }
+
+    """
+
+// A size query, one texel's step computed from it.
+let size = """
+    package A
+
+    shader S {
+        var albedo: Texture2D
+        var linear: Sampler
+
+        [FragmentShader]
+        func Fragment(uv: float2): float4 {
+            val size = albedo.GetDimensions(0)
+            val texel = float2(1f / float(size.x), 1f / float(size.y))
+            return albedo.Sample(linear, uv + texel)
+        }
+    }
+
+    """
+
+@test
+fn anExplicitLevelReachesGlslAsTextureLod() {
+    let unit = single(generateClean(vertex))
+
+    expectContains("textureLod(sampler2D(height, linear), _2, 2.0)", unit.code)
+    expectDoesNotContain("texture(sampler2D", unit.code)
+}
+
+@test
+fn aSizeQueryReachesGlslAsSamplerlessTextureSize() {
+    let unit = single(generateClean(size))
+
+    expectContains("textureSize(albedo, 0)", unit.code)
+    expectContains("GL_EXT_samplerless_texture_functions", unit.code)
+}
+
+/// `Lod` is image-operands bit 1, and the operand after it is the author's
+/// level rather than the zero the implicit-lod fallback made up.
+@test
+fn anExplicitLevelReachesSpirVAsAnExplicitLodSample() async throws {
+    try skip(if: !validatorAvailable() || findTool("spirv-dis") == none, oracleMissing)
+    let listing = await disassemble((await one(vertex)).binary!)
+
+    expectContains("OpImageSampleExplicitLod", listing)
+    expectContains("Lod", listing)
+}
+
+/// The capability is not optional: spirv-val refuses the instruction without
+/// it, which `one` has checked by the time this reads the listing.
+@test
+fn aSizeQueryReachesSpirVAsADeclaredImageQuery() async throws {
+    try skip(if: !validatorAvailable() || findTool("spirv-dis") == none, oracleMissing)
+    let listing = await disassemble((await one(size)).binary!)
+
+    expectContains("OpCapability ImageQuery", listing)
+    expectContains("OpImageQuerySizeLod", listing)
+}
+
+@test
+fn aShaderWithNoQueryDoesNotDeclareTheCapability() async throws {
+    try skip(if: !validatorAvailable() || findTool("spirv-dis") == none, oracleMissing)
+    let listing = await disassemble((await one(vertex)).binary!)
+    expectDoesNotContain("OpCapability ImageQuery", listing)
+}
+
+@test(arguments: ["glsl", "spirv"])
+fn samplingACubeAndAVolumeByLevelGenerates(_ target: String) {
+    _ = generateClean("""
+        package A
+
+        shader S {
+            var volume: Texture3D
+            val sky: TextureCube
+            var linear: Sampler
+
+            [FragmentShader]
+            func Fragment(uvw: float3): float4 {
+                return volume.SampleLevel(linear, uvw, 1f) + sky.SampleLevel(linear, uvw, 1f)
+            }
+        }
+
+        """, target)
+}

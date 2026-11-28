@@ -1,0 +1,211 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module StreamCodeGenTests
+
+// The tests of Vixen's StreamTests that check only the generated code (the
+// rest is tests/Raven.Lowering/StreamTests.sb, with the GLSL halves of its
+// partial tests): the locations, interpolation and storage both backends give
+// a stream.
+//
+// Partial, waiting for phase 5: ParametersAreLocatedAfterTheStreams
+// (StreamPlan.ParameterBase and the reflection's vertex inputs) and
+// AFragmentOutputStaysAtLocationZero (StreamPlan.OutputBase); their GLSL
+// halves are here. Not ported: TheTwoStagesAgreeOnEveryLocation, which is
+// StreamPlan's every location against the GLSL (phase 5).
+
+import CodeGenTestSupport
+import Raven.Binding
+import Raven.CodeGen
+import Raven.CodeGen.Glsl
+import Raven.CodeGen.Spirv
+import Raven.Diagnostics
+import Raven.IR
+import LoweringTestSupport
+import ReferenceTools
+import SemanticTestSupport
+import SpirvInterface
+import SpirvTestSupport
+import Sable.Testing
+
+let source = """
+    package A
+
+    shader Lit {
+        stream var normalWS: float3
+        stream var uv: float2
+
+        var scale: float
+
+        func WriteNormal(n: float3) {
+            normalWS = n * scale
+        }
+
+        [VertexShader]
+        func Vertex([Semantic("POSITION")] position: float3): float4 {
+            WriteNormal(float3(position.x, position.y, 1f))
+            uv = float2(position.x, position.y)
+            return float4(position.x, position.y, position.z, 1f)
+        }
+
+        [FragmentShader]
+        func Shade(): float4 {
+            val n = normalize(normalWS)
+            return float4(n.x, n.y, uv.x, 1f)
+        }
+    }
+
+    """
+
+/// The parameters are located after the streams: the two streams take 0 and
+/// 1, so `position` is 2. Partial: C# also asks StreamPlan for the base and
+/// the reflection for the vertex input's location (phase 5).
+@test
+fn parametersAreLocatedAfterTheStreams() {
+    expectContains("layout(location = 2) in vec3 in_position", glslFor(lower(source), .Vertex))
+}
+
+/// A fragment output stays at location 0, whatever the streams took.
+/// Partial: C# also asks StreamPlan for the output base (phase 5).
+@test
+fn aFragmentOutputStaysAtLocationZero() {
+    expectContains("layout(location = 0) out vec4 out_result", glslFor(lower(source), .Fragment))
+}
+
+/// SPIR-V decorates the same locations, matched by name as the two modules
+/// number their ids independently.
+@test
+fn spirvDecoratesTheSameLocations() async throws {
+    try skip(if: !validatorAvailable(), validatorMissing)
+    let generated = await spirv(lower(source))
+
+    let vertex = single(generated.filter({ $0.stage == .Vertex })).code
+    let fragment = single(generated.filter({ $0.stage == .Fragment })).code
+
+    expectContains("OpDecorate \(idNamed(vertex, "out_normalWS")) Location 0", vertex)
+    expectContains("OpDecorate \(idNamed(fragment, "in_normalWS")) Location 0", fragment)
+}
+
+// ---- Flat interpolation -----------------------------------------------------
+
+let indexed = """
+    package A
+
+    shader Lit {
+        stream var objectIndex: int
+        stream var uv: float2
+
+        [VertexShader]
+        func Vertex([Semantic("POSITION")] position: float3, [Semantic("SV_InstanceID")] instance: int): float4 {
+            objectIndex = instance
+            uv = float2(position.x, position.y)
+            return float4(position.x, position.y, position.z, 1f)
+        }
+
+        [FragmentShader]
+        func Shade(): float4 {
+            return float4(uv.x, uv.y, float(objectIndex), 1f)
+        }
+    }
+
+    """
+
+/// An integer stream is `Flat` where it is read, as Vulkan requires of an
+/// integer fragment input; the float beside it is not (qualifying everything
+/// flat links and quietly kills interpolation), and the vertex output needs
+/// none.
+@test
+fn anIntegerStreamIsFlat() async throws {
+    try skip(if: !validatorAvailable(), validatorMissing)
+    let generated = await spirv(lower(indexed))
+
+    let vertex = single(generated.filter({ $0.stage == .Vertex })).code
+    let fragment = single(generated.filter({ $0.stage == .Fragment })).code
+
+    expectContains("OpDecorate \(idNamed(fragment, "in_objectIndex")) Flat", fragment)
+    expectDoesNotContain("OpDecorate \(idNamed(fragment, "in_uv")) Flat", fragment)
+    expectDoesNotContain("OpDecorate \(idNamed(vertex, "out_objectIndex")) Flat", vertex)
+}
+
+/// GLSL qualifies the same stream `flat` at both ends, as GLSL's linker
+/// wants the two to agree.
+@test
+fn glslQualifiesTheSameStreamFlatAtBothEnds() {
+    let irModule = lower(indexed)
+    let fragment = glslFor(irModule, .Fragment)
+    let vertex = glslFor(irModule, .Vertex)
+
+    expectContains("flat in int in_objectIndex;", fragment)
+    expectContains("flat out int out_objectIndex;", vertex)
+
+    // The float stream at neither end.
+    expectDoesNotContain("flat in vec2", fragment)
+    expectDoesNotContain("flat out vec2", vertex)
+}
+
+/// A prepass whose only read of its stream sits inside a permutation.
+let gated = """
+    package A
+
+    shader Prepass {
+        [Permutation] val AlphaTested: bool = false
+
+        stream var uv: float2
+
+        [VertexShader]
+        [Semantic("SV_Position")]
+        func Vertex(position: float3, texcoord: float2): float4 {
+            uv = texcoord
+            return float4(position, 1f)
+        }
+
+        [FragmentShader]
+        [Semantic("SV_Target")]
+        func Fragment(): float4 {
+            if (AlphaTested) {
+                return float4(uv.x, uv.y, 0f, 1f)
+            }
+
+            return float4(1f, 1f, 1f, 1f)
+        }
+    }
+
+    """
+
+/// A stream the folded variant never reads is a Private variable: no
+/// location, and not in the entry point's interface.
+@test
+fn spirvGivesAnUnreadStreamPrivateStorageAndNoLocation() async throws {
+    try skip(if: !validatorAvailable(), validatorMissing)
+    let generated = await spirv(lower(gated, PermutationValues.empty))
+
+    let vertex = single(generated.filter({ $0.stage == .Vertex })).code
+    let id = idNamed(vertex, "out_uv")
+
+    expectDoesNotContain("OpDecorate \(id) Location", vertex)
+    expect(!SpirvInterface.read(vertex).locations.contains("out_uv"), "out_uv has a location")
+
+    let entryPoint = single(lines(vertex).filter({ $0.hasPrefix("OpEntryPoint ") }))
+
+    expectDoesNotContain(id, entryPoint.split(separator: ' '))
+}
+
+// The GLSL of one stage, the backend having reported no error.
+fn glslFor(_ irModule: IrModule, _ stage: ShaderStage) -> String {
+    let bag = DiagnosticBag()
+    let generated = GlslBackend().generate(irModule, bag)
+    expectDoesNotContain(bag.toArray(), { $0.isError })
+    return single(generated.filter({ $0.stage == stage })).code
+}
+
+// Every SPIR-V unit of a module, validated, the backend having reported no
+// error.
+fn spirv(_ irModule: IrModule) async -> GeneratedSource[>..] {
+    let bag = DiagnosticBag()
+    let generated = SpirvBackend().generate(irModule, bag)
+    expectDoesNotContain(bag.toArray(), { $0.isError })
+    for unit in generated {
+        await validate(unit)
+    }
+    return generated
+}

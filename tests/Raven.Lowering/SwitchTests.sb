@@ -8,9 +8,11 @@ module SwitchTests
 // backend needed anything new: both already emit structured `if`.
 //
 // C# asserted each on the GLSL; the desugaring is lowering's, so these assert
-// the same on the IR (partial: the GLSL half, and bothBackendsEmitASwitch,
-// which puts the module through spirv-val and glslc, wait for phase 4).
+// the same on the IR as well as C#'s on the GLSL. Both_backends_emit_a_switch,
+// which puts the module through spirv-val and the GLSL compiler, is in
+// tests/Raven.CodeGen/SwitchCodeGenTests.sb.
 
+import CodeGenTestSupport
 import Raven.IR
 import LoweringTestSupport
 import Sable.Testing
@@ -21,8 +23,7 @@ import Sable.Testing
 /// </summary>
 @test
 fn theGoverningExpressionIsEvaluatedOnce() {
-    let ir = fragment(
-        """
+    let body = """
                 switch (mode) {
                     case 0:
                         return tint
@@ -30,17 +31,20 @@ fn theGoverningExpressionIsEvaluatedOnce() {
                         return tint * 2f
                 }
         """
-    )
+    let ir = fragment(body)
+    let code = glsl(body)
 
     // One read of `mode`, stored to a local that the tests then read.
     assertEqual(ir.count(of: "load @mode"), 1)
     expectContains("local !switch : i32", ir)
+
+    assertEqual(code.count(of: "= mode;"), 1)
+    expectContains("int switch_;", code)
 }
 
 @test
 fn aCaseBecomesAnEqualityTestAndDefaultBecomesTheFinalElse() {
-    let ir = fragment(
-        """
+    let body = """
                 var result = tint
                 switch (mode) {
                     case 0:
@@ -52,18 +56,23 @@ fn aCaseBecomesAnEqualityTestAndDefaultBecomesTheFinalElse() {
 
                 return result
         """
-    )
+    let ir = fragment(body)
+    let code = glsl(body)
 
     expectContains("const 0 : i32", ir)
     expectContains("equal", ir)
     expectContains("else", ir)
+
+    expectContains("== 0)", code)
+    expectContains("} else {", code)
+    // No `switch` survives into the output: it is an if/else chain.
+    expectDoesNotContain("switch (", code)
 }
 
 /// <summary>Several labels on one section become a disjunction of the tests.</summary>
 @test
 fn labelsSharingASectionAreTestedTogether() {
-    let ir = fragment(
-        """
+    let body = """
                 var result = tint
                 switch (mode) {
                     case 1:
@@ -76,11 +85,16 @@ fn labelsSharingASectionAreTestedTogether() {
 
                 return result
         """
-    )
+    let ir = fragment(body)
+    let code = glsl(body)
 
     expectContains("const 1 : i32", ir)
     expectContains("const 2 : i32", ir)
     expectContains("logicalOr", ir)
+
+    expectContains("== 1)", code)
+    expectContains("== 2)", code)
+    expectContains(" || ", code)
 }
 
 /// <summary>
@@ -89,8 +103,7 @@ fn labelsSharingASectionAreTestedTogether() {
 /// </summary>
 @test
 fn aTrailingBreakIsDroppedRatherThanEmitted() {
-    let ir = fragment(
-        """
+    let body = """
                 var result = tint
                 switch (mode) {
                     case 0:
@@ -100,9 +113,11 @@ fn aTrailingBreakIsDroppedRatherThanEmitted() {
 
                 return result
         """
-    )
+    let ir = fragment(body)
+    let code = glsl(body)
 
     expectDoesNotContain("break", ir)
+    expectDoesNotContain("break;", code)
 }
 
 /// <summary>
@@ -148,13 +163,13 @@ fn aBreakInsideALoopInASectionStillBelongsToTheLoop() {
         """
 
     assertEqual(fragment(withBreak).count(of: "break"), fragment(withoutBreak).count(of: "break") + 1)
+    assertEqual(glsl(withBreak).count(of: "break;"), glsl(withoutBreak).count(of: "break;") + 1)
 }
 
 /// <summary>A switch with no default simply has no final else.</summary>
 @test
 fn aSwitchWithoutADefaultLeavesTheValueAlone() {
-    let ir = fragment(
-        """
+    let body = """
                 var result = tint
                 switch (mode) {
                     case 0:
@@ -163,10 +178,14 @@ fn aSwitchWithoutADefaultLeavesTheValueAlone() {
 
                 return result
         """
-    )
+    let ir = fragment(body)
+    let code = glsl(body)
 
     expectContains("equal", ir)
     expectDoesNotContain("else", ir)
+
+    expectContains("== 0)", code)
+    expectDoesNotContain("} else {", code)
 }
 
 /// <summary>
@@ -174,8 +193,7 @@ fn aSwitchWithoutADefaultLeavesTheValueAlone() {
 /// </summary>
 @test
 fn aLocalInOneSectionDoesNotLeakIntoTheNext() {
-    let ir = fragment(
-        """
+    let body = """
                 var result = tint
                 switch (mode) {
                     case 0:
@@ -190,14 +208,26 @@ fn aLocalInOneSectionDoesNotLeakIntoTheNext() {
 
                 return result
         """
-    )
+    let ir = fragment(body)
+    let code = glsl(body)
 
     expectContains("return", ir)
+    expect(!code.isEmpty)
 }
 
 // The fragment stage's body, lowered with no diagnostic, printed.
 fn fragment(_ body: String) -> String {
-    let source = """
+    return printFunction(lower(shader(body)), "Fragment")
+}
+
+// The fragment stage's body, generated as GLSL: C#'s Fragment.
+fn glsl(_ body: String) -> String {
+    return generateOne(shader(body))
+}
+
+// The shader around a fragment stage's body.
+fn shader(_ body: String) -> String {
+    return """
         package A
 
         shader S {
@@ -211,7 +241,6 @@ fn fragment(_ body: String) -> String {
         }
 
         """
-    return printFunction(lower(source), "Fragment")
 }
 
 fn expectContains(_ piece: String, _ text: String) {

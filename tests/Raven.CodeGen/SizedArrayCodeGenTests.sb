@@ -1,0 +1,200 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module SizedArrayCodeGenTests
+
+// The code-generation half of Vixen's SizedArrayTests (the binding half is
+// tests/Raven.Binding/SizedArrayTests.sb, the lowering half
+// tests/Raven.Lowering/SizedArrayLoweringTests.sb): `float4[4]`, `mat4[N]`, as
+// both backends write them.
+//
+// Not here: TheReflectionReportsTheStride (reflection, phase 5),
+// ASizedArrayCrossesALibraryBoundary (LibraryBuilder and `.rvnlib`, phase 5).
+
+import CodeGenTestSupport
+import Raven.Binding
+import Raven.CodeGen
+import ReferenceTools
+import SemanticTestSupport
+import Sable.Testing
+
+let probe = """
+    package A
+
+    shader Blur {
+        const val Taps = 4
+
+        var offsets: float4[Taps]
+        var weights: float[8]
+
+        [FragmentShader]
+        [Semantic("SV_Target")]
+        func Fragment(): float4 {
+            var sum = float4(0f, 0f, 0f, 0f)
+            for (i in 0 .. Taps - 1) {
+                sum = sum + offsets[i] * weights[i]
+            }
+
+            return sum
+        }
+    }
+
+    """
+
+let lightLoop = """
+    package A
+
+    struct Light {
+        var position: float3
+        var range: float
+        var color: float3
+        var kind: float
+    }
+
+    struct Shade {
+        static func One(light: Light, p: float3): float3 {
+            val d = light.position - p
+            return light.color * light.range / max(dot(d, d), 0.0001f)
+        }
+    }
+
+    shader LightLoop {
+        [Permutation] val MaxLights: int = 8
+
+        var lights: Light[MaxLights]
+        var lightCount: int
+        var cameraPosition: float3
+
+        [FragmentShader]
+        [Semantic("SV_Target")]
+        func Fragment(): float4 {
+            var sum = float3(0f, 0f, 0f)
+            for (i in 0 .. MaxLights - 1) {
+                if (i >= lightCount) {
+                    break
+                }
+
+                sum = sum + Shade.One(lights[i], cameraPosition)
+            }
+
+            return float4(sum, 1f)
+        }
+    }
+
+    """
+
+/// GLSL puts the extents after the name in a declaration and before it in a
+/// constructor: `float weights[8]` declares, `float[4](...)` constructs. Both
+/// are GLSL for the same type, so the emitter has the two spellings.
+@test
+fn glslDeclaresAndConstructsArrays() {
+    let glsl = generateOne(probe)
+
+    expectContains("vec4 offsets[4];", glsl)
+    expectContains("float weights[8];", glsl)
+    expectContains("offsets[", glsl)
+}
+
+@test
+fn glslConstructsALiteral() {
+    let glsl = generatePixel("""
+                val xs = [1f, 2f, 3f, 4f]
+                return float4(xs[0], xs[1], xs[2], xs[3])
+        """)
+
+    expectContains("float[4](1.0, 2.0, 3.0, 4.0)", glsl)
+}
+
+/// A nested array is one declaration with two extents, not a nested type
+/// name.
+@test
+fn glslNestsExtentsInOneDeclaration() {
+    let glsl = generateOne("""
+        package A
+
+        shader S {
+            var stack: float[2][3]
+
+            [FragmentShader]
+            [Semantic("SV_Target")]
+            func Fragment(): float4 {
+                return float4(stack[0][1])
+            }
+        }
+
+        """)
+
+    expectContains("float stack[2][3];", glsl)
+}
+
+@test
+fn spirvDecoratesTheStrideAndTakesAConstantExtent() async throws {
+    try skip(if: !validatorAvailable(), validatorMissing)
+    let unit = single(generateClean(probe, "spirv"))
+
+    expectContains("OpTypeArray", unit.code)
+    expectContains("ArrayStride 16", unit.code)
+    await validate(unit)
+}
+
+/// Reading a whole struct out of a uniform block, which an array of structs
+/// makes routine. A block's struct has `Offset` decorations, which makes it
+/// another `OpTypeStruct` than a local's of the same Raven type, and SPIR-V
+/// converts between no two struct types: so `lights[i]` is each leaf loaded
+/// through its own access chain and the aggregate rebuilt with
+/// `OpCompositeConstruct`.
+@test
+fn spirvReadsAStructOutOfAnArrayInAUniformBlock() async throws {
+    try skip(if: !validatorAvailable(), validatorMissing)
+    let unit = single(generateClean(lightLoop, "spirv"))
+
+    expectContains("OpCompositeConstruct", unit.code)
+    await validate(unit)
+}
+
+/// A member that is an array of matrices is a matrix member for layout
+/// (found by ShadowCaster.rvn's `mat4[256]` bone palette, which spirv-val
+/// refused: the decoration was written only for a member that was itself a
+/// matrix).
+@test
+fn spirvDecoratesAMatrixArrayWithItsStride() async throws {
+    try skip(if: !validatorAvailable(), validatorMissing)
+    let source = """
+        package A
+
+        shader S {
+            var bones: mat4[4]
+
+            [VertexShader]
+            [Semantic("SV_Position")]
+            func Vertex(position: float3): float4 {
+                return bones[1] * float4(position, 1f)
+            }
+        }
+
+        """
+
+    let unit = single(generateClean(source, "spirv"))
+    expectContains("MatrixStride 16", unit.code)
+    await validate(unit)
+}
+
+/// Both reference tools accept every shape: a sized uniform, a local, a
+/// literal, a spread, an array of structs and of matrices. Raven's own
+/// opinion of what is legal GLSL or valid SPIR-V is worth nothing next to a
+/// full front end reading every line the emitter wrote.
+@test
+fn referenceToolsAcceptEveryShape() async throws {
+    try skip(if: !oracleAvailable(), oracleMissing)
+    try skip(if: !validatorAvailable(), validatorMissing)
+
+    for source in [probe, lightLoop] {
+        for unit in generateClean(source) {
+            let spirv = await glslToSpirv(unit.code, unit.stage)
+            expect((spirv?.count ?? 0) > 0, "\(unit.name) compiled to no SPIR-V")
+        }
+        for unit in generateClean(source, "spirv") {
+            await validate(unit)
+        }
+    }
+}

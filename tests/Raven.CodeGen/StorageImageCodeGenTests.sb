@@ -1,0 +1,277 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module StorageImageCodeGenTests
+
+// The code-generation half of Vixen's StorageImageTests (the rest is
+// tests/Raven.Lowering/StorageImageTests.sb): a storage image as GLSL's
+// `image2D` with its format in the layout and SPIR-V's `OpTypeImage` of
+// Sampled = 2, and the access qualifiers both write from what a stage does
+// to it.
+//
+// Not here: the reflection half of
+// An_image_binds_as_its_own_descriptor_type_carrying_its_format (phase 5,
+// marked partial where its IR half is).
+
+import CodeGenTestSupport
+import Raven.Binding
+import Raven.CodeGen
+import ReferenceTools
+import SemanticTestSupport
+import SpirvTestSupport
+import Sable.Testing
+
+let post = """
+    package A
+
+    shader Post {
+        var source: Texture2D
+        var linear: Sampler
+
+        [Format("rgba16f")] var target: RWTexture2D<float4>
+
+        [ComputeShader(8, 8, 1)]
+        func Main([Semantic("SV_DispatchThreadID")] id: uint3) {
+            val size = target.GetDimensions()
+            val coord = int2(int(id.x), int(id.y))
+            val previous = target.Load(coord)
+            val uv = float2(float(coord.x) / float(size.x), float(coord.y) / float(size.y))
+            target.Store(coord, source.SampleLevel(linear, uv, 0f) + previous * 0.5f)
+        }
+    }
+
+    """
+
+@test
+fn glslDeclaresTheFormatInTheLayoutAndStoresAsAStatement() {
+    let unit = single(generateClean(post))
+
+    expectContains("layout(rgba16f, set = 2, binding = 2) uniform image2D target;", unit.code)
+    expectContains("imageLoad(target,", unit.code)
+    expectContains("imageSize(target)", unit.code)
+
+    // A store makes nothing, so it is a statement rather than an assignment:
+    // `vec4 _n = imageStore(...)` would not be GLSL.
+    expectContains("    imageStore(target,", unit.code)
+    expectDoesNotContain("= imageStore", unit.code)
+}
+
+@test
+fn spirVDeclaresAStorageImageRatherThanASampledOne() async throws {
+    try skip(if: findTool("spirv-dis") == none, oracleMissing)
+    let listing = await disassemble(single(generateClean(post, "spirv")).binary!)
+
+    // Sampled = 2 says "read and written directly"; a stated format is what
+    // keeps the module from needing StorageImageReadWithoutFormat.
+    expectContains("OpTypeImage %float 2D 0 0 0 2 Rgba16f", listing)
+
+    // And the sampled texture in the same shader is still Sampled = 1 with no
+    // format.
+    expectContains("OpTypeImage %float 2D 0 0 0 1 Unknown", listing)
+
+    expectContains("OpImageRead", listing)
+    expectContains("OpImageWrite", listing)
+    expectContains("OpImageQuerySize ", listing)
+}
+
+/// The three formats outside Vulkan's mandatory list declare
+/// StorageImageExtendedFormats; the others do not.
+@test(arguments: [("r16f", true), ("rg16f", true), ("rg32f", true), ("rgba16f", false), ("rgba8", false)])
+fn anExtendedFormatDeclaresItsCapabilityAndAMandatoryOneDoesNot(_ format: String, _ extended: Bool) async throws {
+    try skip(if: findTool("spirv-dis") == none, oracleMissing)
+    let source = """
+        package A
+
+        shader S {
+            [Format("\(format)")] var target: RWTexture2D<float4>
+
+            [ComputeShader(8, 8, 1)]
+            func Main([Semantic("SV_DispatchThreadID")] id: uint3) {
+                target.Store(int2(int(id.x), int(id.y)), float4(1, 0, 0, 1))
+            }
+        }
+
+        """
+
+    let listing = await disassemble(single(generateClean(source, "spirv")).binary!)
+
+    assertEqual(listing.contains("OpCapability StorageImageExtendedFormats"), extended)
+}
+
+@test(arguments: ["glsl", "spirv"])
+fn aVolumeImageAndTheIntegerFormatsGenerate(_ target: String) {
+    _ = generateClean("""
+        package A
+
+        shader S {
+            [Format("rgba32f")] var volume: RWTexture3D<float4>
+            [Format("rgba8ui")] var mask: RWTexture2D<uint4>
+            [Format("r32i")] var counter: RWTexture2D<int4>
+
+            [ComputeShader(4)]
+            func Main([Semantic("SV_DispatchThreadID")] id: uint3) {
+                val xy = int2(int(id.x), int(id.y))
+                volume.Store(int3(xy.x, xy.y, 0), float4(1, 0, 0, 1))
+                mask.Store(xy, uint4(1, 2, 3, 4))
+                counter.Store(xy, counter.Load(xy) + int4(1, 0, 0, 0))
+            }
+        }
+
+        """, target)
+}
+
+let cleared = """
+    package A
+
+    shader S {
+        [Format("rgba16f")] var target: RWTexture2D<float4>
+
+        func Clear([Format("rgba16f")] image: RWTexture2D<float4>, at: int2) {
+            image.Store(at, float4(0, 0, 0, 1))
+        }
+
+        [ComputeShader(8, 8)]
+        func Main([Semantic("SV_DispatchThreadID")] id: uint3) {
+            Clear(target, int2(int(id.x), int(id.y)))
+        }
+    }
+
+    """
+
+/// An image may be passed to a function whose parameter names the same
+/// format: the format is part of the type in SPIR-V.
+@test(arguments: ["glsl", "spirv"])
+fn anImageCanBePassedToAFunctionWhenTheParameterNamesTheSameFormat(_ target: String) {
+    _ = generateClean(cleared, target)
+}
+
+@test
+fn anImagePassedToAFunctionEmitsAModuleTheValidatorAccepts() async throws {
+    try skip(if: !validatorAvailable(), validatorMissing)
+    _ = await one(cleared)
+}
+
+// ---- Access qualifiers ------------------------------------------------------
+
+fn access(_ body: String) -> String {
+    return """
+        package A
+
+        shader S {
+            [Format("rgba16f")] var destination: RWTexture2D<float4>
+            [Format("rgba16f")] var origin: RWTexture2D<float4>
+
+            [ComputeShader(8, 8)]
+            func Main([Semantic("SV_DispatchThreadID")] id: uint3) {
+                val at = int2(int(id.x), int(id.y))
+        \(body)
+            }
+        }
+
+        """
+}
+
+let writeOneReadTheOther = "        destination.Store(at, origin.Load(at) * 2f)"
+
+/// An image only stored to is `writeonly`, one only loaded `readonly`, one
+/// both neither: what the stage does to it, as ES requires and desktop
+/// drivers use.
+@test
+fn glslQualifiesAnImageByWhatTheStageDoesToIt() {
+    let oneWay = generateOne(access(writeOneReadTheOther))
+
+    expectContains("writeonly uniform image2D destination", oneWay)
+    expectContains("readonly uniform image2D origin", oneWay)
+
+    let both = generateOne(access("        destination.Store(at, destination.Load(at) * 2f)"))
+
+    expectDoesNotContain("writeonly uniform image2D destination", both)
+    expectDoesNotContain("readonly uniform image2D destination", both)
+}
+
+@test
+fn spirvDecoratesAnImageByWhatTheStageDoesToIt() async throws {
+    try skip(if: !validatorAvailable(), validatorMissing)
+    let unit = single(generateClean(access(writeOneReadTheOther), "spirv"))
+
+    expectContains("OpDecorate \(idNamed(unit.code, "destination")) NonReadable", unit.code)
+    expectContains("OpDecorate \(idNamed(unit.code, "origin")) NonWritable", unit.code)
+
+    await validate(unit)
+}
+
+/// An image passed to a function is qualified in neither direction: what the
+/// callee does to its parameter is not followed, and a wrong qualifier is an
+/// error where a missing one is not.
+@test
+fn anImagePassedToAFunctionIsQualifiedInNeitherDirection() {
+    let glsl = generateOne(cleared)
+
+    expectContains("uniform image2D target", glsl)
+    expectDoesNotContain("writeonly", glsl)
+    expectDoesNotContain("readonly", glsl)
+
+    let unit = single(generateClean(cleared, "spirv"))
+
+    expectDoesNotContain("NonReadable", unit.code)
+    expectDoesNotContain("NonWritable", unit.code)
+}
+
+/// A store here and a load through a helper is not write-only: the helper's
+/// load counts, through the argument.
+@test
+fn aStoreHereAndALoadThroughAHelperIsNotWriteOnly() async throws {
+    try skip(if: !validatorAvailable(), validatorMissing)
+    let source = """
+        package A
+
+        shader S {
+            [Format("rgba16f")] var target: RWTexture2D<float4>
+
+            func Peek([Format("rgba16f")] image: RWTexture2D<float4>, at: int2): float4 {
+                return image.Load(at)
+            }
+
+            [ComputeShader(8, 8)]
+            func Main([Semantic("SV_DispatchThreadID")] id: uint3) {
+                val at = int2(int(id.x), int(id.y))
+                target.Store(at, Peek(target, at) * 2f)
+            }
+        }
+
+        """
+
+    expectDoesNotContain("writeonly", generateOne(source))
+
+    let unit = single(generateClean(source, "spirv"))
+
+    expectDoesNotContain("NonReadable", unit.code)
+    await validate(unit)
+}
+
+/// ES 3.1 takes the qualified image and refuses the unqualified one: the
+/// reason the qualifiers are written at all.
+@test
+fn es310TakesTheQualifiedImageAndRefusesTheUnqualifiedOne() async throws {
+    try skip(if: !oracleAvailable(), oracleMissing)
+    let unit = single(generateClean(access(writeOneReadTheOther)))
+
+    // Desktop first: a qualifier contradicting a use is an error at 450 too.
+    let desktop = await glslToSpirv(unit.code, unit.stage)
+    expect((desktop?.count ?? 0) > 0, "the 450 unit compiled to no SPIR-V")
+
+    let es = unit.code.replacing("#version 450", with: "#version 310 es\n\nprecision highp float;\nprecision highp int;\nprecision highp image2D;")
+
+    expectContains("310 es", es)
+    let qualified = await glslToSpirv(es, unit.stage)
+    expect((qualified?.count ?? 0) > 0, "the ES unit compiled to no SPIR-V")
+
+    let stripped = es.replacing("writeonly uniform", with: "uniform").replacing("readonly uniform", with: "uniform")
+
+    expect(es != stripped)
+
+    let refusal = await tryGlslToSpirv(stripped, unit.stage)
+
+    expect(refusal.binary == none, "the unqualified ES image was accepted")
+    expectContains("readonly or writeonly", refusal.log)
+}

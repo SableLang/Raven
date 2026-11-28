@@ -1,0 +1,68 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module UnprovenDiagnosticCodeGenTests
+
+// The backend's positive of Vixen's UnprovenDiagnosticTests (the rest is
+// tests/Raven.Lowering/UnprovenDiagnosticTests.sb): RVN4002, a construct one
+// backend lacks, reported by that backend and by no other.
+
+import Raven.Binding
+import Raven.CodeGen.Targets
+import Raven.Diagnostics
+import Raven.IR
+import Raven.Lowering
+import Raven.Parsing
+import SemanticTestSupport
+import Sable.Testing
+
+/// Indexing a value that never became memory (a call's result) with an index
+/// that is not a constant. The backends disagree, which is why both are
+/// asserted: GLSL writes `Table()[i]` as it stands; SPIR-V cannot, as
+/// `OpCompositeExtract` takes literal indices and there is no pointer to
+/// build an access chain from.
+@test
+fn aConstructOnlyOneBackendLacksIsReportedByThatBackend() {
+    let source = """
+        package A
+
+        shader S {
+            var which: uint
+
+            func Table(): float[4] {
+                return [1f, 2f, 3f, 4f]
+            }
+
+            [FragmentShader]
+            [Semantic("SV_Target")]
+            func Fragment(): float4 {
+                return float4(Table()[int(which)], 0f, 0f, 1f)
+            }
+        }
+
+        """
+
+    let reported = single(generated(source, "spirv"), { $0.id == "RVN4002" })
+    expect(reported.isError)
+    expectContains("SPIR-V", reported.message)
+
+    expectDoesNotContain(generated(source, "glsl"), { $0.id == "RVN4002" })
+}
+
+// Only what the named backend said, having got there cleanly.
+fn generated(_ source: String, _ target: String) -> Diagnostic[>..] {
+    let tree = RavenSyntaxTree.parse(source, path: "Test.rvn")
+    expectEmpty(tree.diagnostics)
+
+    let compilation = Compilation.create("Test", PermutationValues.empty, [tree])
+    expectEmpty(compilation.getDiagnostics())
+
+    let bag = DiagnosticBag()
+    let irModule = Lowerer.lower(compilation, bag)
+    _ = IrVerifier.verify(irModule, bag)
+    expectDoesNotContain(bag.toArray(), { $0.isError })
+
+    let backend = DiagnosticBag()
+    _ = TargetBackends.create(target)!.generate(irModule, backend)
+    return backend.toArray()
+}

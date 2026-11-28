@@ -1,0 +1,130 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module SharedBindingCodeGenTests
+
+// The code-generation half of Vixen's SharedBindingTests (the lowering half is
+// tests/Raven.Lowering/SharedBindingTests.sb): `[Shared]`, one resource for
+// the whole compilation, as both backends declare it.
+//
+// Not here: Two_features_that_name_one_table_get_one_binding,
+// An_unshared_binding_is_still_one_per_feature (BindingPlan, phase 5),
+// The_reflection_reports_one (reflection, phase 5).
+
+import CodeGenTestSupport
+import Raven.Binding
+import Raven.CodeGen
+import ReferenceTools
+import SemanticTestSupport
+import Sable.Testing
+
+// Two features, each declaring the table, composed into one pass. The
+// sampler beside it is not shared, so one source shows both halves: the
+// shared name collapses and the ordinary one still qualifies.
+let surfaces = """
+    package A
+
+    protocol ISurface {
+        func Compute(inout value: float4)
+    }
+
+    shader BaseColor : ISurface {
+        [PerFrame] [Shared] var textures: Texture2D[]
+        var linear: Sampler
+        var index: uint = 0u
+
+        func Compute(inout value: float4) {
+            value = textures[int(index)].Sample(linear, float2(0f, 0f))
+        }
+    }
+
+    shader NormalMap : ISurface {
+        [PerFrame] [Shared] var textures: Texture2D[]
+        var linear: Sampler
+        var index: uint = 0u
+
+        func Compute(inout value: float4) {
+            value += textures[int(index)].Sample(linear, float2(0f, 0f))
+        }
+    }
+
+    shader Composite : ISurface {
+        compose val first: ISurface
+        compose val second: ISurface
+
+        func Compute(inout value: float4) {
+            first.Compute(value)
+            second.Compute(value)
+        }
+    }
+
+    shader Pass {
+        compose val surface: ISurface
+
+        [FragmentShader]
+        func Fragment(): float4 {
+            var value = float4(0f, 0f, 0f, 1f)
+            surface.Compute(value)
+            return value
+        }
+    }
+
+    """
+
+/// Both features' variables reach the one declaration, in both backends.
+///
+/// The half easy to leave out: collapsing the plan is not enough, as each
+/// feature's body was compiled against its own variable, so the second
+/// feature's sample refers to something the emitter never declared. Counted
+/// by declarations, as one declaration used twice is the whole claim.
+@test
+fn bothFeaturesReachTheOneDeclaration() {
+    let glsl = compiled(surfaces, "glsl").code
+
+    assertEqual(lines(glsl).filter({ $0.contains("uniform texture2D") }).count, 1)
+
+    // And it is sampled twice, so the second feature resolved to it rather
+    // than being dropped.
+    assertEqual(glsl.count(of: "textures[nonuniformEXT("), 2)
+
+    let spirv = compiled(surfaces, "spirv").code
+
+    assertEqual(lines(spirv).filter({ $0.contains("OpTypeRuntimeArray") }).count, 1)
+    assertEqual(lines(spirv).filter({ $0.contains("OpName") && $0.contains("\"textures\"") }).count, 1)
+}
+
+/// The module a real compiler and a real validator accept. Compiled through
+/// this file's own path rather than `one`, which supplies no compose
+/// bindings, and a pass with three unfilled slots does not compile.
+@test
+fn theModuleValidates() async throws {
+    try skip(if: !validatorAvailable(), validatorMissing)
+    await validate(compiled(surfaces, "spirv"))
+
+    if glslCompiler() != none {
+        let unit = compiled(surfaces, "glsl")
+        let spirv = await glslToSpirv(unit.code, unit.stage)
+        expect((spirv?.count ?? 0) > 0, "\(unit.name) compiled to no SPIR-V")
+    }
+}
+
+// The pass composed of both features: C#'s SurfaceBindings.
+fn bindings() -> ComposeBindings {
+    return ComposeBindings.create([("Pass.surface", "Composite"), ("Composite.first", "BaseColor"), ("Composite.second", "NormalMap")])
+}
+
+// The one unit, lowering and the backend having reported no error: C#'s
+// Compile, which allowed lowering's warnings.
+fn compiled(_ source: String, _ target: String) -> GeneratedSource {
+    let generation = generateWithLowering(source, target, PermutationValues.empty, bindings())
+    let errors = generation.lowering.filter({ $0.isError })
+    require(errors.isEmpty, "Expected no lowering errors, got:\n\(listing(errors))")
+    let backendErrors = generation.diagnostics.filter({ $0.isError })
+    require(backendErrors.isEmpty, "Expected no code generation errors, got:\n\(listing(backendErrors))")
+    require(generation.units.count == 1, "expected one unit, got \(generation.units.count)")
+    return generation.units[0]
+}
+
+fn lines(_ text: String) -> String[>..] {
+    return text.split("\n", omittingEmpty: false)
+}
