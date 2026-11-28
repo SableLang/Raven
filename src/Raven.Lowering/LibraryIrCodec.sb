@@ -1,0 +1,582 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.Lowering
+
+import Raven.Binding
+import Raven.IR
+import Sable.Collections
+
+// C#'s Artefacts/LibraryIrCodec.cs: the encoder and the decoder in one file,
+// as they are the two directions of one mapping and a case added to one
+// without the other is a silent loss. Here in Raven.Lowering, as the model
+// (in Raven.Binding) cannot name Raven.IR's enums: it carries their case
+// names, which this file maps, with a table of each enum's cases (Sable has
+// no way to list them).
+
+enum IrNames {
+    static let typeKinds: IrTypeKind[>..] = [.Void, .Bool, .Int, .UInt, .Float, .Double, .Int64, .UInt64, .Vector, .Matrix, .Array, .Struct, .Texture, .Sampler, .StorageImage, .AccelerationStructure, .DepthTexture, .ComparisonSampler]
+    static let dimensions: IrTextureDimension[>..] = [.Texture2D, .Texture3D, .Cube]
+    static let unaryOps: IrUnaryOp[>..] = [.Negate, .Not, .BitwiseNot]
+    static let binaryOps: IrBinaryOp[>..] = [.Add, .Subtract, .Multiply, .Divide, .Modulo, .MatrixMultiply, .ShiftLeft, .ShiftRight, .UnsignedShiftRight, .BitwiseAnd, .BitwiseOr, .BitwiseXor, .LogicalAnd, .LogicalOr, .Equal, .NotEqual, .LessThan, .LessThanOrEqual, .GreaterThan, .GreaterThanOrEqual]
+    static let conversionKinds: IrConversionKind[>..] = [.Numeric, .Splat]
+    static let intrinsics: IrIntrinsic[>..] = [.Abs, .Sign, .Floor, .Ceil, .Round, .Truncate, .Fract, .Saturate, .Sqrt, .InverseSqrt, .Exp, .Exp2, .Log, .Log2, .Sin, .Cos, .Tan, .Asin, .Acos, .Atan, .Atan2, .Radians, .Degrees, .DdX, .DdY, .Min, .Max, .Pow, .Mod, .Step, .Clamp, .Lerp, .SmoothStep, .Length, .Distance, .Dot, .Cross, .Normalize, .Reflect, .Refract, .Transpose, .All, .Any, .SampleTexture, .SampleTextureLevel, .SampleTextureGrad, .SampleTextureCompare, .SampleTextureCompareLevelZero, .LoadTexture, .TextureSize, .LoadImage, .StoreImage, .ImageSize, .BitCast, .ArrayLength, .ControlBarrier, .MemoryBarrierShared, .TraceRayQuery]
+
+    // A name the artefact carries, as its case; an unknown one is the first
+    // case, the value C# gave a property the JSON did not set.
+    static fn typeKind(_ name: String) -> IrTypeKind {
+        for kind in typeKinds {
+            if "\(kind)" == name {
+                return kind
+            }
+        }
+        return .Void
+    }
+
+    static fn dimension(_ name: String) -> IrTextureDimension {
+        for dimension in dimensions {
+            if "\(dimension)" == name {
+                return dimension
+            }
+        }
+        return .Texture2D
+    }
+
+    static fn unaryOp(_ name: String) -> IrUnaryOp {
+        for op in unaryOps {
+            if "\(op)" == name {
+                return op
+            }
+        }
+        return .Negate
+    }
+
+    static fn binaryOp(_ name: String) -> IrBinaryOp {
+        for op in binaryOps {
+            if "\(op)" == name {
+                return op
+            }
+        }
+        return .Add
+    }
+
+    static fn conversionKind(_ name: String) -> IrConversionKind {
+        for kind in conversionKinds {
+            if "\(kind)" == name {
+                return kind
+            }
+        }
+        return .Numeric
+    }
+
+    static fn intrinsic(_ name: String) -> IrIntrinsic {
+        for intrinsic in intrinsics {
+            if "\(intrinsic)" == name {
+                return intrinsic
+            }
+        }
+        return .Abs
+    }
+}
+
+/// Turns lowered IR into the `LibraryIr` a `.rvnlib` carries. It is given
+/// the labels to write rather than reading the IR's names: an entity linked
+/// in from another library may have been renamed in this module, and what
+/// it writes is what a consumer will look up. A function and a struct cross
+/// under two labels, the key a reference resolves by and the name it was
+/// called.
+///
+/// ```sable
+/// let function = IrFunction("One", IrType.float)
+/// let one = function.newValue(IrType.float)
+/// function.body.add(.Instruction(.Constant(IrConstantInstruction(one, .Float(1)))))
+/// function.body.add(.Return(one))
+/// let ir = LibraryIrEncoder.encode([], [function], { $0.name }, { $0.name }, { "M.\($0.name)" })
+/// assert(ir.functions[0].key == "M.One" && ir.functions[0].values[0].type.kind == "Float")
+/// assert(ir.functions[0].body.statements[1].op == "return")
+/// ```
+public struct LibraryIrEncoder {
+    let structKey: (IrStructType) -> String
+    let structName: (IrStructType) -> String
+    let functionKey: (IrFunction) -> String
+
+    init(_ structKey: @escaping (IrStructType) -> String, _ structName: @escaping (IrStructType) -> String, _ functionKey: @escaping (IrFunction) -> String) {
+        self.structKey = structKey
+        self.structName = structName
+        self.functionKey = functionKey
+    }
+
+    /// The structs and functions given, encoded: what a library exports is
+    /// the writer's decision (a shader's functions come, its bindings and
+    /// entry points do not). `structKey` and `functionKey` give the artefact
+    /// key (this library's, or the one the library it was linked from gave);
+    /// `structName` the readable name to record.
+    public static fn encode(_ structs: IrStructType[:], _ functions: IrFunction[:], _ structKey: @escaping (IrStructType) -> String, _ structName: @escaping (IrStructType) -> String, _ functionKey: @escaping (IrFunction) -> String) -> LibraryIr {
+        let encoder = LibraryIrEncoder(structKey, structName, functionKey)
+        var encodedStructs: LibraryIrStruct[>..] = []
+        for structType in structs {
+            encodedStructs.append(encoder.encodeStruct(structType))
+        }
+        var encodedFunctions: LibraryIrFunction[>..] = []
+        for function in functions {
+            encodedFunctions.append(encoder.encodeFunction(function))
+        }
+        return LibraryIr(structs: encodedStructs, functions: encodedFunctions)
+    }
+
+    fn encodeStruct(_ structType: IrStructType) -> LibraryIrStruct {
+        var fields: LibraryIrField[>..] = []
+        for field in structType.fields {
+            fields.append(LibraryIrField(field.name, encodeType(field.type)))
+        }
+        return LibraryIrStruct(key: structKey(structType), name: structName(structType), fields: fields)
+    }
+
+    // A type; a struct travels as its key, which is its identity.
+    fn encodeType(_ type: IrType) -> LibraryIrTypeReference {
+        return match type {
+            case .Vector(let component, let size) => LibraryIrTypeReference(kind: "Vector", component: "\(component.kind)", size: size)
+            case .Matrix(let component, let rows, let columns) => LibraryIrTypeReference(kind: "Matrix", component: "\(component.kind)", rows: rows, columns: columns)
+            case .Array(let element, let length) => LibraryIrTypeReference(kind: "Array", length: length, element: encodeType(element))
+            case .Struct(let aggregate) => LibraryIrTypeReference(kind: "Struct", `struct`: structKey(aggregate))
+            case .Texture(let dimension, let sampled) => LibraryIrTypeReference(kind: "Texture", dimension: "\(dimension)", sampled: encodeType(sampled))
+            case .StorageImage(let dimension, let texel, let format) => LibraryIrTypeReference(kind: "StorageImage", dimension: "\(dimension)", sampled: encodeType(texel), format: format)
+            case .Sampler => LibraryIrTypeReference(kind: "Sampler")
+            // Scalars, void among them, and the opaque types: the kind is the
+            // whole identity.
+            default => LibraryIrTypeReference(kind: "\(type.kind)")
+        }
+    }
+
+    fn encodeFunction(_ function: IrFunction) -> LibraryIrFunction {
+        // Roots by position in the parameters, then the locals: the order the
+        // decoder makes them in.
+        var roots: [IrVariable: Int] = [:]
+        var parameters: LibraryIrVariable[>..] = []
+        for variable in function.parameters {
+            roots[variable] = roots.count
+            parameters.append(encodeVariable(variable))
+        }
+        var locals: LibraryIrVariable[>..] = []
+        for variable in function.locals {
+            roots[variable] = roots.count
+            locals.append(encodeVariable(variable))
+        }
+        var types: [Int: LibraryIrTypeReference] = [:]
+        collectValues(.Block(function.body), &types)
+        var ids: Int[>..] = []
+        for (id, _) in types {
+            ids.append(id)
+        }
+        ids.sort(by: { $0 < $1 })
+        var values: LibraryIrValue[>..] = []
+        for id in ids {
+            values.append(LibraryIrValue(id, types[id]!))
+        }
+        return LibraryIrFunction(key: functionKey(function), name: function.name, returnType: encodeType(function.returnType), parameters: parameters, locals: locals, values: values, valueCount: function.valueCount, noContraction: function.noContraction, body: encodeBlock(function.body, roots))
+    }
+
+    fn encodeVariable(_ variable: IrVariable) -> LibraryIrVariable {
+        return LibraryIrVariable(variable.name, encodeType(variable.type), byReference: variable.isByReference)
+    }
+
+    fn note(_ value: IrValue?, _ types: inout [Int: LibraryIrTypeReference]) {
+        if let value = value {
+            types[value.id] = encodeType(value.type)
+        }
+    }
+
+    // The type of every value the body mentions, defined or read: a value
+    // somehow not seen defined still gets a type.
+    fn collectValues(_ statement: IrStatement, _ types: inout [Int: LibraryIrTypeReference]) {
+        match statement {
+            case .Block(let block) => {
+                for nested in block.statements {
+                    collectValues(nested, &types)
+                }
+            }
+            case .Instruction(let instruction) => {
+                note(instruction.result, &types)
+                for operand in instruction.operands {
+                    note(operand, &types)
+                }
+            }
+            case .If(let conditional) => {
+                note(conditional.condition, &types)
+                collectValues(.Block(conditional.then), &types)
+                if let otherwise = conditional.otherwise {
+                    collectValues(.Block(otherwise), &types)
+                }
+            }
+            case .Loop(let loop) => {
+                collectValues(.Block(loop.condition), &types)
+                note(loop.conditionValue, &types)
+                collectValues(.Block(loop.body), &types)
+                if let step = loop.step {
+                    collectValues(.Block(step), &types)
+                }
+            }
+            case .Return(let returned) => note(returned, &types)
+            default => { }
+        }
+    }
+
+    fn encodeBlock(_ block: IrBlock, _ roots: [IrVariable: Int]) -> LibraryIrBlock {
+        var statements: LibraryIrStatement[>..] = []
+        for statement in block.statements {
+            statements.append(encodeStatement(statement, roots))
+        }
+        return LibraryIrBlock(statements: statements)
+    }
+
+    fn encodeStatement(_ statement: IrStatement, _ roots: [IrVariable: Int]) -> LibraryIrStatement {
+        return match statement {
+            case .Block(let block)             => LibraryIrStatement.Block(encodeBlock(block, roots))
+            case .Instruction(let instruction) => encodeInstruction(instruction, roots)
+            case .If(let conditional)          => LibraryIrStatement.If(condition: conditional.condition.id, then: encodeBlock(conditional.then, roots), otherwise: encodeOptional(conditional.otherwise, roots))
+            case .Loop(let loop)               => LibraryIrStatement.Loop(condition: encodeBlock(loop.condition, roots), conditionValue: loop.conditionValue.id, body: encodeBlock(loop.body, roots), step: encodeOptional(loop.step, roots), testBeforeBody: loop.testBeforeBody)
+            case .Return(let returned)         => LibraryIrStatement.Return(value: returned?.id)
+            case .Break                        => LibraryIrStatement.Break
+            case .Continue                     => LibraryIrStatement.Continue
+            case .Discard                      => LibraryIrStatement.Discard
+            default                            => fatalError("Cannot export an IR statement: the library encoder has no case for it.")
+        }
+    }
+
+    fn encodeOptional(_ block: IrBlock?, _ roots: [IrVariable: Int]) -> LibraryIrBlock? {
+        guard let block = block else {
+            return none
+        }
+        return encodeBlock(block, roots)
+    }
+
+    fn encodeInstruction(_ instruction: IrInstruction, _ roots: [IrVariable: Int]) -> LibraryIrStatement {
+        return match instruction {
+            case .Constant(let i)    => LibraryIrStatement.Constant(result: i.result.id, value: LibraryValue.from(i.value))
+            case .Load(let i)        => LibraryIrStatement.Load(result: i.result.id, place: LibraryIrEncoder.encodePlace(i.place, roots))
+            case .Store(let i)       => LibraryIrStatement.Store(place: LibraryIrEncoder.encodePlace(i.place, roots), value: i.value.id)
+            case .Unary(let i)       => LibraryIrStatement.Unary(result: i.result.id, op: "\(i.op)", operand: i.operand.id)
+            case .Binary(let i)      => LibraryIrStatement.Binary(result: i.result.id, op: "\(i.op)", left: i.left.id, right: i.right.id)
+            case .Convert(let i)     => LibraryIrStatement.Convert(result: i.result.id, conversionKind: "\(i.conversionKind)", operand: i.operand.id)
+            case .Intrinsic(let i)   => LibraryIrStatement.Intrinsic(result: i.result?.id, intrinsic: "\(i.intrinsic)", arguments: i.arguments.map({ $0.id }))
+            case .Call(let i)        => LibraryIrStatement.Call(result: i.result?.id, function: functionKey(i.function), arguments: i.arguments.map({ LibraryIrEncoder.encodeArgument($0, roots) }))
+            case .Construct(let i)   => LibraryIrStatement.Construct(result: i.result.id, arguments: i.arguments.map({ $0.id }))
+            case .Extract(let i)     => LibraryIrStatement.Extract(result: i.result.id, source: i.source.id, chain: i.chain.map({ LibraryIrEncoder.encodeAccess($0) }))
+            case .Select(let i)      => LibraryIrStatement.Select(result: i.result.id, condition: i.condition.id, whenTrue: i.whenTrue.id, whenFalse: i.whenFalse.id)
+            // Refused rather than dropped, as C#'s encoder threw.
+            case .ArrayLength(_)     => fatalError("Cannot export IR statement 'IrArrayLengthInstruction': the library encoder has no case for it.")
+            case .Atomic(_)          => fatalError("Cannot export IR statement 'IrAtomicInstruction': the library encoder has no case for it.")
+            default                  => fatalError("Cannot export an IR instruction: the library encoder has no case for it.")
+        }
+    }
+
+    // A call's argument: a value id, or the root index of the storage handed
+    // over.
+    static fn encodeArgument(_ argument: IrArgument, _ roots: [IrVariable: Int]) -> LibraryIrArgument {
+        if let value = argument.value {
+            return LibraryIrArgument(value: value.id)
+        }
+        let reference = argument.reference!
+        guard let root = roots[reference] else {
+            // The lowerer passes only a function's own temporary, so this is
+            // IR built wrongly rather than exported wrongly.
+            fatalError("Cannot export a by-reference argument naming '\(reference.name)': it is not a parameter or local of the function.")
+        }
+        return LibraryIrArgument(reference: root)
+    }
+
+    static fn encodePlace(_ place: IrPlace, _ roots: [IrVariable: Int]) -> LibraryIrPlace {
+        guard let root = roots[place.root] else {
+            // A global root is a body that reads a binding, which the writer
+            // refuses first (RVN5001): reaching here is a bug in that check.
+            fatalError("Cannot export a place rooted at '\(place.root.name)': it is not a parameter or local of the function.")
+        }
+        return LibraryIrPlace(root, place.chain.map({ LibraryIrEncoder.encodeAccess($0) }))
+    }
+
+    static fn encodeAccess(_ access: IrAccess) -> LibraryIrAccess {
+        return match access {
+            case .Field(let index)        => LibraryIrAccess.Field(index: index)
+            case .Index(let value)        => LibraryIrAccess.Index(index: value.id)
+            case .Swizzle(let components) => LibraryIrAccess.Swizzle(components: components)
+            default                       => fatalError("Cannot export an access: the library encoder has no case for it.")
+        }
+    }
+}
+
+// Rebuilds lowered IR from libraries' `LibraryIr`, as ordinary IR (the
+// backends never learn a function came from a library). One decoder for
+// every library a consumer references, as a module has one IR namespace:
+// `Brdf.rvnlib` can call into `Math.rvnlib` and reach the same struct the
+// consumer's own variables are typed by. The tables are keyed by artefact
+// key; only a structurally identified struct (a tuple, an instantiation)
+// shares by name, as there the name is the identity. Loading is phased, as
+// the graph has cycles: every struct shell, then their fields, then every
+// signature, then the bodies. The tables keep the order entries were made
+// in, which is the order they reach the module (C#'s Dictionary's).
+final class LibraryIrDecoder {
+    var functionTable: [String: IrFunction] = [:]
+    var functionKeys: String[>..] = []
+    var structTable: [String: IrStructType] = [:]
+    var structKeys: String[>..] = []
+    var loaded: LibraryIr[>..] = []
+    // Gives a name the module has free for the name an entity had in its
+    // library; called once per struct and function in artefact order, so
+    // renaming is deterministic.
+    let nameFor: (String) -> String
+
+    init(_ nameFor: @escaping (String) -> String) {
+        self.nameFor = nameFor
+    }
+
+    fn structOf(_ key: String) -> IrStructType? {
+        return structTable[key]
+    }
+
+    fn functionOf(_ key: String) -> IrFunction? {
+        return functionTable[key]
+    }
+
+    // Declares a library's structs and fills their fields: before any source
+    // signature, which may name one.
+    fn decodeStructs(_ ir: LibraryIr) {
+        loaded.append(ir)
+        for structType in ir.structs {
+            // Keyed: two libraries' `Shape` stay two, while two libraries'
+            // `Tuple_f32_f32` (a bare key) stay one.
+            if structTable[structType.key] == none {
+                structTable[structType.key] = IrStructType(nameFor(structType.name))
+                structKeys.append(structType.key)
+            }
+        }
+        for structType in ir.structs {
+            let target = structTable[structType.key]!
+            // Filled once: a second declaration of a key lost above, and for
+            // a structural key it is the same shape anyway.
+            if target.fields.isEmpty {
+                var fields: IrField[>..] = []
+                for field in structType.fields {
+                    fields.append(IrField(field.name, decodeType(field.type)))
+                }
+                target.setFields(fields)
+            }
+        }
+    }
+
+    // Declares every loaded library's functions, then decodes their bodies:
+    // signatures first, as a call may name a function declared after it.
+    fn decodeFunctions() {
+        for ir in loaded {
+            for function in ir.functions {
+                // Found by key, named by name: the name is only a request,
+                // `nameFor` moves it aside when the module holds it already.
+                if functionTable[function.key] == none {
+                    let made = IrFunction(nameFor(function.name), decodeType(function.returnType))
+                    made.noContraction = function.noContraction
+                    functionTable[function.key] = made
+                    functionKeys.append(function.key)
+                }
+            }
+        }
+        var filled = Set<String>()
+        for ir in loaded {
+            for function in ir.functions {
+                if filled.insert(function.key) {
+                    decodeBody(function)
+                }
+            }
+        }
+    }
+
+    fn decodeType(_ type: LibraryIrTypeReference) -> IrType {
+        let kind = IrNames.typeKind(type.kind)
+        return match kind {
+            case .Vector => IrType.Vector(LibraryIrDecoder.scalar(IrNames.typeKind(type.component)), type.size)
+            case .Matrix => IrType.Matrix(LibraryIrDecoder.scalar(IrNames.typeKind(type.component)), type.rows, type.columns)
+            case .Array => IrType.Array(decodeOptional(type.element), type.length)
+            case .Struct => decodeStruct(type.`struct`)
+            case .Texture => IrType.Texture(IrNames.dimension(type.dimension), decodeOptional(type.sampled))
+            case .StorageImage => IrType.StorageImage(IrNames.dimension(type.dimension), decodeOptional(type.sampled), type.format ?? "")
+            case .Sampler => IrType.Sampler
+            // Kind-only, as a sampler is: without these a library function
+            // taking a scene or a shadow map would decode it as void.
+            case .AccelerationStructure => IrType.AccelerationStructure
+            case .DepthTexture => IrType.DepthTexture
+            case .ComparisonSampler => IrType.ComparisonSampler
+            default => IrType.Scalar(LibraryIrDecoder.scalar(kind))
+        }
+    }
+
+    fn decodeOptional(_ type: LibraryIrTypeReference?) -> IrType {
+        guard let type = type else {
+            return IrType.void
+        }
+        return decodeType(type)
+    }
+
+    fn decodeStruct(_ key: String?) -> IrType {
+        guard let key = key else {
+            return IrType.void
+        }
+        if let structType = structTable[key] {
+            return IrType.Struct(structType)
+        }
+        return IrType.Struct(missing(key))
+    }
+
+    // A struct an artefact names but no loaded library declares (a library
+    // built against one this compilation does not reference, which the
+    // symbols report as RVN5004): an empty aggregate of the key's readable
+    // half, `Shape` rather than `Physics::Shape`, so the failure is one
+    // diagnostic rather than a crash.
+    fn missing(_ key: String) -> IrStructType {
+        var name = key
+        var at = key.count - 2
+        while at >= 0 {
+            if key.slice(from: at, to: at + 2) == "::" {
+                name = key.slice(from: at + 2, to: key.count)
+                break
+            }
+            at -= 1
+        }
+        let placeholder = IrStructType(nameFor(name))
+        structTable[key] = placeholder
+        structKeys.append(key)
+        return placeholder
+    }
+
+    static fn scalar(_ kind: IrTypeKind) -> IrScalarType {
+        return match kind {
+            case .Bool   => IrScalarType.Bool
+            case .Int    => IrScalarType.Int
+            case .UInt   => IrScalarType.UInt
+            case .Float  => IrScalarType.Float
+            case .Double => IrScalarType.Double
+            case .Int64  => IrScalarType.Int64
+            case .UInt64 => IrScalarType.UInt64
+            default      => IrScalarType.Void
+        }
+    }
+
+    fn decodeBody(_ source: LibraryIrFunction) {
+        let function = functionTable[source.key]!
+        var roots: IrVariable[>..] = []
+        for parameter in source.parameters {
+            roots.append(function.addParameter(parameter.name, decodeType(parameter.type), byReference: parameter.byReference))
+        }
+        for local in source.locals {
+            roots.append(function.addLocal(local.name, decodeType(local.type)))
+        }
+        var values: [Int: IrValue] = [:]
+        for value in source.values {
+            values[value.id] = IrValue(value.id, decodeType(value.type))
+        }
+        function.reserveValues(source.valueCount)
+        let body = LibraryIrBodyDecoder(self, roots, values)
+        body.fill(source.body, function.body)
+    }
+}
+
+// Rebuilds one function's body against its variables and value table.
+final class LibraryIrBodyDecoder {
+    let decoder: LibraryIrDecoder
+    let roots: IrVariable[>..]
+    var values: [Int: IrValue]
+
+    init(_ decoder: LibraryIrDecoder, _ roots: IrVariable[>..], _ values: [Int: IrValue]) {
+        self.decoder = decoder
+        self.roots = roots
+        self.values = values
+    }
+
+    fn fill(_ source: LibraryIrBlock, _ target: IrBlock) {
+        for statement in source.statements {
+            if let decoded = decode(statement) {
+                target.add(decoded)
+            }
+        }
+    }
+
+    fn block(_ source: LibraryIrBlock) -> IrBlock {
+        let made = IrBlock()
+        fill(source, made)
+        return made
+    }
+
+    fn optionalBlock(_ source: LibraryIrBlock?) -> IrBlock? {
+        guard let source = source else {
+            return none
+        }
+        return block(source)
+    }
+
+    fn decode(_ statement: LibraryIrStatement) -> IrStatement? {
+        return match statement {
+            case .Block(let inner) => IrStatement.Block(block(inner))
+            case .Constant(let result, let constant) => IrStatement.Instruction(.Constant(IrConstantInstruction(value(result), constant?.toObject())))
+            case .Load(let result, let place) => IrStatement.Instruction(.Load(IrLoadInstruction(value(result), decodePlace(place))))
+            case .Store(let place, let stored) => IrStatement.Instruction(.Store(IrStoreInstruction(decodePlace(place), value(stored))))
+            case .Unary(let result, let op, let operand) => IrStatement.Instruction(.Unary(IrUnaryInstruction(value(result), IrNames.unaryOp(op), value(operand))))
+            case .Binary(let result, let op, let left, let right) => IrStatement.Instruction(.Binary(IrBinaryInstruction(value(result), IrNames.binaryOp(op), value(left), value(right))))
+            case .Convert(let result, let kind, let operand) => IrStatement.Instruction(.Convert(IrConvertInstruction(value(result), IrNames.conversionKind(kind), value(operand))))
+            case .Intrinsic(let result, let intrinsic, let arguments) => IrStatement.Instruction(.Intrinsic(IrIntrinsicInstruction(optionalValue(result), IrNames.intrinsic(intrinsic), arguments.map({ self.value($0) }))))
+            case .Call(let result, let function, let arguments) => call(result, function, arguments)
+            case .Construct(let result, let arguments) => IrStatement.Instruction(.Construct(IrConstructInstruction(value(result), arguments.map({ self.value($0) }))))
+            case .Extract(let result, let source, let chain) => IrStatement.Instruction(.Extract(IrExtractInstruction(value(result), value(source), chain.map({ self.access($0) }))))
+            case .Select(let result, let condition, let whenTrue, let whenFalse) => IrStatement.Instruction(.Select(IrSelectInstruction(value(result), value(condition), value(whenTrue), value(whenFalse))))
+            case .If(let condition, let then, let otherwise) => IrStatement.If(IrIfStatement(value(condition), block(then), optionalBlock(otherwise)))
+            case .Loop(let condition, let conditionValue, let body, let step, let testBeforeBody) => IrStatement.Loop(IrLoopStatement(block(condition), value(conditionValue), block(body), optionalBlock(step), testBeforeBody))
+            case .Return(let returned) => IrStatement.Return(optionalValue(returned))
+            case .Break => IrStatement.Break
+            case .Continue => IrStatement.Continue
+            case .Discard => IrStatement.Discard
+        }
+    }
+
+    // A call whose callee no loaded library declares is dropped rather than
+    // a crash: its result stays undefined, which IrVerifier reports by name.
+    fn call(_ result: Int?, _ key: String, _ arguments: LibraryIrArgument[:]) -> IrStatement? {
+        guard let callee = decoder.functionOf(key) else {
+            return none
+        }
+        var decoded: IrArgument[>..] = []
+        for argument in arguments {
+            if let root = argument.reference {
+                decoded.append(IrArgument.byReference(roots[root]))
+            } else {
+                decoded.append(IrArgument.of(value(argument.value!)))
+            }
+        }
+        return IrStatement.Instruction(.Call(IrCallInstruction(optionalValue(result), callee, decoded)))
+    }
+
+    fn decodePlace(_ place: LibraryIrPlace) -> IrPlace {
+        return IrPlace(roots[place.root], place.chain.map({ self.access($0) }))
+    }
+
+    fn access(_ access: LibraryIrAccess) -> IrAccess {
+        return match access {
+            case .Field(let index)        => IrAccess.Field(index)
+            case .Index(let id)           => IrAccess.Index(value(id))
+            case .Swizzle(let components) => IrAccess.Swizzle(components)
+        }
+    }
+
+    fn optionalValue(_ id: Int?) -> IrValue? {
+        guard let id = id else {
+            return none
+        }
+        return value(id)
+    }
+
+    // The value of an id; one the table lacks is made void, so the verifier
+    // reports a type mismatch rather than the decoder failing.
+    fn value(_ id: Int) -> IrValue {
+        if let known = values[id] {
+            return known
+        }
+        let made = IrValue(id, IrType.void)
+        values[id] = made
+        return made
+    }
+}

@@ -1,0 +1,170 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.Lowering
+
+import Raven.Binding
+import Raven.IR
+import Sable.Collections
+
+// Linking referenced libraries' lowered IR into the module being built
+// (C#'s Lowerer.Linking.cs): the half of `.rvnlib` that makes a reference
+// more than a type-check. The library's functions are rebuilt in this
+// module and each metadata symbol mapped onto the function its body lowered
+// to, so no other phase changes: a call finds a library callee in the same
+// table as a local one, and the backends see one module of ordinary IR.
+
+extension Lowerer {
+    // Decodes every referenced library's structs and prepares its functions;
+    // gives the link to finish once the compilation's own function names are
+    // taken, or none when nothing is referenced. Names the compilation will
+    // use are reserved first, so a source `Saturate` keeps its name and a
+    // library's gives way.
+    fn linkReferences(_ declaredTypes: NamedTypeSymbol[:]) -> ReferenceLink? {
+        guard let loader = compilation.metadata else {
+            return none
+        }
+        if loader.libraries.isEmpty {
+            return none
+        }
+        let link = ReferenceLink(self, loader, UniqueNames(reserveDeclaredNames(declaredTypes)))
+        link.linkStructs()
+        return link
+    }
+
+    // Every IR name the compilation's own declarations claim, from the walk
+    // that names the functions for real (`memberBodies`, reporting off), so
+    // the two cannot disagree.
+    fn reserveDeclaredNames(_ declaredTypes: NamedTypeSymbol[:]) -> Set<String> {
+        var names = Set<String>()
+        for type in declaredTypes {
+            if type.typeKind != .Shader && type.typeKind != .Struct {
+                continue
+            }
+            if type.typeKind == .Struct {
+                _ = names.insert(type.name)
+            } else {
+                _ = names.insert("\(type.name).<init>")
+            }
+            for body in memberBodies(type, false) {
+                _ = names.insert(body.name)
+            }
+        }
+        return names
+    }
+}
+
+// Module-unique names for library entities, renamed only on a collision
+// (`name#1`, `name#2`, ...), so the GLSL a frame debugger shows still says
+// `Saturate`. Nothing resolves by these names: an entity is reached by its
+// artefact key.
+final class UniqueNames {
+    var taken: Set<String>
+
+    init(_ taken: Set<String>) {
+        self.taken = taken
+    }
+
+    fn unique(_ name: String) -> String {
+        if taken.insert(name) {
+            return name
+        }
+        var candidate = "\(name)#1"
+        var suffix = 2
+        while !taken.insert(candidate) {
+            candidate = "\(name)#\(suffix)"
+            suffix += 1
+        }
+        return candidate
+    }
+}
+
+// One compilation's linking, in the two stages the order needs.
+final class ReferenceLink {
+    let lowerer: Lowerer
+    let loader: MetadataLoader
+    let decoder: LibraryIrDecoder
+
+    init(_ lowerer: Lowerer, _ loader: MetadataLoader, _ names: UniqueNames) {
+        self.lowerer = lowerer
+        self.loader = loader
+        self.decoder = LibraryIrDecoder({ names.unique($0) })
+    }
+
+    // Decodes every library's structs into the module and maps the metadata
+    // types onto them, so a source signature may name a library struct.
+    fn linkStructs() {
+        for library in loader.libraries {
+            decoder.decodeStructs(library.ir)
+        }
+        publish()
+        for type in types() {
+            if let key = type.irStructName, let structType = decoder.structOf(key) {
+                lowerer.structs[SymbolKey(type)] = structType
+            }
+        }
+    }
+
+    // Decodes every library's functions and maps the metadata members onto
+    // them, so a call bound against a library has a callee.
+    fn linkFunctions() {
+        decoder.decodeFunctions()
+        // Again: a signature can name a struct no loaded library declares,
+        // and its placeholder has to reach the module too.
+        publish()
+        for type in types() {
+            for member in type.getMembers() {
+                map(member)
+            }
+        }
+    }
+
+    // Adds what the decoder made that the module has not seen, keeping the
+    // artefact key each was reached by, so a library built here records it
+    // again.
+    fn publish() {
+        for key in decoder.structKeys {
+            let structType = decoder.structOf(key)!
+            if lowerer.importedStructs.insert(structType) {
+                lowerer.importedStructKeys[structType] = key
+                // By the name it has here: this table is the structural match
+                // `lowerTuple` uses, and a tuple is its name.
+                lowerer.importedStructsByName[structType.name] = structType
+                lowerer.irModule.add(structType)
+            }
+        }
+        for key in decoder.functionKeys {
+            let function = decoder.functionOf(key)!
+            if lowerer.importedFunctions.insert(function) {
+                lowerer.importedFunctionNames[function] = key
+                lowerer.irModule.add(function)
+            }
+        }
+    }
+
+    fn map(_ member: Symbol) {
+        if let method = member as? MetadataMethodSymbol {
+            if let name = method.irFunctionName, let function = decoder.functionOf(name) {
+                let kind = method.isConstructor ? BoundBodyKind.Constructor : BoundBodyKind.Method
+                lowerer.functions[FunctionKey(method, kind)] = function
+            }
+        } else if let property = member as? MetadataPropertySymbol {
+            if let getter = property.irGetterName, let function = decoder.functionOf(getter) {
+                lowerer.functions[FunctionKey(property, .PropertyGetter)] = function
+            }
+            if let setter = property.irSetterName, let function = decoder.functionOf(setter) {
+                lowerer.functions[FunctionKey(property, .PropertySetter)] = function
+            }
+        }
+    }
+
+    fn types() -> MetadataNamedTypeSymbol[>..] {
+        var result: MetadataNamedTypeSymbol[>..] = []
+        for type in lowerer.compilation.getReferencedTypes() {
+            if let metadata = type as? MetadataNamedTypeSymbol {
+                result.append(metadata)
+            }
+        }
+        return result
+    }
+}
