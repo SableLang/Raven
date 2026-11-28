@@ -1,0 +1,283 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module CompiledEffectTests
+
+// Vixen's CompiledEffectTests: `.rvnfx`, the compiled effect the runtime
+// loads instead of compiling: every stage's module, the reflection to bind
+// it, and the provenance to know whether it is still valid.
+
+import LoweringTestSupport
+import Raven.Artefacts
+import Raven.Binding
+import Raven.CodeGen
+import Raven.CodeGen.Targets
+import Raven.Diagnostics
+import Raven.IR
+import Raven.Lowering
+import Raven.Reflection
+import SemanticTestSupport
+import Sable.IO
+import Sable.Text
+import Sable.Testing
+
+let source = """
+    package A
+
+    shader Lit {
+        [Permutation] val UseDetail: bool = false
+        [Permutation] val Unread: bool = true
+
+        var tint: float4
+        var albedo: Texture2D
+
+        [VertexShader]
+        func Vertex([Semantic("POSITION")] position: float3): float4 {
+            return float4(position.x, position.y, position.z, 1.0f)
+        }
+
+        [FragmentShader]
+        func Fragment(): float4 {
+            if (UseDetail) {
+                return tint * 2.0f
+            }
+
+            return tint
+        }
+    }
+
+    """
+
+// The effect of `Lit` compiled for a target: C#'s `Build`.
+fn build(_ text: String = source, target: String = "spirv", values: PermutationValues? = none) -> CompiledEffect {
+    let compilation = compileCleanly(text, values ?? PermutationValues.empty, ComposeBindings.empty)
+    let bag = DiagnosticBag()
+    let irModule = Lowerer.lower(compilation, bag)
+    _ = IrVerifier.verify(irModule, bag)
+    expectDoesNotContain(bag.toArray(), { $0.isError })
+
+    let generated = TargetBackends.create(target)!.generate(irModule, bag)
+    expectDoesNotContain(bag.toArray(), { $0.isError })
+
+    let shader = findShader(irModule, "Lit")
+    return CompiledEffect.create(shader.name, target, generated, ReflectionBuilder.describe(shader, compilation.usedPermutationKeys), values, [text])
+}
+
+fn roundTrip(_ compiled: CompiledEffect) -> CompiledEffect {
+    return try! CompiledEffectReader.read(CompiledEffectWriter.write(compiled))
+}
+
+// --- Round trip --------------------------------------------------------------
+
+@test
+fn anEffectSurvivesAWriteAndReadUnchanged() {
+    let original = build()
+    let restored = roundTrip(original)
+
+    assertEqual(restored.name, original.name)
+    assertEqual(restored.target, original.target)
+    assertEqual(restored.sourceHash, original.sourceHash)
+    expect(restored.permutationKey == original.permutationKey)
+}
+
+/// Byte for byte, as these bytes go straight to a driver: a module that
+/// round-tripped nearly would fail far from here.
+@test
+fn moduleBytesRoundTripExactly() {
+    let original = build()
+    let restored = roundTrip(original)
+
+    assertEqual(restored.modules.count, original.modules.count)
+    for i in 0..<original.modules.count {
+        expect(restored.modules[i].stage == original.modules[i].stage)
+        assertEqual(restored.modules[i].isBinary, original.modules[i].isBinary)
+        assertEqual(restored.modules[i].bytes, original.modules[i].bytes)
+    }
+}
+
+@test
+fn bothStagesAreCarriedAndAddressableByStage() {
+    let compiled = roundTrip(build())
+
+    assertEqual(compiled.modules.count, 2)
+    expect(compiled.moduleFor(.Vertex) != none)
+    expect(compiled.moduleFor(.Fragment) != none)
+    expect(compiled.moduleFor(.Compute) == none)
+}
+
+/// A SPIR-V module must still be SPIR-V after the trip: the magic word is the
+/// first thing a driver checks.
+@test
+fn aSpirvModuleKeepsItsMagicWord() {
+    let fragment = roundTrip(build()).moduleFor(.Fragment)!
+
+    expect(fragment.isBinary)
+    assertEqual(fragment.bytes.prefix(4).toArray(), [0x03, 0x02, 0x23, 0x07])
+}
+
+@test
+fn aSourceTargetRoundTripsAsText() {
+    let fragment = roundTrip(build(target: "glsl")).moduleFor(.Fragment)!
+
+    expect(!fragment.isBinary)
+    expectContains("#version 450", fragment.asText())
+}
+
+@test
+fn theReflectionSurvivesTheTrip() {
+    let compiled = roundTrip(build())
+    let block = single(compiled.reflection.sets).bindings[0]
+
+    assertEqual(block.name, "LitPerMaterialUniforms")
+    expect(block.type == .UniformBuffer)
+    assertEqual(single(block.members.filter({ $0.name == "tint" })).offset, 0)
+    assertEqual(compiled.reflection.vertexInputs.map({ $0.name }), ["position"])
+}
+
+/// The declared keys survive the trip, as a host reads them to know which
+/// variants exist, the unread one too; defaults travel as text so they come
+/// back equal.
+@test
+fn theDeclaredPermutationKeysSurviveTheTrip() {
+    let original = build()
+    let restored = roundTrip(original)
+
+    assertEqual(restored.reflection.permutations, original.reflection.permutations)
+    assertEqual(restored.reflection.permutations.map({ "\($0.name)=\($0.defaultValue)" }), ["UseDetail=false", "Unread=true"])
+
+    // Declared and read are different sets, and both make the trip.
+    assertEqual(restored.reflection.usedPermutationKeys, ["UseDetail"])
+}
+
+/// And the whole reflection, which C#'s record could not say (its arrays
+/// compared by reference): equal after the trip.
+@test
+fn theWholeReflectionComesBackEqual() {
+    let original = build()
+    assertEqual(roundTrip(original).reflection, original.reflection)
+    expect(roundTrip(original) == original)
+}
+
+// --- The cache key -----------------------------------------------------------
+
+/// A key declared but never read is absent, so variants differing only in it
+/// share one artefact.
+@test
+fn thePermutationKeyHoldsOnlyTheKeysThatWereRead() {
+    let compiled = build(values: PermutationValues.parse(["UseDetail=true", "Unread=false"]))
+
+    assertEqual(compiled.permutationKey.keys, ["UseDetail"])
+    assertEqual(compiled.permutationKey["UseDetail"], "true")
+}
+
+@test
+fn anUnsuppliedKeyRecordsThatTheDefaultWasUsed() {
+    assertEqual(build().permutationKey["UseDetail"], "default")
+}
+
+@test
+fn twoVariantsOfTheSameKeyProduceDifferentKeys() {
+    let off = build(values: PermutationValues.parse(["UseDetail=false"]))
+    let on = build(values: PermutationValues.parse(["UseDetail=true"]))
+
+    expect(off.permutationKey != on.permutationKey)
+}
+
+@test
+fn varyingOnlyAnUnreadKeyProducesTheSameKey() {
+    let a = build(values: PermutationValues.parse(["Unread=true"]))
+    let b = build(values: PermutationValues.parse(["Unread=false"]))
+
+    expect(a.permutationKey == b.permutationKey)
+}
+
+// --- Provenance --------------------------------------------------------------
+
+@test
+fn theSourceHashIsStableForTheSameSourceAndChangesWithIt() {
+    let first = build()
+    let again = build()
+
+    expect(!first.sourceHash.isEmpty)
+    assertEqual(again.sourceHash, first.sourceHash)
+
+    let edited = build(source.replacing("2.0f", with: "3.0f"))
+    expect(edited.sourceHash != first.sourceHash)
+}
+
+// --- Rejecting bad input -----------------------------------------------------
+
+@test
+fn somethingThatIsNotAnEffectIsRejected() {
+    expectThrows(ArtefactError("Not a Raven compiled effect: the magic number does not match.")) {
+        _ = try CompiledEffectReader.read("not an effect".utf8.toArray())
+    }
+}
+
+@test
+fn anEmptyFileIsRejected() {
+    expectThrows(ArtefactError("Not a Raven compiled effect: the magic number does not match.")) {
+        _ = try CompiledEffectReader.read([])
+    }
+}
+
+@test
+fn aFutureVersionIsRejectedRatherThanGuessedAt() {
+    var bytes = CompiledEffectWriter.write(build())
+    bytes[CompiledEffectFormat.magic.count] = 99
+
+    let error = expectThrows(ArtefactError.self) {
+        _ = try CompiledEffectReader.read(bytes)
+    }
+    expectContains("99", error?.message ?? "")
+}
+
+/// A truncated artefact is reported here rather than handed on as a short
+/// module, which would surface as a driver error with no trace of the cause.
+@test
+fn aTruncatedEffectIsRejected() {
+    let bytes = CompiledEffectWriter.write(build())
+
+    expectThrows(ArtefactError.self) {
+        _ = try CompiledEffectReader.read(bytes[0..<(bytes.count - 16)])
+    }
+}
+
+/// A header that is not JSON is the reader's error too (C# let
+/// System.Text.Json's exception through).
+@test
+fn anUnreadableHeaderIsRejected() {
+    var bytes = CompiledEffectFormat.magic
+    bytes.append(contentsOf: [1, 0, 0, 0, 3, 0, 0, 0])
+    bytes.append(contentsOf: "{x}".utf8.toArray())
+
+    expectThrows(ArtefactError("Compiled effect has an unreadable header.")) {
+        _ = try CompiledEffectReader.read(bytes)
+    }
+}
+
+@test
+fn aFileRoundTripsThroughDisk() throws {
+    let directory = try Temp.directory(startingWith: "raven-")
+    let path = "\(directory.path.appending("effect.rvnfx"))"
+    let original = build()
+    try CompiledEffectWriter.writeFile(path, original)
+    let restored = try CompiledEffectReader.readFile(path)
+
+    assertEqual(restored.modules[0].bytes, original.modules[0].bytes)
+    assertEqual(restored.sourceHash, original.sourceHash)
+    try directory.remove()
+}
+
+/// The header is JSON so that a shipped artefact is inspectable without a
+/// bespoke viewer; the payload is raw, not base64.
+@test
+fn theHeaderIsReadableJsonAndThePayloadIsRaw() {
+    let text = String.fromUtf8Lossy(CompiledEffectWriter.write(build()))
+
+    expectContains("\"Name\":\"Lit\"", text)
+    expectContains("\"UniformBuffer\"", text)
+
+    // Not base64: the SPIR-V words are appended verbatim after the header.
+    expectDoesNotContain("\"Bytes\"", text)
+}

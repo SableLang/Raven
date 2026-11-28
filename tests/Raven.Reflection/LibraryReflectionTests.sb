@@ -1,0 +1,248 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module LibraryReflectionTests
+
+// Vixen's LibraryReflectionTests: the checked-in reflection
+// (Library/<package>/<shader>.reflect.json) of the library shaders the
+// engine binds against, which Vixen.Shaders.Generators turns into typed
+// keys. Checked in rather than made during the engine's build, so this
+// regenerates and compares, and the files cannot drift from the shaders;
+// VIXEN_REGENERATE=1 rewrites them.
+//
+// It describes the default variant, which is a real limitation: a binding
+// behind a false permutation is gone by lowering, so a resource only another
+// variant reads gets no key. everyBindingTheEngineNeedsSurvivesTheDefaultVariant
+// keeps the shaders written so that theirs survive.
+
+import Raven.Artefacts
+import Raven.Binding
+import Raven.Diagnostics
+import Raven.IR
+import Raven.Lowering
+import Raven.Parsing
+import Raven.Reflection
+import RavenTestSupport
+import SemanticTestSupport
+import Sable.IO
+import Sable.Testing
+
+// The shaders the engine binds by name and wants keys for: not the whole
+// library, as each is a file somebody keeps compiling. (C#'s list says, of
+// each, which engine pass binds it and what a hand-interned key would get
+// wrong; ParticleSprite's `tint`, with no declared default, was written as
+// zero and every sprite came out black at zero alpha.)
+let published: (String, String)[>..] = [
+    ("PostFx", "AutoExposure"),
+    ("PostFx", "Bloom"),
+    ("PostFx", "DepthOfField"),
+    ("PostFx", "MotionBlur"),
+    ("PostFx", "LocalExposure"),
+    ("PostFx", "LensFlare"),
+    ("PostFx", "LightStreak"),
+    ("PostFx", "Sky"),
+    ("PostFx", "Tonemap"),
+    ("PostFx", "Fxaa"),
+    ("PostFx", "Smaa"),
+    ("PostFx", "Sharpen"),
+    ("PostFx", "Vignette"),
+    ("PostFx", "Fog"),
+    ("PostFx", "VolumetricFogInject"),
+    ("PostFx", "VolumetricFog"),
+    ("PostFx", "Outline"),
+    ("PostFx", "Ssao"),
+    ("PostFx", "Taa"),
+    ("PostFx", "DistanceFieldAo"),
+    ("PostFx", "IndirectDiffuse"),
+    ("PostFx", "ScreenProbeUpsample"),
+    ("PostFx", "AmbientCombine"),
+    ("IrradianceFields", "IrradianceFill"),
+    ("IrradianceFields", "IrradianceRepair"),
+    ("ScreenProbes", "ScreenProbeTrace"),
+    ("ScreenProbes", "ScreenProbeResolve"),
+    ("ScreenProbes", "ScreenProbeAccumulate"),
+    ("ScreenProbes", "ScreenProbeFilter"),
+    ("SurfaceCache", "SurfaceCacheLight"),
+    ("SurfaceCache", "SurfaceCacheGather"),
+    ("Reflections", "ReflectionTrace"),
+    ("Water", "Water"),
+    ("Water", "WaterMesh"),
+    ("Water", "Underwater"),
+    ("Water", "Ripples"),
+    ("Water", "WaterTiles"),
+    ("Pipeline", "ForwardPlus"),
+    ("Pipeline", "Culling"),
+    ("Pipeline", "HiZReduce"),
+    ("Pipeline", "NearestReduce"),
+    ("Pipeline", "DrawArguments"),
+    ("Pipeline", "MorphScatter"),
+    ("Pipeline", "ClusterRaster"),
+    ("Pipeline", "ClusterSoftwareRaster"),
+    ("Pipeline", "VirtualShadowMark"),
+    ("Pipeline", "VisibilityTiles"),
+    ("Pipeline", "VisibilityResolve"),
+    ("Pipeline", "MotionVectors"),
+    ("Terrain", "Terrain"),
+    ("Terrain", "TerrainLit"),
+    ("Terrain", "TerrainCaster"),
+    ("Terrain", "TerrainVelocity"),
+    ("Terrain", "GrassVelocity"),
+    ("Terrain", "FoliageVelocity"),
+    ("Terrain", "GrassScatter"),
+    ("Terrain", "Grass"),
+    ("Terrain", "GrassLit"),
+    ("Terrain", "Impostor"),
+    ("Terrain", "ImpostorCapture"),
+    ("Terrain", "ImpostorFinish"),
+    ("Terrain", "FoliageCull"),
+    ("Terrain", "Foliage"),
+    ("Terrain", "FoliageLit"),
+    ("Vfx", "ParticleSprite"),
+    ("Vfx", "ParticleMesh"),
+]
+
+// The composition the published reflection is described under: a composed
+// shader has no single interface, and this is the one the engine's default
+// descriptor makes (the feature chain, a metal-roughness surface in its first
+// slot, the standard shading model). The engine's MaterialCompiler predicts
+// these names without a compiler and is held against this file.
+fn publishedComposition() -> ComposeBindings {
+    var bindings: (String, String)[>..] = [("surface", "MetalRoughnessSurface"), ("shading", "StandardShading")]
+    for slot in ["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth"] {
+        bindings.append((slot, "IdentitySurface"))
+    }
+    bindings.append(("under", "IdentitySurface"))
+    bindings.append(("over", "IdentitySurface"))
+    bindings.append(("distanceField", "GlobalDistanceField"))
+    bindings.append(("irradiance", "IrradianceFieldProbes"))
+    bindings.append(("surfaceCache", "SurfaceCacheSource"))
+    bindings.append(("miss", "SkyMissSource"))
+    bindings.append(("surface", "CompositeSurface"))
+    bindings.append(("CompositeSurface.first", "MetalRoughnessSurface"))
+    bindings.append(("shading", "StandardShading"))
+    return ComposeBindings.create(bindings)
+}
+
+// The library's files, a tree each named by its file name, in the order of
+// their paths.
+fn libraryTrees() -> RavenSyntaxTree[>..] {
+    let packages = ["Core", "Shading", "Geometry", "DistanceFields", "IrradianceFields", "PunctualShadows", "VirtualShadows", "ScreenProbes", "SurfaceCache", "Reflections", "Material", "Pipeline", "Ui", "PostFx", "Vfx", "Terrain", "Water"]
+    var paths: String[>..] = []
+    for directory in packages {
+        paths.append(contentsOf: sources(under: "Library/\(directory)"))
+    }
+    paths.sort(by: { $0 < $1 })
+    return paths.map({ RavenSyntaxTree.parse(readFile($0), path: $0.split(separator: '/').last!) })
+}
+
+// The whole library lowered once, one compilation (its files depend on one
+// another), and the keys it read.
+public struct LoweredLibrary {
+    public let irModule: IrModule
+    public let usedPermutationKeys: String[>..]
+}
+
+fn library() -> LoweredLibrary {
+    let compilation = Compilation.create("Library", PermutationValues.empty, publishedComposition(), libraryTrees())
+    let diagnostics = compilation.getDiagnostics()
+    require(diagnostics.isEmpty, "The library does not bind cleanly:\n\(listing(diagnostics))")
+    let bag = DiagnosticBag()
+    let irModule = Lowerer.lower(compilation, bag)
+    expectDoesNotContain(bag.toArray(), { $0.isError })
+    return LoweredLibrary(irModule: irModule, usedPermutationKeys: compilation.usedPermutationKeys)
+}
+
+fn described() -> [String: RavenReflection] {
+    let lowered = library()
+    return ReflectionBuilder.describe(lowered.irModule, lowered.usedPermutationKeys)
+}
+
+// The text with its line endings `\n` and its trailing white space gone.
+fn normalised(_ text: String) -> String {
+    return text.replacing("\r\n", with: "\n").replacing("\r", with: "\n").trimmed()
+}
+
+/// The checked-in reflection is what the compiler makes of the library as it
+/// stands: indented, nulls left out, as C# wrote it.
+@test
+fn theCheckedInReflectionIsWhatTheCompilerProduces() {
+    let all = described()
+    let regenerate = Environment.variable("VIXEN_REGENERATE") == "1"
+    for (directory, shader) in published {
+        guard let reflection = all[shader] else {
+            expect(false, "the library has no shader named '\(shader)'")
+            continue
+        }
+        let emitted = ReflectionJson.text(reflection, indented: true, writingNulls: false)
+        let path = "Library/\(directory)/\(shader).reflect.json"
+        if regenerate {
+            _ = try? File.write(path, emitted + "\n")
+        }
+        if !File.exists(path) {
+            expect(false, "\(directory)/\(shader).reflect.json is missing: regenerate it")
+            continue
+        }
+        assertEqualText(normalised(emitted), normalised(readFile(path)))
+    }
+}
+
+/// Every binding the engine binds by name is in the default variant's
+/// interface. Bloom's `previous` is read only by its upsample mode, and this
+/// says so out loud.
+@test
+fn everyBindingTheEngineNeedsSurvivesTheDefaultVariant() {
+    let bloom = described()["Bloom"]!
+    var names: String[>..] = []
+    for descriptorSet in bloom.sets {
+        names.append(contentsOf: descriptorSet.bindings.map({ $0.name }))
+    }
+
+    expectContains("source", names)
+    expectContains("sourceSampler", names)
+    expectContains("previous", names)
+
+    expectContains("texelSize", bloom.parameters.map({ $0.name }))
+    expectContains("threshold", bloom.parameters.map({ $0.name }))
+}
+
+/// A shader's used keys are its own: the list handed in is the
+/// compilation's, forty-odd for the whole library, and reporting them all
+/// against a two-permutation post effect would split its cache on keys it
+/// never read.
+@test
+fn aShadersUsedKeysAreItsOwn() {
+    let lowered = library()
+    let all = ReflectionBuilder.describe(lowered.irModule, lowered.usedPermutationKeys)
+
+    expect(lowered.usedPermutationKeys.count > 10, "the library should have many permutations, or this proves nothing")
+    assertEqual(all["Bloom"]!.usedPermutationKeys, ["KarisAverage", "Mode"])
+
+    let tonemap = all["Tonemap"]!
+    for key in tonemap.usedPermutationKeys {
+        expectContains(key, tonemap.permutations.map({ $0.name }))
+    }
+}
+
+/// The declared defaults reach the reflection, which is where a generated key
+/// gets them.
+@test
+fn theShadersDeclaredDefaultsAreInTheReflection() {
+    let all = described()
+
+    assertEqual(single(all["Bloom"]!.parameters.filter({ $0.name == "threshold" })).defaultValue, "1")
+    assertEqual(single(all["Bloom"]!.parameters.filter({ $0.name == "knee" })).defaultValue, "0.5")
+    assertEqual(single(all["Tonemap"]!.parameters.filter({ $0.name == "exposure" })).defaultValue, "1")
+    assertEqual(single(all["Tonemap"]!.parameters.filter({ $0.name == "whitePoint" })).defaultValue, "4")
+}
+
+/// The two library shaders whose workgroup size is named by the constant
+/// they are built around still dispatch what it folds to. The reflection
+/// cannot say (no `.reflect.json` holds a workgroup size), and a workgroup
+/// narrower than the array it fills answers with a fraction of the truth.
+@test(arguments: [("ScreenProbeResolve", 64), ("VisibilityTiles", 64)])
+fn aWorkgroupNamedByAConstantDispatchesWhatItFoldsTo(_ shader: String, _ lanes: Int) {
+    let lowered = single(library().irModule.shaders.filter({ $0.name == shader }))
+    let entryPoint = single(lowered.entryPoints.filter({ $0.stage == .Compute }))
+    let size = entryPoint.workgroupSize
+    expect(size?.x == lanes && size?.y == 1 && size?.z == 1, "the workgroup is \(size.map({ "\($0)" }) ?? "none")")
+}

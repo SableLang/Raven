@@ -1,0 +1,728 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module ReflectionTests
+
+// Vixen's ReflectionTests: the interface the engine binds against —
+// descriptor sets, explicit offsets, the flattened parameter list,
+// capabilities and the permutation keys that mattered.
+
+import LoweringTestSupport
+import Raven.Binding
+import Raven.Diagnostics
+import Raven.IR
+import Raven.Lowering
+import Raven.Reflection
+import SemanticTestSupport
+import Sable.Testing
+
+// A compilation of the source, lowered and verified with no error.
+public struct LoweredCompilation {
+    public let compilation: Compilation
+    public let irModule: IrModule
+}
+
+public fn compileAndLower(_ source: String, _ values: PermutationValues = PermutationValues.empty) -> LoweredCompilation {
+    let compilation = compileCleanly(source, values, ComposeBindings.empty)
+    let bag = DiagnosticBag()
+    let irModule = Lowerer.lower(compilation, bag)
+    _ = IrVerifier.verify(irModule, bag)
+    expectDoesNotContain(bag.toArray(), { $0.isError })
+    return LoweredCompilation(compilation: compilation, irModule: irModule)
+}
+
+/// The reflection of one shader of the source: C#'s `Describe`.
+public fn describe(_ source: String, _ values: PermutationValues = PermutationValues.empty, shader: String = "S") -> RavenReflection {
+    let compiled = compileAndLower(source, values)
+    return ReflectionBuilder.describe(findShader(compiled.irModule, shader), compiled.compilation.usedPermutationKeys)
+}
+
+let material = """
+    package A
+
+    shader S {
+        var tint: float4
+        var roughness: float
+        var direction: float3
+        var albedo: Texture2D
+
+        [FragmentShader]
+        func Fragment(): float4 {
+            return tint
+        }
+    }
+
+    """
+
+// A block member, or a parameter, by name, so a failure names it.
+fn member(_ members: MemberInfo[:], _ name: String) -> MemberInfo {
+    let found = members.filter({ $0.name == name })
+    require(found.count == 1, "\(found.count) members named '\(name)'")
+    return found[0]
+}
+
+fn parameter(_ parameters: ParameterInfo[:], _ name: String) -> ParameterInfo {
+    let found = parameters.filter({ $0.name == name })
+    require(found.count == 1, "\(found.count) parameters named '\(name)'")
+    return found[0]
+}
+
+// --- Descriptor sets and offsets ---------------------------------------------
+
+@test
+fn uniformsAreGatheredIntoOneBlockAndResourcesGetTheirOwnBindings() {
+    let reflection = describe(material)
+    let described = single(reflection.sets)
+
+    // Unmarked fields are material parameters, set 2 in the engine's
+    // convention, not set 0, the per-frame camera and lighting.
+    assertEqual(described.resourceSet, 2)
+    assertEqual(described.bindings.count, 2)
+
+    expect(described.bindings[0].type == .UniformBuffer)
+    assertEqual(described.bindings[0].name, "SPerMaterialUniforms")
+
+    expect(described.bindings[1].type == .SampledTexture)
+    assertEqual(described.bindings[1].name, "albedo")
+    expect(described.bindings[1].members.isEmpty)
+}
+
+/// The four-set convention: a marker names the update frequency and the set
+/// index follows from it, so a shader never spells a set number.
+@test
+fn aMarkerPlacesABindingInItsSetAndBindingsRestartWithinEachSet() {
+    let reflection = describe(
+        """
+        package A
+
+        shader S {
+            [PerFrame] var time: float
+            [PerView] var viewProjection: mat4
+            var tint: float4
+            var albedo: Texture2D
+            var linear: Sampler
+            [PerDraw] var world: mat4
+
+            [FragmentShader]
+            func Fragment(uv: float2): float4 {
+                return albedo.Sample(linear, uv) * tint * time + viewProjection * world * tint
+            }
+        }
+
+        """
+    )
+
+    assertEqual(reflection.sets.map({ $0.resourceSet }), [0, 1, 2, 3])
+
+    assertEqual(reflection.sets[0].bindings.map({ $0.name }), ["SPerFrameUniforms"])
+    assertEqual(reflection.sets[1].bindings.map({ $0.name }), ["SPerViewUniforms"])
+    assertEqual(reflection.sets[3].bindings.map({ $0.name }), ["SPerDrawUniforms"])
+
+    // Each set is its own binding namespace, so every set starts again at 0.
+    assertEqual(reflection.sets[0].bindings.map({ $0.binding }), [0])
+    assertEqual(reflection.sets[2].bindings.map({ $0.binding }), [0, 1, 2])
+    assertEqual(reflection.sets[2].bindings.map({ $0.name }), ["SPerMaterialUniforms", "albedo", "linear"])
+}
+
+@test
+fn aParameterReportsTheSetItsMarkerPutItIn() {
+    let parameters = describe(
+        """
+        package A
+
+        shader S {
+            [PerFrame] var time: float
+            var tint: float4
+
+            [FragmentShader]
+            func Fragment(): float4 {
+                return tint * time
+            }
+        }
+
+        """
+    ).parameters
+
+    assertEqual(parameter(parameters, "time").resourceSet, 0)
+    assertEqual(parameter(parameters, "tint").resourceSet, 2)
+}
+
+/// Explicit offsets on every member, so the engine writes by generated offset
+/// rather than looking anything up at draw time.
+@test
+fn everyBlockMemberCarriesAnExplicitOffsetAndSize() {
+    let block = single(describe(material).sets).bindings[0]
+
+    assertEqual(block.members.map({ $0.name }), ["tint", "roughness", "direction"])
+
+    // float4 at 0 (16 bytes), float at 16 (4), float3 aligns to 32, not 20.
+    assertEqual(block.members.map({ $0.offset }), [0, 16, 32])
+    assertEqual(block.members.map({ $0.size }), [16, 4, 12])
+    assertEqual(block.size, 48)
+}
+
+@test
+fn aMatrixMemberReportsItsStrideAndAScalarReportsNone() {
+    let block = single(
+        describe(
+            """
+            package A
+
+            shader S {
+                var transform: mat4
+                var scale: float
+
+                [FragmentShader]
+                func Fragment(): float4 {
+                    return float4(scale, scale, scale, scale)
+                }
+            }
+
+            """
+        ).sets
+    ).bindings[0]
+
+    let transform = member(block.members, "transform")
+    assertEqual(transform.matrixStride, 16)
+    assertEqual(transform.size, 64)
+    expect(transform.type.isMatrix)
+
+    let scale = member(block.members, "scale")
+    assertEqual(scale.matrixStride, 0)
+    assertEqual(scale.arrayStride, 0)
+}
+
+/// The numbers the reflection reports must be the numbers the backend
+/// decorated; they come from one `ShaderLayout`, so this checks the wiring
+/// rather than the arithmetic.
+@test
+fn reportedOffsetsMatchWhatTheLayoutEngineGivesTheBackend() {
+    let compiled = compileAndLower(material)
+    let shader = findShader(compiled.irModule, "S")
+    let block = single(ReflectionBuilder.describe(shader).sets).bindings[0]
+
+    let uniformTypes = shader.bindings.filter({ $0.kind == .Uniform }).map({ $0.type })
+    let (offsets, size) = ShaderLayout.members(uniformTypes)
+
+    assertEqual(block.members.filter({ !$0.name.contains(".") }).map({ $0.offset }), offsets)
+    assertEqual(block.size, size)
+}
+
+// --- Stage interface ---------------------------------------------------------
+
+@test
+fn aPixelShaderReportsItsOutputAndNoVertexInputs() {
+    let reflection = describe(material)
+
+    expect(reflection.vertexInputs.isEmpty)
+    let output = single(reflection.outputs)
+    assertEqual(output.location, 0)
+    assertEqual(output.type.rows, 4)
+}
+
+@test
+fn aVertexShaderReportsItsInputsWithLocationsAndSemantics() {
+    let reflection = describe(
+        """
+        package A
+
+        shader S {
+            [VertexShader]
+            func Vertex([Semantic("POSITION")] position: float3, [Semantic("TEXCOORD0")] uv: float2): float4 {
+                return float4(position.x, position.y, uv.x + uv.y, 1.0f)
+            }
+        }
+
+        """
+    )
+
+    assertEqual(reflection.vertexInputs.map({ $0.location }), [0, 1])
+    assertEqual(reflection.vertexInputs.map({ $0.name }), ["position", "uv"])
+    assertEqual(reflection.vertexInputs.map({ $0.semantic ?? "" }), ["POSITION", "TEXCOORD0"])
+    assertEqual(reflection.vertexInputs.map({ $0.type.rows }), [3, 2])
+}
+
+/// The list is the vertex layout a host binds against, so an input the
+/// module does not declare must not be in it: an attribute at a location the
+/// pipeline has no variable at is a pipeline that fails to create. The rest
+/// keep their locations (numbering is by declaration), so a permutation that
+/// stops reading one does not renumber those after it.
+@test
+fn anInputTheStageNeverReadsIsNotInTheLayoutAndDoesNotRenumberTheRest() {
+    let reflection = describe(
+        """
+        package A
+
+        shader S {
+            [VertexShader]
+            func Vertex(position: float3, uv: float2, colour: float4): float4 {
+                return float4(position.x, position.y, colour.z, 1.0f)
+            }
+        }
+
+        """
+    )
+
+    assertEqual(reflection.vertexInputs.map({ $0.name }), ["position", "colour"])
+    assertEqual(reflection.vertexInputs.map({ $0.location }), [0, 2])
+}
+
+/// The same shader, one permutation apart: the attribute is in the layout of
+/// the variant that reads it and absent from the one that does not
+/// (`ShadowCaster`'s bone weights with `Skinned` off).
+@test(arguments: [(false, 1), (true, 2)])
+fn aPermutationThatFoldsAwayTheOnlyReadTakesTheAttributeWithIt(_ skinned: Bool, _ expected: Int) {
+    let reflection = describe(
+        """
+        package A
+
+        shader S {
+            [Permutation] val Skinned: bool = false
+
+            [VertexShader]
+            func Vertex(position: float3, weights: float4): float4 {
+                var offset = 0f
+
+                if (Skinned) {
+                    offset = weights.x
+                }
+
+                return float4(position.x, position.y, offset, 1.0f)
+            }
+        }
+
+        """,
+        PermutationValues.parse(["Skinned=\(skinned ? "true" : "false")"])
+    )
+
+    assertEqual(reflection.vertexInputs.count, expected)
+}
+
+@test
+fn bindingsRecordWhichStagesReferenceThem() {
+    let reflection = describe(material)
+    let block = single(reflection.sets).bindings[0]
+
+    assertEqual(block.stages, ShaderStages.Fragment)
+    assertEqual(reflection.stages, [ShaderStage.Fragment])
+}
+
+// --- The flattened parameter list --------------------------------------------
+
+@test
+fn parametersCarryTheSetBindingAndOffsetNeededToWriteThem() {
+    let direction = parameter(describe(material).parameters, "direction")
+    assertEqual(direction.resourceSet, 2)
+    assertEqual(direction.binding, 0)
+    assertEqual(direction.offset, 32)
+    assertEqual(direction.size, 12)
+}
+
+@test
+fn anOpaqueResourceContributesNoParameters() {
+    expectDoesNotContain("albedo", describe(material).parameters.map({ $0.name }))
+}
+
+/// A uniform's initialiser is reported, as it is the host's default: a block
+/// arrives filled, so it never runs, and a writer filling only what somebody
+/// set gave `var exposure: float = 1f` zero, a black frame. Text in the
+/// invariant spelling, as a permutation's default is.
+@test
+fn aUniformsInitialiserIsReportedAsItsDefault() {
+    let parameters = describe(
+        """
+        package A
+
+        shader S {
+            var exposure: float = 2.5f
+            var samples: int = 8
+            var enabled: uint = 1u
+            var tint: float4
+
+            [FragmentShader]
+            func Fragment(): float4 {
+                return tint * exposure
+            }
+        }
+
+        """
+    ).parameters
+
+    assertEqual(parameter(parameters, "exposure").defaultValue, "2.5")
+    assertEqual(parameter(parameters, "samples").defaultValue, "8")
+    // A uint rather than a bool: a binding cannot hold one (RVN2137).
+    assertEqual(parameter(parameters, "enabled").defaultValue, "1")
+
+    // Nothing written is nothing reported, rather than a zero that looks
+    // authored.
+    assertEqual(parameter(parameters, "tint").defaultValue, "")
+}
+
+/// A default belongs to the member the author wrote, not to a struct's
+/// fields: the same struct in two blocks would otherwise report two answers.
+@test
+fn aStructsFieldsDoNotInheritTheBlocksDefault() {
+    let parameters = describe(
+        """
+        package A
+
+        struct Fog {
+            var density: float
+            var height: float
+        }
+
+        shader S {
+            var fog: Fog
+            var scale: float = 3f
+
+            [FragmentShader]
+            func Fragment(): float4 {
+                return float4(fog.density * scale, 0f, 0f, 1f)
+            }
+        }
+
+        """
+    ).parameters
+
+    assertEqual(parameter(parameters, "scale").defaultValue, "3")
+    for fog in parameters.filter({ $0.name.hasPrefix("fog") }) {
+        assertEqual(fog.defaultValue, "")
+    }
+}
+
+/// A struct array in a uniform block reports its element's layout once, under
+/// `name[].field`, with the element's stride on every leaf: element i's field
+/// is at `offset + i * arrayStride`.
+@test
+fn aStructArrayReportsItsElementLayoutOnceWithTheStrideOnEachLeaf() {
+    let parameters = describe(
+        """
+        package A
+
+        struct Light {
+            var position: float3
+            var range: float
+            var color: float3
+            var intensity: float
+        }
+
+        shader S {
+            var lights: Light[4]
+
+            [FragmentShader]
+            func Fragment(): float4 {
+                return float4(lights[0].color, lights[1].range)
+            }
+        }
+
+        """
+    ).parameters
+
+    assertEqual(parameters.map({ $0.name }), ["lights[].position", "lights[].range", "lights[].color", "lights[].intensity"])
+
+    let color = parameter(parameters, "lights[].color")
+    assertEqual(color.offset, 16)
+    assertEqual(color.size, 12)
+
+    // 32 is the element's std140 stride: `lights[2].color` is at 16 + 2 * 32.
+    for leaf in parameters {
+        assertEqual(leaf.arrayStride, 32)
+    }
+
+    // The aggregate itself has no scalar type to write: it is a member of the
+    // block and not a parameter.
+    expectDoesNotContain("lights", parameters.map({ $0.name }))
+}
+
+// --- Capabilities and permutation keys ---------------------------------------
+
+@test
+fn capabilitiesAndUsedKeysTravelWithTheReflection() {
+    let source = """
+        package A
+
+        shader S {
+            [Permutation] val Precise: bool = false
+
+            var tint: float4
+            var volume: Texture3D
+
+            [FragmentShader]
+            func Fragment(): float4 {
+                if (Precise) {
+                    var wide = 2.0
+                    return tint * float(wide)
+                }
+
+                return tint
+            }
+        }
+
+        """
+
+    let off = describe(source)
+    assertEqual(off.requiredCapabilities, [IrCapability.texture3D])
+    assertEqual(off.usedPermutationKeys, ["Precise"])
+
+    let on = describe(source, PermutationValues.parse(["Precise=true"]))
+    assertEqual(on.requiredCapabilities, [IrCapability.float64, IrCapability.texture3D])
+}
+
+/// A value behind a false permutation is gone by the time the IR is read, so
+/// the interface reported is the variant's own; the keys that mattered are
+/// recorded either way, as the effect cache hashes them.
+@test
+fn theReportedInterfaceIsTheVariantsOwn() {
+    let source = """
+        package A
+
+        shader S {
+            [Permutation] val UseDetail: bool = false
+
+            var tint: float4
+
+            [FragmentShader]
+            func Fragment(): float4 {
+                if (UseDetail) {
+                    return tint * 2.0f
+                }
+
+                return tint
+            }
+        }
+
+        """
+
+    let off = describe(source)
+    let on = describe(source, PermutationValues.parse(["UseDetail=true"]))
+
+    assertEqual(off.usedPermutationKeys, ["UseDetail"])
+    assertEqual(on.usedPermutationKeys, ["UseDetail"])
+}
+
+// --- What the shader can be varied by ----------------------------------------
+
+let variantsSource = """
+    package A
+
+    shader S<val TapCount: int> {
+        [Permutation] val UseDetail: bool = false
+        [Permutation] val CascadeCount: int = 4
+        [Permutation] val Unread: uint = 7u
+
+        var tint: float4
+
+        [FragmentShader]
+        func Fragment(): float4 {
+            if (UseDetail) {
+                return tint * float(CascadeCount) * float(TapCount)
+            }
+
+            return tint
+        }
+    }
+
+    """
+
+fn describeVariants(_ values: PermutationValues? = none) -> RavenReflection {
+    return describe(variantsSource, values ?? PermutationValues.parse(["TapCount=8"]))
+}
+
+/// The declared keys, with their types and defaults: what a host varies and
+/// what the C# key generator turns into a `PermutationKey`.
+@test
+fn declaredPermutationKeysAreReportedWithTheirTypeAndDefault() {
+    let permutations = describeVariants().permutations
+
+    assertEqual(permutations.map({ $0.name }), ["UseDetail", "CascadeCount", "Unread"])
+    assertEqual(permutations.map({ $0.defaultValue }), ["false", "4", "7"])
+    assertEqual(permutations.map({ $0.type.scalar }), [IrTypeKind.Bool, IrTypeKind.Int, IrTypeKind.UInt])
+}
+
+/// `Unread` is declared but never read, so it is absent from the cache key
+/// and present here: a generator using the cache key would emit an API that
+/// changed shape with the variant.
+@test
+fn aDeclaredKeyIsReportedEvenWhenThisVariantNeverReadIt() {
+    let reflection = describeVariants()
+
+    expectContains("Unread", reflection.permutations.map({ $0.name }))
+    expectDoesNotContain("Unread", reflection.usedPermutationKeys)
+}
+
+/// And the shape is the same for every variant, which a generated C# API
+/// depends on, even when folding makes them read different keys.
+@test
+fn theDeclaredKeysAreTheSameForEveryVariant() {
+    let off = describeVariants(PermutationValues.parse(["TapCount=8", "UseDetail=false"]))
+    let on = describeVariants(PermutationValues.parse(["TapCount=8", "UseDetail=true"]))
+
+    assertEqual(off.permutations, on.permutations)
+    assertEqual(off.valueParameters, on.valueParameters)
+
+    // The read set does differ, which is why the two are separate.
+    expect(off.usedPermutationKeys != on.usedPermutationKeys)
+}
+
+/// Describing a shader must not change what it compiled to: reading a key
+/// records a use, so a reflection that read values the body never touched
+/// would add cache entries.
+@test
+fn describingAShaderDoesNotAddToTheUsedKeys() {
+    let compiled = compileAndLower(variantsSource, PermutationValues.parse(["TapCount=8"]))
+    let before = compiled.compilation.usedPermutationKeys
+
+    let reflection = ReflectionBuilder.describe(findShader(compiled.irModule, "S"), compiled.compilation.usedPermutationKeys)
+
+    expectNotEmpty(reflection.permutations)
+    assertEqual(compiled.compilation.usedPermutationKeys, before)
+}
+
+/// A value parameter is reported without a default, as it has none: a host
+/// must supply one, so a generator emits it as a required argument.
+@test
+fn aValueParameterIsReportedAsRequiredRatherThanDefaulted() {
+    let parameter = single(describeVariants().valueParameters)
+
+    assertEqual(parameter.name, "TapCount")
+    expect(parameter.type.scalar == .Int)
+
+    // It is not mixed in with the defaulted keys.
+    expectDoesNotContain("TapCount", describeVariants().permutations.map({ $0.name }))
+}
+
+@test
+fn aShaderWithNothingToVaryReportsNeither() {
+    let reflection = describe(material)
+
+    expect(reflection.permutations.isEmpty)
+    expect(reflection.valueParameters.isEmpty)
+}
+
+@test
+fn pushAndSpecConstantsAreReportedAsAbsentRatherThanGuessed() {
+    let reflection = describe(material)
+
+    expect(reflection.pushConstants.isEmpty)
+    expect(reflection.specConstants.isEmpty)
+}
+
+@test
+fn aShaderWithNoStateReportsNoSets() {
+    let reflection = describe(
+        """
+        package A
+
+        shader S {
+            [FragmentShader]
+            func Fragment(): float4 {
+                return float4(1.0f, 1.0f, 1.0f, 1.0f)
+            }
+        }
+
+        """
+    )
+
+    expect(reflection.sets.isEmpty)
+    expect(reflection.parameters.isEmpty)
+}
+
+@test
+fn everyShaderInAModuleCanBeDescribedAtOnce() {
+    let compiled = compileAndLower(
+        """
+        package A
+
+        shader First {
+            var a: float4
+
+            [FragmentShader]
+            func Fragment(): float4 {
+                return a
+            }
+        }
+
+        shader Second {
+            var b: float4
+
+            [FragmentShader]
+            func Fragment(): float4 {
+                return b
+            }
+        }
+
+        """
+    )
+
+    let all = ReflectionBuilder.describe(compiled.irModule, compiled.compilation.usedPermutationKeys)
+
+    var names: String[>..] = []
+    for (name, _) in all {
+        names.append(name)
+    }
+    names.sort()
+    assertEqual(names, ["First", "Second"])
+    assertEqual(single(all["First"]!.sets).bindings[0].name, "FirstPerMaterialUniforms")
+}
+
+// --- Declared defaults -------------------------------------------------------
+
+/// A vector's declared default is reported, not only a scalar's. A scalar's
+/// is a literal and a vector's a construction, and the binder answered none
+/// for the second: `ParticleSprite.tint` reached the GPU as (0, 0, 0, 0),
+/// invisible under an additive blend. The lanes are joined by ", " for a
+/// source generator with no Raven types (`ReflectionBuilder.format`).
+@test
+fn aVectorsDeclaredDefaultIsReportedAsItsLanes() {
+    let reflection = describe(
+        """
+        package A
+
+        shader S {
+            var tint: float4 = float4(1f, 0.5f, 0.25f, 1f)
+            var scale: float2 = float2(0.001f, 0.002f)
+            var emissive: float = 2f
+
+            [FragmentShader]
+            func Fragment(): float4 {
+                return tint * emissive * float4(scale, 0f, 0f)
+            }
+        }
+
+        """
+    )
+
+    let members = single(single(reflection.sets).bindings).members
+
+    assertEqual(member(members, "tint").defaultValue, "1, 0.5, 0.25, 1")
+    assertEqual(member(members, "scale").defaultValue, "0.001, 0.002")
+
+    // And the scalar path is untouched.
+    assertEqual(member(members, "emissive").defaultValue, "2")
+}
+
+/// A one-argument vector default is every lane: `float3(0.5f)` broadcasts,
+/// and a fold that walked the arguments would answer one number for three
+/// lanes, leaving two at zero.
+@test
+fn aBroadcastDefaultFillsEveryLane() {
+    let reflection = describe(
+        """
+        package A
+
+        shader S {
+            var grey: float3 = float3(0.5f)
+
+            [FragmentShader]
+            func Fragment(): float4 {
+                return float4(grey, 1f)
+            }
+        }
+
+        """
+    )
+
+    let members = single(single(reflection.sets).bindings).members
+
+    assertEqual(member(members, "grey").defaultValue, "0.5, 0.5, 0.5")
+}
