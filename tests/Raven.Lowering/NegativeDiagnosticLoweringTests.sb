@@ -1,0 +1,592 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module NegativeDiagnosticLoweringTests
+
+// The near misses of NegativeDiagnosticTests (tests/Raven.Binding/) whose rule
+// lowering or the IR verifier holds: each shader comes within one predicate
+// of the diagnostic and must not trigger it. aLibraryOfHelpersWithNoEntryPoint
+// ReportsNothing and aBodyThatTakesTheValueRatherThanReadingItStillExports
+// build a library (LibraryBuilder) and wait for phase 5.
+
+import Raven.Binding
+import Raven.Diagnostics
+import Raven.IR
+import Raven.Lowering
+import Raven.Parsing
+import SemanticTestSupport
+import Sable.Testing
+
+/// <summary>
+///     A shader with a compute stage <em>and</em> a graphics stage: the group-shared storage
+///     belongs to the first and the second never reaches it.
+/// </summary>
+/// <remarks>
+///     The mirror of <c>GroupSharedTests.A_fragment_stage_may_not_reach_workgroup_storage</c>,
+///     which is this shader with the two bodies swapped. A rule written per <em>shader</em>
+///     rather than per stage would refuse this, and every shader that reduces in compute and
+///     draws the result would go with it.
+/// </remarks>
+@test
+fn aComputeStageBesideAGraphicsStageMayUseWorkgroupStorage() {
+    silent(
+        "RVN3012",
+        lowered(
+            """
+                package A
+
+                shader S {
+                    groupshared var tile: uint[64]
+
+                    var output: RWBuffer<uint>
+
+                    [ComputeShader(64)]
+                    func Main([Semantic("SV_DispatchThreadID")] id: uint3) {
+                        tile[int(id.x)] = id.x
+                        barrier()
+                        output[int(id.x)] = tile[0]
+                    }
+
+                    [FragmentShader]
+                    [Semantic("SV_Target")]
+                    func Fragment(): float4 {
+                        return float4(1f, 1f, 1f, 1f)
+                    }
+                }
+
+                """
+        )
+    )
+}
+
+/// <summary>
+///     A helper that barriers, called only from the compute stage of a shader that also has a
+///     fragment stage.
+/// </summary>
+/// <remarks>
+///     The mirror of <c>GroupSharedTests.The_stage_rule_follows_the_call_graph</c>. That test
+///     proves the rule follows calls rather than syntax; this one proves it follows them in the
+///     other direction too — a helper is not condemned by the mere existence of a fragment
+///     stage that does not call it.
+/// </remarks>
+@test
+fn aBarrierInAHelperOnlyComputeCallsIsAllowed() {
+    silent(
+        "RVN3012",
+        lowered(
+            """
+                package A
+
+                shader S {
+                    groupshared var total: uint
+
+                    var output: RWBuffer<uint>
+
+                    func Sync() {
+                        barrier()
+                    }
+
+                    [ComputeShader(64)]
+                    func Main([Semantic("SV_DispatchThreadID")] id: uint3) {
+                        Sync()
+                        output[int(id.x)] = total
+                    }
+
+                    [FragmentShader]
+                    [Semantic("SV_Target")]
+                    func Fragment(): float4 {
+                        return float4(0f, 0f, 0f, 1f)
+                    }
+                }
+
+                """
+        )
+    )
+}
+
+/// <summary>
+///     A helper that discards, reached from the fragment stage of a shader that also has a
+///     vertex stage.
+/// </summary>
+/// <remarks>
+///     The mirror of <c>DiscardTests.A_discard_reachable_from_a_vertex_stage_is_refused</c>,
+///     which is this shader with one extra call. Alpha cutout is written exactly like this —
+///     the vertex stage is right there in the file — so a rule that asked "does this shader
+///     have a non-fragment stage" instead of "does one reach the discard" would refuse the
+///     commonest use the feature has.
+/// </remarks>
+@test
+fn aDiscardReachedOnlyFromTheFragmentStageIsAllowed() {
+    silent(
+        "RVN3008",
+        lowered(
+            """
+                package A
+
+                shader S {
+                    var cutoff: float = 0.5f
+
+                    stream var uv: float2
+
+                    [VertexShader]
+                    [Semantic("SV_Position")]
+                    func Vertex(position: float3): float4 {
+                        uv = float2(position.x, position.y)
+                        return float4(position, 1f)
+                    }
+
+                    [FragmentShader]
+                    [Semantic("SV_Target")]
+                    func Fragment(): float4 {
+                        Cut(uv.x)
+                        return float4(1f, 1f, 1f, 1f)
+                    }
+
+                    func Cut(v: float) {
+                        if (v < cutoff) {
+                            discard
+                        }
+                    }
+                }
+
+                """
+        )
+    )
+}
+
+/// <summary>
+///     A stream written by the vertex stage and read by the fragment stage — including one read
+///     only inside a helper.
+/// </summary>
+/// <remarks>
+///     The mirror of <c>StreamTests.AStreamWrittenByTheFragmentStageIsReported</c>. The rule is
+///     "written by a stage nothing reads it from", and the consuming read is what it has to
+///     find; a search that only looked at entry-point bodies would report both streams here,
+///     which is the ordinary way every lit shader passes its interpolants.
+/// </remarks>
+@test
+fn aStreamTheNextStageReadsIsNotReported() {
+    silent(
+        "RVN3005",
+        lowered(
+            """
+                package A
+
+                shader Lit {
+                    stream var normalWS: float3
+                    stream var uv: float2
+
+                    [VertexShader]
+                    [Semantic("SV_Position")]
+                    func Vertex(position: float3): float4 {
+                        normalWS = float3(0f, 1f, 0f)
+                        uv = float2(position.x, position.y)
+                        return float4(position, 1f)
+                    }
+
+                    [FragmentShader]
+                    [Semantic("SV_Target")]
+                    func Shade(): float4 {
+                        val n = normalize(normalWS)
+                        return float4(n.x, n.y, Tint(), 1f)
+                    }
+
+                    func Tint(): float {
+                        return uv.x
+                    }
+                }
+
+                """
+        )
+    )
+}
+
+/// <summary>Calling through a compose slot, and passing it along.</summary>
+/// <remarks>
+///     The mirror of <c>ComposeTests.Assigning_to_a_slot_is_rejected_with_a_reason</c>, which is
+///     this shader with <c>thing = thing</c>. Invoking the slot is the feature; a rule that
+///     tested "the slot appears on the left of something" rather than "the slot is an
+///     assignment target" would refuse every composed material.
+/// </remarks>
+@test
+fn callingThroughAComposeSlotIsNotAssigningToIt() {
+    silent(
+        "RVN2077",
+        lowered(
+            """
+                package A
+
+                protocol IThing {
+                    func Do(): int
+                }
+
+                shader Impl : IThing {
+                    func Do(): int {
+                        return 1
+                    }
+                }
+
+                shader S {
+                    compose val thing: IThing
+
+                    func Probe(): int {
+                        var total = thing.Do()
+                        total = total + thing.Do()
+
+                        return total
+                    }
+                }
+
+                """,
+            ComposeBindings.create([("thing", "Impl")])
+        )
+    )
+}
+
+/// <summary>
+///     A compute stage in the same shader as the vertex/fragment pair that owns the streams,
+///     reaching none of them — including through a helper of its own.
+/// </summary>
+/// <remarks>
+///     The mirror of <c>ComputeTests.AStreamUsedByAComputeStageIsRefused</c>, which is a compute
+///     stage that writes the stream directly. This is the stage-reachability family again, and
+///     the one where an over-fire costs most: a dispatch that prepares the draw that follows it
+///     lives in the same file as that draw, which is how <c>Culling.rvn</c> and
+///     <c>ClusterRaster.rvn</c> are written. A rule that asked "does this shader declare a
+///     stream" rather than "does this entry point reach one" would refuse the pattern outright.
+/// </remarks>
+@test
+fn aComputeStageBesideTheStreamsItNeverTouchesIsAllowed() {
+    silent(
+        "RVN3006",
+        lowered(
+            """
+                package A
+
+                shader S {
+                    var counts: RWBuffer<uint>
+
+                    stream var normalWS: float3
+                    stream var uv: float2
+
+                    [VertexShader]
+                    [Semantic("SV_Position")]
+                    func Vertex(position: float3): float4 {
+                        normalWS = float3(0f, 1f, 0f)
+                        uv = float2(position.x, position.y)
+                        return float4(position, 1f)
+                    }
+
+                    [FragmentShader]
+                    [Semantic("SV_Target")]
+                    func Fragment(): float4 {
+                        return float4(Interpolated(), normalWS.y, 0f, 1f)
+                    }
+
+                    func Interpolated(): float {
+                        return uv.x
+                    }
+
+                    [ComputeShader(64)]
+                    func Prepare([Semantic("SV_DispatchThreadID")] id: uint3) {
+                        counts[int(id.x)] = Widen(id.x)
+                    }
+
+                    func Widen(v: uint): uint {
+                        return v * 2u
+                    }
+                }
+
+                """
+        )
+    )
+}
+
+/// <summary>
+///     Two features that declare the same shared table and agree about it, beside two that
+///     declare the same <em>unshared</em> name in different sets.
+/// </summary>
+/// <remarks>
+///     The mirror of <c>SharedBindingTests.Declarations_that_disagree_are_refused</c>. The rule
+///     groups by name, so the second half is the fixture's whole point: two features that happen
+///     to call a uniform <c>strength</c> get one contribution each and are meant to, and a rule
+///     that grouped every binding by name rather than only the shared ones would call that a
+///     disagreement and refuse the composition. <c>CompositeSurface</c> chains up to eight
+///     features, so the odds of two of them picking one word are not small.
+/// </remarks>
+@test
+fn sharedDeclarationsThatAgreeBesideUnsharedOnesThatDoNotAreAllowed() {
+    silent(
+        "RVN3011",
+        verified(
+            """
+                package A
+
+                protocol ISurface {
+                    func Compute(inout value: float4)
+                }
+
+                shader BaseColor : ISurface {
+                    [PerFrame] [Shared] var textures: Texture2D[]
+                    [PerFrame] var strength: float
+                    var linear: Sampler
+
+                    func Compute(inout value: float4) {
+                        value = textures[0].Sample(linear, float2(0f, 0f)) * strength
+                    }
+                }
+
+                shader NormalMap : ISurface {
+                    [PerFrame] [Shared] var textures: Texture2D[]
+                    [PerDraw] var strength: float
+                    var linear: Sampler
+
+                    func Compute(inout value: float4) {
+                        value += textures[1].Sample(linear, float2(0f, 0f)) * strength
+                    }
+                }
+
+                shader Composite : ISurface {
+                    compose val first: ISurface
+                    compose val second: ISurface
+
+                    func Compute(inout value: float4) {
+                        first.Compute(value)
+                        second.Compute(value)
+                    }
+                }
+
+                shader Pass {
+                    compose val surface: ISurface
+
+                    [FragmentShader]
+                    [Semantic("SV_Target")]
+                    func Fragment(): float4 {
+                        var value = float4(0f, 0f, 0f, 1f)
+                        surface.Compute(value)
+                        return value
+                    }
+                }
+
+                """,
+            ComposeBindings.create(
+                [
+                    ("Pass.surface", "Composite"),
+                    ("Composite.first", "BaseColor"),
+                    ("Composite.second", "NormalMap")
+                ]
+            )
+        )
+    )
+}
+
+/// <summary>
+///     Group-shared storage beside a permutation key, a compose slot, a stream and a constant —
+///     four separate declarations rather than four modifiers on one.
+/// </summary>
+/// <remarks>
+///     The mirror of <c>GroupSharedTests</c>'s three <c>RVN2132</c> rows, each of which is
+///     <c>groupshared</c> and one other thing on the <em>same</em> field. The rule is about one
+///     declaration claiming to be two kinds of storage, so a check that asked what the shader
+///     contains rather than what the field is would refuse every compute shader that also has a
+///     permutation — which is how a reduction picks its group size.
+/// </remarks>
+@test
+fn groupSharedStorageBesideOtherKindsOfFieldIsAllowed() {
+    silent(
+        "RVN2132",
+        lowered(
+            """
+                package A
+
+                protocol IWeight {
+                    func Weight(): float
+                }
+
+                shader Half : IWeight {
+                    func Weight(): float {
+                        return 0.5f
+                    }
+                }
+
+                shader S {
+                    groupshared var tile: float[64]
+
+                    [Permutation]
+                    val UseWide: bool = true
+
+                    compose val weight: IWeight
+
+                    stream var uv: float2
+
+                    const val Taps = 4
+
+                    var output: RWBuffer<float>
+
+                    [ComputeShader(64)]
+                    func Main([Semantic("SV_DispatchThreadID")] id: uint3) {
+                        tile[int(id.x)] = float(Taps) * weight.Weight()
+                        barrier()
+                        output[int(id.x)] = tile[0]
+                    }
+                }
+
+                """,
+            ComposeBindings.create([("S.weight", "Half")])
+        )
+    )
+}
+
+/// <summary>One compose slot bound from outside, one carrying its own default.</summary>
+/// <remarks>
+///     The mirror of <c>ComposeTests.An_unfilled_slot_is_rejected</c>, which is this shader's
+///     second slot with nothing supplied. A default is the slot saying what it is when nobody
+///     asks, so a rule that asked only whether a binding was <em>supplied</em> refuses every
+///     shader that ships a sensible default — and a library's slots are defaulted precisely so a
+///     material does not have to name all of them.
+/// </remarks>
+@test
+fn aComposeSlotWithADefaultIsBound() {
+    silent(
+        "RVN2073",
+        lowered(
+            """
+                package A
+
+                protocol IDiffuseModel {
+                    func Diffuse(tint: float4): float4
+                }
+
+                shader Lambert : IDiffuseModel {
+                    func Diffuse(tint: float4): float4 {
+                        return tint * 0.5f
+                    }
+                }
+
+                shader Half : IDiffuseModel {
+                    func Diffuse(tint: float4): float4 {
+                        return tint * 0.25f
+                    }
+                }
+
+                shader Lit {
+                    compose val diffuse: IDiffuseModel = Lambert
+                    compose val rim: IDiffuseModel
+
+                    var tint: float4
+
+                    func Shade(): float4 {
+                        return diffuse.Diffuse(tint) + rim.Diffuse(tint)
+                    }
+                }
+
+                """,
+            ComposeBindings.parse(["rim=Half"])
+        )
+    )
+}
+
+/// <summary>A binding naming a shader that is in the compilation, with a protocol of the same name shape beside it.</summary>
+/// <remarks>
+///     The mirror of <c>ComposeTests.A_binding_naming_an_unknown_type_is_rejected</c>, which
+///     binds <c>NoSuchShader</c>. ⚠ The near miss is that the compilation holds <em>two</em>
+///     implementations and the binding names the one declared <em>after</em> the shader that
+///     composes it: a lookup that only saw declarations already bound would report the later
+///     one as unknown, and a material picks its implementation in whatever order somebody
+///     authored the file.
+/// </remarks>
+@test
+fn aComposeBindingNamingAShaderDeclaredLaterIsAllowed() {
+    silent(
+        "RVN2074",
+        lowered(composedMaterial, bind("diffuse", "OrenNayar"))
+    )
+}
+
+/// <summary>The same binding, which names a shader and not the protocol it implements.</summary>
+/// <remarks>
+///     The mirror of <c>ComposeTests.A_binding_to_something_other_than_a_shader_is_rejected</c>,
+///     which binds the slot to <c>IDiffuseModel</c> — the protocol, which is a type in the
+///     compilation and is still not something that can fill a slot. So this and that differ by
+///     the one fact the rule turns on, and a rule satisfied by "the name resolves" would pass
+///     both.
+/// </remarks>
+@test
+fn aComposeBindingNamingAShaderRatherThanItsProtocolIsAllowed() {
+    silent(
+        "RVN2075",
+        lowered(composedMaterial, bind("diffuse", "Lambert"))
+    )
+}
+
+let composedMaterial = """
+    package A
+
+    protocol IDiffuseModel {
+        func Diffuse(albedo: float4): float4
+    }
+
+    shader Lambert : IDiffuseModel {
+        func Diffuse(albedo: float4): float4 {
+            return albedo * 0.5f
+        }
+    }
+
+    shader Lit {
+        compose val diffuse: IDiffuseModel
+
+        var tint: float4
+
+        [FragmentShader]
+        [Semantic("SV_Target")]
+        func Shade(): float4 {
+            return diffuse.Diffuse(tint)
+        }
+    }
+
+    shader OrenNayar : IDiffuseModel {
+        func Diffuse(albedo: float4): float4 {
+            return albedo * 0.25f
+        }
+    }
+
+    """
+
+// The compilation's diagnostics and lowering's, not verified.
+fn lowered(_ source: String, _ compose: ComposeBindings = ComposeBindings.empty) -> Diagnostic[>..] {
+    let compilation = compilationOf(source, compose)
+    let bag = DiagnosticBag()
+    _ = Lowerer.lower(compilation, bag)
+    var all = compilation.getDiagnostics()
+    all.append(contentsOf: bag.toArray())
+    return all
+}
+
+// Lowering and the IR verifier, for the rules that live on the module rather
+// than on any one declaration.
+fn verified(_ source: String, _ compose: ComposeBindings = ComposeBindings.empty) -> Diagnostic[>..] {
+    let compilation = compilationOf(source, compose)
+    let bag = DiagnosticBag()
+    _ = IrVerifier.verify(Lowerer.lower(compilation, bag), bag)
+    var all = compilation.getDiagnostics()
+    all.append(contentsOf: bag.toArray())
+    return all
+}
+
+fn compilationOf(_ source: String, _ compose: ComposeBindings) -> Compilation {
+    let tree = RavenSyntaxTree.parse(source, path: "Test.rvn")
+    expect(tree.diagnostics.isEmpty, listing(tree.diagnostics))
+    return Compilation.create("Test", PermutationValues.empty, compose, [tree])
+}
+
+// One compose binding, for the fixtures whose subject is what a binding may name.
+fn bind(_ slot: String, _ shader: String) -> ComposeBindings {
+    return ComposeBindings.create([(slot, shader)])
+}
+
+// That the rule did not fire, and that nothing else errored: a fixture broken
+// by a typo fails on the typo rather than passing vacuously.
+fn silent(_ id: String, _ diagnostics: Diagnostic[:]) {
+    expect(!diagnostics.contains(where: { $0.id == id }), "\(id) fired:\n\(listing(diagnostics))")
+    expect(diagnostics.allSatisfy({ !$0.isError }), "The fixture guarding \(id) did not compile, so its silence proves nothing:\n\(listing(diagnostics))")
+}
