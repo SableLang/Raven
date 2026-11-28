@@ -1,0 +1,279 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module RavenTestSupport
+
+// What the tests of the parser share: the two ways a tree is written out
+// (the snapshot form tools/snapshots writes from the C# parser, and the C#
+// tests' SyntaxDumper form of tests/fixtures/*.tree), the corpus, and ways
+// to find a node.
+
+import Raven.Diagnostics
+import Raven.Parsing
+import Raven.Syntax
+import Raven.Text
+import Sable.IO
+import Sable.Syntax
+import Sable.Text
+
+/// The name of a green node's kind: Raven's, or `List`.
+public fn kindName(_ green: GreenNode) -> String {
+    if green.isList {
+        return "List"
+    }
+    guard let kind = RavenKind.of(green.kind) else {
+        return "Kind\(green.kind)"
+    }
+    return "\(kind)"
+}
+
+/// The text in double quotes, a backslash, a quote and the control
+/// characters escaped, as tools/snapshots/Program.cs writes it.
+public fn quote(_ text: String) -> String {
+    let builder = TextBuilder()
+    builder.append("\"")
+    for c in text {
+        let code = c.codePoint
+        if code == 0x5C {
+            builder.append("\\\\")
+        } else if code == 0x22 {
+            builder.append("\\\"")
+        } else if code == 0x0A {
+            builder.append("\\n")
+        } else if code == 0x0D {
+            builder.append("\\r")
+        } else if code == 0x09 {
+            builder.append("\\t")
+        } else if code < 0x20 || code == 0x7F {
+            builder.append("\\u{\(hex(code))}")
+        } else {
+            builder.append("\(c)")
+        }
+    }
+    builder.append("\"")
+    return builder.build()
+}
+
+// A number in upper-case hexadecimal, no zeros before it: C#'s "X".
+fn hex(_ value: Int) -> String {
+    let digits = "0123456789ABCDEF"
+    if value == 0 {
+        return "0"
+    }
+    var text = ""
+    var rest = value
+    while rest > 0 {
+        text = TextSpan(start: rest % 16, length: 1).of(digits) + text
+        rest = rest / 16
+    }
+    return text
+}
+
+/// The tree and the diagnostics in the snapshot form (tools/snapshots): a
+/// line a node, token or piece of trivia, indented by depth, a list of one
+/// item that item and an empty one nothing, as Vixen.Core.Syntax stores
+/// them; then a line a diagnostic, with UTF-8 offsets.
+public fn snapshot(_ tree: RavenSyntaxTree) -> String {
+    let builder = TextBuilder()
+    writeSnapshot(tree.root.green, builder, 0)
+    for diagnostic in tree.diagnostics {
+        let span = diagnostic.location.sourceSpan
+        builder.append("!\(diagnostic.id) \(diagnostic.severity) \(span.start)+\(span.length) \(quote(diagnostic.message))\n")
+    }
+    return builder.build()
+}
+
+fn indent(_ builder: TextBuilder, _ depth: Int) {
+    for _ in 0..<depth {
+        builder.append("  ")
+    }
+}
+
+fn writeSnapshot(_ green: GreenNode, _ builder: TextBuilder, _ depth: Int) {
+    if green.isList && green.slotCount < 2 {
+        if green.slotCount == 1 {
+            if let only = green.slot(0) {
+                writeSnapshot(only, builder, depth)
+            }
+        }
+        return
+    }
+    if green.isToken {
+        for trivia in green.leadingTrivia {
+            indent(builder, depth)
+            builder.append("~\(kindName(trivia)) \(quote(trivia.text))\n")
+        }
+        indent(builder, depth)
+        builder.append(kindName(green))
+        builder.append(green.isMissing ? " missing\n" : " \(quote(green.text))\n")
+        for trivia in green.trailingTrivia {
+            indent(builder, depth)
+            builder.append("~>\(kindName(trivia)) \(quote(trivia.text))\n")
+        }
+        return
+    }
+    indent(builder, depth)
+    builder.append(kindName(green))
+    builder.append("\n")
+    for i in 0..<green.slotCount {
+        if let child = green.slot(i) {
+            writeSnapshot(child, builder, depth + 1)
+        }
+    }
+}
+
+/// The tree as the C# tests' SyntaxDumper writes it (tests/fixtures/*.tree):
+/// `Token(Kind) "text"` for a token, no trivia, a list `ListKind`.
+public fn goldenDump(_ green: GreenNode) -> String {
+    let builder = TextBuilder()
+    writeGolden(green, builder, 0)
+    return builder.build()
+}
+
+fn writeGolden(_ green: GreenNode, _ builder: TextBuilder, _ depth: Int) {
+    if green.isList && green.slotCount < 2 {
+        if green.slotCount == 1 {
+            if let only = green.slot(0) {
+                writeGolden(only, builder, depth)
+            }
+        }
+        return
+    }
+    indent(builder, depth)
+    if green.isToken {
+        builder.append("Token(\(kindName(green)))")
+        if !green.text.isEmpty {
+            builder.append(" \"\(green.text)\"")
+        }
+        builder.append("\n")
+        return
+    }
+    builder.append(green.isList ? "ListKind" : kindName(green))
+    builder.append("\n")
+    for i in 0..<green.slotCount {
+        if let child = green.slot(i) {
+            writeGolden(child, builder, depth + 1)
+        }
+    }
+}
+
+/// A file of the package, by its path from the package's root (where the
+/// tests run).
+public fn readFile(_ path: String) -> String {
+    return try! File.read(path)
+}
+
+/// The `.rvn` files under a directory, by path from the root, in byte order.
+public fn sources(under directory: String) -> String[>..] {
+    var paths: String[>..] = []
+    var options = WalkOptions()
+    options.sorted = true
+    do {
+        for try entry in try Directory.walk(directory, options: options) {
+            if entry.isFile && entry.name.hasSuffix(".rvn") {
+                paths.append(entry.path.string!)
+            }
+        }
+    } catch {
+        fatalError("could not read \(directory)")
+    }
+    paths.sort(by: { compareText($0, $1) })
+    return paths
+}
+
+fn compareText(_ a: String, _ b: String) -> Bool {
+    let x = a.utf8
+    let y = b.utf8
+    var i = 0
+    while i < x.count && i < y.count {
+        if x[i] != y[i] {
+            return x[i] < y[i]
+        }
+        i += 1
+    }
+    return x.count < y.count
+}
+
+/// Every file the snapshots are of: the shader library, the fixtures, and
+/// the cases.
+public fn corpus() -> String[>..] {
+    var paths = sources(under: "Library")
+    paths.append(contentsOf: sources(under: "tests/fixtures"))
+    paths.append(contentsOf: sources(under: "tests/cases"))
+    return paths
+}
+
+/// The tree of a text, parsed as a file of that name.
+public fn parse(_ text: String, path: String = "") -> RavenSyntaxTree {
+    return RavenSyntaxTree.parse(text, path: path)
+}
+
+/// Every node in it, it first, in order.
+public fn descendants(_ node: SyntaxNode) -> SyntaxNode[>..] {
+    var found: SyntaxNode[>..] = []
+    collect(node, &found)
+    return found
+}
+
+fn collect(_ node: SyntaxNode, _ found: inout SyntaxNode[>..]) {
+    found.append(node)
+    for child in node.childNodes {
+        collect(child, &found)
+    }
+}
+
+/// The first node of that kind in it, it counted, in order.
+public fn first(_ kind: RavenKind, in node: SyntaxNode) -> SyntaxNode? {
+    if node.kind == kind.raw {
+        return node
+    }
+    for child in node.childNodes {
+        if let found = first(kind, in: child) {
+            return found
+        }
+    }
+    return none
+}
+
+/// Every node of that kind in it, in order.
+public fn all(_ kind: RavenKind, in node: SyntaxNode) -> SyntaxNode[>..] {
+    return descendants(node).filter({ $0.kind == kind.raw })
+}
+
+/// The UTF-8 offset of the first place the text has the piece, which traps
+/// if it has none.
+public fn offset(of piece: String, in text: String) -> Int {
+    return text.firstRange(of: piece)!.lowerBound.utf8Offset
+}
+
+/// The UTF-8 offset of the last place the text has the piece.
+public fn lastOffset(of piece: String, in text: String) -> Int {
+    return text.lastRange(of: piece)!.lowerBound.utf8Offset
+}
+
+/// How many green nodes the tree has that the parse made: all of them but
+/// those inside the old tree's members it took whole. Green nodes are
+/// shared, never copied, so this is exactly what the parse allocated.
+public fn made(_ tree: RavenSyntaxTree) -> Int {
+    return count(tree.root.green, tree.reused)
+}
+
+fn count(_ green: GreenNode, _ reused: GreenNode[:]) -> Int {
+    for kept in reused {
+        if kept === green {
+            return 0
+        }
+    }
+    var total = 1
+    for i in 0..<green.slotCount {
+        if let child = green.slot(i) {
+            total += count(child, reused)
+        }
+    }
+    return total
+}
+
+/// How many green nodes the tree has.
+public fn size(_ tree: RavenSyntaxTree) -> Int {
+    return count(tree.root.green, [])
+}
