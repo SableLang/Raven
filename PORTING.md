@@ -7,7 +7,7 @@ conventions, the state of every C# file, and what Sable lacks. Each phase extend
 | Phase | Scope | State |
 |---|---|---|
 | 1 | Text, diagnostics, syntax description, lexer, parser, incremental reparse | done |
-| 2 | Symbols and binding (`Symbols/`, `Binding/`, `SemanticModel`, `SymbolInfo`, `Compilation`) | done (references to compiled libraries wait for phase 5; some binding halves of mixed test files are not yet ported, below) |
+| 2 | Symbols and binding (`Symbols/`, `Binding/`, `SemanticModel`, `SymbolInfo`, `Compilation`) | done (references to compiled libraries wait for phase 5; the binding halves of mixed test files it left were ported in phase 3) |
 | 3 | IR and lowering (`IR/`, `Lowering/`, `CodeGen/CallGraph`, `Reflection/ShaderLayout`) | done (linking referenced libraries waits for phase 5; tests that generate code, reflect or link wait for their phases, below) |
 | 4 | SPIR-V and GLSL code generation (`CodeGen/`) | not yet |
 | 5 | Reflection and artefacts (`Reflection/`, `Artefacts/`) | not yet |
