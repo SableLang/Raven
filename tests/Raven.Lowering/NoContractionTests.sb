@@ -11,11 +11,12 @@ module NoContractionTests
 // SpirvDecoratesNothingThatIsNotArithmetic, ItDoesNotReachACallee,
 // TheGlslBackendSaysItDroppedIt, TheGlslBackendIsSilentWithoutTheAttribute)
 // are tests/Raven.CodeGen/NoContractionCodeGenTests.sb, whose listing
-// helpers AnInstantiationKeepsTheDeclarationsFlag below shares. Not yet:
-// ALibraryCarriesTheFlagAcross (the artefacts, phase 5).
+// helpers AnInstantiationKeepsTheDeclarationsFlag below shares.
 
 import NoContractionCodeGenTests
+import Raven.Binding
 import Raven.IR
+import Raven.Lowering
 import LoweringTestSupport
 import ReferenceTools
 import SemanticTestSupport
@@ -117,4 +118,31 @@ fn anInstantiationKeepsTheDeclarationsFlag() async throws {
     for id in free {
         expectDoesNotContain(id, marked)
     }
+}
+
+/// A function written to a library and read back still forbids fusing: the
+/// consumer has no declaration to read it from, as a linked function is
+/// decoded from the artefact and lowered from nothing. Through the real
+/// bytes as well as the codec, as the serializer is the layer that drops a
+/// property nobody listed.
+@test
+fn aLibraryCarriesTheFlagAcross() throws {
+    let function = IrFunction("Fused", IrType.float)
+    function.noContraction = true
+    let plain = IrFunction("Free", IrType.float)
+
+    let encoded = LibraryIrEncoder.encode([], [function, plain], { $0.name }, { $0.name }, { "Test::" + $0.name })
+    expect(single(encoded.functions.filter({ $0.name == "Fused" })).noContraction)
+    expect(!single(encoded.functions.filter({ $0.name == "Free" })).noContraction)
+
+    let decoder = LibraryIrDecoder({ $0 })
+    decoder.decodeStructs(encoded)
+    decoder.decodeFunctions()
+    let decoded = decoder.functionKeys.map({ decoder.functionOf($0)! })
+    expect(single(decoded.filter({ $0.name == "Fused" })).noContraction)
+    expect(!single(decoded.filter({ $0.name == "Free" })).noContraction)
+
+    let read = try CompiledLibraryReader.read(CompiledLibraryWriter.write(CompiledLibrary(name: "Test", ir: encoded)))
+    expect(single(read.ir.functions.filter({ $0.name == "Fused" })).noContraction)
+    expect(!single(read.ir.functions.filter({ $0.name == "Free" })).noContraction)
 }

@@ -304,49 +304,65 @@ public struct LibraryIrEncoder {
     }
 }
 
-// Rebuilds lowered IR from libraries' `LibraryIr`, as ordinary IR (the
-// backends never learn a function came from a library). One decoder for
-// every library a consumer references, as a module has one IR namespace:
-// `Brdf.rvnlib` can call into `Math.rvnlib` and reach the same struct the
-// consumer's own variables are typed by. The tables are keyed by artefact
-// key; only a structurally identified struct (a tuple, an instantiation)
-// shares by name, as there the name is the identity. Loading is phased, as
-// the graph has cycles: every struct shell, then their fields, then every
-// signature, then the bodies. The tables keep the order entries were made
-// in, which is the order they reach the module (C#'s Dictionary's).
-final class LibraryIrDecoder {
+/// Rebuilds lowered IR from libraries' `LibraryIr`, as ordinary IR (the
+/// backends never learn a function came from a library). One decoder for
+/// every library a consumer references, as a module has one IR namespace:
+/// `Brdf.rvnlib` can call into `Math.rvnlib` and reach the same struct the
+/// consumer's own variables are typed by. The tables are keyed by artefact
+/// key; only a structurally identified struct (a tuple, an instantiation)
+/// shares by name, as there the name is the identity. Loading is phased, as
+/// the graph has cycles: every struct shell, then their fields, then every
+/// signature, then the bodies. The tables keep the order their entries were
+/// made in, which is the order they reach the module (C#'s Dictionary's).
+///
+/// ```sable
+/// let ir = LibraryIr(structs: [LibraryIrStruct(key: "Lib::A", name: "A", fields: [LibraryIrField("x", LibraryIrTypeReference(kind: "Float"))])])
+/// let decoder = LibraryIrDecoder({ $0 })
+/// decoder.decodeStructs(ir)
+/// decoder.decodeFunctions()
+/// assert(decoder.structKeys == ["Lib::A"] && decoder.structOf("Lib::A")!.fields[0].type == IrType.float)
+/// ```
+public final class LibraryIrDecoder {
     var functionTable: [String: IrFunction] = [:]
-    var functionKeys: String[>..] = []
     var structTable: [String: IrStructType] = [:]
-    var structKeys: String[>..] = []
     var loaded: LibraryIr[>..] = []
+    var functionOrder: String[>..] = []
+    var structOrder: String[>..] = []
     // Gives a name the module has free for the name an entity had in its
     // library; called once per struct and function in artefact order, so
     // renaming is deterministic.
     let nameFor: (String) -> String
 
-    init(_ nameFor: @escaping (String) -> String) {
+    public init(_ nameFor: @escaping (String) -> String) {
         self.nameFor = nameFor
     }
 
-    fn structOf(_ key: String) -> IrStructType? {
+    /// The keys of the functions made, in the order they were made.
+    public var functionKeys: String[>..] => functionOrder
+
+    /// The keys of the structs made, in the order they were made.
+    public var structKeys: String[>..] => structOrder
+
+    /// The struct of that artefact key, or none.
+    public fn structOf(_ key: String) -> IrStructType? {
         return structTable[key]
     }
 
-    fn functionOf(_ key: String) -> IrFunction? {
+    /// The function of that artefact key, or none.
+    public fn functionOf(_ key: String) -> IrFunction? {
         return functionTable[key]
     }
 
-    // Declares a library's structs and fills their fields: before any source
-    // signature, which may name one.
-    fn decodeStructs(_ ir: LibraryIr) {
+    /// Declares a library's structs and fills their fields: before any
+    /// source signature, which may name one.
+    public fn decodeStructs(_ ir: LibraryIr) {
         loaded.append(ir)
         for structType in ir.structs {
             // Keyed: two libraries' `Shape` stay two, while two libraries'
             // `Tuple_f32_f32` (a bare key) stay one.
             if structTable[structType.key] == none {
                 structTable[structType.key] = IrStructType(nameFor(structType.name))
-                structKeys.append(structType.key)
+                structOrder.append(structType.key)
             }
         }
         for structType in ir.structs {
@@ -363,9 +379,9 @@ final class LibraryIrDecoder {
         }
     }
 
-    // Declares every loaded library's functions, then decodes their bodies:
-    // signatures first, as a call may name a function declared after it.
-    fn decodeFunctions() {
+    /// Declares every loaded library's functions, then decodes their bodies:
+    /// signatures first, as a call may name a function declared after it.
+    public fn decodeFunctions() {
         for ir in loaded {
             for function in ir.functions {
                 // Found by key, named by name: the name is only a request,
@@ -374,7 +390,7 @@ final class LibraryIrDecoder {
                     let made = IrFunction(nameFor(function.name), decodeType(function.returnType))
                     made.noContraction = function.noContraction
                     functionTable[function.key] = made
-                    functionKeys.append(function.key)
+                    functionOrder.append(function.key)
                 }
             }
         }
@@ -441,7 +457,7 @@ final class LibraryIrDecoder {
         }
         let placeholder = IrStructType(nameFor(name))
         structTable[key] = placeholder
-        structKeys.append(key)
+        structOrder.append(key)
         return placeholder
     }
 

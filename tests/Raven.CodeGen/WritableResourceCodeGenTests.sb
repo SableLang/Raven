@@ -8,11 +8,13 @@ module WritableResourceCodeGenTests
 // tests/Raven.Lowering/WritableResourceLoweringTests.sb): `Buffer<T>` and
 // `RWBuffer<T>` as GLSL's std430 blocks and SPIR-V's runtime arrays.
 //
-// Not here: TheReflectionReportsStd430AndTheHostsCount (reflection, phase 5),
-// ABufferTypeCrossesALibraryBoundary (LibraryBuilder and `.rvnlib`, phase 5).
+// Not here: TheReflectionReportsStd430AndTheHostsCount (reflection, phase 5).
 
+import ArtefactTestSupport
 import CodeGenTestSupport
+import Raven.Binding
 import Raven.CodeGen
+import Raven.Parsing
 import ReferenceTools
 import SemanticTestSupport
 import Sable.Testing
@@ -110,4 +112,33 @@ fn referenceToolsAcceptBothTargets() async throws {
     for unit in generateClean(simulate, "spirv") {
         await validate(unit)
     }
+}
+
+/// A buffer type survives compilation to a library and back, direction
+/// included: a signature that lost it would let a store into a read-only
+/// buffer bind.
+@test
+fn aBufferTypeCrossesALibraryBoundary() {
+    let library = buildLibrary("Lib", """
+        package A.Lib
+
+        struct Sum {
+            static func Of(data: Buffer<float>, count: int): float {
+                var total = 0f
+                for (i in 0 .. count - 1) {
+                    total = total + data[i]
+                }
+
+                return total
+            }
+        }
+
+        """)
+    let compilation = Compilation.create("Use", references: [throughTheContainer(library)], [RavenSyntaxTree.parse("package A.Use\n\nimport A.Lib\n", path: "Use.rvn")])
+    expectEmpty(compilation.getDiagnostics())
+
+    let of = single(single(compilation.getReferencedTypes().filter({ $0.name == "Sum" })).getMembers("Of")) as! MethodSymbol
+    let buffer = of.parameters()[0].type() as! BufferTypeSymbol
+    expect(!buffer.isWritable)
+    expect(buffer.elementType.specialType == .Float)
 }

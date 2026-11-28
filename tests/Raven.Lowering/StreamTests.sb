@@ -11,13 +11,13 @@ module StreamTests
 // The tests that check only the generated code are in
 // tests/Raven.CodeGen/StreamCodeGenTests.sb. Not ported (phase 5):
 // TheTwoStagesAgreeOnEveryLocation (StreamPlan),
-// AVertexStreamReadIsAVertexAttribute (reflection),
-// ALibraryCannotExportABodyThatUsesAStream (LibraryBuilder); the StreamPlan
+// AVertexStreamReadIsAVertexAttribute (reflection); the StreamPlan
 // and reflection halves of ParametersAreLocatedAfterTheStreams and
 // AFragmentOutputStaysAtLocationZero (their GLSL halves are in
 // StreamCodeGenTests, partial). AStreamIsNotABinding is partial: its
 // reflection half waits for phase 5.
 
+import Raven.Artefacts
 import Raven.Binding
 import Raven.CodeGen
 import Raven.CodeGen.Glsl
@@ -400,4 +400,38 @@ fn aVertexOnlyShaderKeepsEveryStreamItWrites() {
     let generated = glsl(irModule)
     expectContains("layout(location = 0) out vec4 out_colour;", single(generated.filter({ $0.name.hasPrefix("Blit.") })).code)
     expectContains("layout(location = 0) in vec4 in_colour;", single(generated.filter({ $0.name.hasPrefix("Tint.") })).code)
+}
+
+/// A library refuses to export a body that touches a stream, and says why
+/// (RVN5007): a stream's location belongs to the shader that declares it, so
+/// linking one would mean matching two shaders' streams by name. Inside one
+/// compilation a stream crosses any number of functions; only the artefact
+/// boundary it does not cross.
+@test
+fn aLibraryCannotExportABodyThatUsesAStream() {
+    let tree = RavenSyntaxTree.parse("""
+        package Features
+
+        shader Surface {
+            stream var normalWS: float3
+
+            func Perturb(n: float3) {
+                normalWS = n
+            }
+        }
+
+        """, path: "Features.rvn")
+    let compilation = Compilation.create("Features", [tree])
+    expect(!compilation.getDiagnostics().contains(where: { $0.isError }))
+
+    let bag = DiagnosticBag()
+    let library = LibraryBuilder.build(compilation, Lowerer.lowerWithLinks(compilation, bag), bag)
+
+    let refused = single(bag.toArray().filter({ $0.id == "RVN5007" }))
+    expect(refused.message.contains("normalWS"))
+
+    // Refused is not exported: the declaration travels, the body does not.
+    let surface = single(library.types.filter({ $0.name == "Surface" }))
+    expect(single(surface.fields.filter({ $0.name == "normalWS" })).isStream)
+    expect(single(surface.methods).irFunction == none)
 }

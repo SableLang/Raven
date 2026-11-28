@@ -6,13 +6,11 @@ module IrVerifierTests
 // Vixen's IrVerifierTests: the verifier rejects malformed IR, so a backend can
 // assume what it is given is well formed. The modules here are built by hand
 // to be wrong in one way each.
-//
-// Not here, waiting for the artefacts (phase 5): A_library_whose_struct_table_holds_a_cycle_is_refused
-// (it decodes the struct table through LibraryIrDecoder).
 
 import Raven.Binding
 import Raven.Diagnostics
 import Raven.IR
+import Raven.Lowering
 import LoweringTestSupport
 import SemanticTestSupport
 import Sable.Testing
@@ -255,6 +253,24 @@ fn everythingTheLowererProducesVerifies() {
 // struct that arrived through a `.rvnlib`, whose reader rebuilds a graph that
 // may hold cycles (#1153). These modules are built as the decoder builds one:
 // shells first, fields second.
+
+/// A `.rvnlib` whose struct table holds a cycle is refused rather than
+/// walked. Through `LibraryIrDecoder`, the door this comes in by: it loads
+/// every shell before any field precisely so a cycle decodes, which is right
+/// for a reader and is why the question is asked afterwards.
+@test
+fn aLibraryWhoseStructTableHoldsACycleIsRefused() {
+    let decoder = LibraryIrDecoder({ $0 })
+    decoder.decodeStructs(LibraryIr(structs: [
+        LibraryIrStruct(key: "Lib::A", name: "A", fields: [LibraryIrField("b", LibraryIrTypeReference(kind: "Struct", `struct`: "Lib::B"))]),
+        LibraryIrStruct(key: "Lib::B", name: "B", fields: [LibraryIrField("a", LibraryIrTypeReference(kind: "Struct", `struct`: "Lib::A"))]),
+    ]))
+    let irModule = IrModule("Consumer")
+    for key in decoder.structKeys {
+        irModule.add(decoder.structOf(key)!)
+    }
+    expect(verify(irModule).contains(where: { $0.message.contains("never terminates") }))
+}
 
 /// Two structs that hold each other never lay out, and the verifier says so.
 @test

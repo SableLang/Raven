@@ -8,15 +8,19 @@ module InOutCodeGenTests
 // tests/Raven.Lowering/InOutLoweringTests.sb): copy-in/copy-out through a
 // local temporary, which GLSL declares `inout` and SPIR-V passes as a
 // pointer into function storage.
-//
-// Not here (a library, LibraryBuilder and .rvnlib references, phase 5):
-// AnInOutFunctionSurvivesALibraryRoundTrip,
-// ALibrarysInOutStillDemandsAssignableStorage.
 
 import CodeGenTestSupport
+import LoweringTestSupport
+import Raven.Artefacts
+import Raven.Binding
+import Raven.Diagnostics
+import Raven.IR
+import Raven.Lowering
+import Raven.Parsing
 import ReferenceTools
 import SemanticTestSupport
 import SpirvTestSupport
+import Sable.IO
 import Sable.Testing
 
 let surface = """
@@ -90,4 +94,112 @@ fn inOutReachesBothBackends(_ target: String) async throws {
             await validate(unit)
         }
     }
+}
+
+// A library built from one file, which must bind with no diagnostic.
+fn inOutLibrary(_ source: String, _ diagnostics: DiagnosticBag) -> CompiledLibrary {
+    let compilation = Compilation.create("Lib", [RavenSyntaxTree.parse(source, path: "Lib.rvn")])
+    expectEmpty(compilation.getDiagnostics())
+    return LibraryBuilder.build(compilation, Lowerer.lowerWithLinks(compilation, diagnostics), diagnostics)
+}
+
+/// A library's `inout` function binds and links as its source does. Both
+/// halves carry the direction: the symbols, so the consumer's binder still
+/// demands assignable storage, and the IR, so the linked body still declares
+/// a by-reference parameter; one without the other is a module the verifier
+/// refuses.
+@test
+fn anInOutFunctionSurvivesALibraryRoundTrip() throws {
+    let diagnostics = DiagnosticBag()
+    let built = inOutLibrary("""
+        package Lib
+
+        struct Surface {
+            var color: float3
+            var roughness: float
+        }
+
+        struct Feature {
+            static func Apply(inout s: Surface, tint: float3) {
+                s.color = s.color * tint
+                s.roughness = saturate(s.roughness + 0.25f)
+            }
+        }
+
+        """, diagnostics)
+    expect(!diagnostics.hasErrors, listing(diagnostics.toArray()))
+
+    // Through the bytes, so the direction is read back rather than
+    // remembered.
+    let reloaded = try CompiledLibraryReader.read(CompiledLibraryWriter.write(built))
+    let apply = reloaded.find("Lib.Feature")!.methods.filter({ $0.name == "Apply" })[0]
+    expect(apply.parameters[0].refKind == .InOut)
+    expect(apply.parameters[1].refKind == .None)
+
+    // And a consumer binds against it, lowers, verifies and reaches a
+    // backend.
+    let directory = try Temp.directory(startingWith: "raven-inout-")
+    let path = "\(directory.path.string!)/Lib.rvnlib"
+    try CompiledLibraryWriter.writeFile(path, built)
+    let consumer = Compilation.create("Consumer", references: [try RavenReference.fromFile(path)], [RavenSyntaxTree.parse("""
+        package A
+
+        import Lib
+
+        shader Lit {
+            var baseColor: float3
+
+            [FragmentShader]
+            [Semantic("SV_Target")]
+            func Fragment(): float4 {
+                var s: Surface
+                s.color = baseColor
+                s.roughness = 0.5f
+                Feature.Apply(s, float3(2f))
+                return float4(s.color, s.roughness)
+            }
+        }
+
+        """, path: "Consumer.rvn")])
+    expectEmpty(consumer.getDiagnostics())
+
+    let bag = DiagnosticBag()
+    let irModule = Lowerer.lower(consumer, bag)
+    expect(IrVerifier.verify(irModule, bag), listing(bag.toArray()))
+    expect(bag.isEmpty, listing(bag.toArray()))
+    expect(findFunction(irModule, "Apply").parameters[0].isByReference)
+    try directory.remove()
+}
+
+/// A consumer of a library's `inout` function is held to the same argument
+/// rules (RVN2110).
+@test
+fn aLibrarysInOutStillDemandsAssignableStorage() throws {
+    let built = inOutLibrary("""
+        package Lib
+
+        struct Feature {
+            static func Bump(inout x: float) {
+                x = x + 1f
+            }
+        }
+
+        """, DiagnosticBag())
+    let directory = try Temp.directory(startingWith: "raven-inout-bad-")
+    let path = "\(directory.path.string!)/Lib.rvnlib"
+    try CompiledLibraryWriter.writeFile(path, built)
+    let consumer = Compilation.create("Consumer", references: [try RavenReference.fromFile(path)], [RavenSyntaxTree.parse("""
+        package A
+
+        import Lib
+
+        struct Caller {
+            static func Go() {
+                Feature.Bump(1f)
+            }
+        }
+
+        """, path: "Consumer.rvn")])
+    expect(consumer.getDiagnostics().contains(where: { $0.id == "RVN2110" && $0.isError }))
+    try directory.remove()
 }
