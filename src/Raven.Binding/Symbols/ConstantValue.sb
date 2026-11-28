@@ -13,6 +13,10 @@ import Sable.Syntax
 /// let value = ConstantValue.Int(3)
 /// assert(value.asInt == 3 && value.asUInt == none)
 /// assert("\(ConstantValue.Vector([.Float(1), .Float(0.5)]))" == "[1, 0.5]")
+/// assert("\(ConstantValue.Float(4294967000))" == "4.294967E+09" && "\(ConstantValue.Float(16777216))" == "16777216")
+/// assert("\(ConstantValue.Double(1e18))" == "1E+18" && "\(ConstantValue.Float(1e8))" == "100000000")
+/// assert("\(ConstantValue.Float(0.0001))" == "0.0001" && "\(ConstantValue.Float(0.00001))" == "1E-05")
+/// assert("\(ConstantValue.Double(-1.5e-21))" == "-1.5E-21" && "\(ConstantValue.Float(-0.0))" == "-0")
 /// ```
 @derive(Equatable, Debug)
 public union ConstantValue: Formattable {
@@ -98,11 +102,84 @@ extension ConstantValue {
         }
     }
 
-    // A real as .NET writes it: no `.0` on a whole number, `E` for the
-    // exponent.
-    static fn real(_ text: String) -> String {
-        let plain = text.hasSuffix(".0") ? TextSpan(from: 0, to: text.utf8Count - 2).of(text) : text
-        return plain.replacing("e", with: "E")
+    // A real as .NET writes it ("R", the invariant culture): the shortest
+    // digits that read back the same, fixed unless the decimal exponent
+    // passes the round-trip digits (9 for a float, 17 for a double) or the
+    // number is under 0.0001, then `d.dddE+XX`; `Infinity`, `NaN`, `-0`.
+    // `text` is Sable's writing of it, which has the same shortest digits.
+    static fn real(_ text: String, _ precision: Int) -> String {
+        if text == "inf" || text == "+inf" {
+            return "Infinity"
+        }
+        if text == "-inf" {
+            return "-Infinity"
+        }
+        if text == "nan" || text == "-nan" {
+            return "NaN"
+        }
+        var negative = false
+        var digits = ""
+        var pointAt = -1
+        var exponent = 0
+        var count = 0
+        var inExponent = false
+        var exponentText = ""
+        for c in text {
+            if inExponent {
+                exponentText += "\(c)"
+            } else if c == '-' && count == 0 && digits.isEmpty {
+                negative = true
+            } else if c == '.' {
+                pointAt = count
+            } else if c == 'e' || c == 'E' {
+                inExponent = true
+            } else {
+                digits += "\(c)"
+                count += 1
+            }
+        }
+        if inExponent {
+            var magnitude = 0
+            for c in exponentText {
+                if c.isDigit {
+                    magnitude = magnitude * 10 + (c.codePoint - 48)
+                }
+            }
+            exponent = exponentText.hasPrefix("-") ? -magnitude : magnitude
+        }
+        if pointAt < 0 {
+            pointAt = count
+        }
+        // 0.d1d2… × 10^scale, the digits without their leading and trailing
+        // zeros.
+        var first = 0
+        while first < digits.count && digits.at(index: first) == '0' {
+            first += 1
+        }
+        var last = digits.count
+        while last > first && digits.at(index: last - 1) == '0' {
+            last -= 1
+        }
+        let sign = negative ? "-" : ""
+        if first == last {
+            return sign + "0"
+        }
+        let significant = digits.slice(from: first, to: last)
+        let scale = pointAt - first + exponent
+        let n = significant.count
+        if scale > (n > precision ? n : precision) || scale < -3 {
+            let mantissa = n == 1 ? significant : significant.slice(from: 0, to: 1) + "." + significant.slice(from: 1, to: n)
+            let power = scale - 1
+            let magnitude = power < 0 ? -power : power
+            return sign + mantissa + "E" + (power < 0 ? "-" : "+") + (magnitude < 10 ? "0" : "") + "\(magnitude)"
+        }
+        if scale <= 0 {
+            return sign + "0." + "0".repeated(-scale) + significant
+        }
+        if scale >= n {
+            return sign + significant + "0".repeated(scale - n)
+        }
+        return sign + significant.slice(from: 0, to: scale) + "." + significant.slice(from: scale, to: n)
     }
 
     /// The value as C# writes it: `True`, `3`, `0.5`, `[1, 2]`.
@@ -113,8 +190,8 @@ extension ConstantValue {
             case .UInt(let value)   => "\(value)"
             case .Int64(let value)  => "\(value)"
             case .UInt64(let value) => "\(value)"
-            case .Float(let value)  => ConstantValue.real("\(value)")
-            case .Double(let value) => ConstantValue.real("\(value)")
+            case .Float(let value)  => ConstantValue.real("\(value)", 9)
+            case .Double(let value) => ConstantValue.real("\(value)", 17)
             case .String(let value) => value
             case .Vector(let lanes) => "[\(lanes.map({ "\($0)" }).joined(separator: ", "))]"
         }

@@ -20,11 +20,29 @@
 // '\n'. These are broken files by the hundred, too many to keep whole; a mismatch is found again by
 // writing that mutant out and snapshotting it (MutantTests says which).
 //
-// Usage: Snapshots <root> <output dir> [--mutants=<file>,...] <file or directory relative to root>...
+// With --ir=<variants file>, it also writes what the C# compiler lowers (tests/Raven.Lowering's
+// IrSnapshotTests compares the Sable lowerer's with):
+//
+//   <output dir>/ir/<file>.ir     for each file of the corpus but the library's that binds with no
+//                                 diagnostic, alone: IrPrinter's dump of the module, then each
+//                                 lowering or verifier diagnostic, "!" and its ToString(), a line each
+//   <output dir>/ir/Library.ir    the same of the whole library (the packages of LibraryTreeTests,
+//                                 one compilation, each file named by its file name) in the first
+//                                 variant of the variants file
+//   <output dir>/ir/Library.hashes  for each variant, "<name> <SHA-256 of that text>"
+//
+// A variant is a line "<name> <key=value,...|-> <slot=shader,...|-|minimal>": the permutation
+// values, and the compose bindings over LibraryComposition.With's defaults (or Minimal's).
+//
+// Usage: Snapshots <root> <output dir> [--mutants=<file>,...] [--ir=<file>] <file or directory relative to root>...
 
 using System.Security.Cryptography;
 using System.Text;
 using Vixen.Core.Syntax;
+using Vixen.Core.Syntax.Diagnostics;
+using Vixen.Raven;
+using Vixen.Raven.IR;
+using Vixen.Raven.Lowering;
 using Vixen.Raven.Syntax;
 using SyntaxTree = Vixen.Raven.Syntax.SyntaxTree;
 
@@ -37,10 +55,16 @@ var root = Path.GetFullPath(args[0]);
 var output = Path.GetFullPath(args[1]);
 var files = new List<string>();
 var mutated = new List<string>();
+string? variantsFile = null;
 
 foreach (var input in args.Skip(2)) {
     if (input.StartsWith("--mutants=", StringComparison.Ordinal)) {
         mutated.AddRange(input["--mutants=".Length..].Split(',', StringSplitOptions.RemoveEmptyEntries));
+        continue;
+    }
+
+    if (input.StartsWith("--ir=", StringComparison.Ordinal)) {
+        variantsFile = input["--ir=".Length..];
         continue;
     }
 
@@ -87,8 +111,111 @@ foreach (var relative in mutated) {
     File.WriteAllText(target, builder.ToString(), new UTF8Encoding(false));
 }
 
-Console.WriteLine($"wrote {files.Count} snapshots and {mutated.Count} sets of mutants to {Path.GetRelativePath(root, output)}");
+var lowered = 0;
+if (variantsFile is not null) {
+    foreach (var file in files) {
+        var relative = Path.GetRelativePath(root, file).Replace('\\', '/');
+        if (relative.StartsWith("Library/", StringComparison.Ordinal)) {
+            continue;
+        }
+
+        var tree = SyntaxTree.ParseText(File.ReadAllText(file), path: relative);
+        var compilation = Compilation.Create("Test", tree);
+        if (compilation.GetDiagnostics().Count != 0) {
+            continue;
+        }
+
+        var target = Path.Combine(output, "ir", relative + ".ir");
+        Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+        File.WriteAllText(target, Lowered(compilation), new UTF8Encoding(false));
+        lowered++;
+    }
+
+    var library = new[] {
+            "Core", "Shading", "Geometry", "DistanceFields", "IrradianceFields", "PunctualShadows", "VirtualShadows",
+            "ScreenProbes", "SurfaceCache", "Reflections", "Material", "Pipeline", "Ui", "PostFx", "Vfx", "Terrain", "Water"
+        }
+        .SelectMany(package => Directory.EnumerateFiles(Path.Combine(root, "Library", package), "*.rvn"))
+        .OrderBy(static file => file, StringComparer.Ordinal)
+        .Select(static file => SyntaxTree.ParseText(File.ReadAllText(file), path: Path.GetFileName(file)))
+        .ToArray();
+
+    var hashes = new StringBuilder();
+    var first = true;
+    Directory.CreateDirectory(Path.Combine(output, "ir"));
+    foreach (var line in File.ReadAllLines(Path.Combine(root, variantsFile))) {
+        if (line.Length == 0 || line.StartsWith('#')) {
+            continue;
+        }
+
+        var parts = line.Split(' ');
+        var permutations = parts[1] == "-" ? PermutationValues.Empty : PermutationValues.Parse(parts[1].Split(','));
+        var compilation = Compilation.Create("Library", permutations, Composition(parts[2]), library);
+        var diagnostics = compilation.GetDiagnostics();
+        if (diagnostics.Count != 0) {
+            Console.Error.WriteLine($"variant {parts[0]} does not bind:\n" + string.Join("\n", diagnostics));
+            return 1;
+        }
+
+        var text = Lowered(compilation);
+        if (first) {
+            File.WriteAllText(Path.Combine(output, "ir", "Library.ir"), text, new UTF8Encoding(false));
+            first = false;
+        }
+
+        hashes.Append(parts[0]).Append(' ')
+            .Append(Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)))).Append('\n');
+        lowered++;
+    }
+
+    File.WriteAllText(Path.Combine(output, "ir", "Library.hashes"), hashes.ToString(), new UTF8Encoding(false));
+}
+
+Console.WriteLine(
+    $"wrote {files.Count} snapshots, {mutated.Count} sets of mutants and {lowered} lowerings to {Path.GetRelativePath(root, output)}"
+);
 return 0;
+
+// The dump of a compilation's lowered module, then what lowering and the verifier reported.
+static string Lowered(Compilation compilation) {
+    var bag = new DiagnosticBag();
+    var module = Lowerer.Lower(compilation, bag);
+    IrVerifier.Verify(module, bag);
+    var builder = new StringBuilder(IrPrinter.Print(module));
+    foreach (var diagnostic in bag.ToArray()) {
+        builder.Append('!').Append(diagnostic).Append('\n');
+    }
+
+    return builder.ToString();
+}
+
+// The compose bindings of a variant: LibraryComposition.With's, these over them, or Minimal's.
+static ComposeBindings Composition(string spec) {
+    string[] chain = ["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth"];
+    List<KeyValuePair<string, string>> bindings = [new("surface", "MetalRoughnessSurface"), new("shading", "StandardShading")];
+    foreach (var slot in chain) {
+        bindings.Add(new(slot, "IdentitySurface"));
+    }
+
+    if (spec == "minimal") {
+        return ComposeBindings.Create(bindings);
+    }
+
+    bindings.Add(new("under", "IdentitySurface"));
+    bindings.Add(new("over", "IdentitySurface"));
+    bindings.Add(new("distanceField", "GlobalDistanceField"));
+    bindings.Add(new("irradiance", "IrradianceFieldProbes"));
+    bindings.Add(new("surfaceCache", "SurfaceCacheSource"));
+    bindings.Add(new("miss", "SkyMissSource"));
+    if (spec != "-") {
+        foreach (var binding in spec.Split(',')) {
+            var at = binding.IndexOf('=');
+            bindings.Add(new(binding[..at], binding[(at + 1)..]));
+        }
+    }
+
+    return ComposeBindings.Create(bindings);
+}
 
 // The snapshot of a text's tree and diagnostics.
 static string Snapshot(SyntaxTree tree, string text) {

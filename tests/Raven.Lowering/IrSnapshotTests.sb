@@ -1,0 +1,165 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module IrSnapshotTests
+
+// The C# lowerer is the oracle, as the C# parser is for SnapshotTests:
+// tools/snapshots/ wrote what it lowers of each file of the corpus that
+// binds on its own (tests/snapshots/ir/<file>.ir) and of variants of the
+// whole library (tools/snapshots/library-variants.txt: the first dumped in
+// full, Library.ir, each hashed, Library.hashes). A dump is IrPrinter's text
+// of the module, then each lowering or verifier diagnostic, a line each
+// after a `!`. A variant that differs is written to target/ir/ to be
+// compared whole.
+
+import Raven.Binding
+import Raven.Diagnostics
+import Raven.IR
+import Raven.Lowering
+import Raven.Parsing
+import RavenTestSupport
+import Sable.Crypto
+import Sable.IO
+import Sable.Testing
+import Sable.Text
+
+// The dump of a compilation's lowered module and what lowering and the
+// verifier reported, as the C# tool writes it.
+fn lowered(_ compilation: Compilation) -> String {
+    let bag = DiagnosticBag()
+    let irModule = Lowerer.lower(compilation, bag)
+    _ = IrVerifier.verify(irModule, bag)
+    let builder = TextBuilder(IrPrinter.print(irModule))
+    for diagnostic in bag.toArray() {
+        builder.append("!\(diagnostic)\n")
+    }
+    return builder.build()
+}
+
+fn corpusOutsideTheLibrary() -> String[>..] {
+    return corpus().filter({ !$0.hasPrefix("Library/") })
+}
+
+@test(arguments: corpusOutsideTheLibrary())
+fn aFileThatBindsLowersAsTheCSharpCompilerLowersIt(_ path: String) {
+    let tree = RavenSyntaxTree.parse(readFile(path), path: path)
+    let compilation = Compilation.create("Test", [tree])
+    let snapshot = "tests/snapshots/ir/\(path).ir"
+    if !compilation.getDiagnostics().isEmpty {
+        expect(!File.exists(snapshot), "\(path) does not bind here, but the C# compiler lowered it")
+        return
+    }
+    require(File.exists(snapshot), "\(path) binds here, but the C# compiler did not lower it: run tools/snapshots/make-snapshots.sh")
+    assertEqualText(lowered(compilation), readFile(snapshot))
+}
+
+// A variant of the library: its name, permutation values and compose
+// bindings, a line of the variants file.
+struct Variant {
+    let name: String
+    let permutations: String[>..]
+    let composition: String
+}
+
+fn variants() -> Variant[>..] {
+    var found: Variant[>..] = []
+    for line in readFile("tools/snapshots/library-variants.txt").split(separator: '\n') {
+        if line.isEmpty || line.hasPrefix("#") {
+            continue
+        }
+        let parts = line.split(separator: ' ')
+        let noValues: String[>..] = []
+        let permutations = parts[1] == "-" ? noValues : parts[1].split(separator: ',')
+        found.append(Variant(name: parts[0], permutations: permutations, composition: parts[2]))
+    }
+    return found
+}
+
+fn variantNames() -> String[>..] {
+    return variants().map({ $0.name })
+}
+
+// The compose bindings of a variant: LibraryComposition.With's, the
+// variant's over them, or Minimal's.
+fn composition(_ spec: String) -> ComposeBindings {
+    var bindings: (String, String)[>..] = [("surface", "MetalRoughnessSurface"), ("shading", "StandardShading")]
+    for slot in ["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth"] {
+        bindings.append((slot, "IdentitySurface"))
+    }
+    if spec == "minimal" {
+        return ComposeBindings.create(bindings)
+    }
+    bindings.append(("under", "IdentitySurface"))
+    bindings.append(("over", "IdentitySurface"))
+    bindings.append(("distanceField", "GlobalDistanceField"))
+    bindings.append(("irradiance", "IrradianceFieldProbes"))
+    bindings.append(("surfaceCache", "SurfaceCacheSource"))
+    bindings.append(("miss", "SkyMissSource"))
+    if spec != "-" {
+        for binding in spec.split(separator: ',') {
+            let pair = binding.split(separator: '=')
+            bindings.append((pair[0], pair[1]))
+        }
+    }
+    return ComposeBindings.create(bindings)
+}
+
+// The library's files, a tree each named by its file name, in the order of
+// their paths: the packages of Vixen's LibraryTreeTests.
+fn libraryTrees() -> RavenSyntaxTree[>..] {
+    let packages = ["Core", "Shading", "Geometry", "DistanceFields", "IrradianceFields", "PunctualShadows", "VirtualShadows", "ScreenProbes", "SurfaceCache", "Reflections", "Material", "Pipeline", "Ui", "PostFx", "Vfx", "Terrain", "Water"]
+    var paths: String[>..] = []
+    for directory in packages {
+        paths.append(contentsOf: sources(under: "Library/\(directory)"))
+    }
+    paths.sort(by: { $0 < $1 })
+    return paths.map({ RavenSyntaxTree.parse(readFile($0), path: $0.split(separator: '/').last!) })
+}
+
+fn expectedHash(_ name: String) -> String? {
+    for line in readFile("tests/snapshots/ir/Library.hashes").split(separator: '\n') {
+        let parts = line.split(separator: ' ')
+        if parts.count == 2 && parts[0] == name {
+            return parts[1]
+        }
+    }
+    return none
+}
+
+@test(arguments: variantNames())
+fn theLibraryLowersAsTheCSharpCompilerLowersIt(_ name: String) {
+    let variant = variants().filter({ $0.name == name })[0]
+    let compilation = Compilation.create("Library", PermutationValues.parse(variant.permutations), composition(variant.composition), libraryTrees())
+    let diagnostics = compilation.getDiagnostics()
+    require(diagnostics.isEmpty, "the library does not bind in \(name):\n\(diagnostics.map({ "\($0)" }).joined(separator: "\n"))")
+    let text = lowered(compilation)
+    guard let expected = expectedHash(name) else {
+        require(false, "no hash for the variant \(name): run tools/snapshots/make-snapshots.sh")
+        return
+    }
+    let actual = "\(Sha256.hash(utf8: text))"
+    if actual == expected {
+        return
+    }
+    _ = try? Directory.create("target/ir", recursive: true)
+    _ = try? File.write("target/ir/Library.\(name).ir", text)
+    var at = ""
+    if name == variants()[0].name {
+        at = firstDifference(text, readFile("tests/snapshots/ir/Library.ir"))
+    }
+    expect(false, "the library lowers otherwise in \(name): the Sable dump is target/ir/Library.\(name).ir\(at)")
+}
+
+// Where two dumps first differ: the line, and each's text of it.
+fn firstDifference(_ actual: String, _ expected: String) -> String {
+    let left = actual.split(separator: '\n')
+    let right = expected.split(separator: '\n')
+    var i = 0
+    while i < left.count && i < right.count {
+        if left[i] != right[i] {
+            return "; line \(i + 1) is\n  \(left[i])\nwhere the C# compiler's is\n  \(right[i])"
+        }
+        i += 1
+    }
+    return "; it has \(left.count) lines where the C# compiler's has \(right.count)"
+}
