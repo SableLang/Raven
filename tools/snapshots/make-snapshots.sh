@@ -6,7 +6,8 @@
 # corpus (Library/, tests/fixtures/ and tests/cases/), which SnapshotTests compares the Sable
 # parser's with; and the hashes of the snapshots of mutants of two of them, which MutantTests
 # does; and the C# lowerer's IR of the corpus and of variants of the whole library, which
-# IrSnapshotTests does. Needs dotnet and a checkout of Vixen (VIXEN, by default ~/Projects/Vixen); every build
+# IrSnapshotTests does; and the GLSL and SPIR-V the C# backends generate from that IR, which
+# CodeGenSnapshotTests does. Needs dotnet and a checkout of Vixen (VIXEN, by default ~/Projects/Vixen); every build
 # output goes to a temporary directory, none into either checkout. The trees are of the Vixen
 # commit checked out there, which PORTING.md names.
 #

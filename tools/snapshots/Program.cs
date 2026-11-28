@@ -31,6 +31,19 @@
 //                                 variant of the variants file
 //   <output dir>/ir/Library.hashes  for each variant, "<name> <SHA-256 of that text>"
 //
+// and what the C# backends generate from that IR (tests/Raven.CodeGen's CodeGenSnapshotTests
+// compares the Sable backends' with):
+//
+//   <output dir>/codegen/<file>.glsl   for each such file of the corpus whose lowering and
+//   <output dir>/codegen/<file>.spirv  verification reported no error: each unit the backend
+//                                      generated, "== <name> <stage>" (and for SPIR-V the SHA-256
+//                                      of its bytes) and then its code (the GLSL; the SPIR-V
+//                                      listing), then each backend diagnostic, "!" and its
+//                                      ToString(), a line each
+//   <output dir>/codegen/Library.glsl, Library.spirv  the same of the library in the first variant
+//   <output dir>/codegen/Library.hashes  for each variant and target, "<name> <target> <SHA-256 of
+//                                      that text>"
+//
 // A variant is a line "<name> <key=value,...|-> <slot=shader,...|-|minimal>": the permutation
 // values, and the compose bindings over LibraryComposition.With's defaults (or Minimal's).
 //
@@ -41,6 +54,7 @@ using System.Text;
 using Vixen.Core.Syntax;
 using Vixen.Core.Syntax.Diagnostics;
 using Vixen.Raven;
+using Vixen.Raven.CodeGen;
 using Vixen.Raven.IR;
 using Vixen.Raven.Lowering;
 using Vixen.Raven.Syntax;
@@ -112,6 +126,7 @@ foreach (var relative in mutated) {
 }
 
 var lowered = 0;
+var generated = 0;
 if (variantsFile is not null) {
     foreach (var file in files) {
         var relative = Path.GetRelativePath(root, file).Replace('\\', '/');
@@ -129,6 +144,13 @@ if (variantsFile is not null) {
         Directory.CreateDirectory(Path.GetDirectoryName(target)!);
         File.WriteAllText(target, Lowered(compilation), new UTF8Encoding(false));
         lowered++;
+
+        foreach (var (name, code) in Generated(compilation)) {
+            var generatedTarget = Path.Combine(output, "codegen", relative + "." + name);
+            Directory.CreateDirectory(Path.GetDirectoryName(generatedTarget)!);
+            File.WriteAllText(generatedTarget, code, new UTF8Encoding(false));
+            generated++;
+        }
     }
 
     var library = new[] {
@@ -141,7 +163,9 @@ if (variantsFile is not null) {
         .ToArray();
 
     var hashes = new StringBuilder();
+    var generatedHashes = new StringBuilder();
     var first = true;
+    var firstGenerated = true;
     Directory.CreateDirectory(Path.Combine(output, "ir"));
     foreach (var line in File.ReadAllLines(Path.Combine(root, variantsFile))) {
         if (line.Length == 0 || line.StartsWith('#')) {
@@ -166,13 +190,31 @@ if (variantsFile is not null) {
         hashes.Append(parts[0]).Append(' ')
             .Append(Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)))).Append('\n');
         lowered++;
+
+        Directory.CreateDirectory(Path.Combine(output, "codegen"));
+        foreach (var (name, code) in Generated(compilation)) {
+            if (firstGenerated) {
+                File.WriteAllText(Path.Combine(output, "codegen", "Library." + name), code, new UTF8Encoding(false));
+            }
+
+            generatedHashes.Append(parts[0]).Append(' ').Append(name).Append(' ')
+                .Append(Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(code)))).Append('\n');
+            generated++;
+        }
+
+        firstGenerated = false;
     }
 
     File.WriteAllText(Path.Combine(output, "ir", "Library.hashes"), hashes.ToString(), new UTF8Encoding(false));
+    File.WriteAllText(
+        Path.Combine(output, "codegen", "Library.hashes"),
+        generatedHashes.ToString(),
+        new UTF8Encoding(false)
+    );
 }
 
 Console.WriteLine(
-    $"wrote {files.Count} snapshots, {mutated.Count} sets of mutants and {lowered} lowerings to {Path.GetRelativePath(root, output)}"
+    $"wrote {files.Count} snapshots, {mutated.Count} sets of mutants, {lowered} lowerings and {generated} generations to {Path.GetRelativePath(root, output)}"
 );
 return 0;
 
@@ -187,6 +229,41 @@ static string Lowered(Compilation compilation) {
     }
 
     return builder.ToString();
+}
+
+// What each backend generates from a compilation's lowered module, when lowering and the verifier
+// reported no error: the target's name and its text. Each unit is "== <name> <stage>" (and the
+// SHA-256 of a binary unit's bytes) and then its code; then what the backend reported.
+static IEnumerable<(string Target, string Code)> Generated(Compilation compilation) {
+    var bag = new DiagnosticBag();
+    var module = Lowerer.Lower(compilation, bag);
+    IrVerifier.Verify(module, bag);
+    if (bag.ToArray().Any(static d => d.Severity == DiagnosticSeverity.Error)) {
+        yield break;
+    }
+
+    foreach (var target in new[] { "glsl", "spirv" }) {
+        var backendBag = new DiagnosticBag();
+        var units = TargetBackends.Create(target)!.Generate(module, backendBag);
+        var builder = new StringBuilder();
+        foreach (var unit in units) {
+            builder.Append("== ").Append(unit.Name).Append(' ').Append(unit.Stage);
+            if (unit.Binary is { } binary) {
+                builder.Append(' ').Append(Convert.ToHexStringLower(SHA256.HashData(binary)));
+            }
+
+            builder.Append('\n').Append(unit.Code);
+            if (!unit.Code.EndsWith('\n')) {
+                builder.Append('\n');
+            }
+        }
+
+        foreach (var diagnostic in backendBag.ToArray()) {
+            builder.Append('!').Append(diagnostic).Append('\n');
+        }
+
+        yield return (target, builder.ToString());
+    }
 }
 
 // The compose bindings of a variant: LibraryComposition.With's, these over them, or Minimal's.
