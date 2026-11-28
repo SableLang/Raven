@@ -1,0 +1,317 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.Parsing
+
+import Raven.Syntax
+import Sable.Syntax
+
+// Expressions.
+extension RavenParser {
+    static fn startsExpression(_ kind: RavenTokenKind) -> Bool {
+        return match kind {
+            case .Bang, .Plus, .PlusPlus, .Minus, .MinusMinus, .Tilde, .OpenParen, .OpenBracket, .Identifier => true
+            case .IntegerLiteral, .HexIntegerLiteral, .BinIntegerLiteral, .RealLiteral, .StringLiteral       => true
+            case .TrueKeyword, .FalseKeyword, .DefaultKeyword, .BaseKeyword, .SelfKeyword                    => true
+            default                                                                                          => kind.isPredefinedType
+        }
+    }
+
+    fn parseExpression() -> GreenNode {
+        return parseAssignment()
+    }
+
+    static fn isAssignmentOperator(_ kind: RavenTokenKind) -> Bool {
+        return match kind {
+            case .Equals, .PlusEquals, .MinusEquals, .StarEquals, .SlashEquals, .PercentEquals                                                 => true
+            case .AmpersandEquals, .BarEquals, .CaretEquals, .LessThanLessThanEquals, .GreaterThanGreaterThanEquals, .UnsignedShiftRightEquals => true
+            default                                                                                                                            => false
+        }
+    }
+
+    fn parseAssignment() -> GreenNode {
+        let left = parseConditional()
+        if RavenParser.isAssignmentOperator(kind) {
+            let op = take(.OperatorToken)
+            let right = parseAssignment()
+            return AssignmentExpressionSyntax.make(left: left, operatorToken: op, right: right)
+        }
+        return left
+    }
+
+    fn parseConditional() -> GreenNode {
+        let condition = parseBinary(0)
+        if at(.Question) {
+            let question = take(.QuestionToken)
+            let whenTrue = parseExpression()
+            let colon = expect(.Colon, .ColonToken)
+            let whenFalse = parseConditional()
+            return ConditionalExpressionSyntax.make(condition: condition, questionToken: question, whenTrue: whenTrue, colonToken: colon, whenFalse: whenFalse)
+        }
+        return condition
+    }
+
+    // How many levels of binary operators there are (binaryLevel).
+    static var binaryLevelCount: Int => 11
+
+    // Whether the token is an operator of the level, loosest first: the
+    // grammar's alternatives in the other order.
+    static fn isBinaryOperator(_ kind: RavenTokenKind, level: Int) -> Bool {
+        return match level {
+            case 0  => kind == .BarBar
+            case 1  => kind == .AmpersandAmpersand
+            case 2  => kind == .Bar
+            case 3  => kind == .Caret
+            case 4  => kind == .Ampersand
+            case 5  => kind == .EqualsEquals || kind == .BangEquals
+            case 6  => kind == .LessThan || kind == .LessThanEquals || kind == .GreaterThan || kind == .GreaterThanEquals
+            case 7  => kind == .DotDot
+            case 8  => kind == .LessThanLessThan || kind == .GreaterThanGreaterThan || kind == .UnsignedShiftRight
+            case 9  => kind == .Plus || kind == .Minus
+            default => kind == .Star || kind == .Slash || kind == .Percent
+        }
+    }
+
+    fn parseBinary(_ level: Int) -> GreenNode {
+        if level >= RavenParser.binaryLevelCount {
+            return parseUnary()
+        }
+        var left = parseBinary(level + 1)
+        while RavenParser.isBinaryOperator(kind, level: level) {
+            if kind == .DotDot {
+                let dotDot = take(.DotDotToken)
+                let rangeRight = parseBinary(level + 1)
+                left = RangeExpressionSyntax.make(left: left, operatorToken: dotDot, right: rangeRight)
+                continue
+            }
+            let op = take(.OperatorToken)
+            let right = parseBinary(level + 1)
+            left = BinaryExpressionSyntax.make(left: left, operatorToken: op, right: right)
+        }
+        return left
+    }
+
+    // The tree's kind of a prefix operator's expression, or none.
+    static fn prefixKind(_ kind: RavenTokenKind) -> RavenKind? {
+        return match kind {
+            case .Bang       => .LogicalNotExpression
+            case .Plus       => .UnaryPlusExpression
+            case .PlusPlus   => .PreIncrementExpression
+            case .Minus      => .UnaryMinusExpression
+            case .MinusMinus => .PreDecrementExpression
+            case .Tilde      => .BitwiseNotExpression
+            default          => none
+        }
+    }
+
+    fn parseUnary() -> GreenNode {
+        if let prefixKind = RavenParser.prefixKind(kind) {
+            let op = take(.OperatorToken)
+            let operand = parseUnary()
+            return PrefixUnaryExpressionSyntax.make(prefixKind, operatorToken: op, operand: operand)
+        }
+        // The cast comes before everything a parenthesised primary could
+        // start, so '(name) + x' is a cast of '+x': the ANTLR front end's
+        // reading, kept.
+        if at(.OpenParen) && scanCast() {
+            let opener = take(.OpenParenToken)
+            let type = parseType()
+            let close = expect(.CloseParen, .CloseParenToken)
+            let operand = parseUnary()
+            return CastExpressionSyntax.make(openParenToken: opener, type: type, closeParenToken: close, expression: operand)
+        }
+        return parsePostfix()
+    }
+
+    fn scanCast() -> Bool {
+        let mark = rawPosition
+        _ = advance()
+        // No sizes: this scan is the one place a type is told from an
+        // expression, and reading a size here would make '(a[4]) - 1' a cast
+        // of '-1'. A cast to a sized array means nothing anyway.
+        let ok = tryScanType(false) && at(.CloseParen) && RavenParser.startsExpression(peek(1).kind)
+        resetTo(mark)
+        return ok
+    }
+
+    fn parsePostfix() -> GreenNode {
+        var expression = parsePrimary()
+        while true {
+            let current = kind
+            if current == .OpenParen {
+                expression = InvocationExpressionSyntax.make(expression: expression, argumentList: parseArgumentList())
+                continue
+            }
+            // An empty rank is the type primary's below, not this; a size
+            // never is, which keeps 'a[4]' an element access.
+            if current == .OpenBracket && !scanArrayRank(false) {
+                expression = ElementAccessExpressionSyntax.make(expression: expression, argumentList: parseBracketedArgumentList())
+                continue
+            }
+            if current == .Dot {
+                let dot = take(.DotToken)
+                let name = parseSimpleName()
+                expression = MemberAccessExpressionSyntax.make(expression: expression, operatorToken: dot, name: name)
+                continue
+            }
+            if current == .PlusPlus {
+                expression = PostfixUnaryExpressionSyntax.make(.PostIncrementExpression, operand: expression, operatorToken: take(.OperatorToken))
+                continue
+            }
+            if current == .MinusMinus {
+                expression = PostfixUnaryExpressionSyntax.make(.PostDecrementExpression, operand: expression, operatorToken: take(.OperatorToken))
+                continue
+            }
+            return expression
+        }
+    }
+
+    fn parsePrimary() -> GreenNode {
+        let current = kind
+        if current == .OpenBracket {
+            return parseCollectionExpression()
+        }
+        if current == .DefaultKeyword && peekKind(1) == .OpenParen {
+            let keyword = take(.DefaultKeyword)
+            let opener = take(.OpenParenToken)
+            let type = parseType()
+            let close = expect(.CloseParen, .CloseParenToken)
+            return DefaultExpressionSyntax.make(keyword: keyword, openParenToken: opener, type: type, closeParenToken: close)
+        }
+        if current == .DefaultKeyword {
+            return LiteralExpressionSyntax.make(.DefaultLiteralExpression, token: take(.DefaultKeyword))
+        }
+        if current == .BaseKeyword {
+            return BaseExpressionSyntax.make(token: take(.BaseKeyword))
+        }
+        if current == .SelfKeyword {
+            return SelfExpressionSyntax.make(token: take(.SelfKeyword))
+        }
+        if current == .TrueKeyword {
+            return LiteralExpressionSyntax.make(.TrueLiteralExpression, token: take(.TrueKeyword))
+        }
+        if current == .FalseKeyword {
+            return LiteralExpressionSyntax.make(.FalseLiteralExpression, token: take(.FalseKeyword))
+        }
+        if current == .IntegerLiteral || current == .HexIntegerLiteral || current == .BinIntegerLiteral || current == .RealLiteral {
+            return LiteralExpressionSyntax.make(.NumericLiteralExpression, token: take(.NumericLiteralToken))
+        }
+        if current == .StringLiteral {
+            return LiteralExpressionSyntax.make(.StringLiteralExpression, token: take(.StringLiteralToken))
+        }
+        if current == .OpenParen {
+            return parseParenthesizedOrTuple()
+        }
+        if current == .Identifier {
+            // A dotted name is one qualified name; empty ranks after it make it
+            // a type, as the type primary would. Sizes are not, which is what
+            // makes 'a[4]' an element access.
+            let name = parseName()
+            if at(.OpenBracket) && scanArrayRank(false) {
+                var ranks: GreenNode[>..] = []
+                while at(.OpenBracket) && scanArrayRank(false) {
+                    ranks.append(parseArrayRankSpecifier())
+                }
+                return ArrayTypeSyntax.make(elementType: name, rankSpecifiers: GreenNode.list(ranks))
+            }
+            return name
+        }
+        if current.isPredefinedType {
+            return parseType(allowSizes: false)
+        }
+        reportExpected("an expression")
+        return IdentifierNameSyntax.make(identifier: missing(.IdentifierToken))
+    }
+
+    fn parseParenthesizedOrTuple() -> GreenNode {
+        let opener = take(.OpenParenToken)
+        let (first, firstNameColon, firstExpression) = parseArgumentParts()
+        if at(.Comma) || firstNameColon != none {
+            var arguments: GreenNode[>..] = [first]
+            var commas: GreenNode[>..] = []
+            while at(.Comma) {
+                commas.append(take(.CommaToken))
+                arguments.append(parseArgument())
+            }
+            if arguments.count < 2 {
+                reportExpected("','")
+            }
+            let close = expect(.CloseParen, .CloseParenToken)
+            return TupleExpressionSyntax.make(openParenToken: opener, arguments: RavenParser.separated(arguments, commas), closeParenToken: close)
+        }
+        let closeParen = expect(.CloseParen, .CloseParenToken)
+        return ParenthesizedExpressionSyntax.make(openParenToken: opener, expression: firstExpression, closeParenToken: closeParen)
+    }
+
+    fn parseCollectionExpression() -> GreenNode {
+        let opener = take(.OpenBracketToken)
+        skipNewLines()
+        var elements: GreenNode[>..] = []
+        var commas: GreenNode[>..] = []
+        if !at(.CloseBracket) && !atEnd {
+            elements.append(parseCollectionElement())
+            while at(.Comma) {
+                commas.append(take(.CommaToken))
+                skipNewLines()
+                elements.append(parseCollectionElement())
+            }
+        }
+        skipNewLines()
+        let close = expect(.CloseBracket, .CloseBracketToken)
+        return CollectionExpressionSyntax.make(openBracketToken: opener, elements: RavenParser.separated(elements, commas), closeBracketToken: close)
+    }
+
+    fn parseCollectionElement() -> GreenNode {
+        if at(.DotDot) {
+            let dotDot = take(.DotDotToken)
+            let expression = parseExpression()
+            return SpreadElementSyntax.make(dotDotToken: dotDot, expression: expression)
+        }
+        return ExpressionElementSyntax.make(expression: parseExpression())
+    }
+
+    // 'argument_list': '(' NL* (argument (',' NL* argument)* NL*)? ')', the
+    // line breaks in the three places parseParameterList has them.
+    fn parseArgumentList() -> GreenNode {
+        let opener = take(.OpenParenToken)
+        skipNewLines()
+        var arguments: GreenNode[>..] = []
+        var commas: GreenNode[>..] = []
+        if !at(.CloseParen) && !atEnd {
+            arguments.append(parseArgument())
+            while at(.Comma) {
+                commas.append(take(.CommaToken))
+                skipNewLines()
+                arguments.append(parseArgument())
+            }
+            skipNewLines()
+        }
+        let close = expect(.CloseParen, .CloseParenToken)
+        return ArgumentListSyntax.make(openParenToken: opener, arguments: RavenParser.separated(arguments, commas), closeParenToken: close)
+    }
+
+    fn parseBracketedArgumentList() -> GreenNode {
+        let opener = take(.OpenBracketToken)
+        var arguments: GreenNode[>..] = [parseArgument()]
+        var commas: GreenNode[>..] = []
+        while at(.Comma) {
+            commas.append(take(.CommaToken))
+            arguments.append(parseArgument())
+        }
+        let close = expect(.CloseBracket, .CloseBracketToken)
+        return BracketedArgumentListSyntax.make(openBracketToken: opener, arguments: RavenParser.separated(arguments, commas), closeBracketToken: close)
+    }
+
+    fn parseArgument() -> GreenNode {
+        let (argument, _, _) = parseArgumentParts()
+        return argument
+    }
+
+    // An argument, and its name and expression, which a parenthesised
+    // expression is made of when it turns out not to be a tuple.
+    fn parseArgumentParts() -> (GreenNode, GreenNode?, GreenNode) {
+        let nameColon: GreenNode? = atNameColon ? parseNameColon() : none
+        let expression = parseExpression()
+        return (ArgumentSyntax.make(nameColon: nameColon, expression: expression), nameColon, expression)
+    }
+}

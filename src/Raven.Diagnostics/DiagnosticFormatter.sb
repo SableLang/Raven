@@ -1,0 +1,148 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.Diagnostics
+
+import Raven.Text
+import Sable.Syntax
+import Sable.Text
+
+/// How DiagnosticFormatter writes a diagnostic.
+///
+/// ```sable
+/// assert(DiagnosticFormatterOptions.plain.showSource == false)
+/// assert(DiagnosticFormatterOptions().showSource && !DiagnosticFormatterOptions().useColor)
+/// ```
+@derive(Equatable, Debug)
+public struct DiagnosticFormatterOptions {
+    /// The one line, with no source and no colour.
+    public static let plain: DiagnosticFormatterOptions = DiagnosticFormatterOptions(showSource: false)
+
+    /// Whether the line of source it is on is written under it, the span
+    /// marked with carets: only where its location has the text.
+    public var showSource: Bool
+    /// Whether the severity and the carets are coloured, with ANSI escapes.
+    public var useColor: Bool
+
+    public init(showSource: Bool = true, useColor: Bool = false) {
+        self.showSource = showSource
+        self.useColor = useColor
+    }
+}
+
+/// Writes diagnostics for a person: Roslyn's `path(line,col): severity ID:
+/// message`, and under it the line of source with the span underlined.
+///
+/// ```sable
+/// let text = SourceText("val x = nrmalize(v)\n")
+/// let unknown = DiagnosticDescriptor("RVN2003", "Unknown name", "The name '{0}' could not be found", "Semantic", .Error)
+/// let diagnostic = Diagnostic(unknown, Location("S.rvn", TextSpan(start: 8, length: 8), text), ["nrmalize"])
+/// let expected = "S.rvn(1,9): error RVN2003: The name 'nrmalize' could not be found\n\n  1 | val x = nrmalize(v)\n    |         ^^^^^^^^\n"
+/// assert(DiagnosticFormatter.format(diagnostic) == expected)
+/// ```
+public enum DiagnosticFormatter {
+    static let reset = "\u{1B}[0m"
+    static let dim = "\u{1B}[90m"
+
+    /// One diagnostic, with its line of source where it has one.
+    public static fn format(_ diagnostic: Diagnostic, _ options: DiagnosticFormatterOptions = DiagnosticFormatterOptions()) -> String {
+        let builder = TextBuilder()
+        DiagnosticFormatter.append(builder, diagnostic, options)
+        return builder.build()
+    }
+
+    /// Several, a blank line between each two.
+    public static fn format(all diagnostics: Diagnostic[:], _ options: DiagnosticFormatterOptions = DiagnosticFormatterOptions()) -> String {
+        let builder = TextBuilder()
+        var first = true
+        for diagnostic in diagnostics {
+            if !first {
+                builder.append("\n")
+            }
+            first = false
+            DiagnosticFormatter.append(builder, diagnostic, options)
+        }
+        return builder.build()
+    }
+
+    static fn append(_ builder: TextBuilder, _ diagnostic: Diagnostic, _ options: DiagnosticFormatterOptions) {
+        let location = diagnostic.location
+        if !location.isNone {
+            let file = location.filePath.isEmpty ? "<unknown>" : location.filePath
+            builder.append("\(file)(\(location.lineSpan.start)): ")
+        }
+        builder.append(DiagnosticFormatter.colored("\(diagnostic.severity.name) \(diagnostic.id)", DiagnosticFormatter.color(diagnostic.severity), options))
+        builder.append(": ")
+        builder.append(diagnostic.message)
+        builder.append("\n")
+        if options.showSource {
+            DiagnosticFormatter.appendSource(builder, diagnostic, options)
+        }
+    }
+
+    static fn appendSource(_ builder: TextBuilder, _ diagnostic: Diagnostic, _ options: DiagnosticFormatterOptions) {
+        let location = diagnostic.location
+        if location.isNone {
+            return
+        }
+        guard let text = location.sourceText else {
+            return
+        }
+        let lineSpan = location.lineSpan
+        let line = lineSpan.start.line
+        if line >= text.lineCount {
+            return
+        }
+        // Columns are UTF-16 units, as C# counts them; the line is walked in
+        // the same units to put the carets under them.
+        let source = text.lineText(line)
+        var units: Char[>..] = []
+        var unitCount = 0
+        for c in source {
+            units.append(c)
+            unitCount += c.utf16Length
+        }
+        let number = "\(line + 1)"
+        let gutter = " ".repeated(number.utf8Count)
+        // A span may run past its first line; what fits is underlined.
+        let start = lineSpan.start.character.min(other: unitCount)
+        let end = lineSpan.end.line == line ? lineSpan.end.character.min(other: unitCount) : unitCount
+        let width = (end - start).max(other: 1)
+        builder.append("\n")
+        builder.append(DiagnosticFormatter.colored("  \(number) | ", DiagnosticFormatter.dim, options))
+        builder.append(source)
+        builder.append("\n")
+        // The line's tabs are kept, so that a line indented with tabs lines
+        // up: a tab stays a tab rather than becoming one column.
+        let padding = TextBuilder()
+        var at = 0
+        for c in units {
+            if at >= start {
+                break
+            }
+            padding.append(c == '\t' ? "\t" : " ")
+            at += c.utf16Length
+        }
+        while at < start {
+            padding.append(" ")
+            at += 1
+        }
+        builder.append(DiagnosticFormatter.colored("  \(gutter) | ", DiagnosticFormatter.dim, options))
+        builder.append(padding.build())
+        builder.append(DiagnosticFormatter.colored("^".repeated(width), DiagnosticFormatter.color(diagnostic.severity), options))
+        builder.append("\n")
+    }
+
+    static fn color(_ severity: DiagnosticSeverity) -> String {
+        return match severity {
+            case .Error   => "\u{1B}[31m"
+            case .Warning => "\u{1B}[33m"
+            case .Info    => "\u{1B}[36m"
+            default       => DiagnosticFormatter.dim
+        }
+    }
+
+    static fn colored(_ value: String, _ color: String, _ options: DiagnosticFormatterOptions) -> String {
+        return options.useColor ? color + value + DiagnosticFormatter.reset : value
+    }
+}

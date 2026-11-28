@@ -1,0 +1,254 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.Parsing
+
+import Raven.Diagnostics
+import Raven.Syntax
+import Sable.Syntax
+
+/// The loops of the parser that reuse tells apart. A node is only given back
+/// to the loop that made it: the same tokens read by two loops can be two
+/// trees.
+///
+/// ```sable
+/// assert(ReuseContext.memberList != ReuseContext.enumBody)
+/// ```
+public enum ReuseContext {
+    /// A run of member declarations: the compilation unit's, and a shader's,
+    /// a struct's or a protocol's body, which are one grammar.
+    public static let memberList: Int = 0
+
+    /// An enum's members, separated by commas, which only the enum's loop
+    /// reads. An enum member is a MemberDeclaration, so it is a candidate;
+    /// this is what keeps it out of a member list, where nothing could have
+    /// parsed it. Nothing asks for it yet.
+    public static let enumBody: Int = 1
+}
+
+/// What an incremental reparse takes from the old tree: Vixen.Core.Syntax's
+/// Blender, on Sable.Syntax's SyntaxReuse. The parser asks where a member
+/// starts, and gets the old member that starts there when
+///
+/// - it was parsed in the same loop (ReuseContext);
+/// - no change comes within a byte of what its parse read: its span, and as
+///   far as its parse looked past it, which may be further (the scan of
+///   `float[...` runs to the end of the line);
+/// - its parse reported nothing, over its text and up to the token after it,
+///   where the line break it ends with is reported missing; and it has no
+///   missing token (a reused node keeps its tokens and leaves its
+///   diagnostics behind, which were the old parse's);
+/// - the new tokens read its text as the old ones did, up to the first
+///   token the parser sees after it: characters no change touched may lex
+///   otherwise once something next to them has changed.
+///
+/// ```sable
+/// let old = RavenSyntaxTree.parse("package A\n\nstruct S {\n    var x: float\n}\n")
+/// let edited = old.text!.withChanges([TextChange(TextSpan(start: 0, length: 0), "// a\n")])
+/// let tree = old.withChangedText(edited)
+/// assert(tree.reused.count == 1)
+/// ```
+public struct MemberReuse {
+    var reuse: SyntaxReuse
+    let changes: TextChange[>..]
+    let oldTokens: LexedToken[>..]
+    let oldDiagnostics: Diagnostic[>..]
+    let oldReach: [Int: Int]
+    /// Whether it may give anything: false for a first parse.
+    public let isActive: Bool
+
+    /// What may be taken of the old tree (its root, tokens, diagnostics and
+    /// how far each member's parse looked) after the changes, in its text's
+    /// positions.
+    public init(old root: GreenNode, _ changes: TextChange[:], tokens: LexedToken[>..], diagnostics: Diagnostic[>..], reach: [Int: Int]) {
+        self.reuse = SyntaxReuse(old: root, changes)
+        self.changes = changes.toArray()
+        self.oldTokens = tokens
+        self.oldDiagnostics = diagnostics
+        self.oldReach = reach
+        self.isActive = true
+    }
+
+    init() {
+        self.reuse = SyntaxReuse.nothing
+        self.changes = []
+        self.oldTokens = []
+        self.oldDiagnostics = []
+        self.oldReach = [:]
+        self.isActive = false
+    }
+
+    /// Nothing to take: what a first parse has.
+    public static var nothing: MemberReuse => MemberReuse()
+
+    /// The old member that starts where the pending trivia starts in the new
+    /// text, if one may be taken there by the loop: it, the index of the new
+    /// tokens to go on from, and how far past its end its parse had looked.
+    public mutating fn tryReuse(_ context: Int, _ newFullStart: Int, _ newTokens: LexedToken[:]) -> (GreenNode, Int, Int)? {
+        if !isActive {
+            return none
+        }
+        guard let oldStart = reuse.oldPosition(of: newFullStart) else {
+            return none
+        }
+        let changes = self.changes
+        let oldTokens = self.oldTokens
+        let oldDiagnostics = self.oldDiagnostics
+        let oldReach = self.oldReach
+        guard let green = reuse.take(at: newFullStart, where: { node in
+            MemberReuse.isCandidate(node, context, oldStart, changes, oldTokens, oldDiagnostics, oldReach)
+        }) else {
+            return none
+        }
+        guard let resumeAt = MemberReuse.lexesTheSame(oldTokens, oldStart, green.width, newTokens, newFullStart) else {
+            return none
+        }
+        let end = oldStart + green.width
+        let reach = oldReach[oldStart] ?? -1
+        return (green, resumeAt, (reach - end).max(other: 0))
+    }
+
+    // Whether a node of the old tree, at that start, is a member of the loop
+    // that no change came near and whose parse reported nothing.
+    static fn isCandidate(_ node: GreenNode, _ context: Int, _ start: Int, _ changes: TextChange[:], _ tokens: LexedToken[:], _ diagnostics: Diagnostic[:], _ reach: [Int: Int]) -> Bool {
+        guard let kind = RavenKind.of(node.kind) else {
+            return false
+        }
+        if !MemberReuse.isMember(kind) {
+            return false
+        }
+        let inside = kind == .EnumMemberDeclaration ? ReuseContext.enumBody : ReuseContext.memberList
+        if inside != context {
+            return false
+        }
+        let end = start + node.width
+        // A member the parser did not record (an enum's member, or one inside
+        // a member that was reused whole) has its span alone.
+        let looked = reach[start] ?? -1
+        if MemberReuse.affected(start, end.max(other: looked), changes) {
+            return false
+        }
+        return MemberReuse.isClean(start, end, tokens, diagnostics) && !node.containsMissing
+    }
+
+    static fn isMember(_ kind: RavenKind) -> Bool {
+        return match kind {
+            case .FieldDeclaration, .ShaderDeclaration, .StructDeclaration, .ProtocolDeclaration, .EnumDeclaration               => true
+            case .EnumMemberDeclaration, .PropertyDeclaration, .ConstructorDeclaration, .OperatorDeclaration, .MethodDeclaration => true
+            default                                                                                                              => false
+        }
+    }
+
+    // Whether a change comes within a byte of the span: an edit next to a
+    // token can glue itself onto it.
+    static fn affected(_ start: Int, _ end: Int, _ changes: TextChange[:]) -> Bool {
+        for change in changes {
+            let changeStart = change.span.start - 1
+            let changeEnd = change.span.end + 1
+            if changeStart < end && start < changeEnd {
+                return true
+            }
+        }
+        return false
+    }
+
+    // Whether no diagnostic of the old parse is over the node's text or up
+    // to the first token after it the parser does not pass over, a line
+    // break passed over: a member ends by asking for a line break, which is
+    // reported at the next token, outside everything the member has. An
+    // overlap test, so that a diagnostic of no width counts.
+    static fn isClean(_ start: Int, _ end: Int, _ tokens: LexedToken[:], _ diagnostics: Diagnostic[:]) -> Bool {
+        let window = MemberReuse.nextVisible(end, tokens)
+        for diagnostic in diagnostics {
+            let span = diagnostic.location.sourceSpan
+            if span.start <= window && start <= span.end {
+                return false
+            }
+        }
+        return true
+    }
+
+    // Where the parser stands after a node that ends there: the start of the
+    // next token that is neither trivia nor a line break; or there, when none
+    // is.
+    static fn nextVisible(_ from: Int, _ tokens: LexedToken[:]) -> Int {
+        var low = 0
+        var high = tokens.count - 1
+        var first = tokens.count
+        while low <= high {
+            let middle = (low + high) / 2
+            if tokens[middle].position >= from {
+                first = middle
+                high = middle - 1
+            } else {
+                low = middle + 1
+            }
+        }
+        var index = first
+        while index < tokens.count {
+            let token = tokens[index]
+            if !token.isTrivia && !token.isEndOfLine {
+                return token.position
+            }
+            index += 1
+        }
+        return from
+    }
+
+    // The index of the new tokens to go on from, if they read the node's
+    // text as the old ones did: kind for kind, text for text, up to and with
+    // the first token the parser sees at the node's end or after it.
+    static fn lexesTheSame(_ oldTokens: LexedToken[:], _ oldStart: Int, _ width: Int, _ newTokens: LexedToken[:], _ newStart: Int) -> Int? {
+        guard var before = MemberReuse.index(oldTokens, at: oldStart) else {
+            return none
+        }
+        guard var after = MemberReuse.index(newTokens, at: newStart) else {
+            return none
+        }
+        let oldEnd = oldStart + width
+        var resumeAt = -1
+        while before < oldTokens.count && after < newTokens.count {
+            let one = oldTokens[before]
+            let other = newTokens[after]
+            before += 1
+            after += 1
+            if one.kind != other.kind || one.isTrivia != other.isTrivia || one.isEndOfLine != other.isEndOfLine || one.text != other.text {
+                return none
+            }
+            if one.position < oldEnd {
+                continue
+            }
+            // The first token at the node's end or after it is where the
+            // parser takes the stream up again.
+            if resumeAt < 0 {
+                if one.position != oldEnd {
+                    return none
+                }
+                resumeAt = after - 1
+            }
+            if !one.isTrivia {
+                return resumeAt
+            }
+        }
+        return none
+    }
+
+    // The index of the token that starts there, or none.
+    static fn index(_ tokens: LexedToken[:], at position: Int) -> Int? {
+        var low = 0
+        var high = tokens.count - 1
+        while low <= high {
+            let middle = (low + high) / 2
+            let start = tokens[middle].position
+            if start == position {
+                return middle
+            }
+            if start < position {
+                low = middle + 1
+            } else {
+                high = middle - 1
+            }
+        }
+        return none
+    }
+}

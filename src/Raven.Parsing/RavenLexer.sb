@@ -1,0 +1,579 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.Parsing
+
+import Raven.Diagnostics
+import Raven.Text
+import Sable.Syntax
+
+/// Raven's lexer, written by hand: it makes the whole list of tokens, trivia
+/// and line breaks among them, that RavenParser parses and builds the tree's
+/// tokens from. Where a token ends is the retired ANTLR lexer's longest
+/// match.
+///
+/// It reads UTF-8 bytes, and a character outside ASCII as the scalar it is;
+/// C# read UTF-16 units, which differ only for a character outside the Basic
+/// Multilingual Plane (PORTING.md, "Departures").
+///
+/// ```sable
+/// let kinds = RavenLexer.lex("a >>= 0x1Fu").map({ $0.kind })
+/// assert(kinds == [.Identifier, .Whitespace, .GreaterThanGreaterThanEquals, .Whitespace, .HexIntegerLiteral, .EndOfFile])
+/// assert(RavenLexer.lex("1..2").map({ $0.text }) == ["1", "..", "2", ""])
+/// ```
+public struct RavenLexer {
+    static let keywords: [String: RavenTokenKind] = [
+        "get": .GetKeyword,
+        "set": .SetKeyword,
+        "willSet": .WillSetKeyword,
+        "didSet": .DidSetKeyword,
+        "func": .FuncKeyword,
+        "protocol": .ProtocolKeyword,
+        "self": .SelfKeyword,
+        "shader": .ShaderKeyword,
+        "struct": .StructKeyword,
+        "var": .VarKeyword,
+        "val": .ValKeyword,
+        "repeat": .RepeatKeyword,
+        "import": .ImportKeyword,
+        "package": .PackageKeyword,
+        "init": .InitKeyword,
+        "base": .BaseKeyword,
+        "break": .BreakKeyword,
+        "case": .CaseKeyword,
+        "continue": .ContinueKeyword,
+        "default": .DefaultKeyword,
+        "discard": .DiscardKeyword,
+        "else": .ElseKeyword,
+        "enum": .EnumKeyword,
+        "false": .FalseKeyword,
+        "for": .ForKeyword,
+        "if": .IfKeyword,
+        "in": .InKeyword,
+        "operator": .OperatorKeyword,
+        "return": .ReturnKeyword,
+        "switch": .SwitchKeyword,
+        "true": .TrueKeyword,
+        "while": .WhileKeyword,
+        "where": .WhereKeyword,
+        "compose": .ComposeKeyword,
+        "const": .ConstKeyword,
+        "override": .OverrideKeyword,
+        "readonly": .ReadOnlyKeyword,
+        "static": .StaticKeyword,
+        "stream": .StreamKeyword,
+        "groupshared": .GroupSharedKeyword,
+        "inout": .InOutKeyword,
+        "bool": .BoolKeyword,
+        "bool2": .Bool2Keyword,
+        "bool3": .Bool3Keyword,
+        "bool4": .Bool4Keyword,
+        "int": .IntKeyword,
+        "int2": .Int2Keyword,
+        "int3": .Int3Keyword,
+        "int4": .Int4Keyword,
+        "uint": .UIntKeyword,
+        "uint2": .UInt2Keyword,
+        "uint3": .UInt3Keyword,
+        "uint4": .UInt4Keyword,
+        "float": .FloatKeyword,
+        "float2": .Float2Keyword,
+        "float3": .Float3Keyword,
+        "float4": .Float4Keyword,
+        "double": .DoubleKeyword,
+        "double2": .Double2Keyword,
+        "double3": .Double3Keyword,
+        "double4": .Double4Keyword,
+        "mat2": .Mat2Keyword,
+        "mat2x3": .Mat2x3Keyword,
+        "mat2x4": .Mat2x4Keyword,
+        "mat3": .Mat3Keyword,
+        "mat3x2": .Mat3x2Keyword,
+        "mat3x4": .Mat3x4Keyword,
+        "mat4": .Mat4Keyword,
+        "mat4x2": .Mat4x2Keyword,
+        "mat4x3": .Mat4x3Keyword,
+    ]
+
+    // What a peek past the end gives: no byte of UTF-8 is 0xFF, so it is
+    // none of the characters a peek is compared with.
+    static let pastEnd: U8 = 0xFF
+
+    let source: String
+    let bytes: U8[>..]
+    let diagnostics: DiagnosticBag
+    let text: SourceText
+    let filePath: String
+    var position: Int = 0
+
+    init(_ source: String, _ diagnostics: DiagnosticBag, _ text: SourceText, _ filePath: String) {
+        self.source = source
+        self.bytes = source.utf8Bytes()
+        self.diagnostics = diagnostics
+        self.text = text
+        self.filePath = filePath
+    }
+
+    /// The whole text's tokens; the last is always the end of the file. What
+    /// it finds wrong goes into the bag.
+    public static fn lex(_ source: String, _ diagnostics: DiagnosticBag, _ text: SourceText, filePath: String = "") -> LexedToken[>..] {
+        var lexer = RavenLexer(source, diagnostics, text, filePath)
+        var tokens: LexedToken[>..] = []
+        while true {
+            let token = lexer.next()
+            tokens.append(token)
+            if token.kind == .EndOfFile {
+                return tokens
+            }
+        }
+    }
+
+    /// The text's tokens, what is wrong with them left out.
+    public static fn lex(_ source: String) -> LexedToken[>..] {
+        return RavenLexer.lex(source, DiagnosticBag(), SourceText(source))
+    }
+
+    // ---- The window ---------------------------------------------------------
+
+    var atEnd: Bool => position >= bytes.count
+
+    // The byte that far on, or pastEnd.
+    fn peek(_ delta: Int = 0) -> U8 {
+        let index = position + delta
+        return index >= 0 && index < bytes.count ? bytes[index] : RavenLexer.pastEnd
+    }
+
+    // The character there, or none at the end.
+    fn current() -> Char? {
+        if atEnd {
+            return none
+        }
+        let byte = bytes[position]
+        if byte < 0x80 {
+            return Char.fromCodePoint(value: Int(byte))
+        }
+        return source[String.Index(utf8Offset: position)]
+    }
+
+    // How many bytes the character there takes.
+    fn width(at index: Int) -> Int {
+        if index >= bytes.count {
+            return 0
+        }
+        let byte = bytes[index]
+        if byte < 0x80 {
+            return 1
+        }
+        if byte >= 0xF0 {
+            return 4
+        }
+        if byte >= 0xE0 {
+            return 3
+        }
+        return 2
+    }
+
+    // Moves that many characters on, never past the end.
+    mutating fn advance(_ count: Int = 1) {
+        var left = count
+        while left > 0 && position < bytes.count {
+            position += width(at: position)
+            left -= 1
+        }
+        if position > bytes.count {
+            position = bytes.count
+        }
+    }
+
+    mutating fn tryAdvance(_ expected: U8) -> Bool {
+        if peek() != expected {
+            return false
+        }
+        position += 1
+        return true
+    }
+
+    fn slice(_ start: Int, _ end: Int) -> String {
+        return TextSpan(from: start, to: end).of(source)
+    }
+
+    // ---- Tokens -------------------------------------------------------------
+
+    mutating fn next() -> LexedToken {
+        let start = position
+        if atEnd {
+            return make(.EndOfFile, start)
+        }
+        let byte = bytes[position]
+        match byte {
+            case 0x0D => {
+                advance()
+                _ = tryAdvance(0x0A)
+                return make(.NewLine, start, isEndOfLine: true)
+            }
+            case 0x0A => {
+                advance()
+                return make(.NewLine, start, isEndOfLine: true)
+            }
+            case 0x2F => {
+                let after = peek(1)
+                if after == 0x2F {
+                    return lexSingleLineComment(start)
+                }
+                if after == 0x2A {
+                    return lexDelimitedComment(start)
+                }
+                if after == 0x3D {
+                    return fixed(.SlashEquals, start, 2)
+                }
+                return fixed(.Slash, start, 1)
+            }
+            case 0x22                                                       => return lexString(start)
+            case 0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39 => return lexNumber(start)
+            case 0x2E => {
+                if RavenLexer.isDigit(peek(1)) {
+                    return lexReal(start)
+                }
+                if peek(1) == 0x2E {
+                    return fixed(.DotDot, start, 2)
+                }
+                return fixed(.Dot, start, 1)
+            }
+            case 0x7B => return fixed(.OpenBrace, start, 1)
+            case 0x7D => return fixed(.CloseBrace, start, 1)
+            case 0x5B => return fixed(.OpenBracket, start, 1)
+            case 0x5D => return fixed(.CloseBracket, start, 1)
+            case 0x28 => return fixed(.OpenParen, start, 1)
+            case 0x29 => return fixed(.CloseParen, start, 1)
+            case 0x2C => return fixed(.Comma, start, 1)
+            case 0x3A => return fixed(.Colon, start, 1)
+            case 0x3F => return fixed(.Question, start, 1)
+            case 0x7E => return fixed(.Tilde, start, 1)
+            case 0x2B => {
+                let after = peek(1)
+                if after == 0x2B {
+                    return fixed(.PlusPlus, start, 2)
+                }
+                if after == 0x3D {
+                    return fixed(.PlusEquals, start, 2)
+                }
+                return fixed(.Plus, start, 1)
+            }
+            case 0x2D => {
+                let after = peek(1)
+                if after == 0x2D {
+                    return fixed(.MinusMinus, start, 2)
+                }
+                if after == 0x3D {
+                    return fixed(.MinusEquals, start, 2)
+                }
+                return fixed(.Minus, start, 1)
+            }
+            case 0x2A => return peek(1) == 0x3D ? fixed(.StarEquals, start, 2) : fixed(.Star, start, 1)
+            case 0x25 => return peek(1) == 0x3D ? fixed(.PercentEquals, start, 2) : fixed(.Percent, start, 1)
+            case 0x26 => {
+                let after = peek(1)
+                if after == 0x26 {
+                    return fixed(.AmpersandAmpersand, start, 2)
+                }
+                if after == 0x3D {
+                    return fixed(.AmpersandEquals, start, 2)
+                }
+                return fixed(.Ampersand, start, 1)
+            }
+            case 0x7C => {
+                let after = peek(1)
+                if after == 0x7C {
+                    return fixed(.BarBar, start, 2)
+                }
+                if after == 0x3D {
+                    return fixed(.BarEquals, start, 2)
+                }
+                return fixed(.Bar, start, 1)
+            }
+            case 0x5E => return peek(1) == 0x3D ? fixed(.CaretEquals, start, 2) : fixed(.Caret, start, 1)
+            case 0x21 => return peek(1) == 0x3D ? fixed(.BangEquals, start, 2) : fixed(.Bang, start, 1)
+            case 0x3D => {
+                let after = peek(1)
+                if after == 0x3D {
+                    return fixed(.EqualsEquals, start, 2)
+                }
+                if after == 0x3E {
+                    return fixed(.Arrow, start, 2)
+                }
+                return fixed(.Equals, start, 1)
+            }
+            case 0x3C => {
+                if peek(1) == 0x3C {
+                    return peek(2) == 0x3D ? fixed(.LessThanLessThanEquals, start, 3) : fixed(.LessThanLessThan, start, 2)
+                }
+                return peek(1) == 0x3D ? fixed(.LessThanEquals, start, 2) : fixed(.LessThan, start, 1)
+            }
+            case 0x3E => {
+                if peek(1) == 0x3E {
+                    if peek(2) == 0x3E {
+                        return peek(3) == 0x3D ? fixed(.UnsignedShiftRightEquals, start, 4) : fixed(.UnsignedShiftRight, start, 3)
+                    }
+                    return peek(2) == 0x3D ? fixed(.GreaterThanGreaterThanEquals, start, 3) : fixed(.GreaterThanGreaterThan, start, 2)
+                }
+                return peek(1) == 0x3D ? fixed(.GreaterThanEquals, start, 2) : fixed(.GreaterThan, start, 1)
+            }
+            default => { }
+        }
+        let c = current()!
+        if RavenLexer.isNewLine(c) {
+            // U+0085, U+2028 and U+2029: the line breaks outside ASCII.
+            advance()
+            return make(.NewLine, start, isEndOfLine: true)
+        }
+        if RavenLexer.isWhitespace(c) {
+            while let next = current() {
+                if !RavenLexer.isWhitespace(next) {
+                    break
+                }
+                advance()
+            }
+            return make(.Whitespace, start, isTrivia: true)
+        }
+        if RavenLexer.isIdentifierStart(c) {
+            advance()
+            while let next = current() {
+                if !RavenLexer.isIdentifierPart(next) {
+                    break
+                }
+                advance()
+            }
+            let identifier = slice(start, position)
+            let kind = RavenLexer.keywords[identifier] ?? .Identifier
+            return LexedToken(kind, identifier, start)
+        }
+        // A character no token has: reported, and carried as trivia so that
+        // the tree still gives back the file byte for byte.
+        advance()
+        report(SyntaxDiagnostics.invalidCharacter, start, position, "'\(c)'")
+        return make(.Whitespace, start, isTrivia: true)
+    }
+
+    mutating fn lexSingleLineComment(_ start: Int) -> LexedToken {
+        while !atEnd && !atNewLine() {
+            advance()
+        }
+        return make(.SingleLineComment, start, isTrivia: true)
+    }
+
+    mutating fn lexDelimitedComment(_ start: Int) -> LexedToken {
+        advance(2)
+        while !atEnd && !(peek() == 0x2A && peek(1) == 0x2F) {
+            advance()
+        }
+        if atEnd {
+            report(SyntaxDiagnostics.syntaxError, start, position, "unterminated comment")
+        } else {
+            advance(2)
+        }
+        return make(.MultiLineComment, start, isTrivia: true)
+    }
+
+    mutating fn lexString(_ start: Int) -> LexedToken {
+        advance()
+        while !atEnd && peek() != 0x22 && !atNewLine() {
+            // A backslash takes the character after it, so an escaped quote
+            // never closes the string.
+            advance(peek() == 0x5C && !atEnd ? 2 : 1)
+        }
+        if !tryAdvance(0x22) {
+            report(SyntaxDiagnostics.syntaxError, start, position, "unterminated string literal")
+        }
+        return make(.StringLiteral, start)
+    }
+
+    mutating fn lexNumber(_ start: Int) -> LexedToken {
+        if peek() == 0x30 && (peek(1) == 0x78 || peek(1) == 0x58) {
+            advance(2)
+            scanSeparatedRun(RavenLexer.isHexDigit)
+            scanIntegerSuffix()
+            return make(.HexIntegerLiteral, start)
+        }
+        if peek() == 0x30 && (peek(1) == 0x62 || peek(1) == 0x42) {
+            advance(2)
+            scanSeparatedRun(RavenLexer.isBinaryDigit)
+            scanIntegerSuffix()
+            return make(.BinIntegerLiteral, start)
+        }
+        scanSeparatedRun(RavenLexer.isDigit)
+        // `1.5` is a real; `1..2` is an integer and a range; `1.x` is an
+        // integer, a dot and a name. Only a digit after the dot makes a real.
+        if peek() == 0x2E && RavenLexer.isDigit(peek(1)) {
+            advance()
+            scanSeparatedRun(RavenLexer.isDigit)
+            scanExponent()
+            scanRealSuffix()
+            return make(.RealLiteral, start)
+        }
+        if peeksExponent() {
+            scanExponent()
+            scanRealSuffix()
+            return make(.RealLiteral, start)
+        }
+        if RavenLexer.isRealSuffix(peek()) {
+            advance()
+            return make(.RealLiteral, start)
+        }
+        scanIntegerSuffix()
+        return make(.IntegerLiteral, start)
+    }
+
+    // A real that starts at its dot: `.5f`.
+    mutating fn lexReal(_ start: Int) -> LexedToken {
+        advance()
+        scanSeparatedRun(RavenLexer.isDigit)
+        scanExponent()
+        scanRealSuffix()
+        return make(.RealLiteral, start)
+    }
+
+    // Digits with underscores between them, `1_000`; an underscore at the
+    // end is not part of the number (`1_` is the integer 1 and the name `_`).
+    mutating fn scanSeparatedRun(_ isDigit: (U8) -> Bool) {
+        while isDigit(peek()) {
+            advance()
+        }
+        while peek() == 0x5F {
+            var underscores = 0
+            while peek(underscores) == 0x5F {
+                underscores += 1
+            }
+            if !isDigit(peek(underscores)) {
+                return
+            }
+            advance(underscores)
+            while isDigit(peek()) {
+                advance()
+            }
+        }
+    }
+
+    fn peeksExponent() -> Bool {
+        let e = peek()
+        if e != 0x65 && e != 0x45 {
+            return false
+        }
+        let next = peek(1)
+        if next == 0x2B || next == 0x2D {
+            return RavenLexer.isDigit(peek(2))
+        }
+        return RavenLexer.isDigit(next)
+    }
+
+    mutating fn scanExponent() {
+        if !peeksExponent() {
+            return
+        }
+        advance()
+        if peek() == 0x2B || peek() == 0x2D {
+            advance()
+        }
+        scanSeparatedRun(RavenLexer.isDigit)
+    }
+
+    mutating fn scanRealSuffix() {
+        if RavenLexer.isRealSuffix(peek()) {
+            advance()
+        }
+    }
+
+    mutating fn scanIntegerSuffix() {
+        if peek() == 0x75 || peek() == 0x55 {
+            advance()
+        }
+    }
+
+    mutating fn fixed(_ kind: RavenTokenKind, _ start: Int, _ length: Int) -> LexedToken {
+        advance(length)
+        return make(kind, start)
+    }
+
+    fn make(_ kind: RavenTokenKind, _ start: Int, isTrivia: Bool = false, isEndOfLine: Bool = false) -> LexedToken {
+        return LexedToken(kind, slice(start, position), start, isTrivia: isTrivia, isEndOfLine: isEndOfLine)
+    }
+
+    fn report(_ descriptor: DiagnosticDescriptor, _ start: Int, _ end: Int, _ argument: String) {
+        diagnostics.add(descriptor, Location(filePath, TextSpan(from: start, to: end), text), [argument])
+    }
+
+    // ---- Characters ---------------------------------------------------------
+
+    fn atNewLine() -> Bool {
+        let byte = peek()
+        if byte == 0x0D || byte == 0x0A {
+            return true
+        }
+        if byte < 0x80 || atEnd {
+            return false
+        }
+        return RavenLexer.isNewLine(current()!)
+    }
+
+    static fn isNewLine(_ c: Char) -> Bool {
+        let code = c.codePoint
+        return code == 0x0D || code == 0x0A || code == 0x85 || code == 0x2028 || code == 0x2029
+    }
+
+    static fn isWhitespace(_ c: Char) -> Bool {
+        let code = c.codePoint
+        if code == 0x09 || code == 0x0B || code == 0x0C || code == 0x20 {
+            return true
+        }
+        if code < 0x80 || code > 0xFFFF {
+            return false
+        }
+        return c.generalCategory == .SpaceSeparator
+    }
+
+    static fn isDigit(_ byte: U8) -> Bool {
+        return byte >= 0x30 && byte <= 0x39
+    }
+
+    static fn isHexDigit(_ byte: U8) -> Bool {
+        return (byte >= 0x30 && byte <= 0x39) || (byte >= 0x61 && byte <= 0x66) || (byte >= 0x41 && byte <= 0x46)
+    }
+
+    static fn isBinaryDigit(_ byte: U8) -> Bool {
+        return byte == 0x30 || byte == 0x31
+    }
+
+    static fn isRealSuffix(_ byte: U8) -> Bool {
+        return byte == 0x46 || byte == 0x66 || byte == 0x44 || byte == 0x64 || byte == 0x4D || byte == 0x6D
+    }
+
+    // A scalar outside the Basic Multilingual Plane is neither, as C#'s
+    // UTF-16 lexer sees only its surrogates, which are neither.
+    static fn isIdentifierStart(_ c: Char) -> Bool {
+        let code = c.codePoint
+        if code < 0x80 {
+            return code == 0x5F || (code >= 0x41 && code <= 0x5A) || (code >= 0x61 && code <= 0x7A)
+        }
+        if code > 0xFFFF {
+            return false
+        }
+        return match c.generalCategory {
+            case .UppercaseLetter, .LowercaseLetter, .TitlecaseLetter, .ModifierLetter, .OtherLetter, .LetterNumber => true
+            default                                                                                                 => false
+        }
+    }
+
+    static fn isIdentifierPart(_ c: Char) -> Bool {
+        let code = c.codePoint
+        if code < 0x80 {
+            return code == 0x5F || (code >= 0x41 && code <= 0x5A) || (code >= 0x61 && code <= 0x7A) || (code >= 0x30 && code <= 0x39)
+        }
+        if code > 0xFFFF {
+            return false
+        }
+        return match c.generalCategory {
+            case .UppercaseLetter, .LowercaseLetter, .TitlecaseLetter, .ModifierLetter, .OtherLetter, .LetterNumber => true
+            case .DecimalNumber, .ConnectorPunctuation, .NonspacingMark, .SpacingMark, .Format                      => true
+            default                                                                                                 => false
+        }
+    }
+}

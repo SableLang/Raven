@@ -1,0 +1,220 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.Parsing
+
+import Raven.Syntax
+import Sable.Syntax
+
+// Statements.
+extension RavenParser {
+    // The grammar's 'block', with the attribute lists the caller has taken.
+    // A block is the one statement whose attributes are the caller's to pass
+    // on; the other callers are bodies and clauses, whose attributes are the
+    // declaration's or the statement's above, and pass none.
+    fn parseBlock(_ attributes: GreenNode? = none) -> GreenNode {
+        let opener = expect(.OpenBrace, .OpenBraceToken)
+        skipNewLines()
+        var statements: GreenNode[>..] = []
+        while !at(.CloseBrace) && !atEnd {
+            let before = rawPosition
+            statements.append(parseStatement())
+            if rawPosition == before {
+                skipToLineEnd()
+            }
+        }
+        let close = expect(.CloseBrace, .CloseBraceToken)
+        return BlockSyntax.make(attributeLists: attributes ?? GreenNode.list([]), openBraceToken: opener, statements: GreenNode.list(statements), closeBraceToken: close)
+    }
+
+    fn parseStatement() -> GreenNode {
+        // A run of line breaks is an empty statement of no width, as the
+        // grammar's greedy loop of statements took blank lines.
+        if atNewLine {
+            skipNewLines()
+            return EmptyStatementSyntax.make(attributeLists: GreenNode.list([]))
+        }
+        var attributes = GreenNode.list([])
+        if at(.OpenBracket) && scanAttributeList() {
+            var lists: GreenNode[>..] = []
+            var newlineAfterLast = false
+            while at(.OpenBracket) && scanAttributeList() {
+                lists.append(parseAttributeList())
+                newlineAfterLast = atNewLine
+                skipNewLines()
+            }
+            attributes = GreenNode.list(lists)
+            // The grammar's empty statement comes before every other, so
+            // attributes with a line break after them are an empty statement
+            // of their own: '[Unroll]' on a line of its own is on nothing, and
+            // the statement under it has none.
+            if newlineAfterLast || !RavenParser.startsStatement(kind) {
+                return EmptyStatementSyntax.make(attributeLists: attributes)
+            }
+        }
+        let current = kind
+        if current == .OpenBrace {
+            return parseBlock(attributes)
+        }
+        if current == .BreakKeyword {
+            let keyword = take(.BreakKeyword)
+            expectNewLines()
+            return BreakStatementSyntax.make(attributeLists: attributes, keyword: keyword)
+        }
+        if current == .ContinueKeyword {
+            let keyword = take(.ContinueKeyword)
+            expectNewLines()
+            return ContinueStatementSyntax.make(attributeLists: attributes, keyword: keyword)
+        }
+        if current == .DiscardKeyword {
+            let keyword = take(.DiscardKeyword)
+            expectNewLines()
+            return DiscardStatementSyntax.make(attributeLists: attributes, keyword: keyword)
+        }
+        if current == .RepeatKeyword {
+            return parseRepeatStatement(attributes)
+        }
+        if current == .ForKeyword {
+            return parseForStatement(attributes)
+        }
+        if current == .IfKeyword {
+            return parseIfStatement(attributes)
+        }
+        if current == .ReturnKeyword {
+            return parseReturnStatement(attributes)
+        }
+        if current == .SwitchKeyword {
+            return parseSwitchStatement(attributes)
+        }
+        if current == .WhileKeyword {
+            return parseWhileStatement(attributes)
+        }
+        if current == .VarKeyword || current == .ValKeyword {
+            let declaration = parseVariableDeclaration()
+            expectSingleNewLine()
+            return LocalDeclarationStatementSyntax.make(attributeLists: attributes, declaration: declaration)
+        }
+        let expression = parseExpression()
+        expectNewLines()
+        return ExpressionStatementSyntax.make(attributeLists: attributes, expression: expression)
+    }
+
+    static fn startsStatement(_ kind: RavenTokenKind) -> Bool {
+        return match kind {
+            case .OpenBrace, .BreakKeyword, .ContinueKeyword, .DiscardKeyword, .RepeatKeyword, .ForKeyword => true
+            case .IfKeyword, .ReturnKeyword, .SwitchKeyword, .WhileKeyword, .VarKeyword, .ValKeyword       => true
+            default                                                                                        => RavenParser.startsExpression(kind)
+        }
+    }
+
+    fn parseRepeatStatement(_ attributes: GreenNode) -> GreenNode {
+        let repeatKeyword = take(.RepeatKeyword)
+        let statement = parseStatement()
+        let whileKeyword = expect(.WhileKeyword, .WhileKeyword)
+        let opener = expect(.OpenParen, .OpenParenToken)
+        let condition = parseExpression()
+        let close = expect(.CloseParen, .CloseParenToken)
+        expectNewLines()
+        return RepeatStatementSyntax.make(attributeLists: attributes, repeatKeyword: repeatKeyword, statement: statement, whileKeyword: whileKeyword, openParenToken: opener, condition: condition, closeParenToken: close)
+    }
+
+    fn parseForStatement(_ attributes: GreenNode) -> GreenNode {
+        let forKeyword = take(.ForKeyword)
+        let opener = expect(.OpenParen, .OpenParenToken)
+        let identifier = expectIdentifier()
+        let inKeyword = expect(.InKeyword, .InKeyword)
+        let expression = parseExpression()
+        let close = expect(.CloseParen, .CloseParenToken)
+        let block = parseBlock()
+        return ForStatementSyntax.make(attributeLists: attributes, forKeyword: forKeyword, openParenToken: opener, identifier: identifier, inKeyword: inKeyword, expression: expression, closeParenToken: close, statement: block)
+    }
+
+    fn parseIfStatement(_ attributes: GreenNode) -> GreenNode {
+        let ifKeyword = take(.IfKeyword)
+        let opener = expect(.OpenParen, .OpenParenToken)
+        let condition = parseExpression()
+        let close = expect(.CloseParen, .CloseParenToken)
+        let block = parseBlock()
+        var elseClause: GreenNode? = none
+        if at(.ElseKeyword) {
+            let elseKeyword = take(.ElseKeyword)
+            // 'else if' chains: the clause holds a statement, so the 'if' after
+            // it is the alternative itself rather than a block around one. It
+            // has no attributes: there is nowhere to write them.
+            let alternative = at(.IfKeyword) ? parseIfStatement(GreenNode.list([])) : parseBlock()
+            elseClause = ElseClauseSyntax.make(elseKeyword: elseKeyword, statement: alternative)
+        }
+        return IfStatementSyntax.make(attributeLists: attributes, ifKeyword: ifKeyword, openParenToken: opener, condition: condition, closeParenToken: close, statement: block, `else`: elseClause)
+    }
+
+    fn parseReturnStatement(_ attributes: GreenNode) -> GreenNode {
+        let keyword = take(.ReturnKeyword)
+        let expression: GreenNode? = atNewLine || atEnd || at(.CloseBrace) ? none : parseExpression()
+        expectSingleNewLine()
+        return ReturnStatementSyntax.make(attributeLists: attributes, returnKeyword: keyword, expression: expression)
+    }
+
+    fn parseWhileStatement(_ attributes: GreenNode) -> GreenNode {
+        let keyword = take(.WhileKeyword)
+        let opener = expect(.OpenParen, .OpenParenToken)
+        let condition = parseExpression()
+        let close = expect(.CloseParen, .CloseParenToken)
+        let statement = parseStatement()
+        return WhileStatementSyntax.make(attributeLists: attributes, whileKeyword: keyword, openParenToken: opener, condition: condition, closeParenToken: close, statement: statement)
+    }
+
+    fn parseSwitchStatement(_ attributes: GreenNode) -> GreenNode {
+        let keyword = take(.SwitchKeyword)
+        let opener = expect(.OpenParen, .OpenParenToken)
+        let expression = parseExpression()
+        let close = expect(.CloseParen, .CloseParenToken)
+        let openBrace = expect(.OpenBrace, .OpenBraceToken)
+        skipNewLines()
+        var sections: GreenNode[>..] = []
+        while at(.CaseKeyword) || at(.DefaultKeyword) {
+            sections.append(parseSwitchSection())
+        }
+        skipNewLines()
+        let closeBrace = expect(.CloseBrace, .CloseBraceToken)
+        skipNewLines()
+        return SwitchStatementSyntax.make(
+            attributeLists: attributes,
+            switchKeyword: keyword,
+            openParenToken: opener,
+            expression: expression,
+            closeParenToken: close,
+            openBraceToken: openBrace,
+            sections: GreenNode.list(sections),
+            closeBraceToken: closeBrace
+        )
+    }
+
+    fn parseSwitchSection() -> GreenNode {
+        var labels: GreenNode[>..] = []
+        while true {
+            if at(.CaseKeyword) {
+                let caseKeyword = take(.CaseKeyword)
+                let value = parseExpression()
+                let colon = expect(.Colon, .ColonToken)
+                skipNewLines()
+                labels.append(CaseSwitchLabelSyntax.make(keyword: caseKeyword, value: value, colonToken: colon))
+            } else if at(.DefaultKeyword) {
+                let defaultKeyword = take(.DefaultKeyword)
+                let colon = expect(.Colon, .ColonToken)
+                skipNewLines()
+                labels.append(DefaultSwitchLabelSyntax.make(keyword: defaultKeyword, colonToken: colon))
+            } else {
+                break
+            }
+        }
+        var statements: GreenNode[>..] = []
+        while !at(.CaseKeyword) && !at(.DefaultKeyword) && !at(.CloseBrace) && !atEnd {
+            let before = rawPosition
+            statements.append(parseStatement())
+            if rawPosition == before {
+                skipToLineEnd()
+            }
+        }
+        return SwitchSectionSyntax.make(labels: GreenNode.list(labels), statements: GreenNode.list(statements))
+    }
+}

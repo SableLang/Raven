@@ -1,0 +1,130 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.Parsing
+
+import Raven.Diagnostics
+import Raven.Syntax
+import Raven.Text
+import Sable.Syntax
+
+/// How a text is parsed. There are no options yet, so every one is the same
+/// as every other; the first option added has to be part of `==`, or a cache
+/// keyed by options would reuse a tree parsed under others.
+///
+/// ```sable
+/// assert(ParseOptions() == ParseOptions.standard)
+/// ```
+@derive(Equatable, Hashable, Debug)
+public struct ParseOptions: Sendable {
+    public init() { }
+
+    /// The options a parse has unless it is given others.
+    public static var standard: ParseOptions => ParseOptions()
+}
+
+/// A parsed Raven file: its text, its tree, and what the lexer and the
+/// parser found wrong. Vixen's `Vixen.Raven.Syntax.SyntaxTree`; Sable.Syntax
+/// has a SyntaxTree of its own, without diagnostics or reuse, which `syntax`
+/// gives.
+///
+/// Even a file with errors has a tree that gives back its text byte for
+/// byte: a token the parser expected is missing, and what it skipped is
+/// trivia. The diagnostics are kept here, not in the tree.
+///
+/// ```sable
+/// let tree = RavenSyntaxTree.parse("package A.B\n\nshader S {\n    val x: int\n}\n")
+/// assert(tree.diagnostics.isEmpty)
+/// assert(tree.root.fullText == "package A.B\n\nshader S {\n    val x: int\n}\n")
+/// let unit = tree.compilationUnit
+/// assert(unit.members.count == 1 && unit.imports.isEmpty)
+/// let broken = RavenSyntaxTree.parse("package A.B\n\nshader {\n}\n")
+/// assert(broken.diagnostics[0].id == "RVN1001")
+/// ```
+@immutable
+public final class RavenSyntaxTree: Sendable {
+    /// The text it was parsed from, or none for a tree made from a node.
+    public let text: SourceText?
+    /// The file it is of, or "".
+    public let filePath: String
+    /// How it was parsed.
+    public let options: ParseOptions
+    /// Its root: a CompilationUnit.
+    public let root: SyntaxNode
+    /// What the lexer and the parser found wrong, in the order found; none
+    /// for a text that parses.
+    public let diagnostics: Diagnostic[>..]
+    /// The old tree's members a reparse took whole, in order: none for a
+    /// first parse.
+    public let reused: GreenNode[>..]
+    // The lexer's tokens, which the next reparse compares the new ones with:
+    // characters no edit touched may lex otherwise.
+    let tokens: LexedToken[>..]
+    // How far the parse of each member looked, by where it starts.
+    let reach: [Int: Int]
+
+    init(text: SourceText?, filePath: String, options: ParseOptions, root: GreenNode, diagnostics: Diagnostic[>..], reused: GreenNode[>..], tokens: LexedToken[>..], reach: [Int: Int]) {
+        self.text = text
+        self.filePath = filePath
+        self.options = options
+        self.root = SyntaxNode(root)
+        self.diagnostics = diagnostics
+        self.reused = reused
+        self.tokens = tokens
+        self.reach = reach
+    }
+
+    /// The tree of a text.
+    public static fn parse(_ text: String, path: String = "", options: ParseOptions = ParseOptions()) -> RavenSyntaxTree {
+        return RavenSyntaxTree.parse(SourceText(text), path: path, options: options, MemberReuse.nothing)
+    }
+
+    /// The tree of a text.
+    public static fn parse(text: SourceText, path: String = "", options: ParseOptions = ParseOptions()) -> RavenSyntaxTree {
+        return RavenSyntaxTree.parse(text, path: path, options: options, MemberReuse.nothing)
+    }
+
+    static fn parse(_ text: SourceText, path: String, options: ParseOptions, _ reuse: MemberReuse) -> RavenSyntaxTree {
+        let bag = DiagnosticBag()
+        // Recovery is explicit (missing tokens have no width, skipped text is
+        // trivia), so even a parse with errors is a tree that gives back the
+        // file byte for byte.
+        let lexed = RavenLexer.lex(text.text, bag, text, filePath: path)
+        let parser = RavenParser(lexed, bag, text, path, reuse)
+        let root = parser.parseCompilationUnit()
+        return RavenSyntaxTree(text: text, filePath: path, options: options, root: root, diagnostics: bag.toArray(), reused: parser.reused, tokens: lexed, reach: parser.reach)
+    }
+
+    /// A tree of a node made without source. Its reparse is a whole parse.
+    public static fn create(_ root: GreenNode, path: String = "", options: ParseOptions = ParseOptions()) -> RavenSyntaxTree {
+        return RavenSyntaxTree(text: none, filePath: path, options: options, root: root, diagnostics: [], reused: [], tokens: [], reach: [:])
+    }
+
+    /// The tree of an edited text, its path and options kept: what a hot
+    /// reload calls, with the old text's `withChanges`.
+    ///
+    /// The reparse is incremental: a member no change touched is the old
+    /// tree's green node rather than parsed again, so an edit of one
+    /// function's body parses that member and moves the rest. It is the tree
+    /// a whole parse of the new text gives. The changes are exact only when
+    /// the new text was edited from this tree's (SourceText.changes); a text
+    /// with no such history, as one read from a file again, parses whole.
+    public fn withChangedText(_ newText: SourceText) -> RavenSyntaxTree {
+        guard let oldText = text else {
+            return RavenSyntaxTree.parse(newText, path: filePath, options: options, MemberReuse.nothing)
+        }
+        let changes = newText.changes(since: oldText)
+        if changes.isEmpty {
+            return self
+        }
+        let reuse = MemberReuse(old: root.green, changes, tokens: tokens, diagnostics: diagnostics, reach: reach)
+        return RavenSyntaxTree.parse(newText, path: filePath, options: options, reuse)
+    }
+
+    /// Its root as the CompilationUnit it is.
+    public var compilationUnit: CompilationUnitSyntax => CompilationUnitSyntax.cast(root)!
+
+    /// The same tree as Sable.Syntax's, which finds lines and columns, and
+    /// gives the text back.
+    public var syntax: SyntaxTree => SyntaxTree(root.fullText, root.green, path: filePath)
+}

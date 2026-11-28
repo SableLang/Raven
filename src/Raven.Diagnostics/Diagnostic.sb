@@ -1,0 +1,261 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.Diagnostics
+
+import Raven.Text
+import Sable.Syntax
+import Sable.Text
+
+/// How bad a diagnostic is, least first.
+///
+/// ```sable
+/// assert(DiagnosticSeverity.Warning < DiagnosticSeverity.Error)
+/// assert(DiagnosticSeverity.Info.name == "info")
+/// ```
+@derive(Equatable, Hashable, Debug)
+public enum DiagnosticSeverity: U8 {
+    /// Not shown in ordinary output, as for an editor only.
+    Hidden
+    /// Something to know; not a problem.
+    Info
+    /// A problem that does not stop a compilation.
+    Warning
+    /// A problem that stops a compilation.
+    Error
+}
+
+extension DiagnosticSeverity: Comparable {
+    public operator < (lhs: DiagnosticSeverity, rhs: DiagnosticSeverity) -> Bool {
+        return (lhs as U8) < (rhs as U8)
+    }
+
+    /// Its name in lower case, as a diagnostic is written: `error`.
+    public var name: String {
+        get {
+            return match self {
+                case .Hidden  => "hidden"
+                case .Info    => "info"
+                case .Warning => "warning"
+                case .Error   => "error"
+            }
+        }
+    }
+}
+
+/// What a kind of diagnostic is, shared by every one of that kind: its code,
+/// a title, a message with holes (`{0}`, `{1}` ...) for what each one says,
+/// a category and how bad it is.
+///
+/// ```sable
+/// let unknown = DiagnosticDescriptor("RVN2003", "Unknown name", "The name '{0}' could not be found", "Semantic", .Error)
+/// assert(unknown.message(["nrmalize"]) == "The name 'nrmalize' could not be found")
+/// ```
+@immutable
+public final class DiagnosticDescriptor: Sendable {
+    /// Its code, which never changes: `RVN1001`.
+    public let id: String
+    /// A short title.
+    public let title: String
+    /// The message, with `{n}` where the n-th argument goes and `{{` and `}}`
+    /// for braces.
+    public let messageFormat: String
+    /// What it is about: `Syntax`.
+    public let category: String
+    /// How bad one is, unless something says otherwise.
+    public let defaultSeverity: DiagnosticSeverity
+
+    public init(_ id: String, _ title: String, _ messageFormat: String, _ category: String, _ defaultSeverity: DiagnosticSeverity) {
+        self.id = id
+        self.title = title
+        self.messageFormat = messageFormat
+        self.category = category
+        self.defaultSeverity = defaultSeverity
+    }
+
+    /// The message with the arguments in its holes. A hole with no argument
+    /// is left as it is.
+    public fn message(_ arguments: String[:]) -> String {
+        if arguments.isEmpty {
+            return messageFormat
+        }
+        let builder = TextBuilder()
+        let bytes = messageFormat.utf8
+        var i = 0
+        var start = 0
+        while i < bytes.count {
+            let byte = bytes[i]
+            if (byte == 0x7B || byte == 0x7D) && i + 1 < bytes.count && bytes[i + 1] == byte {
+                builder.append(TextSpan(from: start, to: i + 1).of(messageFormat))
+                i += 2
+                start = i
+                continue
+            }
+            if byte == 0x7B {
+                var j = i + 1
+                var number = 0
+                while j < bytes.count && bytes[j] >= 0x30 && bytes[j] <= 0x39 {
+                    number = number * 10 + Int(bytes[j] - 0x30)
+                    j += 1
+                }
+                if j > i + 1 && j < bytes.count && bytes[j] == 0x7D && number < arguments.count {
+                    builder.append(TextSpan(from: start, to: i).of(messageFormat))
+                    builder.append(arguments[number])
+                    i = j + 1
+                    start = i
+                    continue
+                }
+            }
+            i += 1
+        }
+        builder.append(TextSpan(from: start, to: bytes.count).of(messageFormat))
+        return builder.build()
+    }
+}
+
+/// A problem found: what kind it is, where, and what fills its message.
+///
+/// ```sable
+/// let text = SourceText("package A`B\n")
+/// let location = Location("A.rvn", TextSpan(start: 9, length: 1), text)
+/// let diagnostic = Diagnostic(SyntaxDiagnostics.invalidCharacter, location, ["'`'"])
+/// assert(diagnostic.id == "RVN1002" && diagnostic.isError)
+/// assert("\(diagnostic)" == "A.rvn(1,10): error RVN1002: Invalid character in input: '`'")
+/// ```
+@immutable
+public final class Diagnostic: Sendable, Formattable, Debug {
+    /// The kind it is.
+    public let descriptor: DiagnosticDescriptor
+    /// Where it is, or `Location.nowhere`.
+    public let location: Location
+    /// How bad it is: its kind's, when it was made.
+    public let severity: DiagnosticSeverity
+    /// What fills its message's holes.
+    public let arguments: String[>..]
+
+    public init(_ descriptor: DiagnosticDescriptor, _ location: Location, _ arguments: String[:] = []) {
+        self.descriptor = descriptor
+        self.location = location
+        self.severity = descriptor.defaultSeverity
+        self.arguments = arguments.toArray()
+    }
+
+    /// Its kind's code: `RVN2002`.
+    public var id: String => descriptor.id
+
+    /// Whether it stops a compilation.
+    public var isError: Bool => severity == .Error
+
+    /// Its message, its arguments in their holes.
+    public var message: String => descriptor.message(arguments)
+
+    /// `path(line,column): severity ID: message`, as Roslyn writes one.
+    public fn format(_ spec: FormatSpec) -> String {
+        let place = location.isNone ? "" : "\(location): "
+        return spec.padded("\(place)\(severity.name) \(id): \(message)")
+    }
+
+    public fn debugDescription() -> String {
+        return format(FormatSpec())
+    }
+}
+
+/// Where in a text a diagnostic is: the file, the span, and the text, which
+/// gives the span's lines and columns.
+///
+/// ```sable
+/// let text = SourceText("ab\ncd")
+/// let location = Location("x.rvn", TextSpan(start: 3, length: 2), text)
+/// assert(location.lineSpan.start == LinePosition(line: 1, character: 0))
+/// assert("\(location)" == "x.rvn(2,1)")
+/// assert(Location.nowhere.isNone && "\(Location.nowhere)" == "<none>")
+/// ```
+@immutable
+public final class Location: Sendable, Formattable, Debug {
+    /// Nowhere in particular: what the compiler made up.
+    public static let nowhere: Location = Location("", TextSpan(start: 0, length: 0), none)
+
+    /// The file, or "".
+    public let filePath: String
+    /// The span, in UTF-8 bytes.
+    public let sourceSpan: TextSpan
+    /// The text the span is of, or none.
+    public let sourceText: SourceText?
+
+    public init(_ filePath: String, _ span: TextSpan, _ text: SourceText?) {
+        self.filePath = filePath
+        self.sourceSpan = span
+        self.sourceText = text
+    }
+
+    /// Whether it is nowhere: no text, no file and an empty span at 0.
+    public var isNone: Bool => sourceText == none && filePath.isEmpty && sourceSpan == TextSpan(start: 0, length: 0)
+
+    /// The span's lines and columns, from 0; nothing at 0 without a text.
+    public var lineSpan: LinePositionSpan {
+        get {
+            guard let text = sourceText else {
+                let zero = LinePosition(line: 0, character: 0)
+                return LinePositionSpan(start: zero, end: zero)
+            }
+            return text.linePositionSpan(of: sourceSpan)
+        }
+    }
+
+    /// `path(line,column)`, or `<none>`.
+    public fn format(_ spec: FormatSpec) -> String {
+        if isNone {
+            return spec.padded("<none>")
+        }
+        let file = filePath.isEmpty ? "<unknown>" : filePath
+        return spec.padded("\(file)(\(lineSpan.start))")
+    }
+
+    public fn debugDescription() -> String {
+        return format(FormatSpec())
+    }
+}
+
+/// The diagnostics a phase of a compilation finds, in the order it finds
+/// them.
+///
+/// ```sable
+/// let bag = DiagnosticBag()
+/// bag.add(SyntaxDiagnostics.syntaxError, Location.nowhere, ["expected ')'"])
+/// assert(bag.count == 1 && bag.hasErrors)
+/// assert(bag.toArray()[0].message == "Syntax error: expected ')'")
+/// ```
+public final class DiagnosticBag {
+    var items: Diagnostic[>..] = []
+
+    public init() { }
+
+    /// Whether nothing is in it.
+    public var isEmpty: Bool => items.isEmpty
+
+    /// How many are in it.
+    public var count: Int => items.count
+
+    /// Whether one in it is an error.
+    public var hasErrors: Bool => items.contains(where: { $0.isError })
+
+    /// Adds one.
+    public fn add(_ diagnostic: Diagnostic) {
+        items.append(diagnostic)
+    }
+
+    /// Adds one of that kind, there, saying that.
+    public fn add(_ descriptor: DiagnosticDescriptor, _ location: Location, _ arguments: String[:] = []) {
+        items.append(Diagnostic(descriptor, location, arguments))
+    }
+
+    /// Adds those, in order.
+    public fn add(contentsOf diagnostics: Diagnostic[:]) {
+        items.append(contentsOf: diagnostics)
+    }
+
+    /// What is in it now.
+    public fn toArray() -> Diagnostic[>..] {
+        return items
+    }
+}
