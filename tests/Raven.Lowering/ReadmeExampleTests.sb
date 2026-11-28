@@ -9,13 +9,9 @@ module ReadmeExampleTests
 //
 // theReadmeLanguageExampleReachesValidSpirv is
 // tests/Raven.CodeGen/ReadmeExampleCodeGenTests.sb, through this file's
-// helpers. Not here: the stream, compute, atomic and group-shared examples
-// (theReadmeStreamExampleCompilesAndTheStagesAgree,
-// theReadmeComputeExampleCompilesWithTheSizeItDeclares, theReadmeAtomic
-// ExampleCompactsThroughTheCounterItself, theReadmeGroupSharedExample
-// ReducesThroughOneTile): this package's README has no such sections (Vixen's
-// has `### Streams`, `### Compute`, `### Atomics` and `### Workgroup-shared
-// memory`); they come when the README does.
+// helpers. The stream, compute, atomic and group-shared examples are the
+// README's `### Streams`, `### Compute`, `### Atomics` and `### Workgroup-shared
+// memory`, copied from Vixen's README with their tests.
 
 import CodeGenTestSupport
 import Raven.Binding
@@ -79,14 +75,102 @@ fn theReadmeLineBreakExampleCompilesHoweverItIsLaidOut() async throws {
     }
 }
 
-/// The example source, parsed and bound with no diagnostic, lowered and
-/// verified with no error.
-public fn lowerExample(_ source: String) -> IrModule {
+/// The streams example compiles, and its interstage locations line up: the
+/// writing stage and the reading stage agree on a stream's location without
+/// either knowing about the other.
+@test
+fn theReadmeStreamExampleCompilesAndTheStagesAgree() {
+    let irModule = lowerExample("package Vixen.Shaders\n\n" + readExample("### Streams"))
+
+    let bag = DiagnosticBag()
+    let generated = TargetBackends.create("glsl")!.generate(irModule, bag)
+    let errors = bag.toArray().filter({ $0.isError })
+    expect(errors.isEmpty, listing(errors))
+
+    let vertex = single(generated.filter({ $0.stage == ShaderStage.Vertex })).code
+    let fragment = single(generated.filter({ $0.stage == ShaderStage.Fragment })).code
+
+    // Declaration order gives normalWS 0 and uv 1, in both directions, so the pipeline links.
+    expectContains("layout(location = 0) out vec3 out_normalWS", vertex)
+    expectContains("layout(location = 1) out vec2 out_uv", vertex)
+    expectContains("layout(location = 0) in vec3 in_normalWS", fragment)
+    expectContains("layout(location = 1) in vec2 in_uv", fragment)
+
+    // And the vertex attributes sit after them, which is the stated consequence.
+    expectContains("layout(location = 2) in vec3 in_position", vertex)
+}
+
+/// The compute example compiles and declares the workgroup size the README
+/// says it does: a transposed or dropped dimension would be a shader that reads
+/// out of bounds rather than one that fails to compile.
+@test
+fn theReadmeComputeExampleCompilesWithTheSizeItDeclares() async throws {
+    try skip(if: !validatorAvailable(), validatorMissing)
+    let source = "package Vixen.Shaders\n\n" + readExample("### Compute")
+    _ = compileExample(source)
+
+    let glsl = single(generateClean(source))
+    assertEqual(glsl.stage, ShaderStage.Compute)
+    expectContains("layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;", glsl.code)
+
+    // And the dispatch built-ins the table promises, threaded straight into the entry point.
+    expectContains("gl_GlobalInvocationID", glsl.code)
+    expectContains("gl_LocalInvocationIndex", glsl.code)
+
+    for unit in generateClean(source, "spirv") {
+        await validate(unit)
+    }
+}
+
+/// The compaction example, which is the one the atomics exist for: the value
+/// an atomic returns is a usable slot index only if the call reached the block
+/// member rather than a copy of it, and the emitted GLSL says which.
+@test
+fn theReadmeAtomicExampleCompactsThroughTheCounterItself() async throws {
+    try skip(if: !validatorAvailable(), validatorMissing)
+    let source = "package Vixen.Shaders\n\n" + readExample("### Atomics")
+    _ = compileExample(source)
+
+    let glsl = single(generateClean(source))
+    expectContains("atomicAdd(counter[0], 1u)", glsl.code)
+
+    for unit in generateClean(source, "spirv") {
+        await validate(unit)
+    }
+}
+
+/// The reduction, which is what workgroup-shared memory is for: the storage is
+/// the workgroup's rather than the invocation's (`shared`, not a local), and it
+/// costs nothing in the descriptor sets.
+@test
+fn theReadmeGroupSharedExampleReducesThroughOneTile() async throws {
+    try skip(if: !validatorAvailable(), validatorMissing)
+    let source = "package Vixen.Shaders\n\n" + readExample("### Workgroup-shared memory")
+    _ = compileExample(source)
+
+    let glsl = single(generateClean(source))
+    expectContains("shared float tile[64];", glsl.code)
+    expectContains("barrier();", glsl.code)
+
+    for unit in generateClean(source, "spirv") {
+        await validate(unit)
+    }
+}
+
+/// The example source, parsed and bound with no diagnostic.
+public fn compileExample(_ source: String) -> Compilation {
     let tree = RavenSyntaxTree.parse(source, path: "README.rvn")
     expect(tree.diagnostics.isEmpty, listing(tree.diagnostics))
 
     let compilation = Compilation.create("Readme", [tree])
     expectEmpty(compilation.getDiagnostics())
+    return compilation
+}
+
+/// The example source, parsed and bound with no diagnostic, lowered and
+/// verified with no error.
+public fn lowerExample(_ source: String) -> IrModule {
+    let compilation = compileExample(source)
 
     let bag = DiagnosticBag()
     let irModule = Lowerer.lower(compilation, bag)
