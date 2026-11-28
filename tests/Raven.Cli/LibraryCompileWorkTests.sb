@@ -1,0 +1,170 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module LibraryCompileWorkTests
+
+// Vixen's LibraryCompileWorkTests: what compiling the whole shipped library
+// costs, as work rather than as a duration. A wall-clock number is a fact
+// about the other processes on the machine; what is machine-independent is
+// how much the compiler does, and the part of that a lowering change moves
+// is how many SSA values the library lowers to.
+//
+// So the number is a ratio, not a total: values per parsed green node. A new
+// shader adds to both halves; what moves it is the compiler emitting more IR
+// for the same source, which is the regression this is placed to catch. It
+// cannot see time spent in the binder or the backends, nor a lowering that
+// got slower without getting larger.
+
+import Raven.Binding
+import Raven.Diagnostics
+import Raven.IR
+import Raven.Lowering
+import Raven.Parsing
+import RavenTestSupport
+import Sable.Collections
+import Sable.Syntax
+import Sable.Testing
+
+/// The library's lowered size stays within a fixed multiple of its source
+/// size. The bound is loose on purpose: a tight one would be a golden number
+/// that goes red on the next shader somebody writes. What it catches is a
+/// change of kind (a lowering that inlines what it called, a monomorphiser
+/// that stops sharing an instantiation, a check per element access), each of
+/// which multiplies the count. C# measured 28 276 SSA values against 184 915
+/// green nodes, 0.15 a node; the dense fixture below is 0.44; the bound is a
+/// quarter.
+@test
+fn theLibraryLowersToLessIrThanItHasSource() {
+    let (values, nodes) = measure()
+
+    // Not vacuous either way: an empty walk or a compilation that lowered
+    // nothing would make any ratio true.
+    expect(nodes > 100_000, "The library parses to only \(nodes) green nodes, which is not the library.")
+    expect(values > 10_000, "The library lowered to only \(values) SSA values, so nothing was lowered.")
+
+    expect(values * 4 < nodes, "The library lowers to \(values) SSA values from \(nodes) green nodes of source. Lowering now emits more IR per unit of source than it did — look for an inline, an unroll or a check that used to be one instruction and is now several.")
+}
+
+/// The ratio can exceed that bound, asserted by lowering something that
+/// makes it: the negative control, without which a counter that returned
+/// zero would keep the bound green for ever. Every line of this fixture is
+/// an operation, which the library is not.
+@test
+fn aDenseShaderExceedsThatBound() {
+    var lines: String[>..] = []
+    for _ in 0..<200 {
+        lines.append("a = a * b * a * b * a * b * a * b * a * b")
+    }
+    let body = lines.joined(separator: "\n        ")
+
+    let source = """
+        package A
+
+        shader S {
+            func F(b: float3): float3 {
+                var a = float3(1f, 1f, 1f)
+                \(body)
+                return a
+            }
+        }
+
+        """
+
+    let tree = RavenSyntaxTree.parse(source, path: "Dense.rvn")
+    require(tree.diagnostics.isEmpty, "\(tree.diagnostics)")
+
+    let bag = DiagnosticBag()
+    let irModule = Lowerer.lower(Compilation.create("Dense", [tree]), bag)
+    expect(!bag.hasErrors, "\(bag.toArray())")
+
+    let values = valueCount(irModule)
+    let nodes = count(tree.root.green)
+
+    expect(values * 4 >= nodes, "A shader that is nothing but arithmetic lowered to \(values) SSA values from \(nodes) green nodes, so the bound in the test above cannot be exceeded by any input and proves nothing.")
+}
+
+// Every library file parsed, and the whole tree lowered as one compilation:
+// that is what the files are (they import each other), and the arrangement
+// whose cost is asked about. SSA values across every lowered function, and
+// green nodes across every parse.
+fn measure() -> (Int, Int) {
+    let files = sources(under: "Library")
+    require(files.count > 50, "Only \(files.count) shaders under Library.")
+
+    let trees = files.map({ RavenSyntaxTree.parse(readFile($0), path: "\($0.split("/").last!)") })
+
+    var nodes = 0
+    for tree in trees {
+        nodes += count(tree.root.green)
+    }
+
+    let compilation = Compilation.create("Library", PermutationValues.empty, libraryComposition(), trees)
+
+    let bag = DiagnosticBag()
+    let irModule = Lowerer.lower(compilation, bag)
+    let errors = bag.toArray().filter({ $0.isError })
+    expect(errors.isEmpty, "\(errors)")
+
+    return (valueCount(irModule), nodes)
+}
+
+fn valueCount(_ irModule: IrModule) -> Int {
+    var total = 0
+    for function in irModule.allFunctions {
+        total += function.valueCount
+    }
+    return total
+}
+
+// The slots every compilation of the library binds: C#'s
+// LibraryComposition.With(), as LibraryTreeTests has it.
+fn libraryComposition() -> ComposeBindings {
+    var bindings: (String, String)[>..] = [("surface", "MetalRoughnessSurface"), ("shading", "StandardShading")]
+    for slot in ["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth"] {
+        bindings.append((slot, "IdentitySurface"))
+    }
+    bindings.append(("under", "IdentitySurface"))
+    bindings.append(("over", "IdentitySurface"))
+    bindings.append(("distanceField", "GlobalDistanceField"))
+    bindings.append(("irradiance", "IrradianceFieldProbes"))
+    bindings.append(("surfaceCache", "SurfaceCacheSource"))
+    bindings.append(("miss", "SkyMissSource"))
+    return ComposeBindings.create(bindings)
+}
+
+// A green node by its identity.
+struct NodeKey: Equatable, Hashable {
+    let node: GreenNode
+
+    operator == (lhs: NodeKey, rhs: NodeKey) -> Bool {
+        return lhs.node === rhs.node
+    }
+
+    fn hash(into hasher: inout Hasher) {
+        hasher.combine(node.kind)
+        hasher.combine(node.width)
+        hasher.combine(node.slotCount)
+    }
+}
+
+// Green nodes in one tree, each counted once however many parents share it:
+// a green tree is a DAG, and a plain recursion would count a shared node once
+// per parent.
+fn count(_ root: GreenNode) -> Int {
+    var seen = Set<NodeKey>()
+    var queue: GreenNode[>..] = [root]
+    var next = 0
+    while next < queue.count {
+        let node = queue[next]
+        next += 1
+        if !seen.insert(NodeKey(node: node)) {
+            continue
+        }
+        for slot in 0..<node.slotCount {
+            if let child = node.slot(slot) {
+                queue.append(child)
+            }
+        }
+    }
+    return seen.count
+}
