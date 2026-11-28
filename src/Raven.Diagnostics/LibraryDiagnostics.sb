@@ -1,0 +1,60 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.Diagnostics
+
+/// The library phase's diagnostics: writing a `.rvnlib` and linking one into
+/// a compilation. `RVN5xxx` is their range, apart from lowering's, as these
+/// are the only diagnostics made with no source in the compilation at all: a
+/// reader refusing an artefact has a file and a symbol name to name, and
+/// nothing else.
+///
+/// ```sable
+/// assert(LibraryDiagnostics.bindingNotExportable.id == "RVN5001")
+/// assert(LibraryDiagnostics.entryPointNotExported.message(["Blit.Shade", "Fragment"]).hasPrefix("The Fragment entry point 'Blit.Shade' is not exported"))
+/// assert(LibraryDiagnostics.duplicateReference.defaultSeverity == .Warning && LibraryDiagnostics.duplicateReference.category == "Link")
+/// ```
+public enum LibraryDiagnostics {
+    // --- Writing
+
+    /// A body being exported reads a shader-level binding, which a consumer
+    /// cannot supply. Reported in the library, where it can be fixed: a
+    /// binding's `(set, binding)` is assigned per effect, so the function
+    /// linked into another shader would name storage that shader never
+    /// declared.
+    public static let bindingNotExportable: DiagnosticDescriptor = DiagnosticDescriptor("RVN5001", "Exported function reads a shader binding", "'{0}' reads the shader binding '{1}', so it cannot be exported to a library: a binding belongs to the shader that declares it and is not linked into a consumer", "Library", .Error)
+
+    /// A shader's entry point is not part of what a library exports: said
+    /// rather than silent, as an author who wrote `[FragmentShader]` in a
+    /// library file believes something about what shipping it does.
+    public static let entryPointNotExported: DiagnosticDescriptor = DiagnosticDescriptor("RVN5002", "Entry point is not exported", "The {1} entry point '{0}' is not exported: a library supplies types and functions, and a pipeline stage is generated per effect", "Library", .Info)
+
+    /// A body being exported touches a `stream`, whose location is the
+    /// consuming shader's stream list: linking it would mean matching two
+    /// shaders' streams by name.
+    public static let streamNotExportable: DiagnosticDescriptor = DiagnosticDescriptor("RVN5007", "Exported function uses a stream", "'{0}' uses the stream '{1}', so it cannot be exported to a library: a stream's location belongs to the shader that declares it, and matching streams across libraries by name is not implemented", "Library", .Error)
+
+    /// A body being exported touches `groupshared` storage, which belongs to
+    /// the consuming dispatch's workgroups.
+    public static let groupSharedNotExportable: DiagnosticDescriptor = DiagnosticDescriptor("RVN5008", "Exported function uses group-shared storage", "'{0}' uses the group-shared variable '{1}', so it cannot be exported to a library: workgroup storage belongs to the dispatch that declares it", "Library", .Error)
+
+    /// A permutation key was read while building the library, so its value
+    /// is baked into the exported bodies; the symptom otherwise is a
+    /// consumer's define that appears to be ignored.
+    public static let permutationBakedIn: DiagnosticDescriptor = DiagnosticDescriptor("RVN5006", "Permutation key is baked into the library", "The permutation key '{0}' was read while building this library, so the value it had is baked into the exported bodies and a consumer cannot vary it", "Library", .Warning)
+
+    // --- Linking
+
+    /// A referenced type has the qualified name of one declared in source.
+    /// Source wins, but silently preferring one of two same-named types is
+    /// how a shader binds against the definition its author was not reading.
+    public static let referenceHiddenBySource: DiagnosticDescriptor = DiagnosticDescriptor("RVN5003", "Referenced type is hidden by a source declaration", "'{0}' from library '{1}' is hidden by the declaration of the same name in this compilation", "Link", .Warning)
+
+    /// A library names a type none of the references declares: a
+    /// command-line mistake, whose symptom would otherwise be a member that
+    /// cannot be found on a type whose source nobody has.
+    public static let referenceTypeUnresolved: DiagnosticDescriptor = DiagnosticDescriptor("RVN5004", "Referenced type could not be resolved", "Library '{0}' refers to the type '{1}', which none of the supplied references declares", "Link", .Error)
+
+    /// Two references declare the same library name.
+    public static let duplicateReference: DiagnosticDescriptor = DiagnosticDescriptor("RVN5005", "Duplicate library reference", "The library '{0}' is referenced more than once; the first reference is used", "Link", .Warning)
+}

@@ -1,0 +1,412 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.Binding
+
+// C#'s Artefacts/CompiledLibrary.cs. The model is in Raven.Binding rather
+// than an artefacts module: the metadata symbols (Symbols/Metadata/) read it,
+// and Raven.IR imports Raven.Binding.
+
+/// A compiled Raven library: the declarations a consumer binds against, and
+/// the lowered IR its bodies emit from. What a `.rvnlib` holds and a
+/// `RavenReference` hands to a `Compilation`.
+///
+/// The two halves are linked by name (`LibraryMethod.irFunction`,
+/// `LibraryType.irStruct`): names rather than indices, so a hand-inspected
+/// artefact reads, and adding a function does not renumber the rest.
+///
+/// ```sable
+/// let ray = LibraryType(namespace: "Core", name: "Ray", kind: .Struct)
+/// let library = CompiledLibrary(name: "Math", types: [ray])
+/// assert(library.find("Core.Ray")!.name == "Ray")
+/// assert(library.find("Ray") == none && library.ir.functions.isEmpty)
+/// ```
+public final class CompiledLibrary {
+    /// The library's name: the assembly name of the compilation that made
+    /// it.
+    public let name: String
+    /// Every type it declares, nested types flattened out.
+    public let types: LibraryType[>..]
+    /// The lowered IR of its exported bodies.
+    public let ir: LibraryIr
+    /// SHA-256 over the sources it was compiled from, so a stale library is
+    /// found without recompiling.
+    public let sourceHash: String
+
+    public init(name: String, types: LibraryType[>..] = [], ir: LibraryIr = LibraryIr(), sourceHash: String = "") {
+        self.name = name
+        self.types = types
+        self.ir = ir
+        self.sourceHash = sourceHash
+    }
+
+    /// The type of that qualified name, or none.
+    public fn find(_ qualifiedName: String) -> LibraryType? {
+        for type in types {
+            if type.qualifiedName == qualifiedName {
+                return type
+            }
+        }
+        return none
+    }
+}
+
+/// One type a library declares. A nested type is recorded flat, naming the
+/// outer one (`containingType`), as a reader resolves a type reference by
+/// qualified name before it knows whether the type is nested.
+///
+/// ```sable
+/// let inner = LibraryType(namespace: "Core", name: "Inner", containingType: "Core.Outer", kind: .Struct)
+/// assert(inner.qualifiedName == "Core.Outer.Inner")
+/// assert(LibraryType(name: "Top", kind: .Shader).qualifiedName == "Top")
+/// ```
+public struct LibraryType {
+    /// The dotted `package` name, empty for the global namespace.
+    public let namespace: String
+    /// Its simple name.
+    public let name: String
+    /// The declaring type's qualified name, when it is nested.
+    public let containingType: String?
+    public let kind: TypeKind
+    public let baseType: LibraryTypeReference?
+    /// The protocols it conforms to.
+    public let interfaces: LibraryTypeReference[>..]
+    public let typeParameters: LibraryTypeParameter[>..]
+    public let fields: LibraryField[>..]
+    public let methods: LibraryMethod[>..]
+    public let properties: LibraryProperty[>..]
+    /// The key of the IR struct it lowered to, when it has storage: none for
+    /// a shader, a protocol and an enum.
+    public let irStruct: String?
+
+    public init(namespace: String = "", name: String, containingType: String? = none, kind: TypeKind = .Error, baseType: LibraryTypeReference? = none, interfaces: LibraryTypeReference[>..] = [], typeParameters: LibraryTypeParameter[>..] = [], fields: LibraryField[>..] = [], methods: LibraryMethod[>..] = [], properties: LibraryProperty[>..] = [], irStruct: String? = none) {
+        self.namespace = namespace
+        self.name = name
+        self.containingType = containingType
+        self.kind = kind
+        self.baseType = baseType
+        self.interfaces = interfaces
+        self.typeParameters = typeParameters
+        self.fields = fields
+        self.methods = methods
+        self.properties = properties
+        self.irStruct = irStruct
+    }
+
+    /// Namespace, declaring types and name, dotted: the key every type
+    /// reference resolves by.
+    public var qualifiedName: String {
+        get {
+            if let outer = containingType, !outer.isEmpty {
+                return outer + "." + name
+            }
+            return namespace.isEmpty ? name : namespace + "." + name
+        }
+    }
+}
+
+/// A generic parameter of a library type or method.
+///
+/// ```sable
+/// let t = LibraryTypeParameter(name: "T", ordinal: 0, constraints: [LibraryTypeReference(kind: .Named, name: "Core.IShape")])
+/// assert(t.constraints[0].name == "Core.IShape")
+/// ```
+public struct LibraryTypeParameter {
+    public let name: String
+    public let ordinal: Int
+    /// The types its `where` clause names, which are enforced (RVN2096).
+    public let constraints: LibraryTypeReference[>..]
+
+    public init(name: String, ordinal: Int = 0, constraints: LibraryTypeReference[>..] = []) {
+        self.name = name
+        self.ordinal = ordinal
+        self.constraints = constraints
+    }
+}
+
+/// A `val`, `var` or `const` member, an enum member, or a `val` type
+/// parameter. One `declaredValue` rather than the symbols' two: a
+/// permutation key's constant value is per variant, so what travels is the
+/// value it was declared with.
+///
+/// ```sable
+/// let pi = LibraryField(name: "Pi", type: LibraryTypeReference.primitive(.Float), isStatic: true, isConst: true, declaredValue: LibraryValue("float", "3.14159"))
+/// assert(pi.resourceSet == .PerMaterial && pi.declaredValue!.toObject() == .Float(3.14159))
+/// ```
+public struct LibraryField {
+    public let name: String
+    public let type: LibraryTypeReference
+    public let isStatic: Bool
+    public let isReadOnly: Bool
+    public let isConst: Bool
+    public let isPermutation: Bool
+    public let isValueParameter: Bool
+    public let isCompose: Bool
+    public let isStream: Bool
+    /// The folded value of a `const`, or the literal a field was declared
+    /// with.
+    public let declaredValue: LibraryValue?
+    public let resourceKind: ResourceKind
+    public let resourceSet: ResourceSet
+    public let semanticName: String?
+
+    public init(name: String, type: LibraryTypeReference, isStatic: Bool = false, isReadOnly: Bool = false, isConst: Bool = false, isPermutation: Bool = false, isValueParameter: Bool = false, isCompose: Bool = false, isStream: Bool = false, declaredValue: LibraryValue? = none, resourceKind: ResourceKind = .None, resourceSet: ResourceSet = .PerMaterial, semanticName: String? = none) {
+        self.name = name
+        self.type = type
+        self.isStatic = isStatic
+        self.isReadOnly = isReadOnly
+        self.isConst = isConst
+        self.isPermutation = isPermutation
+        self.isValueParameter = isValueParameter
+        self.isCompose = isCompose
+        self.isStream = isStream
+        self.declaredValue = declaredValue
+        self.resourceKind = resourceKind
+        self.resourceSet = resourceSet
+        self.semanticName = semanticName
+    }
+}
+
+/// A callable member: a `func`, an `init` or an operator. `irFunction` is
+/// the key of the IR function its body lowered to, or none when there is no
+/// body to link (a protocol's declaration, or what the writer refused to
+/// export, which it reports: RVN5001).
+///
+/// ```sable
+/// let saturate = LibraryMethod(name: "Saturate", returnType: LibraryTypeReference.primitive(.Float), isStatic: true, irFunction: "Core.M.Saturate(x: float): float")
+/// assert(saturate.methodKind == .Ordinary && saturate.stage == .None)
+/// ```
+public struct LibraryMethod {
+    public let name: String
+    public let methodKind: MethodKind
+    public let returnType: LibraryTypeReference
+    public let parameters: LibraryParameter[>..]
+    public let typeParameters: LibraryTypeParameter[>..]
+    public let isStatic: Bool
+    /// The stage it is an entry point for, which a library does not export.
+    public let stage: ShaderStage
+    public let semanticName: String?
+    public let irFunction: String?
+
+    public init(name: String, methodKind: MethodKind = .Ordinary, returnType: LibraryTypeReference, parameters: LibraryParameter[>..] = [], typeParameters: LibraryTypeParameter[>..] = [], isStatic: Bool = false, stage: ShaderStage = .None, semanticName: String? = none, irFunction: String? = none) {
+        self.name = name
+        self.methodKind = methodKind
+        self.returnType = returnType
+        self.parameters = parameters
+        self.typeParameters = typeParameters
+        self.isStatic = isStatic
+        self.stage = stage
+        self.semanticName = semanticName
+        self.irFunction = irFunction
+    }
+}
+
+/// A parameter of a library method. Its `refKind` is part of the exported
+/// signature: a consumer must know the argument has to be an assignable
+/// place, and the IR it links takes it by reference.
+///
+/// ```sable
+/// let x = LibraryParameter(name: "x", type: LibraryTypeReference.primitive(.Float), refKind: .InOut)
+/// assert(x.ordinal == 0 && !x.hasDefaultValue && x.refKind == .InOut)
+/// ```
+public struct LibraryParameter {
+    public let name: String
+    public let type: LibraryTypeReference
+    public let ordinal: Int
+    public let hasDefaultValue: Bool
+    public let defaultValue: LibraryValue?
+    public let semanticName: String?
+    public let refKind: RefKind
+
+    public init(name: String, type: LibraryTypeReference, ordinal: Int = 0, hasDefaultValue: Bool = false, defaultValue: LibraryValue? = none, semanticName: String? = none, refKind: RefKind = .None) {
+        self.name = name
+        self.type = type
+        self.ordinal = ordinal
+        self.hasDefaultValue = hasDefaultValue
+        self.defaultValue = defaultValue
+        self.semanticName = semanticName
+        self.refKind = refKind
+    }
+}
+
+/// A `var` member with accessors, and the keys of the IR functions its
+/// accessors lowered to.
+///
+/// ```sable
+/// let p = LibraryProperty(name: "Area", type: LibraryTypeReference.primitive(.Float), hasGetter: true, irGetter: "Core.Box.Area:get")
+/// assert(p.irGetter! == "Core.Box.Area:get" && p.irSetter == none)
+/// ```
+public struct LibraryProperty {
+    public let name: String
+    public let type: LibraryTypeReference
+    public let hasGetter: Bool
+    public let hasSetter: Bool
+    public let isStatic: Bool
+    public let irGetter: String?
+    public let irSetter: String?
+
+    public init(name: String, type: LibraryTypeReference, hasGetter: Bool = false, hasSetter: Bool = false, isStatic: Bool = false, irGetter: String? = none, irSetter: String? = none) {
+        self.name = name
+        self.type = type
+        self.hasGetter = hasGetter
+        self.hasSetter = hasSetter
+        self.isStatic = isStatic
+        self.irGetter = irGetter
+        self.irSetter = irSetter
+    }
+}
+
+/// What shape a `LibraryTypeReference` takes.
+///
+/// ```sable
+/// assert("\(LibraryTypeKind.TypeParameter)" == "TypeParameter")
+/// ```
+@derive(Equatable, Hashable, Debug)
+public enum LibraryTypeKind {
+    /// A type that was already an error when the library was written.
+    Error
+    /// A scalar, vector or matrix, by its `SpecialType`.
+    Primitive
+    /// A compiler-supplied named type: a texture or a sampler.
+    BuiltIn
+    /// A declared type, by qualified name.
+    Named
+    Array
+    Tuple
+    /// A generic parameter of the declaring type or method, by name.
+    TypeParameter
+    /// A storage buffer: structural, as it has no declaration to resolve.
+    Buffer
+}
+
+/// A reference to a type from elsewhere in the artefact: a member's type, a
+/// base, a constraint. Not a serialized symbol: a primitive travels as its
+/// `SpecialType`, the identity the binder keys off; a declared type as a
+/// qualified name, stable across a recompilation; only the structural types
+/// (arrays, tuples, buffers) carry their shape.
+///
+/// ```sable
+/// let array = LibraryTypeReference(kind: .Array, element: LibraryTypeReference.primitive(.Float), rank: 1, length: 4)
+/// assert(array.element!.special == .Float && array.length! == 4)
+/// assert(LibraryTypeReference.errorType.kind == .Error)
+/// ```
+public final class LibraryTypeReference {
+    public let kind: LibraryTypeKind
+    /// For a primitive or a built-in type.
+    public let special: SpecialType
+    /// The qualified name of a declared type, the simple name of a type
+    /// parameter.
+    public let name: String?
+    /// An array's or a buffer's element type.
+    public let element: LibraryTypeReference?
+    /// An array's rank; `T[,]` is 2.
+    public let rank: Int
+    /// An array's length, none when unsized: `float[4]` and `float[]` are
+    /// different types.
+    public let length: Int?
+    /// Whether a buffer is the `RWBuffer` form: a store into the read-only
+    /// one is RVN2119, so losing it would make one legal.
+    public let writable: Bool
+    /// A tuple's element types.
+    public let elements: LibraryTypeReference[>..]
+    /// A tuple's element names, none for an unnamed one.
+    public let elementNames: String?[>..]
+    /// The type arguments of a constructed generic type.
+    public let typeArguments: LibraryTypeReference[>..]
+
+    public init(kind: LibraryTypeKind = .Error, special: SpecialType = .None, name: String? = none, element: LibraryTypeReference? = none, rank: Int = 0, length: Int? = none, writable: Bool = false, elements: LibraryTypeReference[>..] = [], elementNames: String?[>..] = [], typeArguments: LibraryTypeReference[>..] = []) {
+        self.kind = kind
+        self.special = special
+        self.name = name
+        self.element = element
+        self.rank = rank
+        self.length = length
+        self.writable = writable
+        self.elements = elements
+        self.elementNames = elementNames
+        self.typeArguments = typeArguments
+    }
+
+    /// A primitive, by its special type.
+    public static fn primitive(_ special: SpecialType) -> LibraryTypeReference {
+        return LibraryTypeReference(kind: .Primitive, special: special)
+    }
+
+    /// A type that was an error.
+    public static var errorType: LibraryTypeReference => LibraryTypeReference(kind: .Error)
+}
+
+/// A compile-time value as text, with the type that says how to read it
+/// back: text rather than a boxed value, so a round trip is not lossy.
+///
+/// ```sable
+/// assert(LibraryValue.from(.Float(0.5))!.text == "0.5" && LibraryValue.from(.Bool(true))!.text == "true")
+/// assert(LibraryValue.from(.Int64(1)) == none && LibraryValue.from(none) == none)
+/// assert(LibraryValue("uint", "7").toObject() == .UInt(7) && LibraryValue("int", "x").toObject() == none)
+/// ```
+@derive(Equatable, Hashable, Debug)
+public struct LibraryValue {
+    /// How to read `text`: `bool`, `int`, `uint`, `float` or `double`.
+    public let kind: String
+    /// The value, in the invariant culture and round-trippable.
+    public let text: String
+
+    public init(_ kind: String, _ text: String) {
+        self.kind = kind
+        self.text = text
+    }
+
+    /// A constant as a value, or none when there is nothing to write: only
+    /// the five kinds the IR holds are (C# degraded the others to "no
+    /// declared value" too).
+    public static fn from(_ value: ConstantValue?) -> LibraryValue? {
+        guard let value = value else {
+            return none
+        }
+        return match value {
+            case .Bool(let flag) => LibraryValue("bool", flag ? "true" : "false")
+            case .Int(_)         => LibraryValue("int", "\(value)")
+            case .UInt(_)        => LibraryValue("uint", "\(value)")
+            case .Float(_)       => LibraryValue("float", "\(value)")
+            case .Double(_)      => LibraryValue("double", "\(value)")
+            default              => none
+        }
+    }
+
+    /// The constant back, or none when the text does not read as its kind.
+    public fn toObject() -> ConstantValue? {
+        let trimmed = text.trimmed()
+        if kind == "bool" {
+            let lower = trimmed.lowercased()
+            if lower == "true" {
+                return .Bool(true)
+            }
+            return lower == "false" ? .Bool(false) : none
+        }
+        if kind == "int" {
+            guard let number = try? I32.parse(trimmed) else {
+                return none
+            }
+            return .Int(number)
+        }
+        if kind == "uint" {
+            guard let number = try? U32.parse(trimmed) else {
+                return none
+            }
+            return .UInt(number)
+        }
+        if kind == "float" {
+            guard let number = try? F32.parse(trimmed) else {
+                return none
+            }
+            return .Float(number)
+        }
+        if kind == "double" {
+            guard let number = try? F64.parse(trimmed) else {
+                return none
+            }
+            return .Double(number)
+        }
+        return none
+    }
+}
