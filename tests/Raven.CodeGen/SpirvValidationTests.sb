@@ -1,0 +1,136 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module SpirvValidationTests
+
+// Vixen's SpirvValidationTests: breadth rather than depth. Each case is a
+// shape the emitter has to get right, and the assertion is spirv-val's
+// verdict on the module: a listing that reads well proves nothing about a
+// binary format. Without the validator each case is skipped, saying why.
+
+import Raven.CodeGen
+import ReferenceTools
+import SemanticTestSupport
+import SpirvTestSupport
+import Sable.Testing
+
+// The shapes, each a name (so a failure says which broke) and a body.
+fn shapes() -> (String, String)[>..] {
+    return [
+        // Control flow
+        ("a while loop", "        var total = 0f\n        while (total < 4f) {\n            total += 1f\n        }\n\n        return float4(total, 0, 0, 1)"),
+        ("a loop that returns out of its middle", "        for (i in 0 .. 4) {\n            if (i == 2) {\n                return float4(1, 0, 0, 1)\n            }\n        }\n\n        return float4(0, 0, 0, 1)"),
+        ("nested loops breaking out of the inner one", "        var total = 0f\n        for (i in 0 .. 3) {\n            for (j in 0 .. 3) {\n                if (j == 1) {\n                    break\n                }\n\n                total += 1f\n            }\n        }\n\n        return float4(total, 0, 0, 1)"),
+        ("an if with no else", "        var shade = 0f\n        if (level > 1f) {\n            shade = 1f\n        }\n\n        return float4(shade, 0, 0, 1)"),
+        ("an if whose branches both return", "        if (level > 1f) {\n            return float4(1, 0, 0, 1)\n        } else {\n            return float4(0, 1, 0, 1)\n        }"),
+        ("a repeat loop with a continue", "        var total = 0f\n        var i = 0\n        repeat {\n            i += 1\n            if (i == 2) {\n                continue\n            }\n\n            total += 1f\n        } while (i < 4)\n\n        return float4(total, 0, 0, 1)"),
+        // Values
+        ("a componentwise comparison", "        val mask = colour < colour\n        return all(mask) ? float4(1, 1, 1, 1) : float4(0, 0, 0, 1)"),
+        ("boolean operators", "        val both = level > 1f && level < 3f\n        val either = level > 1f || level < 3f\n        return float4(both ? 1f : 0f, either ? 1f : 0f, 0, 1)"),
+        ("negation of every kind", "        val a = -level\n        val b = !(level > 1f)\n        val c = ~count\n        return float4(a, b ? 1f : 0f, float(c), 1)"),
+        ("integer arithmetic and its conversions", "        val doubled = count * 2\n        val scaled = float(doubled) * level\n        return float4(scaled, 0, 0, 1)"),
+        ("unsigned arithmetic", "        val half = index / 2u\n        return float4(float(half), 0, 0, 1)"),
+        ("a float remainder and a modulus", "        val remainder = level % 2f\n        val modulus = mod(level, 2f)\n        return float4(remainder, modulus, 0, 1)"),
+        ("a matrix built from its rows", "        val m = mat3(1, 0, 0, 0, 1, 0, 0, 0, 1)\n        return float4(m * colour, 1)"),
+        ("a matrix times a matrix", "        return float4((rotation * rotation) * colour, 1)"),
+        ("a vector times a matrix", "        return float4(colour * rotation, 1)"),
+        ("a scalar broadcast into a matrix", "        val m: mat3 = mat3(level)\n        return float4(m * colour, 1)"),
+        ("double precision", "        val wide: double = 2.5\n        val narrow = float(wide * 2.0)\n        return float4(narrow, 0, 0, 1)"),
+        ("a swizzle written to in place", "        var v = float4(0, 0, 0, 1)\n        v.xy = float2(level, level)\n        v.z = level\n        return v"),
+        ("a struct built, stored and read back", "        var ray: Ray\n        ray.origin = colour\n        ray.direction = colour\n        return float4(ray.At(level), 1)"),
+        ("intrinsics over vectors", "        val n = normalize(colour)\n        val c = cross(n, colour)\n        val d = distance(n, c)\n        val s = smoothstep(0f, 1f, d)\n        val m = clamp(s, 0f, 1f)\n        return float4(c * m, 1)"),
+        ("integer minimum and maximum", "        val low = min(count, 3)\n        val high = max(count, 3)\n        return float4(float(low), float(high), 0, 1)"),
+        ("a texture sampled through a separate sampler", "        val sampled = albedo.Sample(linear, float2(level, level))\n        return sampled"),
+        // Splats whose component type changes on the way: a scalar of one
+        // component type reaching a vector of another, a conversion the IR
+        // spells once and SPIR-V twice (`emitConvert`). Six of a nightly's
+        // thirteen findings, from six unrelated one-token edits.
+        ("an integer broadcast into a float vector", "        val lit = 0\n        return float4(colour * lit, 1)"),
+        ("an integer where an intrinsic takes a float vector", "        return float4(dot(0, colour), 0, 0, 1)"),
+        ("an integer argument to a float vector parameter", "        return albedo.Sample(linear, count)"),
+        // `dot` on one lane: OpDot takes vectors only.
+        ("a dot product of two scalars", "        return float4(dot(level, level), 0, 0, 1)"),
+        ("a dot product of two scalar literals", "        return float4(dot(1, 0f), 0, 0, 1)"),
+        // A range whose ends differ in type: the loop variable takes their
+        // common type, so the ends are converted to it.
+        ("a loop over a range whose ends differ in type", "        var total = 0f\n        for (i in 3f .. 4) {\n            total += i\n        }\n\n        return float4(total, 0, 0, 1)"),
+    ]
+}
+
+@test(arguments: shapes())
+fn theModuleIsValid(_ what: String, _ body: String) async throws {
+    try skip(if: !validatorInstalled(), validatorMissing)
+    let unit = await one("package A\n\nstruct Ray {\n    var origin: float3\n    var direction: float3\n\n    func At(t: float): float3 => origin + direction * t\n}\n\nshader S {\n    var level: float\n    var count: int\n    var index: uint\n    var colour: float3\n    var rotation: mat3\n    var albedo: Texture2D\n    var linear: Sampler\n\n    [FragmentShader]\n    func Fragment(): float4 {\n\(body)\n    }\n}\n")
+    expect(!what.isEmpty)
+    expect(!unit.code.isEmpty)
+}
+
+// A signed literal broadcast into an unsigned vector converts on the way:
+// the splat whose conversion is a signedness change, an OpBitcast, the path
+// that would have taken the result type had the splat not handed it the
+// component (`OpCompositeConstruct %v3uint %int_1 %int_1 %int_1`).
+@test
+fn aSignedLiteralBroadcastIntoAnUnsignedVectorIsValid() async throws {
+    try skip(if: !validatorInstalled(), validatorMissing)
+    let listing = await fragment("        return float4(Weigh(1), 0, 0, 1)", members: "    func Weigh(id: uint3): float => float(id.x)\n")
+    expectContains("OpBitcast", listing)
+}
+
+// An integer parameter of a fragment stage is Flat, like an integer stream:
+// the decoration was once applied only where the varyings are declared, and
+// spirv-val refuses the module (VUID-StandaloneSpirv-Flat-04744).
+@test
+fn anIntegerFragmentParameterIsFlat() async throws {
+    try skip(if: !validatorInstalled(), validatorMissing)
+    let listing = await fragment("        return float4(float(tile), 0, 0, 1)", signature: "func Fragment(tile: int): float4")
+    expectContains("OpDecorate \(idNamed(listing, "in_tile")) Flat", listing)
+}
+
+// A `dot` of two scalars is a multiply: OpDot is a vector instruction and
+// the language's `dot` is not, and on one lane a dot product is the product
+// (what glslang emits for GLSL's own). Both halves: an OpFMul, no OpDot.
+@test
+fn aDotOfTwoScalarsIsAMultiply() async throws {
+    try skip(if: !validatorInstalled(), validatorMissing)
+    let listing = await fragment("        return float4(dot(level, level), 0, 0, 1)", members: "    var level: float\n")
+    expectContains("OpFMul", listing)
+    expectDoesNotContain("OpDot", listing)
+}
+
+// The vector case still reaches OpDot: a fix that answered every `dot` with
+// a multiply would pass the test above and be wrong on every shipped shader.
+@test
+fn aDotOfTwoVectorsIsStillADotProduct() async throws {
+    try skip(if: !validatorInstalled(), validatorMissing)
+    let listing = await fragment("        return float4(dot(colour, colour), 0, 0, 1)", members: "    var colour: float3\n")
+    expectContains("OpDot", listing)
+}
+
+// The stage changes what is legal (derivatives and implicit levels are
+// fragment-only), so a vertex stage gets its own run.
+@test
+fn aVertexStageWithTheSameBodyIsValidToo() async throws {
+    try skip(if: !validatorInstalled(), validatorMissing)
+    let unit = await one(
+        """
+        package A
+
+        shader S {
+            var world: mat4
+            var albedo: Texture2D
+            var linear: Sampler
+
+            [VertexShader]
+            [Semantic("SV_Position")]
+            func Vertex(position: float3, uv: float2): float4 {
+                // Stated, as a vertex stage has no derivatives: RVN3013 warns
+                // about the other spelling.
+                val tinted = albedo.SampleLevel(linear, uv, 0f)
+                return world * float4(position * tinted.a, 1)
+            }
+        }
+
+        """
+    )
+    expectContains("OpEntryPoint Vertex", unit.code)
+}

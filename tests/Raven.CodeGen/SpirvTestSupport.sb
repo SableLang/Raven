@@ -1,0 +1,63 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module SpirvTestSupport
+
+// What the SPIR-V tests share: Vixen's SpirvTestBase. Every module these
+// make goes through spirv-val, as a binary format gives no other signal: a
+// listing can read well and still be a module no driver would load. The
+// validation does nothing where spirv-val is missing, so a test that calls
+// these says `try skip(if: !validatorInstalled(), validatorMissing)` first.
+
+import CodeGenTestSupport
+import Raven.CodeGen
+import ReferenceTools
+import Sable.Testing
+
+/// Whether `spirv-val` is installed: ReferenceTools' `validatorAvailable`,
+/// which cannot be read yet.
+public fn validatorInstalled() -> Bool {
+    // GAP: global-computed-var
+    return findTool("spirv-val") != none
+}
+
+/// Generates, validates, and gives the one unit: C#'s `One`.
+public fn one(_ source: String) async -> GeneratedSource {
+    let units = generateClean(source, "spirv")
+    require(units.count == 1, "expected one unit, got \(units.count)")
+    await validate(units[0])
+    return units[0]
+}
+
+/// The listing of a shader of one fragment entry point, validated: C#'s
+/// `Fragment`.
+public fn fragment(_ body: String, members: String = "", signature: String = "func Fragment(): float4") async -> String {
+    return await one(pixelShader(body, members: members, signature: signature)).code
+}
+
+/// The id a listing gave a name: `%11` for `OpName %11 "albedo"`. Ids are
+/// assigned as the module is built, so a test that asserts about one
+/// variable looks it up rather than hard-coding a number the next emitter
+/// change would shift.
+public fn idNamed(_ listing: String, _ name: String) -> String {
+    let found = listing.split("\n", omittingEmpty: false).filter({ $0.hasPrefix("OpName ") && $0.hasSuffix(" \"\(name)\"") })
+    require(found.count == 1, "expected one OpName of '\(name)', got \(found.count)")
+    return found[0].split(separator: ' ')[1]
+}
+
+/// A listing's lines.
+public fn lines(_ listing: String) -> String[>..] {
+    return listing.split("\n", omittingEmpty: false)
+}
+
+/// A binary's words, little-endian.
+public fn words(_ unit: GeneratedSource) -> U32[>..] {
+    let binary = unit.binary!
+    var all: U32[>..] = []
+    var i = 0
+    while i + 3 < binary.count {
+        all.append(U32(binary[i]) | (U32(binary[i + 1]) << 8) | (U32(binary[i + 2]) << 16) | (U32(binary[i + 3]) << 24))
+        i += 4
+    }
+    return all
+}

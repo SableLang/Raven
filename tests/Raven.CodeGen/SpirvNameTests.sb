@@ -1,0 +1,65 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module SpirvNameTests
+
+// Vixen's SpirvNameTests: what a name in an `OpName` may be (`SpirvNames`).
+// The bug these are for was invisible everywhere a shader is usually
+// checked: the module validated and every test passed, and then
+// vkCreateComputePipelines failed on Apple hardware, as MoltenVK makes an
+// `OpName` an MSL declaration and MSL is C++, where `and` spells `&&`.
+// Raven lowered `a && b` into a local called `and`.
+
+import CodeGenTestSupport
+import Raven.CodeGen.Spirv
+import SemanticTestSupport
+import Sable.Testing
+
+// The alternative operator spellings, which are no identifiers in C++.
+@test(arguments: ["and", "or", "not", "xor", "compl", "bitand", "not_eq"])
+fn anAlternativeOperatorSpellingIsSuffixed(_ name: String) {
+    assertEqual(SpirvNames.of(name), name + "_")
+}
+
+// C++ and MSL keywords GLSL leaves alone, which is why nothing else caught
+// them.
+@test(arguments: ["operator", "namespace", "nullptr", "constexpr", "device", "constant", "kernel"])
+fn aKeywordTheGlslListDoesNotHaveIsSuffixed(_ name: String) {
+    assertEqual(SpirvNames.of(name), name + "_")
+}
+
+// An ordinary name is left as it was: only exact matches are touched.
+@test(arguments: ["cond", "andThen", "orbit", "notify", "visibility", ""])
+fn anOrdinaryNameIsUntouched(_ name: String) {
+    assertEqual(SpirvNames.of(name), name)
+}
+
+// A shader whose `&&` guards a call emits no local a C++ compiler would
+// refuse: the right operand is a call, so it is guarded, so lowering makes a
+// local for it (the shape that occurred).
+@test
+fn aGuardedShortCircuitEmitsNoReservedName() {
+    let spirv = generateOne(
+        """
+        package A
+
+        shader S {
+            var cutoff: float = 1f
+            var hits: RWBuffer<uint>
+
+            static func Reaches(value: float): bool => value > 0f
+
+            [ComputeShader(64)]
+            func Main([Semantic("SV_DispatchThreadID")] id: uint3) {
+                if (cutoff > 0f && Reaches(float(id.x))) {
+                    hits[int(id.x)] = 1u
+                }
+            }
+        }
+        """,
+        "spirv"
+    )
+    expectContains("OpName", spirv)
+    expectDoesNotContain("\"and\"", spirv)
+    expectContains("\"and_\"", spirv)
+}

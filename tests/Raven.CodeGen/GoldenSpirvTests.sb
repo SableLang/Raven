@@ -1,0 +1,121 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module GoldenSpirvTests
+
+// Vixen's GoldenSpirvTests. The golden is the listing rather than the bytes
+// (a diff of 4 kB of hex tells a reviewer nothing), and the listing is
+// rendered from the instructions that are encoded, so it cannot say one
+// thing while the binary holds another. The goldens are C#'s, as they are:
+// tests/fixtures/<name>.<stage>.spvasm.
+
+import Raven.Binding
+import Raven.CodeGen
+import Raven.CodeGen.Targets
+import Raven.Diagnostics
+import Raven.IR
+import Raven.Lowering
+import Raven.Parsing
+import RavenTestSupport
+import ReferenceTools
+import SemanticTestSupport
+import SpirvTestSupport
+import Sable.IO
+import Sable.Testing
+
+// Every generated stage of a fixture; the backend must report no error.
+fn compile(_ name: String) -> GeneratedSource[>..] {
+    let source = readFile("tests/fixtures/\(name).rvn")
+    let tree = RavenSyntaxTree.parse(source, path: "\(name).rvn")
+    expectEmpty(tree.diagnostics)
+    let compilation = Compilation.create("Test", [tree])
+    expectEmpty(compilation.getDiagnostics())
+    let bag = DiagnosticBag()
+    let irModule = Lowerer.lower(compilation, bag)
+    _ = IrVerifier.verify(irModule, bag)
+    let generated = TargetBackends.create("spirv")!.generate(irModule, bag)
+    let errors = bag.toArray().filter({ $0.isError })
+    expect(errors.isEmpty, listing(errors))
+    return generated
+}
+
+// Every stage, refusing a compile that made none: a loop over nothing
+// asserts nothing and reports a pass.
+fn stages(_ name: String) -> GeneratedSource[>..] {
+    let generated = compile(name)
+    require(!generated.isEmpty, "Compiling '\(name)' generated no stages, so the loop over them asserts nothing and the test reports a pass. An empty result is the failure this test exists to name.")
+    return generated
+}
+
+fn suffix(_ unit: GeneratedSource) -> String {
+    return ShaderStageNames.suffix(unit.stage)
+}
+
+// Every generated stage against the listing committed for it. The count is
+// part of it: C#'s GoldenFile.Set refused a set that compared nothing.
+@test(arguments: ["lambert"])
+fn matchesGolden(_ name: String) {
+    var compared = 0
+    for unit in compile(name) {
+        assertEqualText(unit.code, readFile("tests/fixtures/\(name).\(suffix(unit)).spvasm"))
+        compared += 1
+    }
+    expect(compared > 0, "no golden was compared")
+}
+
+// SPIR-V the reference validator accepts, under Vulkan's rules rather than
+// the universal ones.
+@test(arguments: ["lambert"])
+fn passesSpirvVal(_ name: String) async throws {
+    try skip(if: !validatorInstalled(), validatorMissing)
+    for unit in stages(name) {
+        await validate(unit)
+    }
+}
+
+// Every line's first opcode, in order, ignoring ids and operands: C#'s
+// `\b(Op[A-Za-z0-9]+)`, matched once a line.
+fn opcodes(_ listing: String) -> String[>..] {
+    var found: String[>..] = []
+    for line in listing.split("\n", omittingEmpty: false) {
+        let characters = line.toArray()
+        var i = 0
+        while i + 2 < characters.count {
+            let atBoundary = i == 0 || !(characters[i - 1].isLetter || characters[i - 1].isDigit || characters[i - 1] == '_')
+            if atBoundary && characters[i] == 'O' && characters[i + 1] == 'p' && isAlphanumeric(characters[i + 2]) {
+                var op = "Op"
+                var end = i + 2
+                while end < characters.count && isAlphanumeric(characters[end]) {
+                    op += "\(characters[end])"
+                    end += 1
+                }
+                found.append(op)
+                break
+            }
+            i += 1
+        }
+    }
+    return found
+}
+
+fn isAlphanumeric(_ c: Char) -> Bool {
+    return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')
+}
+
+// The listing checked against a real disassembler: if the two agree on the
+// whole opcode sequence, the words encoded are the words the listing claims,
+// the one thing a hand-written encoder can get wrong with nothing noticing.
+@test(arguments: ["lambert"])
+fn theListingAgreesWithARealDisassembler(_ name: String) async throws {
+    let disassembler = findTool("spirv-dis")
+    try skip(if: disassembler == none, "spirv-dis is not on PATH (brew install spirv-tools, apt-get install spirv-tools), so the listing was not cross-checked against a real disassembler.")
+    for unit in stages(name) {
+        let directory = try Temp.directory(startingWith: "raven-")
+        let path = directory.path.appending("\(name).\(suffix(unit)).spv")
+        try File.writeBytes(path, unit.binary!)
+        let result = await run(disassembler!, ["--no-color", "--raw-id", "\(path)"])
+        _ = try? directory.remove()
+        require(result.exitCode == 0, result.log)
+        assertEqual(opcodes(result.log), opcodes(unit.code))
+    }
+}

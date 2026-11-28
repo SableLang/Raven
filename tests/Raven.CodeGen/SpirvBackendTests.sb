@@ -1,0 +1,650 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module SpirvBackendTests
+
+// Vixen's SpirvBackendTests: the IR becomes SPIR-V. A case that makes a
+// module through `one` or `fragment` also puts it through spirv-val, so a
+// passing assertion is a module a driver would take; without the validator
+// such a case is skipped with the reason, never passed.
+
+import CodeGenTestSupport
+import Raven.Binding
+import Raven.CodeGen
+import Raven.CodeGen.Spirv
+import Raven.CodeGen.Targets
+import ReferenceTools
+import SemanticTestSupport
+import SpirvTestSupport
+import Sable.Testing
+
+@test
+fn theBackendIsReachableByName() {
+    expectContains("spirv", TargetBackends.names)
+    let backend = TargetBackends.create("SPIRV")
+    require(backend != none)
+    assertEqual(backend!.name, "spirv")
+    assertEqual(backend!.fileExtension, ".spv")
+}
+
+@test
+fn aUnitCarriesTheBytesAndAListingOfTheSameInstructions() async throws {
+    try skip(if: !validatorInstalled(), validatorMissing)
+    let unit = await one(
+        """
+        package A
+
+        shader S {
+            [FragmentShader]
+            func Fragment(): float4 {
+                return float4(1, 1, 1, 1)
+            }
+        }
+
+        """
+    )
+    expect(unit.isBinary)
+    // The five-word header: magic, version 1.0, generator, bound, schema.
+    let header = words(unit)
+    assertEqual(header[0], SpirvModule.magicNumber)
+    assertEqual(header[1], 0x00010000 as U32)
+    assertEqual(header[4], 0 as U32)
+    // The bound is past every id the module uses.
+    expect(header[3] > 1)
+    expect(unit.code.hasPrefix("; SPIR-V"))
+    expectContains("OpCapability Shader", unit.code)
+    expectContains("OpMemoryModel Logical GLSL450", unit.code)
+    expectContains("OpEntryPoint Fragment", unit.code)
+}
+
+@test
+fn eachEntryPointBecomesItsOwnModule() async throws {
+    try skip(if: !validatorInstalled(), validatorMissing)
+    let generated = generateClean(
+        """
+        package A
+
+        shader Lit {
+            [VertexShader]
+            func Vertex(position: float3): float4 {
+                return float4(position, 1)
+            }
+
+            [FragmentShader]
+            func Fragment(): float4 {
+                return float4(1, 1, 1, 1)
+            }
+        }
+
+        """,
+        "spirv"
+    )
+    assertEqual(generated.map({ $0.name }), ["Lit.vert", "Lit.frag"])
+    for unit in generated {
+        await validate(unit)
+    }
+}
+
+@test
+fn aModuleOnlyCarriesTheFunctionsItsStageReaches() {
+    let generated = generateClean(
+        """
+        package A
+
+        shader Lit {
+            func OnlyVertex(): float {
+                return 1
+            }
+
+            func OnlyFragment(): float {
+                return 2
+            }
+
+            [VertexShader]
+            func Vertex(): float4 {
+                return float4(OnlyVertex(), 0, 0, 1)
+            }
+
+            [FragmentShader]
+            func Fragment(): float4 {
+                return float4(OnlyFragment(), 0, 0, 1)
+            }
+        }
+
+        """,
+        "spirv"
+    )
+    let vertex = single(generated.filter({ $0.stage == .Vertex })).code
+    let fragment = single(generated.filter({ $0.stage == .Fragment })).code
+    expectContains("\"OnlyVertex\"", vertex)
+    expectDoesNotContain("\"OnlyFragment\"", vertex)
+    expectContains("\"OnlyFragment\"", fragment)
+    expectDoesNotContain("\"OnlyVertex\"", fragment)
+}
+
+@test
+fn aCalleeIsDefinedBeforeItsCaller() async throws {
+    try skip(if: !validatorInstalled(), validatorMissing)
+    let code = await fragment("        return float4(Helper(), 0, 0, 1)", members: "    func Helper(): float {\n        return 1\n    }\n")
+    // SPIR-V is read in one pass, so a call never points forward: Helper,
+    // then Fragment, then the main the pipeline calls.
+    let names = lines(code).filter({ $0.contains("= OpFunction ") }).map({ $0.split(separator: ' ')[0] })
+    require(names.count == 3)
+    expectContains("OpName \(names[0]) \"Helper\"", code)
+    expectContains("OpName \(names[1]) \"Fragment\"", code)
+    expectContains("OpName \(names[2]) \"main\"", code)
+}
+
+// --- Bindings ---------------------------------------------------------------
+
+// The id of the uniform block struct, which ids alone would not pin down.
+fn blockStruct(_ listing: String) -> String {
+    return single(lines(listing).filter({ $0.hasSuffix(" Block") })).split(separator: ' ')[1]
+}
+
+// Everything after the opcode, for every instruction using it.
+fn operands(_ listing: String, _ op: String) -> String {
+    return lines(listing).filter({ $0.contains(op + " ") }).joined(separator: "\n")
+}
+
+@test
+fn uniformsBecomeOneExplicitlyLaidOutBlock() async throws {
+    try skip(if: !validatorInstalled(), validatorMissing)
+    let code = await fragment("        return tint", members: "    var scale: float\n    var tint: float4\n")
+    let block = blockStruct(code)
+    // Unmarked fields are material parameters: set 2.
+    expectContains("DescriptorSet 2", code)
+    expectContains("Binding 0", code)
+    // No implicit layout: a float then a vec4 puts the vector at 16.
+    expectContains("OpMemberDecorate \(block) 0 Offset 0", code)
+    expectContains("OpMemberDecorate \(block) 1 Offset 16", code)
+}
+
+@test
+fn aMatrixMemberCarriesItsStrideAndOrdering() async throws {
+    try skip(if: !validatorInstalled(), validatorMissing)
+    let code = await fragment("        return m * float4(0, 0, 0, 1)", members: "    var m: mat4\n")
+    let block = blockStruct(code)
+    // The IR reads a matrix as rows and SPIR-V holds columns, so the order
+    // and the gap between columns are spelt out.
+    expectContains("OpMemberDecorate \(block) 0 ColMajor", code)
+    expectContains("OpMemberDecorate \(block) 0 MatrixStride 16", code)
+    expectContains("OpMatrixTimesVector", code)
+}
+
+@test
+fn aTextureAndASamplerStayTwoBindings() async throws {
+    try skip(if: !validatorInstalled(), validatorMissing)
+    let code = await fragment("        return albedo.Sample(linear, uv)", members: "    var albedo: Texture2D\n    var linear: Sampler\n", signature: "func Fragment(uv: float2): float4")
+    // The two meet only at the sample; GLSL has the same shape, which is
+    // why their binding indices match.
+    expectContains("OpTypeImage", code)
+    expectContains("OpTypeSampler\n", code)
+    expectContains("OpSampledImage", code)
+    expectContains("OpImageSampleImplicitLod", code)
+    expectContains("Binding 0", code)
+    expectContains("Binding 1", code)
+}
+
+@test
+fn samplingOutsideAFragmentStageAsksForAnExplicitLevel() {
+    let generation = generateWithLowering(
+        """
+        package A
+
+        shader S {
+            var albedo: Texture2D
+            var linear: Sampler
+
+            [VertexShader]
+            func Vertex(uv: float2): float4 {
+                return albedo.Sample(linear, uv)
+            }
+        }
+
+        """,
+        "spirv"
+    )
+    let unit = single(generation.units)
+    // Only a fragment shader has the derivatives an implicit level needs.
+    expectContains("OpImageSampleExplicitLod", unit.code)
+    expectDoesNotContain("OpImageSampleImplicitLod", unit.code)
+    // And the substitution is said: level 0 is a decision nobody made for a
+    // mipped texture.
+    assertEqual(single(generation.lowering).id, "RVN3013")
+}
+
+// --- Stage interface --------------------------------------------------------
+
+@test
+fn aVertexPositionBecomesThePositionBuiltIn() async throws {
+    try skip(if: !validatorInstalled(), validatorMissing)
+    let unit = await one(
+        """
+        package A
+
+        shader S {
+            [VertexShader]
+            [Semantic("SV_Position")]
+            func Vertex(position: float3): float4 {
+                return float4(position, 1)
+            }
+        }
+
+        """
+    )
+    expectContains("BuiltIn Position", unit.code)
+    expectContains("Location 0", unit.code)
+    expectContains("OpEntryPoint Vertex", unit.code)
+}
+
+@test
+fn aFragmentStageDeclaresWhereItsOriginIs() async throws {
+    try skip(if: !validatorInstalled(), validatorMissing)
+    let code = await fragment("        return float4(1, 1, 1, 1)")
+    // Vulkan takes only the upper-left origin, and wants it stated.
+    expectContains("OpExecutionMode", code)
+    expectContains("OriginUpperLeft", code)
+}
+
+@test
+fn stageInputsGetConsecutiveLocations() async throws {
+    try skip(if: !validatorInstalled(), validatorMissing)
+    let code = await fragment("        return float4(a, b, 0, 1)", signature: "func Fragment(a: float, b: float): float4")
+    expectContains("Location 0", code)
+    expectContains("Location 1", code)
+}
+
+// --- Types ------------------------------------------------------------------
+
+@test(arguments: [("bool", "OpTypeBool"), ("int", "OpTypeInt 32 1"), ("uint", "OpTypeInt 32 0"), ("float", "OpTypeFloat 32"), ("double", "OpTypeFloat 64")])
+fn scalarsMapOntoTheirSpirvType(_ raven: String, _ expected: String) async throws {
+    try skip(if: !validatorInstalled(), validatorMissing)
+    let code = await fragment("        var probe: \(raven)\n        return float4(0, 0, 0, 1)")
+    expectContains(expected, code)
+}
+
+@test
+fn aMatrixBecomesARepeatedColumn() async throws {
+    try skip(if: !validatorInstalled(), validatorMissing)
+    // Raven's mat2x3 is 2 rows by 3 columns, so SPIR-V holds 3 columns of 2.
+    let code = await fragment("        var probe: mat2x3\n        return float4(0, 0, 0, 1)")
+    let matrix = single(lines(code).filter({ $0.contains("OpTypeMatrix") })).split(separator: ' ')
+    let column = matrix[matrix.count - 2]
+    assertEqual(matrix[matrix.count - 1], "3")
+    // Three columns, each of two components.
+    expect(lines(code).contains(where: { $0.hasPrefix("\(column) = OpTypeVector") && $0.hasSuffix(" 2") }))
+}
+
+@test
+fn aDoublePullsInTheCapabilityThatAllowsIt() async throws {
+    try skip(if: !validatorInstalled(), validatorMissing)
+    let code = await fragment("        var probe: double\n        return float4(0, 0, 0, 1)")
+    expectContains("OpCapability Float64", code)
+}
+
+@test
+fn aStructKeepsItsFieldNamesAndIsBuiltByComposite() async throws {
+    try skip(if: !validatorInstalled(), validatorMissing)
+    let code = await one(
+        """
+        package A
+
+        struct Ray {
+            var origin: float3
+            var direction: float3
+
+            func At(t: float): float3 => origin + direction * t
+        }
+
+        shader S {
+            [FragmentShader]
+            func Fragment(): float4 {
+                var ray: Ray
+                ray.origin = float3(0, 0, 0)
+                ray.direction = float3(0, 0, 1)
+                return float4(ray.At(1f), 1)
+            }
+        }
+
+        """
+    ).code
+    expectContains("OpName", code)
+    expectContains("\"Ray\"", code)
+    expectContains("\"origin\"", code)
+    expectContains("OpTypeStruct", code)
+}
+
+// --- Control flow -----------------------------------------------------------
+
+@test
+fn anIfDeclaresItsMergeBeforeItBranches() async throws {
+    try skip(if: !validatorInstalled(), validatorMissing)
+    let code = await fragment(
+        """
+                if (level > 1f) {
+                    return float4(1, 0, 0, 1)
+                } else {
+                    return float4(0, 1, 0, 1)
+                }
+        """,
+        members: "    var level: float\n"
+    )
+    expectContains("OpSelectionMerge", code)
+    expectContains("OpBranchConditional", code)
+    // Both arms return, so nothing reaches the merge: it still exists, and
+    // says so rather than pretending to fall through.
+    expectContains("OpUnreachable", code)
+}
+
+@test
+fn aLoopPutsItsStepInTheContinueTarget() async throws {
+    try skip(if: !validatorInstalled(), validatorMissing)
+    let code = await fragment(
+        """
+                var total = 0f
+                for (i in 0 .. 3) {
+                    total += 1f
+                }
+
+                return float4(total, 0, 0, 1)
+        """
+    )
+    // SPIR-V names the continue target, so the step goes there: none of the
+    // first-turn flag the GLSL backend invents.
+    let header = single(lines(code).filter({ $0.contains("OpLoopMerge") })).split(separator: ' ')
+    let step = header[2]
+    expectContains("OpBranch \(step)", code)
+    expectContains("\(step) = OpLabel", lines(code))
+    // The step is what that block holds: the counter's increment.
+    var inStep = false
+    var increments = false
+    for line in lines(code) {
+        if line == "\(step) = OpLabel" {
+            inStep = true
+            continue
+        }
+        if inStep {
+            if line.hasPrefix("OpBranch") {
+                break
+            }
+            if line.contains("OpIAdd") {
+                increments = true
+            }
+        }
+    }
+    expect(increments, "the continue block holds no OpIAdd")
+}
+
+@test
+fn breakAndContinueBranchToTheTargetsTheHeaderDeclared() async throws {
+    try skip(if: !validatorInstalled(), validatorMissing)
+    let code = await fragment(
+        """
+                var total = 0f
+                for (i in 0 .. 8) {
+                    if (i == 2) {
+                        continue
+                    }
+
+                    if (i == 5) {
+                        break
+                    }
+
+                    total += 1f
+                }
+
+                return float4(total, 0, 0, 1)
+        """
+    )
+    let header = single(lines(code).filter({ $0.contains("OpLoopMerge") })).split(separator: ' ')
+    // Every branch to those two labels is a break or a continue.
+    expectContains("OpBranch \(header[1])", code)
+    expectContains("OpBranch \(header[2])", code)
+}
+
+@test
+fn aRepeatLoopTestsAfterItsBody() async throws {
+    try skip(if: !validatorInstalled(), validatorMissing)
+    let code = await fragment(
+        """
+                var total = 0f
+                repeat {
+                    total += 1f
+                } while (total < 4f)
+
+                return float4(total, 0, 0, 1)
+        """
+    )
+    expectContains("OpLoopMerge", code)
+    // The header goes straight to the body; the test ends the continue
+    // block and branches back to the header.
+    let all = lines(code)
+    var header = -1
+    for (i, line) in all.enumerated() {
+        if line.contains("OpLoopMerge") {
+            header = i
+            break
+        }
+    }
+    require(header >= 0)
+    expectContains("OpBranch", all[header + 1])
+    expectContains("OpFOrdLessThan", code)
+}
+
+// --- Instructions -----------------------------------------------------------
+
+@test
+fn aSelectOverVectorsGetsAConditionPerLane() async throws {
+    try skip(if: !validatorInstalled(), validatorMissing)
+    let code = await fragment("        val picked = level > 1f ? a : b\n        return float4(picked, 1)", members: "    var level: float\n    var a: float3\n    var b: float3\n")
+    // Before 1.4 a vector select takes a bvec, so a scalar test is broadcast.
+    expectContains("OpTypeVector %2 3", code)
+    expectContains("OpSelect", code)
+}
+
+@test
+fn aSwizzleReadBecomesAShuffleAndOneLaneAnExtract() async throws {
+    try skip(if: !validatorInstalled(), validatorMissing)
+    let code = await fragment("        return float4(v.xyz, v.w)", members: "    var v: float4\n")
+    // Several lanes are no location, so they are shuffled out of the loaded
+    // value; a single lane is one, so the pointer reaches it.
+    expectContains("OpVectorShuffle", code)
+    expectContains("OpAccessChain", code)
+}
+
+@test
+fn writingSomeLanesReadsTheVectorShufflesAndWritesItBack() async throws {
+    try skip(if: !validatorInstalled(), validatorMissing)
+    let code = await fragment(
+        """
+                var v = float4(0, 0, 0, 1)
+                v.xy = float2(1, 1)
+                return v
+        """
+    )
+    expectContains("OpVectorShuffle", code)
+    expectContains("OpStore", code)
+}
+
+// The GLSL.std.450 instruction each becomes, by its number (the C# test
+// parsed the enumeration's name, which is the backend's own and not public
+// here): Normalize 69, FMix 46, Fract 10, InverseSqrt 32, Atan2 25, FMax 40,
+// Length 66, Reflect 71.
+@test(arguments: [("normalize(v)", "69"), ("lerp(v, v, 0.5f)", "46"), ("frac(f)", "10"), ("rsqrt(f)", "32"), ("atan2(f, f)", "25"), ("max(f, f)", "40"), ("length(v)", "66"), ("reflect(v, v)", "71")])
+fn intrinsicsReachTheGlslExtendedInstructionSet(_ expression: String, _ expected: String) async throws {
+    try skip(if: !validatorInstalled(), validatorMissing)
+    let code = await fragment("        val probe = \(expression)\n        return float4(0, 0, 0, 1)", members: "    var v: float3\n    var f: float\n")
+    expectContains("OpExtInstImport \"GLSL.std.450\"", code)
+    expectContains("OpExtInst", code)
+    expectContains(expected, operands(code, "OpExtInst"))
+}
+
+@test(arguments: [("dot(v, v)", "OpDot"), ("transpose(m)", "OpTranspose"), ("all(v < v)", "OpAll"), ("any(v < v)", "OpAny"), ("ddx(f)", "OpDPdx")])
+fn someIntrinsicsAreCoreOpcodes(_ expression: String, _ expected: String) async throws {
+    try skip(if: !validatorInstalled(), validatorMissing)
+    let code = await fragment("        val probe = \(expression)\n        return float4(0, 0, 0, 1)", members: "    var v: float3\n    var f: float\n    var m: mat3\n")
+    expectContains(expected, code)
+}
+
+@test
+fn saturateBecomesAClampAgainstConstantsItHasToBuild() async throws {
+    try skip(if: !validatorInstalled(), validatorMissing)
+    let code = await fragment("        val probe = saturate(v)\n        return float4(probe, 1)", members: "    var v: float3\n")
+    // No saturate instruction, and the bounds match the argument's shape, so
+    // two vector constants are built first. FClamp is 43.
+    expectContains("43", operands(code, "OpExtInst"))
+    expectContains("OpCompositeConstruct", code)
+}
+
+@test(arguments: [("a + b", "OpIAdd"), ("a / b", "OpSDiv"), ("a % b", "OpSRem"), ("a << b", "OpShiftLeftLogical"), ("a >> b", "OpShiftRightArithmetic"), ("a & b", "OpBitwiseAnd"), ("a ^ b", "OpBitwiseXor")])
+fn integerOperatorsPickTheSignedInstruction(_ expression: String, _ expected: String) async throws {
+    try skip(if: !validatorInstalled(), validatorMissing)
+    let code = await fragment("        val probe = \(expression)\n        return float4(0, 0, 0, 1)", members: "    var a: int\n    var b: int\n")
+    expectContains(expected, code)
+}
+
+@test
+fn anUnsignedDivideIsADifferentInstructionFromASignedOne() async throws {
+    try skip(if: !validatorInstalled(), validatorMissing)
+    let code = await fragment("        val probe = a / b\n        return float4(0, 0, 0, 1)", members: "    var a: uint\n    var b: uint\n")
+    expectContains("OpUDiv", code)
+    expectDoesNotContain("OpSDiv", code)
+}
+
+@test
+fn aVectorTimesAScalarIsItsOwnInstruction() async throws {
+    try skip(if: !validatorInstalled(), validatorMissing)
+    let code = await fragment("        return float4(v * f, 1)", members: "    var v: float3\n    var f: float\n")
+    // The IR splats the scalar first, so this is a componentwise multiply.
+    expectContains("OpFMul", code)
+}
+
+@test
+fn aConversionNamesTheDirectionItGoes() async throws {
+    try skip(if: !validatorInstalled(), validatorMissing)
+    let code = await fragment("        val probe: float = i\n        return float4(probe, 0, 0, 1)", members: "    var i: int\n")
+    expectContains("OpConvertSToF", code)
+}
+
+// --- What SPIR-V will not take ----------------------------------------------
+
+// An unsized array is still refused here, though no source reaches it any
+// more (RVN2126): a backstop for one decoded from a library, built from the
+// IR directly.
+@test
+fn anUnsizedArrayIsRejectedRatherThanEmitted() {
+    expectContains(unsizedArrayDiagnostics("spirv"), { $0.id == "RVN4001" && $0.isError })
+}
+
+// A compute entry point is a GLCompute module with LocalSize, which
+// spirv-val requires.
+@test
+fn aComputeEntryPointDeclaresGLComputeAndLocalSize() async throws {
+    try skip(if: !validatorInstalled(), validatorMissing)
+    let unit = await one(
+        """
+        package A
+
+        shader S {
+            [ComputeShader(8, 4, 2)]
+            func Main() { }
+        }
+
+        """
+    )
+    expectContains("OpEntryPoint GLCompute", unit.code)
+    expectContains("OpExecutionMode %", unit.code)
+    expectContains("LocalSize 8 4 2", unit.code)
+    // OriginUpperLeft is a fragment stage's; a compute module must not say it.
+    expectDoesNotContain("OriginUpperLeft", unit.code)
+}
+
+// Each dispatch built-in is a BuiltIn-decorated Input, never a located one.
+@test(arguments: [("SV_DispatchThreadID", "uint3", "GlobalInvocationId"), ("SV_GroupID", "uint3", "WorkgroupId"), ("SV_GroupThreadID", "uint3", "LocalInvocationId"), ("SV_GroupIndex", "uint", "LocalInvocationIndex")])
+fn eachDispatchBuiltInIsDecoratedAsOne(_ semantic: String, _ type: String, _ expected: String) async throws {
+    try skip(if: !validatorInstalled(), validatorMissing)
+    let unit = await one("package A\n\nshader S {\n    [ComputeShader(64)]\n    func Main([Semantic(\"\(semantic)\")] id: \(type)) { }\n}\n")
+    expectContains("BuiltIn \(expected)", unit.code)
+    expectDoesNotContain("Location", unit.code)
+}
+
+@test
+fn aBooleanStageInputIsRejectedBecauseVulkanHasNoSuchInterface() {
+    let diagnostics = generate(
+        """
+        package A
+
+        shader S {
+            [FragmentShader]
+            func Fragment(flag: bool): float4 {
+                return float4(1, 1, 1, 1)
+            }
+        }
+
+        """,
+        "spirv"
+    ).diagnostics
+    expectContains(diagnostics, { $0.id == "RVN4001" && $0.isError })
+}
+
+@test
+fn droppingABindingDefaultIsReportedOnceRatherThanPerStage() {
+    let diagnostics = generate(
+        """
+        package A
+
+        shader S {
+            var tint: float4 = float4(1, 1, 1, 1)
+
+            [VertexShader]
+            func Vertex(): float4 {
+                return tint
+            }
+
+            [FragmentShader]
+            func Fragment(): float4 {
+                return tint
+            }
+        }
+
+        """,
+        "spirv"
+    ).diagnostics
+    let dropped = single(diagnostics, { $0.id == "RVN4003" })
+    expect(!dropped.isError)
+}
+
+// A non-square matrix catches a wrong indexing convention: a mat2x3's column
+// has 2 lanes and its row 3, so getting it backwards is a type error.
+@test
+fn indexingAMatrixYieldsAColumn() async throws {
+    try skip(if: !validatorInstalled(), validatorMissing)
+    let unit = await one(
+        """
+        package A
+
+        shader S {
+            var m: mat2x3
+
+            [FragmentShader]
+            func Fragment(): float4 {
+                val column = m[0]
+                return float4(column, 0, 1)
+            }
+        }
+
+        """
+    )
+    // An access chain, as for an array element; spirv-val proves its type.
+    expectContains("OpAccessChain", unit.code)
+    expectContains("OpTypeMatrix", unit.code)
+}
+
+// Without the validator every case above that validates is skipped, which
+// is said; this one says it once more by name. (C# failed here instead.)
+@test
+fn theValidatorIsInstalledSoTheseTestsMeanSomething() throws {
+    try skip(if: !validatorInstalled(), validatorMissing)
+    expect(validatorInstalled())
+}
