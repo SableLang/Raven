@@ -1,0 +1,197 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module ComputeTests
+
+import Raven.Binding
+import Raven.Diagnostics
+import Raven.Parsing
+import Raven.Syntax
+import RavenTestSupport
+import Sable.Syntax
+import SemanticTestSupport
+import Sable.Testing
+
+let members = """
+        var scale: float
+
+    """
+
+@test
+fn aWorkgroupSizeBindsOntoTheEntryPoint() {
+    let compilation = compileWith("[ComputeShader(8, 4, 2)]", "func Main()")
+    expectEmpty(compilation.getDiagnostics())
+
+    let entryPoint = single(compilation.getEntryPoints())
+    assertEqualCs(ShaderStage.Compute, entryPoint.stage())
+    assertEqualCs(WorkgroupSize(x: 8, y: 4, z: 2), entryPoint.workgroupSize())
+}
+
+/// <summary>
+///     One or two dimensions is enough; the rest are 1. A 1-D dispatch is the common case and
+///     should not have to spell two dimensions it does not use.
+/// </summary>
+@test(arguments: [("[ComputeShader(64)]", 64, 1, 1), ("[ComputeShader(16, 16)]", 16, 16, 1), ("[ComputeShader(4, 4, 4)]", 4, 4, 4)])
+fn omittedWorkgroupDimensionsAreOne(_ attribute: String, _ x: Int, _ y: Int, _ z: Int) {
+    let compilation = compileWith(attribute, "func Main()")
+    expectEmpty(compilation.getDiagnostics())
+
+    let entryPoint = single(compilation.getEntryPoints())
+    assertEqualCs(WorkgroupSize(x: x, y: y, z: z), entryPoint.workgroupSize())
+}
+
+/// <summary>
+///     A missing size is an error, not a default of <c>(1, 1, 1)</c>.
+/// </summary>
+/// <remarks>
+///     The distinction that matters: a default would compile and run and be wrong by whatever
+///     factor the author assumed, and no later stage could tell a guessed size from a chosen
+///     one.
+/// </remarks>
+@test
+fn aComputeStageWithoutAWorkgroupSizeIsRefused() {
+    let diagnostics = compileWith("[ComputeShader]", "func Main()").getDiagnostics()
+    expectContains(diagnostics, { $0.id == "RVN2104" && $0.isError })
+}
+
+/// <summary>
+///     A size that cannot be read is its own error, distinct from an absent one — a
+///     non-literal, a non-positive value, a named argument, or a fourth dimension.
+/// </summary>
+@test(arguments: ["[ComputeShader(0)]", "[ComputeShader(-4)]", "[ComputeShader(8, 0, 1)]", "[ComputeShader(1, 1, 1, 1)]", "[ComputeShader(y: 8)]", "[ComputeShader(\"8\")]", "[ComputeShader(8f)]"])
+fn aWorkgroupSizeThatCannotBeReadIsRefused(_ attribute: String) {
+    let diagnostics = compileWith(attribute, "func Main()").getDiagnostics()
+    expectContains(diagnostics, { $0.id == "RVN2105" && $0.isError })
+}
+
+/// <summary>
+///     ⚠ A dimension may be a <c>const</c> and not only a literal — including one whose value is
+///     an expression over other constants, which is how the number a reduction is built around is
+///     actually spelled.
+/// </summary>
+/// <remarks>
+///     <para>
+///         The shape is <c>ScreenProbeResolve.rvn</c>'s and <c>VisibilityTiles.rvn</c>'s: a
+///         <c>const val</c> sizes a <c>groupshared</c> array and the same number sizes the
+///         workgroup that fills it. Refusing the constant here made the shader write the number
+///         twice, and the two spellings can disagree <em>in the safe-looking direction</em> — a
+///         workgroup narrower than its array never loads the texels the missing lanes would have,
+///         so the reduction is over fewer terms and the answer is a fraction of the truth, with no
+///         diagnostic and no validation error.
+///     </para>
+///     <para>
+///         The last case is the one the array length one line above already accepted, which is
+///         what made the refusal look arbitrary: the same folder answers both.
+///     </para>
+/// </remarks>
+@test(arguments: [("Lanes", 64, 1, 1), ("Side, Side", 8, 8, 1), ("Side, Side, Half", 8, 8, 4), ("Side * Side", 64, 1, 1), ("Half + Half", 8, 1, 1)])
+fn aWorkgroupDimensionMayBeAFoldedConstant(_ arguments: String, _ x: Int, _ y: Int, _ z: Int) {
+    let compilation = computeWithConstants("[ComputeShader(\(arguments))]")
+    expectEmpty(compilation.getDiagnostics())
+
+    let entryPoint = single(compilation.getEntryPoints())
+    assertEqualCs(WorkgroupSize(x: x, y: y, z: z), entryPoint.workgroupSize())
+}
+
+/// <summary>
+///     ⚠ Folding is not a loosening: the rule is still "a positive integer", now asked of the
+///     value rather than of the spelling.
+/// </summary>
+/// <remarks>
+///     <para>
+///         A <c>const</c> that folds to zero or to a float is the same mistake as the literal, and
+///         a <c>var</c> has no compile-time value at all — a uniform the host writes is not a
+///         workgroup size, and taking one would have been the loosening this is not.
+///     </para>
+///     <para>
+///         ⚠ <b>Only two of the four discriminate.</b> Sabotaging the fold into an accept-anything
+///         turns <c>Fraction</c> and <c>Runtime</c> red and leaves the two zeroes green, because
+///         <see cref="WorkgroupSize.IsInvalid" /> refuses a non-positive dimension a second time
+///         downstream. They are kept anyway — they say what the rule is — but the two that bite
+///         are the two that carry it.
+///     </para>
+/// </remarks>
+@test(arguments: ["[ComputeShader(Zero)]", "[ComputeShader(Side - Side)]", "[ComputeShader(Fraction)]", "[ComputeShader(Runtime)]"])
+fn aWorkgroupDimensionThatDoesNotFoldToAPositiveIntegerIsRefused(_ attribute: String) {
+    let diagnostics = computeWithConstants(attribute).getDiagnostics()
+    expectContains(diagnostics, { $0.id == "RVN2105" && $0.isError })
+}
+
+/// <summary>
+///     A size on a graphics stage warns rather than being ignored: only a compute dispatch has
+///     workgroups, so the author believes something untrue.
+/// </summary>
+@test
+fn aWorkgroupSizeOnAGraphicsStageWarns() {
+    let diagnostics = compileWith("[VertexShader(8, 8, 1)]", "func Vertex(): float4").getDiagnostics()
+
+    let warning = single(diagnostics, { $0.id == "RVN2106" })
+    expectNot(warning.isError)
+}
+
+@test(arguments: [("SV_DispatchThreadID", "uint3"), ("SV_GroupID", "uint3"), ("SV_GroupThreadID", "uint3"), ("SV_GroupIndex", "uint")])
+fn eachDispatchBuiltInBinds(_ semantic: String, _ type: String) {
+    let compilation = compileWith(
+        "[ComputeShader(64)]",
+        "func Main([Semantic(\"\(semantic)\")] id: \(type))"
+    )
+
+    expectEmpty(compilation.getDiagnostics())
+}
+
+/// <summary>
+///     A dispatch coordinate is unsigned in both targets, so a signed declaration is refused
+///     rather than silently converted — which would put a conversion nobody wrote between the
+///     built-in and its first use.
+/// </summary>
+@test(arguments: [("SV_DispatchThreadID", "int3"), ("SV_DispatchThreadID", "uint"), ("SV_GroupIndex", "uint3"), ("SV_GroupIndex", "int")])
+fn aDispatchBuiltInWithTheWrongTypeIsRefused(_ semantic: String, _ type: String) {
+    let diagnostics = compileWith(
+        "[ComputeShader(64)]",
+        "func Main([Semantic(\"\(semantic)\")] id: \(type))"
+    )
+        .getDiagnostics()
+
+    expectContains(diagnostics, { $0.id == "RVN2109" && $0.isError })
+}
+
+@test
+fn aSemanticThatNamesNoBuiltInIsRefused() {
+    let diagnostics = compileWith("[ComputeShader(64)]", "func Main([Semantic(\"SV_Position\")] id: uint3)")
+        .getDiagnostics()
+
+    expectContains(diagnostics, { $0.id == "RVN2108" && $0.isError })
+}
+
+/// <summary>
+///     A compute parameter with no semantic is refused: there are no vertex attributes to feed
+///     it, so it would be a location nothing binds.
+/// </summary>
+@test
+fn aPlainComputeParameterIsRefused() {
+    let diagnostics = compileWith("[ComputeShader(64)]", "func Main(x: float)").getDiagnostics()
+    expectContains(diagnostics, { $0.id == "RVN2107" && $0.isError })
+}
+
+/// <summary>And a return value is refused, because there is no framebuffer to take it.</summary>
+@test
+fn aComputeReturnValueIsRefused() {
+    let diagnostics = compileWith("[ComputeShader(64)]", "func Main(): float4").getDiagnostics()
+    expectContains(diagnostics, { $0.id == "RVN2107" && $0.isError })
+}
+
+fn constantSource(_ attribute: String) -> String {
+    return "package A\n\nshader S {\n    const val Side = 8\n    const val Lanes = Side * Side\n    const val Half = 4\n    const val Zero = 0\n    const val Fraction = 8f\n\n    var Runtime: int\n\n    \(attribute)\n    func Main() {\n    }\n}\n"
+}
+
+fn computeWithConstants(_ attribute: String) -> Compilation {
+    return Compilation.create("Test", [RavenSyntaxTree.parse(constantSource(attribute), path: "Test.rvn")])
+}
+
+fn compileWith(_ attribute: String, _ signature: String) -> Compilation {
+    let source = "package A\n\nshader S {\n\(members)    \(attribute)\n    \(signature) {\n    }\n}\n"
+    return Compilation.create("Test", [RavenSyntaxTree.parse(source, path: "Test.rvn")])
+}
+
+// The shipped compute example, so the tests and the file cannot drift.
+let example: String = readFile("Library/Example2.rvn")

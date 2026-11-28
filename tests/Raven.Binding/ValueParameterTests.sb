@@ -1,0 +1,146 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module ValueParameterTests
+
+import Raven.Binding
+import Raven.Diagnostics
+import Raven.Parsing
+import SemanticTestSupport
+import Sable.Testing
+
+let blur = """
+    package A
+
+    shader Blur<val TapCount: int> {
+        var source: float4
+
+        func Filter(): float4 {
+            var total = source
+            for (i in 0..TapCount) {
+                total = total + source
+            }
+
+            return total
+        }
+    }
+
+    """
+
+@test
+fn aValueParameterIsAConstantMemberNotATypeParameter() {
+    let compilation = bindWith(blur, PermutationValues.parse(["TapCount=4"]))
+    let shader = findType(compilation, "Blur")
+
+    // Arity is unchanged: `Blur` does not take a type argument.
+    expectEmpty(shader.typeParameters())
+
+    let parameter = parameterNamed(compilation, "Blur", "TapCount")
+    expect(parameter.isConst())
+    assertEqualCs(ConstantValue.Int(4), parameter.constantValue())
+
+    // And it is not data on the target.
+    assertEqualCs(ResourceKind.None, parameter.resourceKind())
+}
+
+@test
+fn aQualifiedValueWinsOverABareOne() {
+    let compilation = bindWith(blur, PermutationValues.parse(["TapCount=4", "Blur.TapCount=9"]))
+
+    assertEqualCs(ConstantValue.Int(9), parameterNamed(compilation, "Blur", "TapCount").constantValue())
+}
+
+/// <summary>
+///     A value parameter changes codegen, so it belongs in the cache key for the same
+///     reason a permutation key does.
+/// </summary>
+// aReadValueParameterIsReportedAsUsed waits for lowering (phase 3): a value
+// is recorded as used when it is read, which lowering does.
+@test
+fn aValueParameterWithNoValueIsRejected() {
+    let diagnostic = single(diagnosticsWith(blur, PermutationValues.empty))
+
+    assertEqualCs("RVN2082", diagnostic.id)
+    expectContains("TapCount", diagnostic.message)
+}
+
+@test
+fn aValueParameterOutsideAShaderIsRejected() {
+    _ = assertDiagnostics(
+        """
+        package A
+
+        struct S<val N: int> {
+        }
+
+        """, ["RVN2080"])
+}
+
+@test(arguments: ["float", "float4"])
+fn aValueParameterOfAnUnsupportedTypeIsRejected(_ type: String) {
+    _ = assertDiagnostics(
+        """
+        package A
+
+        shader S<val Scale: \(type)> {
+        }
+
+        """, ["RVN2081"])
+}
+
+@test
+fn aValueOfTheWrongTypeIsRejected() {
+    let diagnostic = single(diagnosticsWith(blur, PermutationValues.parse(["TapCount=true"])))
+
+    assertEqualCs("RVN2083", diagnostic.id)
+}
+
+/// <summary>
+///     Semantic only, deliberately: an uninstantiated <c>Box&lt;T&gt;</c> has no target
+///     representation and does not lower, which is correct and unrelated to this claim.
+/// </summary>
+@test
+fn anOrdinaryTypeParameterStillWorksBesideAValueOne() {
+    let tree = RavenSyntaxTree.parse(
+        """
+        package A
+
+        struct Box<T> {
+            var value: T
+        }
+
+        shader S<val N: int> {
+            var tint: float4
+        }
+
+        """,
+        path: "Test.rvn"
+    )
+
+    let compilation = Compilation.create("Test", PermutationValues.parse(["N=1"]), [tree])
+    expectEmpty(compilation.getDiagnostics())
+
+    single(findType(compilation, "Box").typeParameters())
+    expectEmpty(findType(compilation, "S").typeParameters())
+}
+
+// The compilation of the source with those values, which must bind clean:
+// C#'s LowerWith without the lowering (phase 3); its tests that read the
+// module wait for that phase.
+fn bindWith(_ source: String, _ values: PermutationValues) -> Compilation {
+    let tree = RavenSyntaxTree.parse(source, path: "Test.rvn")
+    expectEmpty(tree.diagnostics)
+    let compilation = Compilation.create("Test", values, [tree])
+    expectEmpty(compilation.getDiagnostics())
+    return compilation
+}
+
+fn diagnosticsWith(_ source: String, _ values: PermutationValues) -> Diagnostic[>..] {
+    let tree = RavenSyntaxTree.parse(source, path: "Test.rvn")
+    expectEmpty(tree.diagnostics)
+    return Compilation.create("Test", values, [tree]).getDiagnostics()
+}
+
+fn parameterNamed(_ compilation: Compilation, _ shader: String, _ name: String) -> FieldSymbol {
+    return require(member(findType(compilation, shader), name) as? FieldSymbol)
+}

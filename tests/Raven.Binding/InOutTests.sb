@@ -1,0 +1,175 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module InOutTests
+
+import Raven.Binding
+import Raven.Diagnostics
+import Raven.Parsing
+import Raven.Syntax
+import RavenTestSupport
+import Sable.Syntax
+import SemanticTestSupport
+import Sable.Testing
+
+let surface = """
+    package A
+
+    struct Surface {
+        var color: float3
+        var roughness: float
+    }
+
+    struct Feature {
+        static func Apply(inout s: Surface, tint: float3) {
+            s.color = s.color * tint
+            s.roughness = saturate(s.roughness + 0.25f)
+        }
+    }
+
+    shader Lit {
+        var baseColor: float3
+
+        [FragmentShader]
+        [Semantic("SV_Target")]
+        func Fragment(): float4 {
+            var s: Surface
+            s.color = baseColor
+            s.roughness = 0.5f
+
+            Feature.Apply(s, float3(0.5f, 1f, 2f))
+
+            return float4(s.color, s.roughness)
+        }
+    }
+
+    """
+
+@test
+fn anInOutParameterParsesAndRoundTrips() {
+    let tree = RavenSyntaxTree.parse(surface, path: "Test.rvn")
+    expectEmpty(tree.diagnostics)
+    assertEqualCs(surface, tree.root.fullText)
+}
+
+@test
+fn theDirectionReachesTheSymbol() {
+    let compilation = Compilation.create("Test", [RavenSyntaxTree.parse(surface, path: "Test.rvn")])
+    expectEmpty(compilation.getDiagnostics())
+
+    let apply = findMethod(compilation, "Feature", "Apply")
+
+    assertEqualCs(RefKind.InOut, apply.parameters()[0].refKind())
+    assertEqualCs(RefKind.None, apply.parameters()[1].refKind())
+
+    // And it shows in the signature, so a diagnostic naming the method says which way it passes.
+    expectContains("inout s: A.Surface", apply.toDisplayString())
+}
+
+/// <summary>
+///     A literal has no storage to write back to.
+/// </summary>
+/// <remarks>
+///     Reported after overload resolution rather than as part of it, so the message names the
+///     parameter. Folding it into applicability would say "no overload applies", which is true
+///     and useless.
+/// </remarks>
+@test
+fn aLiteralArgumentIsRefused() {
+    expectContains(diagnoseBody("Take(1f)"), { $0.id == "RVN2110" && $0.isError })
+}
+
+/// <summary>A `val` is assignable nowhere, and reuses the read-only message.</summary>
+@test
+fn aReadOnlyArgumentIsRefusedWithTheAssignmentsReason() {
+    let diagnostics = diagnoseBody("val locked = 2f\n        Take(locked)")
+    expectContains(diagnostics, { $0.id == "RVN2040" && $0.isError })
+}
+
+/// <summary>
+///     A widening conversion is refused, which is the rule people are surprised by.
+/// </summary>
+/// <remarks>
+///     `int` to `inout float` would have to narrow back on the way out, losing whatever the
+///     callee wrote. Overload resolution lets the implicit conversion through — correct for a
+///     by-value parameter — so this is checked separately and reports the operand's type rather
+///     than the wrapper's.
+/// </remarks>
+@test
+fn aWidenedArgumentIsRefused() {
+    let diagnostics = diagnoseBody("var i = 3\n        Take(i)")
+    let error = single(diagnostics, { $0.id == "RVN2111" })
+    expectContains("'int'", error.message)
+    expectContains("'float'", error.message)
+}
+
+@test
+fn anInOutParameterCannotHaveADefault() {
+    let diagnostics = compileSource(
+        """
+        package A
+
+        struct S {
+            static func Take(inout x: float = 1f) { }
+        }
+
+        """
+    )
+
+    expectContains(diagnostics, { $0.id == "RVN2113" && $0.isError })
+}
+
+@test
+fn anOperatorParameterCannotBeInOut() {
+    let diagnostics = compileSource(
+        """
+        package A
+
+        struct S {
+            var v: float
+
+            S operator +(inout a: S, b: S) => a
+        }
+
+        """
+    )
+
+    expectContains(diagnostics, { $0.id == "RVN2114" && $0.isError })
+}
+
+/// <summary>
+///     An entry point's parameters come from the pipeline, which has nowhere to copy back to.
+/// </summary>
+@test
+fn anEntryPointParameterCannotBeInOut() {
+    let diagnostics = compileSource(
+        """
+        package A
+
+        shader S {
+            [FragmentShader]
+            [Semantic("SV_Target")]
+            func Fragment(inout uv: float2): float4 {
+                return float4(uv, 0f, 1f)
+            }
+        }
+
+        """
+    )
+
+    expectContains(diagnostics, { $0.id == "RVN2112" && $0.isError })
+}
+
+// The diagnostics of the source's compilation.
+fn compileSource(_ source: String) -> Diagnostic[>..] {
+    return Compilation.create("Test", [RavenSyntaxTree.parse(source, path: "Test.rvn")]).getDiagnostics()
+}
+
+// The diagnostics of a body beside a static `Take(inout x: float)`.
+fn diagnoseBody(_ body: String) -> Diagnostic[>..] {
+    return compileSource("package A\n\nstruct S {\n    static func Take(inout x: float) {\n        x = 1f\n    }\n\n    static func Uses() {\n        \(body)\n    }\n}\n")
+}
+
+fn findMethod(_ compilation: Compilation, _ type: String, _ method: String) -> MethodSymbol {
+    return require(member(findType(compilation, type), method) as? MethodSymbol)
+}

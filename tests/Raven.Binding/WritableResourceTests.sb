@@ -1,0 +1,219 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module WritableResourceTests
+
+import Raven.Binding
+import Raven.Diagnostics
+import Raven.Parsing
+import Raven.Syntax
+import RavenTestSupport
+import Sable.Syntax
+import SemanticTestSupport
+import Sable.Testing
+
+let simulate = """
+    package A
+
+    struct Particle {
+        var position: float3
+        var life: float
+        var velocity: float3
+        var size: float
+    }
+
+    shader Simulate {
+        var deltaTime: float = 0.016f
+        var gravity: float3
+
+        var particles: RWBuffer<Particle>
+        var spawn: Buffer<Particle>
+
+        [ComputeShader(64)]
+        func Main([Semantic("SV_DispatchThreadID")] id: uint3) {
+            val i = int(id.x)
+            if (i >= particles.Length) {
+                return
+            }
+
+            var p = particles[i]
+
+            if (p.life <= 0f) {
+                p = spawn[i]
+            }
+
+            p.velocity = p.velocity + gravity * deltaTime
+            p.position = p.position + p.velocity * deltaTime
+            p.life = p.life - deltaTime
+
+            particles[i] = p
+        }
+    }
+
+    """
+
+@test
+fn aBufferParsesAndRoundTrips() {
+    let tree = RavenSyntaxTree.parse(simulate, path: "Test.rvn")
+    expectEmpty(tree.diagnostics)
+    assertEqualCs(simulate, tree.root.fullText)
+}
+
+@test
+fn theElementTypeAndDirectionReachTheSymbol() {
+    let compilation = Compilation.create("Test", [RavenSyntaxTree.parse(simulate, path: "Test.rvn")])
+    expectEmpty(compilation.getDiagnostics())
+
+    let writable = require(fieldOf(compilation, "particles").type() as? BufferTypeSymbol)
+    expect(writable.isWritable)
+    expect(writable.isWritableResource)
+    assertEqualCs("Particle", writable.elementType.name)
+    assertEqualCs("RWBuffer<A.Particle>", writable.toDisplayString())
+
+    let readOnly = require(fieldOf(compilation, "spawn").type() as? BufferTypeSymbol)
+    expectNot(readOnly.isWritable)
+    expectNot(readOnly.isWritableResource)
+    assertEqualCs("Buffer<A.Particle>", readOnly.toDisplayString())
+
+    // Read-only and read-write are different types: one descriptor, but a store into the first
+    // is an error, so making them equal would make the error unreachable.
+    expect(!readOnly.equals(writable))
+    assertEqualCs(ResourceKind.StorageBuffer, writable.resourceKind)
+}
+
+/// <summary>
+///     A buffer's element has to be something the host can lay out in memory.
+/// </summary>
+/// <remarks>
+///     A texture or a sampler is a descriptor rather than a value and has no bytes to lay out; a
+///     nested buffer is a second descriptor, which is what a pointer would be and Raven has none.
+/// </remarks>
+@test(arguments: ["Buffer<Texture2D>", "Buffer<Sampler>", "RWBuffer<Texture2D>"])
+fn anElementWithNoLayoutIsRefused(_ type: String) {
+    expectContains(declare("var data: \(type)"), { $0.id == "RVN2118" && $0.isError })
+}
+
+/// <summary>
+///     A nested buffer is refused by the element rule, not by the shift token.
+/// </summary>
+/// <remarks>
+///     Worth its own test because it used to be the other way round:
+///     <c>Buffer&lt;Buffer&lt;float&gt;&gt;</c> ends in a <c>&gt;&gt;</c>, the parser did not
+///     split it, and a type error came back as <c>RVN1001</c> — a syntax error about a
+///     construct whose syntax was fine. Now that the parser splits it
+///     (<see cref="NestedGenericTests" />), the diagnostic is about the type, which is what
+///     the author has to change.
+/// </remarks>
+@test
+fn aNestedBufferIsRefusedByTheElementCheck() {
+    let diagnostics = declare("var data: Buffer<Buffer<float>>")
+
+    expectContains(diagnostics, { $0.id == "RVN2118" && $0.isError })
+    expectDoesNotContain(diagnostics, { $0.id == "RVN1001" })
+}
+
+@test
+fn aBufferNeedsExactlyOneElementType() {
+    let error = single(declare("var data: Buffer<float, int>"), { $0.id == "RVN2004" })
+    expect(error.isError)
+}
+
+/// <summary>
+///     Assigning to a binding the host uploads, which was refused by nobody until now.
+/// </summary>
+/// <remarks>
+///     Pre-existing and stage-independent: every stage emitted the store, and GLSL's read-only
+///     uniform and SPIR-V's non-writable <c>Uniform</c> pointer both rejected it. It went
+///     unreported for as long as it did because a shader with nothing writable had no correct
+///     alternative to point at.
+/// </remarks>
+@test(arguments: ["tint = float4(1f)", "tint.r = 1f", "tint.rgb = float3(1f)", "readOnly[0] = 1f", "sized[0] = 1f"])
+fn aWriteToAReadOnlyBindingIsRefused(_ statement: String) {
+    let diagnostics = body(statement)
+    let error = single(diagnostics, { $0.id == "RVN2119" })
+    expect(error.isError)
+}
+
+/// <summary>
+///     A read-only buffer's message names the writable form, because that is the whole fix.
+/// </summary>
+@test
+fn theReadOnlyBufferMessageNamesTheAlternative() {
+    let error = single(body("readOnly[0] = 1f"), { $0.id == "RVN2119" })
+    expectContains("RWBuffer", error.message)
+}
+
+@test(arguments: ["writable[0] = 1f", "var local = 1f\n        local = 2f"])
+fn aWriteToSomethingWritableIsAllowed(_ statement: String) {
+    expectDoesNotContain(body(statement), { $0.id == "RVN2119" })
+}
+
+/// <summary>
+///     The check finds the binding at the <em>root</em> of the access chain, not at the target.
+/// </summary>
+/// <remarks>
+///     <c>particles[i].position.x = 1f</c> is a write to <c>particles</c>, and only the innermost
+///     expression says which binding that is. Checking the target alone would have let every
+///     member write through.
+/// </remarks>
+@test
+fn theCheckWalksToTheRootOfTheChain() {
+    let source = """
+        package A
+
+        struct P {
+            var position: float3
+        }
+
+        shader S {
+            var readOnly: Buffer<P>
+            var writable: RWBuffer<P>
+
+            [ComputeShader(1)]
+            func Main([Semantic("SV_DispatchThreadID")] id: uint3) {
+                writable[0].position.x = 1f
+                readOnly[0].position.x = 1f
+            }
+        }
+
+        """
+
+    let error = single(compileSource(source), { $0.id == "RVN2119" })
+    expectContains("'readOnly'", error.message)
+}
+
+/// <summary>
+///     <c>Vfx/ParticleUpdate.rvn</c> is the pass this feature existed for.
+/// </summary>
+/// <remarks>
+///     And the split between it and <c>ParticleSimulate.rvn</c> is the point: the arithmetic is
+///     free functions over a <c>Particle</c> value and touches no binding, so doc 06's CPU/GPU
+///     bit-for-bit comparison is a transliteration. This asserts the split rather than merely the
+///     compile — a force that read a binding would break the comparison silently.
+/// </remarks>
+// The diagnostics of the source's compilation.
+fn compileSource(_ source: String) -> Diagnostic[>..] {
+    return Compilation.create("Test", [RavenSyntaxTree.parse(source, path: "Test.rvn")]).getDiagnostics()
+}
+
+fn declare(_ members: String) -> Diagnostic[>..] {
+    return compileSource("package A\n\nshader S {\n    \(members)\n}\n")
+}
+
+fn body(_ statements: String) -> Diagnostic[>..] {
+    return compileSource("package A\n\nshader S {\n    var tint: float4\n    var sized: float[4]\n    var readOnly: Buffer<float>\n    var writable: RWBuffer<float>\n\n    [ComputeShader(1)]\n    func Main([Semantic(\"SV_DispatchThreadID\")] id: uint3) {\n        \(statements)\n    }\n}\n")
+}
+
+fn fieldOf(_ compilation: Compilation, _ name: String) -> FieldSymbol {
+    var found: FieldSymbol[>..] = []
+    for type in compilation.getAllTypes() {
+        for candidate in type.getMembers() {
+            if let field = candidate as? FieldSymbol {
+                if field.name == name {
+                    found.append(field)
+                }
+            }
+        }
+    }
+    return single(found)
+}

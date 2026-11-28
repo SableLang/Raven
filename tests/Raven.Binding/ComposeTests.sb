@@ -1,0 +1,321 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module ComposeTests
+
+import Raven.Binding
+import Raven.Diagnostics
+import Raven.Parsing
+import SemanticTestSupport
+import Sable.Testing
+
+let material = """
+    package A
+
+    protocol IDiffuseModel {
+        func Diffuse(albedo: float4): float4
+    }
+
+    shader Lambert : IDiffuseModel {
+        func Diffuse(albedo: float4): float4 {
+            return albedo * 0.5f
+        }
+    }
+
+    shader Lit {
+        compose val diffuse: IDiffuseModel
+
+        var tint: float4
+
+        [FragmentShader]
+        func Shade(): float4 {
+            return diffuse.Diffuse(tint)
+        }
+    }
+
+    shader OrenNayar : IDiffuseModel {
+        func Diffuse(albedo: float4): float4 {
+            return albedo * 0.25f
+        }
+    }
+
+    """
+
+let defaulted = """
+    package A
+
+    protocol IDiffuseModel {
+        func Diffuse(albedo: float4): float4
+    }
+
+    shader Lambert : IDiffuseModel {
+        func Diffuse(albedo: float4): float4 {
+            return albedo * 0.5f
+        }
+    }
+
+    shader OrenNayar : IDiffuseModel {
+        func Diffuse(albedo: float4): float4 {
+            return albedo * 0.25f
+        }
+    }
+
+    shader Lit {
+        compose val diffuse: IDiffuseModel = Lambert
+
+        var tint: float4
+
+        [FragmentShader]
+        func Shade(): float4 {
+            return diffuse.Diffuse(tint)
+        }
+    }
+
+    """
+
+@test
+fn aSlotResolvesToTheBoundShader() {
+    let compilation = bindWith(material, bind("diffuse", "Lambert"))
+    let slot = slot(compilation, "Lit", "diffuse")
+
+    expect(slot.isCompose())
+    assertEqualCs("Lambert", slot.composedType()?.name)
+}
+
+/// <summary>
+///     A slot is not data. It must not take a uniform slot or a constant-buffer field —
+///     nothing about it survives to the target.
+/// </summary>
+@test
+fn aQualifiedBindingWinsOverABareOne() {
+    let compilation = bindWith(
+        material,
+        ComposeBindings.create([("diffuse", "Lambert"), ("Lit.diffuse", "OrenNayar")])
+    )
+
+    assertEqualCs("OrenNayar", slot(compilation, "Lit", "diffuse").composedType()?.name)
+}
+
+@test
+fn anUnfilledSlotIsRejected() {
+    let diagnostic = single(diagnosticsWith(material, ComposeBindings.empty))
+
+    assertEqualCs("RVN2073", diagnostic.id)
+    expectContains("diffuse", diagnostic.message)
+}
+
+@test
+fn aSlotOutsideAShaderIsRejected() {
+    _ = assertDiagnostics(
+        """
+        package A
+
+        protocol IThing {
+            func Do(): int
+        }
+
+        struct S {
+            compose val thing: IThing
+        }
+
+        """, ["RVN2070"])
+}
+
+@test
+fn aSlotThatIsNotProtocolTypedIsRejected() {
+    _ = assertDiagnostics(
+        """
+        package A
+
+        shader S {
+            compose val thing: float4
+        }
+
+        """, ["RVN2071"])
+}
+
+/// <summary>
+///     A binding wins over the default, which is the point of the default being a default.
+/// </summary>
+@test
+fn aBindingWinsOverTheDefault() {
+    let compilation = bindWith(defaulted, bind("diffuse", "OrenNayar"))
+
+    assertEqualCs("OrenNayar", slot(compilation, "Lit", "diffuse").composedType()?.name)
+}
+
+/// <summary>
+///     A default naming a shader that does not exist is the same error a binding gets.
+/// </summary>
+/// <remarks>
+///     Worth its own test because the two arrive by different routes and could have been reported
+///     differently — and a default is the one a person is less likely to be looking at, since it was
+///     written once in the library rather than named at the call.
+/// </remarks>
+@test
+fn aDefaultNamingAnUnknownShaderIsRejected() {
+    let diagnostic = single(
+        diagnosticsWith(
+            defaulted.replacing("= Lambert", with: "= NoSuchShader"),
+            ComposeBindings.empty
+        )
+    )
+
+    assertEqualCs("RVN2074", diagnostic.id)
+    expectContains("NoSuchShader", diagnostic.message)
+}
+
+@test
+fn aSlotWithAnInitializerThatIsNotAShaderNameIsRejected() {
+    let ids = diagnosticsWith(
+        """
+        package A
+
+        protocol IThing {
+            func Do(): int
+        }
+
+        shader Impl : IThing {
+            func Do(): int {
+                return 1
+            }
+        }
+
+        shader S {
+            compose val thing: IThing = 1
+        }
+
+        """,
+        bind("thing", "Impl")
+    )
+        .map({ $0.id })
+
+    expectContains("RVN2072", ids)
+}
+
+@test
+fn aBindingNamingAnUnknownTypeIsRejected() {
+    let diagnostic = single(diagnosticsWith(material, bind("diffuse", "NoSuchShader")))
+
+    assertEqualCs("RVN2074", diagnostic.id)
+    expectContains("NoSuchShader", diagnostic.message)
+}
+
+@test
+fn aBindingToSomethingOtherThanAShaderIsRejected() {
+    let diagnostic = single(diagnosticsWith(material, bind("diffuse", "IDiffuseModel")))
+
+    assertEqualCs("RVN2075", diagnostic.id)
+    expectContains("protocol", diagnostic.message)
+}
+
+/// <summary>
+///     The check that makes the whole thing type-safe: a shader can only fill a slot if it
+///     actually declares the protocol.
+/// </summary>
+@test
+fn aBindingThatDoesNotImplementTheProtocolIsRejected() {
+    let diagnostic = single(
+        diagnosticsWith(
+            """
+        package A
+
+        protocol IDiffuseModel {
+            func Diffuse(albedo: float4): float4
+        }
+
+        shader Unrelated {
+            func Diffuse(albedo: float4): float4 {
+                return albedo
+            }
+        }
+
+        shader Lit {
+            compose val diffuse: IDiffuseModel
+        }
+
+        """,
+            bind("diffuse", "Unrelated")
+        )
+    )
+
+    assertEqualCs("RVN2076", diagnostic.id)
+    expectContains("Unrelated", diagnostic.message)
+}
+
+@test
+fn emptyBindsNothing() {
+    assertEqualCs(0, ComposeBindings.empty.count)
+    expectNone(ComposeBindings.empty.resolve("Lit", "diffuse"))
+}
+
+@test
+fn aBareSlotAppliesToEveryShader() {
+    let bindings = ComposeBindings.parse(["diffuse=Lambert"])
+
+    assertEqualCs("Lambert", bindings.resolve("Lit", "diffuse"))
+    assertEqualCs("Lambert", bindings.resolve("Unlit", "diffuse"))
+}
+
+@test
+fn aQualifiedSlotOnlyAppliesToItsShader() {
+    let bindings = ComposeBindings.parse(["Lit.diffuse=Lambert"])
+
+    assertEqualCs("Lambert", bindings.resolve("Lit", "diffuse"))
+    expectNone(bindings.resolve("Unlit", "diffuse"))
+}
+
+@test
+fn aQualifiedSlotOverridesABareOne() {
+    let bindings = ComposeBindings.parse(["diffuse=Lambert", "Lit.diffuse=OrenNayar"])
+
+    assertEqualCs("OrenNayar", bindings.resolve("Lit", "diffuse"))
+    assertEqualCs("Lambert", bindings.resolve("Unlit", "diffuse"))
+}
+
+@test
+fn whitespaceIsTrimmedAndBlankEntriesSkipped() {
+    let bindings = ComposeBindings.parse([" diffuse = Lambert ", "", "   "])
+
+    assertEqualCs(1, bindings.count)
+    assertEqualCs("Lambert", bindings.resolve("Lit", "diffuse"))
+}
+
+@test
+fn aMalformedEntryIsRejected() {
+    expect(ComposeBindings.tryParse(["diffuse"]).1 != none)
+    expect(ComposeBindings.tryParse(["=Lambert"]).1 != none)
+    expect(ComposeBindings.tryParse(["diffuse="]).1 != none)
+}
+
+@test
+fn tryParseReportsInsteadOfThrowing() {
+    let error = ComposeBindings.tryParse(["diffuse"]).1
+    expect(error != none)
+    expectContains("slot=Shader", error!)
+}
+
+// The compilation of the source with those bindings, which must bind clean:
+// C#'s LowerWith without the lowering (phase 3); its tests that read the
+// module or the GLSL wait for those phases.
+fn bindWith(_ source: String, _ bindings: ComposeBindings) -> Compilation {
+    let tree = RavenSyntaxTree.parse(source, path: "Test.rvn")
+    expectEmpty(tree.diagnostics)
+    let compilation = Compilation.create("Test", PermutationValues.empty, bindings, [tree])
+    expectEmpty(compilation.getDiagnostics())
+    return compilation
+}
+
+fn diagnosticsWith(_ source: String, _ bindings: ComposeBindings) -> Diagnostic[>..] {
+    let tree = RavenSyntaxTree.parse(source, path: "Test.rvn")
+    expectEmpty(tree.diagnostics)
+    return Compilation.create("Test", PermutationValues.empty, bindings, [tree]).getDiagnostics()
+}
+
+fn bind(_ slot: String, _ shader: String) -> ComposeBindings {
+    return ComposeBindings.create([(slot, shader)])
+}
+
+fn slot(_ compilation: Compilation, _ shader: String, _ name: String) -> FieldSymbol {
+    return require(member(findType(compilation, shader), name) as? FieldSymbol)
+}
