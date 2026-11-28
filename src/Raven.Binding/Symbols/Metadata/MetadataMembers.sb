@@ -1,0 +1,280 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.Binding
+
+/// A field, enum member or `val` type parameter read from a compiled
+/// library. Every flag the binder and the lowerer branch on round-trips. Its
+/// constant value is its declared value, as a library's permutation keys are
+/// not this compilation's: there is no use to record, so the two coincide.
+///
+/// ```sable
+/// let pi = LibraryField(name: "Pi", type: LibraryTypeReference.primitive(.Float), isStatic: true, isConst: true, declaredValue: LibraryValue("float", "0.5"))
+/// let math = LibraryType(namespace: "Core", name: "M", kind: .Struct, fields: [pi])
+/// let compilation = Compilation.create("App", references: [RavenReference.fromLibrary(CompiledLibrary(name: "Math", types: [math]))], [])
+/// let field = compilation.getReferencedTypes()[0].getMembers("Pi")[0] as! MetadataFieldSymbol
+/// assert(field.isConst() && field.isStatic() && field.constantValue() == .Float(0.5))
+/// ```
+public final class MetadataFieldSymbol: FieldSymbol {
+    let owner: MetadataNamedTypeSymbol
+    let model: LibraryField
+    var resolved: TypeSymbol? = none
+
+    init(_ owner: MetadataNamedTypeSymbol, _ model: LibraryField) {
+        self.owner = owner
+        self.model = model
+        super.init(name: model.name, containingSymbol: owner)
+    }
+
+    public override fn type() -> TypeSymbol {
+        if let type = resolved {
+            return type
+        }
+        let type = owner.resolve(model.type)
+        resolved = type
+        return type
+    }
+
+    public override fn isStatic() -> Bool {
+        return model.isStatic
+    }
+
+    public override fn isReadOnly() -> Bool {
+        return model.isReadOnly
+    }
+
+    public override fn isConst() -> Bool {
+        return model.isConst
+    }
+
+    public override fn isPermutation() -> Bool {
+        return model.isPermutation
+    }
+
+    public override fn isValueParameter() -> Bool {
+        return model.isValueParameter
+    }
+
+    public override fn isCompose() -> Bool {
+        return model.isCompose
+    }
+
+    public override fn isStream() -> Bool {
+        return model.isStream
+    }
+
+    public override fn declaredValue() -> ConstantValue? {
+        return model.declaredValue?.toObject()
+    }
+
+    public override fn constantValue() -> ConstantValue? {
+        return model.isConst ? declaredValue() : none
+    }
+
+    public override fn resourceKind() -> ResourceKind {
+        return model.resourceKind
+    }
+
+    public override fn resourceSet() -> ResourceSet {
+        return model.resourceSet
+    }
+
+    public override fn semanticName() -> String? {
+        return model.semanticName
+    }
+}
+
+/// A callable read from a compiled library: its signature, and the key of
+/// the IR function its body lowered to (none for a protocol's declaration,
+/// which is what a `compose` slot binds against).
+///
+/// ```sable
+/// let saturate = LibraryMethod(name: "Saturate", returnType: LibraryTypeReference.primitive(.Float), parameters: [LibraryParameter(name: "x", type: LibraryTypeReference.primitive(.Float))], isStatic: true, irFunction: "key")
+/// let math = LibraryType(namespace: "Core", name: "M", kind: .Struct, methods: [saturate])
+/// let compilation = Compilation.create("App", references: [RavenReference.fromLibrary(CompiledLibrary(name: "Math", types: [math]))], [])
+/// let method = compilation.getReferencedTypes()[0].getMembers("Saturate")[0] as! MetadataMethodSymbol
+/// assert(method.toDisplayString() == "Core.M.Saturate(x: float): float" && method.irFunctionName! == "key")
+/// ```
+public final class MetadataMethodSymbol: MethodSymbol {
+    let owner: MetadataNamedTypeSymbol
+    let model: LibraryMethod
+    var typeParameterList: TypeParameterSymbol[>..]? = none
+    var parameterList: ParameterSymbol[>..]? = none
+    var resolvedReturn: TypeSymbol? = none
+
+    init(_ owner: MetadataNamedTypeSymbol, _ model: LibraryMethod) {
+        self.owner = owner
+        self.model = model
+        super.init(name: model.name, containingSymbol: owner, methodKind: model.methodKind)
+    }
+
+    /// The artefact key of the IR function its body lowered to, or none.
+    public var irFunctionName: String? => model.irFunction
+
+    public override fn isStatic() -> Bool {
+        return model.isStatic
+    }
+
+    public override fn stage() -> ShaderStage {
+        return model.stage
+    }
+
+    public override fn semanticName() -> String? {
+        return model.semanticName
+    }
+
+    public override fn returnType() -> TypeSymbol {
+        if let type = resolvedReturn {
+            return type
+        }
+        let type = owner.resolve(model.returnType, self)
+        resolvedReturn = type
+        return type
+    }
+
+    public override fn typeParameters() -> TypeParameterSymbol[>..] {
+        if let made = typeParameterList {
+            return made
+        }
+        var parameters: TypeParameterSymbol[>..] = []
+        var ordered = model.typeParameters
+        ordered.sort(by: { $0.ordinal < $1.ordinal })
+        for parameter in ordered {
+            parameters.append(TypeParameterSymbol(self, parameter.name, parameter.ordinal))
+        }
+        typeParameterList = parameters
+        for parameter in parameters {
+            for declared in model.typeParameters {
+                if declared.ordinal == parameter.ordinal {
+                    if !declared.constraints.isEmpty {
+                        var constraints: TypeSymbol[>..] = []
+                        for constraint in declared.constraints {
+                            constraints.append(owner.resolve(constraint, self))
+                        }
+                        parameter.setConstraintTypes(constraints)
+                    }
+                    break
+                }
+            }
+        }
+        return parameters
+    }
+
+    public override fn parameters() -> ParameterSymbol[>..] {
+        if let made = parameterList {
+            return made
+        }
+        var ordered = model.parameters
+        ordered.sort(by: { $0.ordinal < $1.ordinal })
+        var parameters: ParameterSymbol[>..] = []
+        for parameter in ordered {
+            parameters.append(MetadataParameterSymbol(self, owner, parameter))
+        }
+        parameterList = parameters
+        return parameters
+    }
+}
+
+/// A parameter of a library method; its type resolves through the method,
+/// so one typed by the method's own `T` finds it.
+///
+/// ```sable
+/// let tap = LibraryMethod(name: "Tap", returnType: LibraryTypeReference.primitive(.Float), parameters: [LibraryParameter(name: "x", type: LibraryTypeReference.primitive(.Float), refKind: .InOut)], isStatic: true)
+/// let math = LibraryType(namespace: "Core", name: "M", kind: .Struct, methods: [tap])
+/// let compilation = Compilation.create("App", references: [RavenReference.fromLibrary(CompiledLibrary(name: "Math", types: [math]))], [])
+/// let parameter = (compilation.getReferencedTypes()[0].getMembers("Tap")[0] as! MethodSymbol).parameters()[0]
+/// // GAP: is-narrowing-in-autoclosure (the `is` test is an assert of its own).
+/// assert(parameter is MetadataParameterSymbol)
+/// assert(parameter.refKind() == .InOut && parameter.toDisplayString() == "inout x: float")
+/// ```
+public final class MetadataParameterSymbol: ParameterSymbol {
+    let method: MetadataMethodSymbol
+    let owner: MetadataNamedTypeSymbol
+    let model: LibraryParameter
+    var resolved: TypeSymbol? = none
+
+    init(_ method: MetadataMethodSymbol, _ owner: MetadataNamedTypeSymbol, _ model: LibraryParameter) {
+        self.method = method
+        self.owner = owner
+        self.model = model
+        super.init(name: model.name, containingSymbol: method)
+    }
+
+    public override fn type() -> TypeSymbol {
+        if let type = resolved {
+            return type
+        }
+        let type = owner.resolve(model.type, method)
+        resolved = type
+        return type
+    }
+
+    public override fn ordinal() -> Int {
+        return model.ordinal
+    }
+
+    public override fn hasDefaultValue() -> Bool {
+        return model.hasDefaultValue
+    }
+
+    public override fn defaultValue() -> ConstantValue? {
+        return model.defaultValue?.toObject()
+    }
+
+    public override fn semanticName() -> String? {
+        return model.semanticName
+    }
+
+    public override fn refKind() -> RefKind {
+        return model.refKind
+    }
+}
+
+/// A property read from a compiled library, and the keys of the IR
+/// functions its accessors lowered to.
+///
+/// ```sable
+/// let area = LibraryProperty(name: "Area", type: LibraryTypeReference.primitive(.Float), hasGetter: true, irGetter: "get")
+/// let box = LibraryType(namespace: "Core", name: "Box", kind: .Struct, properties: [area])
+/// let compilation = Compilation.create("App", references: [RavenReference.fromLibrary(CompiledLibrary(name: "Math", types: [box]))], [])
+/// let property = compilation.getReferencedTypes()[0].getMembers("Area")[0] as! MetadataPropertySymbol
+/// assert(property.hasGetter() && !property.hasSetter() && property.irGetterName! == "get" && property.irSetterName == none)
+/// ```
+public final class MetadataPropertySymbol: PropertySymbol {
+    let owner: MetadataNamedTypeSymbol
+    let model: LibraryProperty
+    var resolved: TypeSymbol? = none
+
+    init(_ owner: MetadataNamedTypeSymbol, _ model: LibraryProperty) {
+        self.owner = owner
+        self.model = model
+        super.init(name: model.name, containingSymbol: owner)
+    }
+
+    /// The key of the IR function the getter lowered to.
+    public var irGetterName: String? => model.irGetter
+
+    /// The key of the IR function the setter lowered to.
+    public var irSetterName: String? => model.irSetter
+
+    public override fn type() -> TypeSymbol {
+        if let type = resolved {
+            return type
+        }
+        let type = owner.resolve(model.type)
+        resolved = type
+        return type
+    }
+
+    public override fn hasGetter() -> Bool {
+        return model.hasGetter
+    }
+
+    public override fn hasSetter() -> Bool {
+        return model.hasSetter
+    }
+
+    public override fn isStatic() -> Bool {
+        return model.isStatic
+    }
+}

@@ -5,10 +5,9 @@ module NegativeDiagnosticLoweringTests
 
 // The near misses of NegativeDiagnosticTests (tests/Raven.Binding/) whose rule
 // lowering or the IR verifier holds: each shader comes within one predicate
-// of the diagnostic and must not trigger it. aLibraryOfHelpersWithNoEntryPoint
-// ReportsNothing and aBodyThatTakesTheValueRatherThanReadingItStillExports
-// build a library (LibraryBuilder) and wait for phase 5.
+// of the diagnostic and must not trigger it.
 
+import Raven.Artefacts
 import Raven.Binding
 import Raven.Diagnostics
 import Raven.IR
@@ -571,6 +570,81 @@ fn verified(_ source: String, _ compose: ComposeBindings = ComposeBindings.empty
     var all = compilation.getDiagnostics()
     all.append(contentsOf: bag.toArray())
     return all
+}
+
+// What building a library of the source reports, with its binding's
+// diagnostics.
+fn exported(_ source: String) -> Diagnostic[>..] {
+    let tree = RavenSyntaxTree.parse(source, path: "Lib.rvn")
+    expect(tree.diagnostics.isEmpty, listing(tree.diagnostics))
+    let compilation = Compilation.create("Lib", [tree])
+    let bag = DiagnosticBag()
+    _ = LibraryBuilder.build(compilation, Lowerer.lowerWithLinks(compilation, bag), bag)
+    var all = compilation.getDiagnostics()
+    all.append(contentsOf: bag.toArray())
+    return all
+}
+
+/// A function on a shader that has a binding, a stream and group-shared
+/// storage, which takes each value as a parameter instead of reading it:
+/// the mirror of `CompiledLibraryTests.refusesToExportABodyThatReadsABinding`.
+/// The refusals are about a body naming storage a consumer never declared,
+/// so this is the fix they ask for; a rule scoped to the declaring shader
+/// rather than the body would refuse it too.
+@test
+fn aBodyThatTakesTheValueRatherThanReadingItStillExports() {
+    let diagnostics = exported(
+        """
+            package Lib
+
+            shader Fog {
+                var density: float
+
+                stream var uv: float2
+
+                groupshared var tile: float[64]
+
+                func Apply(d: float, v: float): float {
+                    return v * d
+                }
+
+                func Blend(a: float, b: float): float {
+                    return Apply(a, b) * 0.5f
+                }
+            }
+
+            """
+    )
+    silent("RVN5001", diagnostics)
+    silent("RVN5007", diagnostics)
+    silent("RVN5008", diagnostics)
+}
+
+/// A library of ordinary functions on a shader with no entry point: the
+/// mirror of `CompiledLibraryTests.saysThatAnEntryPointIsNotExported`. The
+/// notice is about a stage, so a rule that reported once per shader would
+/// put noise against every file of helpers.
+@test
+fn aLibraryOfHelpersWithNoEntryPointReportsNothing() {
+    silent(
+        "RVN5002",
+        exported(
+            """
+                package Lib
+
+                shader Curves {
+                    func Smooth(t: float): float {
+                        return t * t * (3f - 2f * t)
+                    }
+
+                    func Remap(v: float, lo: float, hi: float): float {
+                        return Smooth((v - lo) / (hi - lo))
+                    }
+                }
+
+                """
+        )
+    )
 }
 
 fn compilationOf(_ source: String, _ compose: ComposeBindings) -> Compilation {

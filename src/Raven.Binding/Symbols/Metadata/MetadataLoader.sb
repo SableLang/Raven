@@ -1,0 +1,261 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.Binding
+
+import Raven.Diagnostics
+import Sable.Collections
+
+/// Turns the declarations of compiled libraries into symbols and resolves
+/// the type references between them. One loader per compilation, not per
+/// library: a reference resolves against every library the compilation was
+/// given, so `Brdf.rvnlib` can take a struct `Math.rvnlib` declares.
+/// Resolution is lazy, as the source symbols' is: names go in eagerly,
+/// whatever needs a lookup happens on first read.
+///
+/// ```sable
+/// let library = CompiledLibrary(name: "Math", types: [LibraryType(namespace: "Core", name: "Ray", kind: .Struct)])
+/// let compilation = Compilation.create("App", references: [RavenReference.fromLibrary(library)], [])
+/// let loader = compilation.metadata!
+/// assert(loader.libraries.count == 1 && loader.topLevelTypes[0].name == "Ray")
+/// assert(loader.find("Core.Ray")!.libraryName == "Math" && loader.find("Ray") == none)
+/// ```
+public final class MetadataLoader {
+    let diagnostics: DiagnosticBag
+    var byQualifiedName: [String: MetadataNamedTypeSymbol] = [:]
+    var loadedLibraries: CompiledLibrary[>..] = []
+    var topLevel: MetadataNamedTypeSymbol[>..] = []
+
+    init(_ diagnostics: DiagnosticBag) {
+        self.diagnostics = diagnostics
+    }
+
+    /// Every top-level type loaded, in the order the libraries gave them.
+    public var topLevelTypes: MetadataNamedTypeSymbol[>..] => topLevel
+
+    /// The libraries loaded, without duplicates, in order: what the lowerer
+    /// links their IR from.
+    public var libraries: CompiledLibrary[>..] => loadedLibraries
+
+    /// Makes a symbol for every type the library declares and files each
+    /// top-level one in its package's namespace; gives the top-level types it
+    /// added.
+    fn load(_ library: CompiledLibrary, _ globalNamespace: NamespaceSymbol) -> MetadataNamedTypeSymbol[>..] {
+        loadedLibraries.append(library)
+        let models = library.types
+        // A qualified name a library already took keeps its first type, which
+        // the duplicate-reference warning has told of; within this library
+        // the first of a name wins, as C#'s TryAdd let it.
+        var winners: [String: Int] = [:]
+        for (i, model) in models.enumerated() {
+            let name = model.qualifiedName
+            if byQualifiedName[name] == none && winners[name] == none {
+                winners[name] = i
+            }
+        }
+        // A nested type is made in its declaring type, which may come later
+        // in the list (a symbol's container is fixed when it is made, where
+        // C# attached it after): the declaring types first.
+        var made: MetadataNamedTypeSymbol?[>..] = []
+        for _ in models {
+            made.append(none)
+        }
+        var remaining = models.count
+        var progress = true
+        while remaining > 0 {
+            let stuck = !progress
+            progress = false
+            for (i, model) in models.enumerated() {
+                if made[i] != none {
+                    continue
+                }
+                var container: Symbol? = none
+                if let outer = model.containingType, !outer.isEmpty {
+                    if let declaring = byQualifiedName[outer] {
+                        container = declaring
+                    } else if let j = winners[outer] {
+                        if let declaring = made[j] {
+                            container = declaring
+                        } else if !stuck {
+                            continue
+                        }
+                    }
+                } else {
+                    container = globalNamespace.getOrAddNamespace(path: MetadataLoader.splitNamespace(model.namespace))
+                }
+                made[i] = MetadataNamedTypeSymbol(self, library.name, model, container)
+                remaining -= 1
+                progress = true
+            }
+        }
+        for (name, i) in winners {
+            byQualifiedName[name] = made[i]!
+        }
+        var contributed: MetadataNamedTypeSymbol[>..] = []
+        for (i, model) in models.enumerated() {
+            let symbol = made[i]!
+            if let outer = model.containingType, !outer.isEmpty {
+                if let declaring = byQualifiedName[outer] {
+                    declaring.addNestedType(symbol)
+                }
+                continue
+            }
+            guard let packageNamespace = symbol.containingSymbol as? NamespaceSymbol else {
+                continue
+            }
+            packageNamespace.addType(symbol)
+            topLevel.append(symbol)
+            contributed.append(symbol)
+        }
+        return contributed
+    }
+
+    static fn splitNamespace(_ name: String) -> String[>..] {
+        var parts: String[>..] = []
+        for part in name.split(separator: '.') {
+            if !part.isEmpty {
+                parts.append(part)
+            }
+        }
+        return parts
+    }
+
+    /// The type loaded with that qualified name, or none.
+    public fn find(_ qualifiedName: String) -> MetadataNamedTypeSymbol? {
+        return byQualifiedName[qualifiedName]
+    }
+
+    /// A type reference read from an artefact, resolved: a type parameter in
+    /// the scope (the declaring method, then the declaring type), a declared
+    /// type by qualified name against every loaded library (RVN5004, naming
+    /// `libraryName`, when none declares it).
+    fn resolve(_ reference: LibraryTypeReference?, _ scope: MetadataScope, _ libraryName: String) -> TypeSymbol {
+        guard let reference = reference else {
+            return ErrorTypeSymbol.instance
+        }
+        return match reference.kind {
+            // A primitive travels as its special type, the identity the
+            // binder keys promotion, literals and swizzles off, so it is the
+            // very singleton source would have named.
+            case .Primitive     => MetadataLoader.primitive(reference.special)
+            case .BuiltIn       => MetadataLoader.builtInResource(reference.special)
+            case .Named         => resolveNamed(reference, scope, libraryName)
+            case .Array         => resolveArray(reference, scope, libraryName)
+            case .Buffer        => resolveBuffer(reference, scope, libraryName)
+            case .Tuple         => resolveTuple(reference, scope, libraryName)
+            case .TypeParameter => resolveTypeParameter(reference, scope)
+            case .Error         => ErrorTypeSymbol.instance
+        }
+    }
+
+    static fn primitive(_ special: SpecialType) -> TypeSymbol {
+        if special == .None {
+            return ErrorTypeSymbol.instance
+        }
+        return BuiltInTypes.fromSpecialType(special)
+    }
+
+    fn resolveArray(_ reference: LibraryTypeReference, _ scope: MetadataScope, _ libraryName: String) -> TypeSymbol {
+        let element = resolve(reference.element, scope, libraryName)
+        if element.isErrorType {
+            return element
+        }
+        return ArrayTypeSymbol(element, rank: reference.rank > 1 ? reference.rank : 1, length: reference.length)
+    }
+
+    fn resolveBuffer(_ reference: LibraryTypeReference, _ scope: MetadataScope, _ libraryName: String) -> TypeSymbol {
+        let element = resolve(reference.element, scope, libraryName)
+        if element.isErrorType {
+            return element
+        }
+        return BufferTypeSymbol(element, isWritable: reference.writable)
+    }
+
+    fn resolveTuple(_ reference: LibraryTypeReference, _ scope: MetadataScope, _ libraryName: String) -> TypeSymbol {
+        var elements: TypeSymbol[>..] = []
+        for element in reference.elements {
+            elements.append(resolve(element, scope, libraryName))
+        }
+        return TupleTypeSymbol(elements, reference.elementNames)
+    }
+
+    fn resolveTypeParameter(_ reference: LibraryTypeReference, _ scope: MetadataScope) -> TypeSymbol {
+        guard let name = reference.name else {
+            return ErrorTypeSymbol.instance
+        }
+        guard let parameter = scope.find(name) else {
+            return ErrorTypeSymbol.instance
+        }
+        return parameter
+    }
+
+    fn resolveNamed(_ reference: LibraryTypeReference, _ scope: MetadataScope, _ libraryName: String) -> TypeSymbol {
+        guard let qualified = reference.name, !qualified.isEmpty else {
+            return ErrorTypeSymbol.instance
+        }
+        guard let definition = byQualifiedName[qualified] else {
+            // A missing reference is a command-line mistake: without saying
+            // so, its symptom is a member that cannot be found on a type
+            // whose source nobody has.
+            diagnostics.add(LibraryDiagnostics.referenceTypeUnresolved, Location.nowhere, [libraryName, qualified])
+            return ErrorTypeSymbol.instance
+        }
+        if reference.typeArguments.isEmpty {
+            return definition
+        }
+        var arguments: TypeSymbol[>..] = []
+        for argument in reference.typeArguments {
+            arguments.append(resolve(argument, scope, libraryName))
+        }
+        if arguments.count == definition.arity {
+            return ConstructedNamedTypeSymbol(definition, arguments)
+        }
+        return definition
+    }
+
+    // The compiler-supplied named type of a resource's special type, spelled
+    // out as `BuiltInTypes.fromSpecialType` covers the primitives only.
+    static fn builtInResource(_ special: SpecialType) -> TypeSymbol {
+        return match special {
+            case .Sampler               => BuiltInTypes.sampler
+            case .Texture2D             => BuiltInTypes.texture2D
+            case .Texture3D             => BuiltInTypes.texture3D
+            case .TextureCube           => BuiltInTypes.textureCube
+            case .AccelerationStructure => BuiltInTypes.accelerationStructure
+            case .DepthTexture2D        => BuiltInTypes.depthTexture2D
+            case .ComparisonSampler     => BuiltInTypes.comparisonSampler
+            default                     => ErrorTypeSymbol.instance
+        }
+    }
+}
+
+// Where a metadata type reference looks a type parameter up: the declaring
+// method first (its own `T` shadows its type's, as in the source binder's
+// scopes), then the declaring type.
+struct MetadataScope {
+    let type: MetadataNamedTypeSymbol?
+    let method: MetadataMethodSymbol?
+
+    init(_ type: MetadataNamedTypeSymbol?, _ method: MetadataMethodSymbol?) {
+        self.type = type
+        self.method = method
+    }
+
+    fn find(_ name: String) -> TypeParameterSymbol? {
+        if let method = method {
+            for parameter in method.typeParameters() {
+                if parameter.name == name {
+                    return parameter
+                }
+            }
+        }
+        if let type = type {
+            for parameter in type.typeParameters() {
+                if parameter.name == name {
+                    return parameter
+                }
+            }
+        }
+        return none
+    }
+}

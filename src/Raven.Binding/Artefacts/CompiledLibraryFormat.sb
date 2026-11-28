@@ -1,0 +1,1153 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.Binding
+
+import Raven.Json
+import Sable.IO
+import Sable.Serialize
+
+/// The `.rvnlib` container: a magic number, a version, the payload's length,
+/// and the whole library as JSON (System.Text.Json's, byte for byte: C#'s
+/// property names in declaration order, a null property left out, every
+/// enum by its case's name). JSON so a shipped artefact can be read without
+/// a bespoke viewer; the length so a truncation says so rather than failing
+/// as a parse error thousands of lines in. Integers are little-endian.
+///
+/// The version: 2 added parameter direction (`inout`); 3 split a function's
+/// identity (its key) from its name; 4 did the same for a struct. A reader
+/// refuses any other version rather than misread it.
+///
+/// ```sable
+/// assert(CompiledLibraryFormat.magic == [0x52, 0x56, 0x4E, 0x4C, 0x49, 0x42, 0x1A])
+/// assert(CompiledLibraryFormat.version == 4 && CompiledLibraryFormat.fileExtension == ".rvnlib")
+/// ```
+public enum CompiledLibraryFormat {
+    /// `RVNLIB` and `0x1A`, the DOS end-of-file character, as PNG and
+    /// `.rvnfx` have: a tool that reads the file as text stops there.
+    public static let magic: U8[>..] = [0x52, 0x56, 0x4E, 0x4C, 0x49, 0x42, 0x1A]
+
+    /// The format's version.
+    public static let version: Int = 4
+
+    /// The conventional extension (C#'s `Extension`).
+    public static let fileExtension: String = ".rvnlib"
+}
+
+/// Writes a `CompiledLibrary` as `.rvnlib`, or as indented JSON to read.
+///
+/// ```sable
+/// let library = CompiledLibrary(name: "Empty")
+/// let bytes = CompiledLibraryWriter.write(library)
+/// assert(bytes.count == 7 + 8 + "{\"Name\":\"Empty\",\"Types\":[],\"Ir\":{\"Structs\":[],\"Functions\":[]},\"SourceHash\":\"\"}".utf8.count)
+/// assert(CompiledLibraryWriter.writeJson(library).hasPrefix("{\n  \"Name\": \"Empty\",\n  \"Types\": [],"))
+/// ```
+public enum CompiledLibraryWriter {
+    /// The library's bytes.
+    public static fn write(_ library: CompiledLibrary) -> U8[>..] {
+        var json = DotNetJson()
+        LibraryJson.write(&json, library)
+        let payload = json.bytes()
+        var output: U8[>..] = []
+        output.append(contentsOf: CompiledLibraryFormat.magic)
+        LibraryJson.appendInt32(&output, CompiledLibraryFormat.version)
+        LibraryJson.appendInt32(&output, payload.count)
+        output.append(contentsOf: payload)
+        return output
+    }
+
+    /// The library written to a file.
+    public static fn writeFile(_ path: String, _ library: CompiledLibrary) throws(ArtefactError) {
+        do {
+            try File.writeBytes(path, write(library))
+        } catch {
+            throw LibraryJson.ioFailure(path, error)
+        }
+    }
+
+    /// The library as indented JSON, with no container: for inspection and
+    /// the tests. The reader does not take it, which is what the magic
+    /// number is for.
+    public static fn writeJson(_ library: CompiledLibrary) -> String {
+        var json = DotNetJson(indented: true)
+        LibraryJson.write(&json, library)
+        return json.text()
+    }
+}
+
+/// Reads a `.rvnlib` back. Bytes that are not one, of a version it does not
+/// know, truncated or with an unreadable payload are refused, not half read:
+/// a partly loaded library would show as a missing member on a type whose
+/// source nobody has.
+///
+/// ```sable
+/// let library = CompiledLibrary(name: "Empty", sourceHash: "ab")
+/// let read = try! CompiledLibraryReader.read(CompiledLibraryWriter.write(library))
+/// assert(read.name == "Empty" && read.sourceHash == "ab")
+/// assert((try? CompiledLibraryReader.read("not a library at all".utf8.toArray())) == none)
+/// ```
+public enum CompiledLibraryReader {
+    /// The library the bytes hold.
+    public static fn read(_ bytes: U8[:]) throws(ArtefactError) -> CompiledLibrary {
+        let magic = CompiledLibraryFormat.magic
+        if bytes.count < magic.count + 8 {
+            throw ArtefactError("Not a Raven compiled library: the magic number does not match.")
+        }
+        for i in 0..<magic.count {
+            if bytes[i] != magic[i] {
+                throw ArtefactError("Not a Raven compiled library: the magic number does not match.")
+            }
+        }
+        let version = LibraryJson.readInt32(bytes, magic.count)
+        if version != CompiledLibraryFormat.version {
+            throw ArtefactError("Compiled library is version \(version); this reader understands \(CompiledLibraryFormat.version).")
+        }
+        let length = LibraryJson.readInt32(bytes, magic.count + 4)
+        let start = magic.count + 8
+        if length < 0 || start + length > bytes.count {
+            throw ArtefactError("Compiled library is truncated: the payload runs past the end.")
+        }
+        var payload: U8[>..] = []
+        for i in start..<(start + length) {
+            payload.append(bytes[i])
+        }
+        var document = JsonValue.Null
+        do {
+            document = try parse(bytes: payload)
+        } catch {
+            throw ArtefactError("Compiled library has an unreadable payload: \(error)")
+        }
+        if case .Null = document {
+            throw ArtefactError("Compiled library has an unreadable payload.")
+        }
+        return try LibraryJson.library(document)
+    }
+
+    /// The library a file holds.
+    public static fn readFile(_ path: String) throws(ArtefactError) -> CompiledLibrary {
+        var bytes: U8[>..] = []
+        do {
+            bytes = try File.readBytes(path)
+        } catch {
+            throw LibraryJson.ioFailure(path, error)
+        }
+        return try read(bytes)
+    }
+}
+
+// The JSON of a library, both ways, as System.Text.Json writes and reads it
+// under CompiledLibraryFormat's options.
+enum LibraryJson {
+    static fn appendInt32(_ output: inout U8[>..], _ value: Int) {
+        let bits = U32.truncating(value)
+        output.append(U8.truncating(bits & 0xFF))
+        output.append(U8.truncating((bits >> 8) & 0xFF))
+        output.append(U8.truncating((bits >> 16) & 0xFF))
+        output.append(U8.truncating((bits >> 24) & 0xFF))
+    }
+
+    static fn readInt32(_ bytes: U8[:], _ at: Int) -> Int {
+        let bits = U32(bytes[at]) | (U32(bytes[at + 1]) << 8) | (U32(bytes[at + 2]) << 16) | (U32(bytes[at + 3]) << 24)
+        return Int(I32.truncating(bits))
+    }
+
+    // An IOException's message, as .NET words the common ones.
+    static fn ioFailure(_ path: String, _ error: IoError) -> ArtefactError {
+        if case .NotFound(_) = error {
+            return ArtefactError("Could not find file '\(path)'.")
+        }
+        return ArtefactError("\(error)")
+    }
+
+    // --- Writing, in C#'s declaration order; a null property is left out.
+
+    static fn write(_ json: inout DotNetJson, _ library: CompiledLibrary) {
+        json.beginObject()
+        json.key("Name")
+        json.string(library.name)
+        json.key("Types")
+        json.beginArray()
+        for type in library.types {
+            write(&json, type)
+        }
+        json.endArray()
+        json.key("Ir")
+        write(&json, library.ir)
+        json.key("SourceHash")
+        json.string(library.sourceHash)
+        json.endObject()
+    }
+
+    static fn write(_ json: inout DotNetJson, _ type: LibraryType) {
+        json.beginObject()
+        json.key("Namespace")
+        json.string(type.namespace)
+        json.key("Name")
+        json.string(type.name)
+        if let outer = type.containingType {
+            json.key("ContainingType")
+            json.string(outer)
+        }
+        json.key("Kind")
+        json.string("\(type.kind)")
+        if let base = type.baseType {
+            json.key("BaseType")
+            write(&json, base)
+        }
+        json.key("Interfaces")
+        writeReferences(&json, type.interfaces)
+        json.key("TypeParameters")
+        writeTypeParameters(&json, type.typeParameters)
+        json.key("Fields")
+        json.beginArray()
+        for field in type.fields {
+            write(&json, field)
+        }
+        json.endArray()
+        json.key("Methods")
+        json.beginArray()
+        for method in type.methods {
+            write(&json, method)
+        }
+        json.endArray()
+        json.key("Properties")
+        json.beginArray()
+        for property in type.properties {
+            write(&json, property)
+        }
+        json.endArray()
+        if let irStruct = type.irStruct {
+            json.key("IrStruct")
+            json.string(irStruct)
+        }
+        // A computed property is written too, and ignored when read.
+        json.key("QualifiedName")
+        json.string(type.qualifiedName)
+        json.endObject()
+    }
+
+    static fn writeReferences(_ json: inout DotNetJson, _ references: LibraryTypeReference[:]) {
+        json.beginArray()
+        for reference in references {
+            write(&json, reference)
+        }
+        json.endArray()
+    }
+
+    static fn writeTypeParameters(_ json: inout DotNetJson, _ parameters: LibraryTypeParameter[:]) {
+        json.beginArray()
+        for parameter in parameters {
+            json.beginObject()
+            json.key("Name")
+            json.string(parameter.name)
+            json.key("Ordinal")
+            json.int(parameter.ordinal)
+            json.key("Constraints")
+            writeReferences(&json, parameter.constraints)
+            json.endObject()
+        }
+        json.endArray()
+    }
+
+    static fn write(_ json: inout DotNetJson, _ field: LibraryField) {
+        json.beginObject()
+        json.key("Name")
+        json.string(field.name)
+        json.key("Type")
+        write(&json, field.type)
+        json.key("IsStatic")
+        json.bool(field.isStatic)
+        json.key("IsReadOnly")
+        json.bool(field.isReadOnly)
+        json.key("IsConst")
+        json.bool(field.isConst)
+        json.key("IsPermutation")
+        json.bool(field.isPermutation)
+        json.key("IsValueParameter")
+        json.bool(field.isValueParameter)
+        json.key("IsCompose")
+        json.bool(field.isCompose)
+        json.key("IsStream")
+        json.bool(field.isStream)
+        if let value = field.declaredValue {
+            json.key("DeclaredValue")
+            write(&json, value)
+        }
+        json.key("ResourceKind")
+        json.string("\(field.resourceKind)")
+        json.key("ResourceSet")
+        json.string("\(field.resourceSet)")
+        if let semantic = field.semanticName {
+            json.key("SemanticName")
+            json.string(semantic)
+        }
+        json.endObject()
+    }
+
+    static fn write(_ json: inout DotNetJson, _ method: LibraryMethod) {
+        json.beginObject()
+        json.key("Name")
+        json.string(method.name)
+        json.key("MethodKind")
+        json.string("\(method.methodKind)")
+        json.key("ReturnType")
+        write(&json, method.returnType)
+        json.key("Parameters")
+        json.beginArray()
+        for parameter in method.parameters {
+            write(&json, parameter)
+        }
+        json.endArray()
+        json.key("TypeParameters")
+        writeTypeParameters(&json, method.typeParameters)
+        json.key("IsStatic")
+        json.bool(method.isStatic)
+        json.key("Stage")
+        json.string("\(method.stage)")
+        if let semantic = method.semanticName {
+            json.key("SemanticName")
+            json.string(semantic)
+        }
+        if let function = method.irFunction {
+            json.key("IrFunction")
+            json.string(function)
+        }
+        json.endObject()
+    }
+
+    static fn write(_ json: inout DotNetJson, _ parameter: LibraryParameter) {
+        json.beginObject()
+        json.key("Name")
+        json.string(parameter.name)
+        json.key("Type")
+        write(&json, parameter.type)
+        json.key("Ordinal")
+        json.int(parameter.ordinal)
+        json.key("HasDefaultValue")
+        json.bool(parameter.hasDefaultValue)
+        if let value = parameter.defaultValue {
+            json.key("DefaultValue")
+            write(&json, value)
+        }
+        if let semantic = parameter.semanticName {
+            json.key("SemanticName")
+            json.string(semantic)
+        }
+        json.key("RefKind")
+        json.string("\(parameter.refKind)")
+        json.endObject()
+    }
+
+    static fn write(_ json: inout DotNetJson, _ property: LibraryProperty) {
+        json.beginObject()
+        json.key("Name")
+        json.string(property.name)
+        json.key("Type")
+        write(&json, property.type)
+        json.key("HasGetter")
+        json.bool(property.hasGetter)
+        json.key("HasSetter")
+        json.bool(property.hasSetter)
+        json.key("IsStatic")
+        json.bool(property.isStatic)
+        if let getter = property.irGetter {
+            json.key("IrGetter")
+            json.string(getter)
+        }
+        if let setter = property.irSetter {
+            json.key("IrSetter")
+            json.string(setter)
+        }
+        json.endObject()
+    }
+
+    static fn write(_ json: inout DotNetJson, _ reference: LibraryTypeReference) {
+        json.beginObject()
+        json.key("Kind")
+        json.string("\(reference.kind)")
+        json.key("Special")
+        json.string("\(reference.special)")
+        if let name = reference.name {
+            json.key("Name")
+            json.string(name)
+        }
+        if let element = reference.element {
+            json.key("Element")
+            write(&json, element)
+        }
+        json.key("Rank")
+        json.int(reference.rank)
+        if let length = reference.length {
+            json.key("Length")
+            json.int(length)
+        }
+        json.key("Writable")
+        json.bool(reference.writable)
+        json.key("Elements")
+        writeReferences(&json, reference.elements)
+        // An array's null element is written: only a null property is left
+        // out.
+        json.key("ElementNames")
+        json.beginArray()
+        for name in reference.elementNames {
+            json.string(orNull: name)
+        }
+        json.endArray()
+        json.key("TypeArguments")
+        writeReferences(&json, reference.typeArguments)
+        json.endObject()
+    }
+
+    static fn write(_ json: inout DotNetJson, _ value: LibraryValue) {
+        json.beginObject()
+        json.key("Kind")
+        json.string(value.kind)
+        json.key("Text")
+        json.string(value.text)
+        json.endObject()
+    }
+
+    static fn write(_ json: inout DotNetJson, _ ir: LibraryIr) {
+        json.beginObject()
+        json.key("Structs")
+        json.beginArray()
+        for structType in ir.structs {
+            json.beginObject()
+            json.key("Key")
+            json.string(structType.key)
+            json.key("Name")
+            json.string(structType.name)
+            json.key("Fields")
+            json.beginArray()
+            for field in structType.fields {
+                json.beginObject()
+                json.key("Name")
+                json.string(field.name)
+                json.key("Type")
+                write(&json, field.type)
+                json.endObject()
+            }
+            json.endArray()
+            json.endObject()
+        }
+        json.endArray()
+        json.key("Functions")
+        json.beginArray()
+        for function in ir.functions {
+            write(&json, function)
+        }
+        json.endArray()
+        json.endObject()
+    }
+
+    static fn write(_ json: inout DotNetJson, _ function: LibraryIrFunction) {
+        json.beginObject()
+        json.key("Key")
+        json.string(function.key)
+        json.key("Name")
+        json.string(function.name)
+        json.key("ReturnType")
+        write(&json, function.returnType)
+        json.key("Parameters")
+        writeVariables(&json, function.parameters)
+        json.key("Locals")
+        writeVariables(&json, function.locals)
+        json.key("Values")
+        json.beginArray()
+        for value in function.values {
+            json.beginObject()
+            json.key("Id")
+            json.int(value.id)
+            json.key("Type")
+            write(&json, value.type)
+            json.endObject()
+        }
+        json.endArray()
+        json.key("ValueCount")
+        json.int(function.valueCount)
+        json.key("NoContraction")
+        json.bool(function.noContraction)
+        json.key("Body")
+        writeBlock(&json, function.body, op: false)
+        json.endObject()
+    }
+
+    static fn writeVariables(_ json: inout DotNetJson, _ variables: LibraryIrVariable[:]) {
+        json.beginArray()
+        for variable in variables {
+            json.beginObject()
+            json.key("Name")
+            json.string(variable.name)
+            json.key("Type")
+            write(&json, variable.type)
+            json.key("ByReference")
+            json.bool(variable.byReference)
+            json.endObject()
+        }
+        json.endArray()
+    }
+
+    static fn write(_ json: inout DotNetJson, _ type: LibraryIrTypeReference) {
+        json.beginObject()
+        json.key("Kind")
+        json.string(type.kind)
+        json.key("Component")
+        json.string(type.component)
+        json.key("Size")
+        json.int(type.size)
+        json.key("Rows")
+        json.int(type.rows)
+        json.key("Columns")
+        json.int(type.columns)
+        if let length = type.length {
+            json.key("Length")
+            json.int(length)
+        }
+        if let element = type.element {
+            json.key("Element")
+            write(&json, element)
+        }
+        if let key = type.`struct` {
+            json.key("Struct")
+            json.string(key)
+        }
+        json.key("Dimension")
+        json.string(type.dimension)
+        if let sampled = type.sampled {
+            json.key("Sampled")
+            write(&json, sampled)
+        }
+        if let format = type.format {
+            json.key("Format")
+            json.string(format)
+        }
+        json.endObject()
+    }
+
+    // A block: with its "op" where it is a statement of a list, without
+    // where a property is typed as the block itself.
+    static fn writeBlock(_ json: inout DotNetJson, _ block: LibraryIrBlock, op: Bool) {
+        json.beginObject()
+        if op {
+            json.key("op")
+            json.string("block")
+        }
+        json.key("Statements")
+        json.beginArray()
+        for statement in block.statements {
+            write(&json, statement)
+        }
+        json.endArray()
+        json.endObject()
+    }
+
+    static fn writeInts(_ json: inout DotNetJson, _ values: Int[:]) {
+        json.beginArray()
+        for value in values {
+            json.int(value)
+        }
+        json.endArray()
+    }
+
+    static fn write(_ json: inout DotNetJson, _ place: LibraryIrPlace) {
+        json.beginObject()
+        json.key("Root")
+        json.int(place.root)
+        json.key("Chain")
+        writeChain(&json, place.chain)
+        json.endObject()
+    }
+
+    static fn writeChain(_ json: inout DotNetJson, _ chain: LibraryIrAccess[:]) {
+        json.beginArray()
+        for access in chain {
+            json.beginObject()
+            json.key("at")
+            json.string(access.at)
+            match access {
+                case .Field(let index) => {
+                    json.key("Index")
+                    json.int(index)
+                }
+                case .Index(let index) => {
+                    json.key("Index")
+                    json.int(index)
+                }
+                case .Swizzle(let components) => {
+                    json.key("Components")
+                    writeInts(&json, components)
+                }
+            }
+            json.endObject()
+        }
+        json.endArray()
+    }
+
+    static fn writeOptional(_ json: inout DotNetJson, _ name: String, _ value: Int?) {
+        if let value = value {
+            json.key(name)
+            json.int(value)
+        }
+    }
+
+    static fn writeInt(_ json: inout DotNetJson, _ name: String, _ value: Int) {
+        json.key(name)
+        json.int(value)
+    }
+
+    static fn write(_ json: inout DotNetJson, _ statement: LibraryIrStatement) {
+        if case .Block(let block) = statement {
+            writeBlock(&json, block, op: true)
+            return
+        }
+        json.beginObject()
+        json.key("op")
+        json.string(statement.op)
+        match statement {
+            case .Block(_) => { }
+            case .Constant(let result, let value) => {
+                writeInt(&json, "Result", result)
+                if let value = value {
+                    json.key("Value")
+                    write(&json, value)
+                }
+            }
+            case .Load(let result, let place) => {
+                writeInt(&json, "Result", result)
+                json.key("Place")
+                write(&json, place)
+            }
+            case .Store(let place, let value) => {
+                json.key("Place")
+                write(&json, place)
+                writeInt(&json, "Value", value)
+            }
+            case .Unary(let result, let op, let operand) => {
+                writeInt(&json, "Result", result)
+                json.key("Op")
+                json.string(op)
+                writeInt(&json, "Operand", operand)
+            }
+            case .Binary(let result, let op, let left, let right) => {
+                writeInt(&json, "Result", result)
+                json.key("Op")
+                json.string(op)
+                writeInt(&json, "Left", left)
+                writeInt(&json, "Right", right)
+            }
+            case .Convert(let result, let kind, let operand) => {
+                writeInt(&json, "Result", result)
+                json.key("ConversionKind")
+                json.string(kind)
+                writeInt(&json, "Operand", operand)
+            }
+            case .Intrinsic(let result, let intrinsic, let arguments) => {
+                writeOptional(&json, "Result", result)
+                json.key("Intrinsic")
+                json.string(intrinsic)
+                json.key("Arguments")
+                writeInts(&json, arguments)
+            }
+            case .Call(let result, let function, let arguments) => {
+                writeOptional(&json, "Result", result)
+                json.key("Function")
+                json.string(function)
+                json.key("Arguments")
+                json.beginArray()
+                for argument in arguments {
+                    json.beginObject()
+                    writeOptional(&json, "Value", argument.value)
+                    writeOptional(&json, "Reference", argument.reference)
+                    json.endObject()
+                }
+                json.endArray()
+            }
+            case .Construct(let result, let arguments) => {
+                writeInt(&json, "Result", result)
+                json.key("Arguments")
+                writeInts(&json, arguments)
+            }
+            case .Extract(let result, let source, let chain) => {
+                writeInt(&json, "Result", result)
+                writeInt(&json, "Source", source)
+                json.key("Chain")
+                writeChain(&json, chain)
+            }
+            case .Select(let result, let condition, let whenTrue, let whenFalse) => {
+                writeInt(&json, "Result", result)
+                writeInt(&json, "Condition", condition)
+                writeInt(&json, "WhenTrue", whenTrue)
+                writeInt(&json, "WhenFalse", whenFalse)
+            }
+            case .If(let condition, let then, let otherwise) => {
+                writeInt(&json, "Condition", condition)
+                json.key("Then")
+                writeBlock(&json, then, op: false)
+                if let otherwise = otherwise {
+                    json.key("Else")
+                    writeBlock(&json, otherwise, op: false)
+                }
+            }
+            case .Loop(let condition, let conditionValue, let body, let step, let testBeforeBody) => {
+                json.key("Condition")
+                writeBlock(&json, condition, op: false)
+                writeInt(&json, "ConditionValue", conditionValue)
+                json.key("Body")
+                writeBlock(&json, body, op: false)
+                if let step = step {
+                    json.key("Continue")
+                    writeBlock(&json, step, op: false)
+                }
+                json.key("TestBeforeBody")
+                json.bool(testBeforeBody)
+            }
+            case .Return(let value) => {
+                writeOptional(&json, "Value", value)
+            }
+            case .Break    => { }
+            case .Continue => { }
+            case .Discard  => { }
+        }
+        json.endObject()
+    }
+
+    // --- Reading: a missing property takes C#'s default, an unknown one is
+    // ignored (the computed QualifiedName among them), a required one
+    // missing or anything of the wrong shape refuses the payload.
+
+    static fn unreadable(_ what: String) -> ArtefactError {
+        return ArtefactError("Compiled library has an unreadable payload: \(what)")
+    }
+
+    static fn members(_ value: JsonValue, _ what: String) throws(ArtefactError) -> Member[>..] {
+        if case .Object(let members) = value {
+            return members
+        }
+        throw unreadable("\(what) is not an object")
+    }
+
+    static fn lookup(_ members: Member[:], _ key: String) -> JsonValue? {
+        for member in members {
+            if member.key == key {
+                if case .Null = member.value {
+                    return none
+                }
+                return member.value
+            }
+        }
+        return none
+    }
+
+    static fn has(_ members: Member[:], _ key: String) -> Bool {
+        return lookup(members, key) != none
+    }
+
+    static fn text(_ value: JsonValue, _ key: String) throws(ArtefactError) -> String {
+        if case .Text(let text) = value {
+            return text
+        }
+        throw unreadable("'\(key)' is not a string")
+    }
+
+    static fn requiredText(_ members: Member[:], _ key: String) throws(ArtefactError) -> String {
+        guard let value = lookup(members, key) else {
+            throw unreadable("the required property '\(key)' is missing")
+        }
+        return try text(value, key)
+    }
+
+    static fn optionalText(_ members: Member[:], _ key: String) throws(ArtefactError) -> String? {
+        guard let value = lookup(members, key) else {
+            return none
+        }
+        return try text(value, key)
+    }
+
+    static fn textOr(_ members: Member[:], _ key: String, _ fallback: String) throws(ArtefactError) -> String {
+        return try optionalText(members, key) ?? fallback
+    }
+
+    static fn int(_ value: JsonValue, _ key: String) throws(ArtefactError) -> Int {
+        if case .Number(let number) = value {
+            if let whole = Int.exactly(number) {
+                if whole >= -2147483648 && whole <= 2147483647 {
+                    return whole
+                }
+            }
+        }
+        throw unreadable("'\(key)' is not an Int32")
+    }
+
+    static fn intOr(_ members: Member[:], _ key: String, _ fallback: Int) throws(ArtefactError) -> Int {
+        guard let value = lookup(members, key) else {
+            return fallback
+        }
+        return try int(value, key)
+    }
+
+    static fn optionalInt(_ members: Member[:], _ key: String) throws(ArtefactError) -> Int? {
+        guard let value = lookup(members, key) else {
+            return none
+        }
+        return try int(value, key)
+    }
+
+    static fn requiredInt(_ members: Member[:], _ key: String) throws(ArtefactError) -> Int {
+        guard let value = lookup(members, key) else {
+            throw unreadable("the property '\(key)' is missing")
+        }
+        return try int(value, key)
+    }
+
+    static fn bool(_ members: Member[:], _ key: String) throws(ArtefactError) -> Bool {
+        guard let value = lookup(members, key) else {
+            return false
+        }
+        if case .Bool(let flag) = value {
+            return flag
+        }
+        throw unreadable("'\(key)' is not a Boolean")
+    }
+
+    static fn items(_ members: Member[:], _ key: String) throws(ArtefactError) -> JsonValue[>..] {
+        guard let value = lookup(members, key) else {
+            return []
+        }
+        if case .Array(let items) = value {
+            return items
+        }
+        throw unreadable("'\(key)' is not an array")
+    }
+
+    // An enum by its case's name (ignoring case, as JsonStringEnumConverter
+    // reads it) or its number.
+    static fn caseIndex(_ members: Member[:], _ key: String, _ names: String[:], _ fallback: Int) throws(ArtefactError) -> Int {
+        guard let value = lookup(members, key) else {
+            return fallback
+        }
+        if case .Number(_) = value {
+            let index = try int(value, key)
+            if index >= 0 && index < names.count {
+                return index
+            }
+            throw unreadable("'\(key)' is no case of its enum")
+        }
+        let name = try text(value, key)
+        for (i, candidate) in names.enumerated() {
+            if candidate == name {
+                return i
+            }
+        }
+        let lower = name.lowercased()
+        for (i, candidate) in names.enumerated() {
+            if candidate.lowercased() == lower {
+                return i
+            }
+        }
+        throw unreadable("'\(name)' is no case of '\(key)'")
+    }
+
+    static let typeKinds: TypeKind[>..] = [.Error, .Void, .Scalar, .Vector, .Matrix, .Resource, .Struct, .Shader, .Protocol, .Enum, .Array, .Tuple, .TypeParameter]
+    static let specialTypes: SpecialType[>..] = [.None, .Void, .Bool, .Int, .UInt, .Float, .Double, .Int64, .UInt64, .Bool2, .Bool3, .Bool4, .Int2, .Int3, .Int4, .UInt2, .UInt3, .UInt4, .Float2, .Float3, .Float4, .Double2, .Double3, .Double4, .Mat2, .Mat2x3, .Mat2x4, .Mat3, .Mat3x2, .Mat3x4, .Mat4, .Mat4x2, .Mat4x3, .Texture2D, .Texture3D, .TextureCube, .Sampler, .AccelerationStructure, .DepthTexture2D, .ComparisonSampler]
+    static let methodKinds: MethodKind[>..] = [.Ordinary, .Constructor, .PropertyGet, .PropertySet, .PropertyObserver, .Operator, .Conversion, .LocalFunction, .Intrinsic]
+    static let stages: ShaderStage[>..] = [.None, .Vertex, .Fragment, .Geometry, .Compute]
+    static let resourceKinds: ResourceKind[>..] = [.None, .Uniform, .Texture, .Sampler, .StorageBuffer, .StorageImage, .AccelerationStructure]
+    static let resourceSets: ResourceSet[>..] = [.PerFrame, .PerView, .PerMaterial, .PerDraw, .Bindless]
+    static let refKinds: RefKind[>..] = [.None, .InOut]
+    static let referenceKinds: LibraryTypeKind[>..] = [.Error, .Primitive, .BuiltIn, .Named, .Array, .Tuple, .TypeParameter, .Buffer]
+
+    static fn library(_ value: JsonValue) throws(ArtefactError) -> CompiledLibrary {
+        let object = try members(value, "the library")
+        var types: LibraryType[>..] = []
+        for item in try items(object, "Types") {
+            types.append(try type(item))
+        }
+        var ir = LibraryIr()
+        if let irValue = lookup(object, "Ir") {
+            ir = try libraryIr(irValue)
+        }
+        return CompiledLibrary(name: try requiredText(object, "Name"), types: types, ir: ir, sourceHash: try textOr(object, "SourceHash", ""))
+    }
+
+    static fn type(_ value: JsonValue) throws(ArtefactError) -> LibraryType {
+        let object = try members(value, "a type")
+        var base: LibraryTypeReference? = none
+        if let baseValue = lookup(object, "BaseType") {
+            base = try reference(baseValue)
+        }
+        var fields: LibraryField[>..] = []
+        for item in try items(object, "Fields") {
+            fields.append(try field(item))
+        }
+        var methods: LibraryMethod[>..] = []
+        for item in try items(object, "Methods") {
+            methods.append(try method(item))
+        }
+        var properties: LibraryProperty[>..] = []
+        for item in try items(object, "Properties") {
+            properties.append(try property(item))
+        }
+        let kind = typeKinds[try caseIndex(object, "Kind", typeKinds.map({ "\($0)" }), 0)]
+        return LibraryType(namespace: try textOr(object, "Namespace", ""), name: try requiredText(object, "Name"), containingType: try optionalText(object, "ContainingType"), kind: kind, baseType: base, interfaces: try references(object, "Interfaces"), typeParameters: try typeParameters(object), fields: fields, methods: methods, properties: properties, irStruct: try optionalText(object, "IrStruct"))
+    }
+
+    static fn references(_ object: Member[:], _ key: String) throws(ArtefactError) -> LibraryTypeReference[>..] {
+        var result: LibraryTypeReference[>..] = []
+        for item in try items(object, key) {
+            result.append(try reference(item))
+        }
+        return result
+    }
+
+    static fn typeParameters(_ object: Member[:]) throws(ArtefactError) -> LibraryTypeParameter[>..] {
+        var result: LibraryTypeParameter[>..] = []
+        for item in try items(object, "TypeParameters") {
+            let parameter = try members(item, "a type parameter")
+            result.append(LibraryTypeParameter(name: try requiredText(parameter, "Name"), ordinal: try intOr(parameter, "Ordinal", 0), constraints: try references(parameter, "Constraints")))
+        }
+        return result
+    }
+
+    static fn requiredReference(_ object: Member[:], _ key: String) throws(ArtefactError) -> LibraryTypeReference {
+        guard let value = lookup(object, key) else {
+            throw unreadable("the required property '\(key)' is missing")
+        }
+        return try reference(value)
+    }
+
+    static fn optionalValue(_ object: Member[:], _ key: String) throws(ArtefactError) -> LibraryValue? {
+        guard let value = lookup(object, key) else {
+            return none
+        }
+        let pair = try members(value, "a value")
+        guard let kind = lookup(pair, "Kind"), let text = lookup(pair, "Text") else {
+            throw unreadable("a value has no 'Kind' or 'Text'")
+        }
+        return LibraryValue(try LibraryJson.text(kind, "Kind"), try LibraryJson.text(text, "Text"))
+    }
+
+    static fn field(_ value: JsonValue) throws(ArtefactError) -> LibraryField {
+        let object = try members(value, "a field")
+        let resourceKind = resourceKinds[try caseIndex(object, "ResourceKind", resourceKinds.map({ "\($0)" }), 0)]
+        let resourceSet = resourceSets[try caseIndex(object, "ResourceSet", resourceSets.map({ "\($0)" }), 2)]
+        return LibraryField(name: try requiredText(object, "Name"), type: try requiredReference(object, "Type"), isStatic: try bool(object, "IsStatic"), isReadOnly: try bool(object, "IsReadOnly"), isConst: try bool(object, "IsConst"), isPermutation: try bool(object, "IsPermutation"), isValueParameter: try bool(object, "IsValueParameter"), isCompose: try bool(object, "IsCompose"), isStream: try bool(object, "IsStream"), declaredValue: try optionalValue(object, "DeclaredValue"), resourceKind: resourceKind, resourceSet: resourceSet, semanticName: try optionalText(object, "SemanticName"))
+    }
+
+    static fn method(_ value: JsonValue) throws(ArtefactError) -> LibraryMethod {
+        let object = try members(value, "a method")
+        var parameters: LibraryParameter[>..] = []
+        for item in try items(object, "Parameters") {
+            let parameter = try members(item, "a parameter")
+            let refKind = refKinds[try caseIndex(parameter, "RefKind", refKinds.map({ "\($0)" }), 0)]
+            parameters.append(LibraryParameter(name: try requiredText(parameter, "Name"), type: try requiredReference(parameter, "Type"), ordinal: try intOr(parameter, "Ordinal", 0), hasDefaultValue: try bool(parameter, "HasDefaultValue"), defaultValue: try optionalValue(parameter, "DefaultValue"), semanticName: try optionalText(parameter, "SemanticName"), refKind: refKind))
+        }
+        let methodKind = methodKinds[try caseIndex(object, "MethodKind", methodKinds.map({ "\($0)" }), 0)]
+        let stage = stages[try caseIndex(object, "Stage", stages.map({ "\($0)" }), 0)]
+        return LibraryMethod(name: try requiredText(object, "Name"), methodKind: methodKind, returnType: try requiredReference(object, "ReturnType"), parameters: parameters, typeParameters: try typeParameters(object), isStatic: try bool(object, "IsStatic"), stage: stage, semanticName: try optionalText(object, "SemanticName"), irFunction: try optionalText(object, "IrFunction"))
+    }
+
+    static fn property(_ value: JsonValue) throws(ArtefactError) -> LibraryProperty {
+        let object = try members(value, "a property")
+        return LibraryProperty(name: try requiredText(object, "Name"), type: try requiredReference(object, "Type"), hasGetter: try bool(object, "HasGetter"), hasSetter: try bool(object, "HasSetter"), isStatic: try bool(object, "IsStatic"), irGetter: try optionalText(object, "IrGetter"), irSetter: try optionalText(object, "IrSetter"))
+    }
+
+    static fn reference(_ value: JsonValue) throws(ArtefactError) -> LibraryTypeReference {
+        let object = try members(value, "a type reference")
+        var element: LibraryTypeReference? = none
+        if let elementValue = lookup(object, "Element") {
+            element = try reference(elementValue)
+        }
+        var names: String?[>..] = []
+        for item in try items(object, "ElementNames") {
+            if case .Null = item {
+                names.append(none)
+            } else {
+                names.append(try text(item, "ElementNames"))
+            }
+        }
+        let kind = referenceKinds[try caseIndex(object, "Kind", referenceKinds.map({ "\($0)" }), 0)]
+        let special = specialTypes[try caseIndex(object, "Special", specialTypes.map({ "\($0)" }), 0)]
+        return LibraryTypeReference(kind: kind, special: special, name: try optionalText(object, "Name"), element: element, rank: try intOr(object, "Rank", 0), length: try optionalInt(object, "Length"), writable: try bool(object, "Writable"), elements: try references(object, "Elements"), elementNames: names, typeArguments: try references(object, "TypeArguments"))
+    }
+
+    static fn libraryIr(_ value: JsonValue) throws(ArtefactError) -> LibraryIr {
+        let object = try members(value, "the IR")
+        var structs: LibraryIrStruct[>..] = []
+        for item in try items(object, "Structs") {
+            let structObject = try members(item, "a struct")
+            var fields: LibraryIrField[>..] = []
+            for fieldItem in try items(structObject, "Fields") {
+                let field = try members(fieldItem, "a field")
+                fields.append(LibraryIrField(try requiredText(field, "Name"), try irTypeOf(field, "Type")))
+            }
+            structs.append(LibraryIrStruct(key: try requiredText(structObject, "Key"), name: try requiredText(structObject, "Name"), fields: fields))
+        }
+        var functions: LibraryIrFunction[>..] = []
+        for item in try items(object, "Functions") {
+            functions.append(try function(item))
+        }
+        return LibraryIr(structs: structs, functions: functions)
+    }
+
+    static fn irTypeOf(_ object: Member[:], _ key: String) throws(ArtefactError) -> LibraryIrTypeReference {
+        guard let value = lookup(object, key) else {
+            throw unreadable("the property '\(key)' is missing")
+        }
+        return try irType(value)
+    }
+
+    static fn irType(_ value: JsonValue) throws(ArtefactError) -> LibraryIrTypeReference {
+        let object = try members(value, "an IR type")
+        var element: LibraryIrTypeReference? = none
+        if let elementValue = lookup(object, "Element") {
+            element = try irType(elementValue)
+        }
+        var sampled: LibraryIrTypeReference? = none
+        if let sampledValue = lookup(object, "Sampled") {
+            sampled = try irType(sampledValue)
+        }
+        return LibraryIrTypeReference(kind: try textOr(object, "Kind", "Void"), component: try textOr(object, "Component", "Void"), size: try intOr(object, "Size", 0), rows: try intOr(object, "Rows", 0), columns: try intOr(object, "Columns", 0), length: try optionalInt(object, "Length"), element: element, `struct`: try optionalText(object, "Struct"), dimension: try textOr(object, "Dimension", "Texture2D"), sampled: sampled, format: try optionalText(object, "Format"))
+    }
+
+    static fn variables(_ object: Member[:], _ key: String) throws(ArtefactError) -> LibraryIrVariable[>..] {
+        var result: LibraryIrVariable[>..] = []
+        for item in try items(object, key) {
+            let variable = try members(item, "a variable")
+            result.append(LibraryIrVariable(try requiredText(variable, "Name"), try irTypeOf(variable, "Type"), byReference: try bool(variable, "ByReference")))
+        }
+        return result
+    }
+
+    static fn function(_ value: JsonValue) throws(ArtefactError) -> LibraryIrFunction {
+        let object = try members(value, "a function")
+        var values: LibraryIrValue[>..] = []
+        for item in try items(object, "Values") {
+            let entry = try members(item, "a value")
+            values.append(LibraryIrValue(try intOr(entry, "Id", 0), try irTypeOf(entry, "Type")))
+        }
+        var body = LibraryIrBlock()
+        if let bodyValue = lookup(object, "Body") {
+            body = try block(bodyValue)
+        }
+        return LibraryIrFunction(key: try requiredText(object, "Key"), name: try requiredText(object, "Name"), returnType: try irTypeOf(object, "ReturnType"), parameters: try variables(object, "Parameters"), locals: try variables(object, "Locals"), values: values, valueCount: try intOr(object, "ValueCount", 0), noContraction: try bool(object, "NoContraction"), body: body)
+    }
+
+    static fn block(_ value: JsonValue) throws(ArtefactError) -> LibraryIrBlock {
+        let object = try members(value, "a block")
+        var statements: LibraryIrStatement[>..] = []
+        for item in try items(object, "Statements") {
+            statements.append(try statement(item))
+        }
+        return LibraryIrBlock(statements: statements)
+    }
+
+    static fn optionalBlock(_ object: Member[:], _ key: String) throws(ArtefactError) -> LibraryIrBlock? {
+        guard let value = lookup(object, key) else {
+            return none
+        }
+        return try block(value)
+    }
+
+    static fn requiredBlock(_ object: Member[:], _ key: String) throws(ArtefactError) -> LibraryIrBlock {
+        return try optionalBlock(object, key) ?? LibraryIrBlock()
+    }
+
+    static fn place(_ object: Member[:]) throws(ArtefactError) -> LibraryIrPlace {
+        guard let value = lookup(object, "Place") else {
+            throw unreadable("a statement has no 'Place'")
+        }
+        let placeObject = try members(value, "a place")
+        return LibraryIrPlace(try intOr(placeObject, "Root", 0), try chain(placeObject))
+    }
+
+    static fn chain(_ object: Member[:]) throws(ArtefactError) -> LibraryIrAccess[>..] {
+        var result: LibraryIrAccess[>..] = []
+        for item in try items(object, "Chain") {
+            let access = try members(item, "an access")
+            let at = try requiredText(access, "at")
+            if at == "field" {
+                result.append(.Field(index: try intOr(access, "Index", 0)))
+            } else if at == "index" {
+                result.append(.Index(index: try intOr(access, "Index", 0)))
+            } else if at == "swizzle" {
+                result.append(.Swizzle(components: try ints(access, "Components")))
+            } else {
+                throw unreadable("'\(at)' is no access")
+            }
+        }
+        return result
+    }
+
+    static fn ints(_ object: Member[:], _ key: String) throws(ArtefactError) -> Int[>..] {
+        var result: Int[>..] = []
+        for item in try items(object, key) {
+            result.append(try int(item, key))
+        }
+        return result
+    }
+
+    static fn statement(_ value: JsonValue) throws(ArtefactError) -> LibraryIrStatement {
+        let object = try members(value, "a statement")
+        let op = try requiredText(object, "op")
+        if op == "block" {
+            return .Block(try block(value))
+        }
+        if op == "const" {
+            return .Constant(result: try intOr(object, "Result", 0), value: try optionalValue(object, "Value"))
+        }
+        if op == "load" {
+            return .Load(result: try intOr(object, "Result", 0), place: try place(object))
+        }
+        if op == "store" {
+            return .Store(place: try place(object), value: try intOr(object, "Value", 0))
+        }
+        if op == "unary" {
+            return .Unary(result: try intOr(object, "Result", 0), op: try textOr(object, "Op", "Negate"), operand: try intOr(object, "Operand", 0))
+        }
+        if op == "binary" {
+            return .Binary(result: try intOr(object, "Result", 0), op: try textOr(object, "Op", "Add"), left: try intOr(object, "Left", 0), right: try intOr(object, "Right", 0))
+        }
+        if op == "convert" {
+            return .Convert(result: try intOr(object, "Result", 0), conversionKind: try textOr(object, "ConversionKind", "Numeric"), operand: try intOr(object, "Operand", 0))
+        }
+        if op == "intrinsic" {
+            return .Intrinsic(result: try optionalInt(object, "Result"), intrinsic: try textOr(object, "Intrinsic", "Abs"), arguments: try ints(object, "Arguments"))
+        }
+        if op == "call" {
+            var arguments: LibraryIrArgument[>..] = []
+            for item in try items(object, "Arguments") {
+                let argument = try members(item, "an argument")
+                arguments.append(LibraryIrArgument(value: try optionalInt(argument, "Value"), reference: try optionalInt(argument, "Reference")))
+            }
+            return .Call(result: try optionalInt(object, "Result"), function: try requiredText(object, "Function"), arguments: arguments)
+        }
+        if op == "construct" {
+            return .Construct(result: try intOr(object, "Result", 0), arguments: try ints(object, "Arguments"))
+        }
+        if op == "extract" {
+            return .Extract(result: try intOr(object, "Result", 0), source: try intOr(object, "Source", 0), chain: try chain(object))
+        }
+        if op == "select" {
+            return .Select(result: try intOr(object, "Result", 0), condition: try intOr(object, "Condition", 0), whenTrue: try intOr(object, "WhenTrue", 0), whenFalse: try intOr(object, "WhenFalse", 0))
+        }
+        if op == "if" {
+            return .If(condition: try intOr(object, "Condition", 0), then: try requiredBlock(object, "Then"), otherwise: try optionalBlock(object, "Else"))
+        }
+        if op == "loop" {
+            return .Loop(condition: try requiredBlock(object, "Condition"), conditionValue: try intOr(object, "ConditionValue", 0), body: try requiredBlock(object, "Body"), step: try optionalBlock(object, "Continue"), testBeforeBody: try bool(object, "TestBeforeBody"))
+        }
+        if op == "return" {
+            return .Return(value: try optionalInt(object, "Value"))
+        }
+        if op == "break" {
+            return .Break
+        }
+        if op == "continue" {
+            return .Continue
+        }
+        if op == "discard" {
+            return .Discard
+        }
+        throw unreadable("'\(op)' is no statement")
+    }
+}

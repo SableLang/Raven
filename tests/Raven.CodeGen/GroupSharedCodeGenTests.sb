@@ -8,10 +8,13 @@ module GroupSharedCodeGenTests
 // tests/Raven.Lowering/GroupSharedLoweringTests.sb): `groupshared` is GLSL's
 // `shared` and SPIR-V's Workgroup storage class, and the barriers carry the
 // scopes and semantics that make them mean anything.
-//
-// Not here (LibraryBuilder, phase 5): A_function_that_touches_it_cannot_be_exported.
 
 import CodeGenTestSupport
+import Raven.Artefacts
+import Raven.Binding
+import Raven.Diagnostics
+import Raven.Lowering
+import Raven.Parsing
 import ReferenceTools
 import SemanticTestSupport
 import SpirvTestSupport
@@ -153,4 +156,21 @@ fn aRealFrontEndAcceptsTheEmittedGlsl() async throws {
         let spirv = await glslToSpirv(unit.code, unit.stage)
         expect((spirv?.count ?? 0) > 0, "\(unit.name) compiled to no SPIR-V")
     }
+}
+
+/// A function that touches it cannot be exported to a `.rvnlib`, and says
+/// why (RVN5008): what a library cannot carry is what the consuming shader
+/// gives its identity, and the workgroup belongs to the consumer's dispatch.
+/// The atomic form is the one worth pinning: an atomic reaches its storage
+/// without loading it, so it was not looked at.
+@test(arguments: [("        total = total + 1u", "RVN5008"), ("        val old = atomicAdd(total, 1u)", "RVN5008")])
+fn aFunctionThatTouchesItCannotBeExported(_ body: String, _ id: String) {
+    let source = "package A\n\nshader S {\n    groupshared var total: uint\n\n    func Bump() {\n\(body)\n    }\n}\n"
+    let compilation = Compilation.create("Test", [RavenSyntaxTree.parse(source, path: "Test.rvn")])
+    expectEmpty(compilation.getDiagnostics())
+
+    let bag = DiagnosticBag()
+    _ = LibraryBuilder.build(compilation, Lowerer.lowerWithLinks(compilation, bag), bag)
+    let error = single(bag.toArray().filter({ $0.id == id }))
+    expect(error.message.contains("total"))
 }

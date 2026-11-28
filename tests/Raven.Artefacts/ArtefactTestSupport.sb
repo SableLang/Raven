@@ -1,0 +1,103 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module ArtefactTestSupport
+
+// What the tests of compiled libraries share: Vixen's CompiledLibraryTests'
+// BuildLibrary, BuildLibraryWithDiagnostics, Consume and
+// ConsumeWithoutChecking, which the tests that build or reference a library
+// elsewhere (LibraryTreeTests, SizedArray, WritableResource, InOut, ...)
+// use too.
+
+import Raven.Artefacts
+import Raven.Binding
+import Raven.Diagnostics
+import Raven.IR
+import Raven.Lowering
+import Raven.Parsing
+import Sable.Testing
+
+/// A library built from source, and what building it reported.
+public struct BuiltLibrary {
+    public let library: CompiledLibrary
+    public let diagnostics: Diagnostic[>..]
+}
+
+/// A consumer compiled against references: the compilation, its lowered
+/// and verified module, and its semantic, lowering and verifier
+/// diagnostics.
+public struct Consumed {
+    public let compilation: Compilation
+    public let irModule: IrModule
+    public let diagnostics: Diagnostic[>..]
+}
+
+fn listed(_ diagnostics: Diagnostic[:]) -> String {
+    return diagnostics.map({ "\($0)" }).joined(separator: "\n")
+}
+
+/// A library's source compiled and built, which must bind with no error;
+/// what the build reported comes back with it.
+public fn buildLibraryWithDiagnostics(_ name: String, _ source: String, _ references: RavenReference[>..] = []) -> BuiltLibrary {
+    let tree = RavenSyntaxTree.parse(source, path: "\(name).rvn")
+    require(tree.diagnostics.isEmpty, "the library does not parse:\n\(listed(tree.diagnostics))")
+    let compilation = Compilation.create(name, references: references, [tree])
+    let semantic = compilation.getDiagnostics()
+    require(!semantic.contains(where: { $0.isError }), "the library does not bind:\n\(listed(semantic))")
+    let bag = DiagnosticBag()
+    let lowered = Lowerer.lowerWithLinks(compilation, bag)
+    let library = LibraryBuilder.build(compilation, lowered, bag)
+    return BuiltLibrary(library: library, diagnostics: bag.toArray())
+}
+
+/// A library's source compiled and built, which must come out with no
+/// error.
+public fn buildLibrary(_ name: String, _ source: String, _ references: RavenReference[>..] = []) -> CompiledLibrary {
+    let built = buildLibraryWithDiagnostics(name, source, references)
+    require(!built.diagnostics.contains(where: { $0.isError }), "the library does not export:\n\(listed(built.diagnostics))")
+    return built.library
+}
+
+/// A reference to the library as it reads back from its bytes, so the
+/// format is exercised.
+public fn throughTheContainer(_ library: CompiledLibrary) -> RavenReference {
+    return RavenReference.fromLibrary(try! CompiledLibraryReader.read(CompiledLibraryWriter.write(library)))
+}
+
+/// A consumer compiled against the libraries, each through the container,
+/// lowered and verified; it must bind with no error.
+public fn consumeWithoutChecking(_ source: String, _ libraries: CompiledLibrary[>..], _ values: PermutationValues = PermutationValues.empty, _ compose: ComposeBindings = ComposeBindings.empty) -> Consumed {
+    let references = libraries.map({ throughTheContainer($0) })
+    let tree = RavenSyntaxTree.parse(source, path: "Consumer.rvn")
+    require(tree.diagnostics.isEmpty, "the consumer does not parse:\n\(listed(tree.diagnostics))")
+    let compilation = Compilation.create("Consumer", values, compose, references: references, [tree])
+    let semantic = compilation.getDiagnostics()
+    require(!semantic.contains(where: { $0.isError }), "Expected no semantic errors, got:\n\(listed(semantic))")
+    let bag = DiagnosticBag()
+    let irModule = Lowerer.lower(compilation, bag)
+    _ = IrVerifier.verify(irModule, bag)
+    var all = semantic
+    all.append(contentsOf: bag.toArray())
+    return Consumed(compilation: compilation, irModule: irModule, diagnostics: all)
+}
+
+/// `consumeWithoutChecking`, and nothing it reports is an error.
+public fn consume(_ source: String, _ libraries: CompiledLibrary[>..], _ values: PermutationValues = PermutationValues.empty, _ compose: ComposeBindings = ComposeBindings.empty) -> Consumed {
+    let consumed = consumeWithoutChecking(source, libraries, values, compose)
+    require(!consumed.diagnostics.contains(where: { $0.isError }), "Expected no errors, got:\n\(listed(consumed.diagnostics))")
+    return consumed
+}
+
+/// Source compiled with its trees together, lowered and verified, with no
+/// error: what a consumer of a library is compared against.
+public fn lowerTogether(_ sources: (String, String)[>..]) -> IrModule {
+    let trees = sources.map({ RavenSyntaxTree.parse($0.1, path: $0.0) })
+    let compilation = Compilation.create("Consumer", trees)
+    let semantic = compilation.getDiagnostics()
+    require(!semantic.contains(where: { $0.isError }), "the sources do not bind:\n\(listed(semantic))")
+    let bag = DiagnosticBag()
+    let irModule = Lowerer.lower(compilation, bag)
+    _ = IrVerifier.verify(irModule, bag)
+    require(!bag.hasErrors, "the sources do not lower:\n\(listed(bag.toArray()))")
+    return irModule
+}

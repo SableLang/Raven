@@ -22,14 +22,9 @@ module LibraryTreeTests
 // the_layered_surfaces_count_is_a_permutation_the_compilation_honours, and
 // the painted stack's two) are tests/Raven.CodeGen/LibraryTreeCodeGenTests.sb,
 // through this file's helpers.
-//
-// Not yet: the tests that need .rvnlib references or LibraryBuilder (phase
-// 5: everyExportedLibraryFileExportsToARvnlib, aShaderCompilesAgainstThe
-// LibraryThroughReferences, aFunctionReachedThroughSeveralReferencesIsEmitted
-// Once, unreachedLibraryFunctionsAreNotEmitted, aReferencedLibraryFunction
-// LowersToWhatItsSourceDid).
 
 import CodeGenTestSupport
+import Raven.Artefacts
 import Raven.Binding
 import Raven.CodeGen
 import Raven.CodeGen.Targets
@@ -41,6 +36,7 @@ import LoweringTestSupport
 import RavenTestSupport
 import ReferenceTools
 import SemanticTestSupport
+import Sable.IO
 import Sable.Testing
 
 let packages = ["Core", "Shading", "Geometry", "DistanceFields", "IrradianceFields", "PunctualShadows", "VirtualShadows", "ScreenProbes", "SurfaceCache", "Reflections", "Material", "Pipeline", "Ui", "PostFx", "Vfx", "Terrain", "Water"]
@@ -71,6 +67,163 @@ fn theWholeLibraryBindsAsOneCompilation() {
     let diagnostics = compilation.getDiagnostics()
 
     expect(diagnostics.isEmpty, "The library does not bind cleanly:\n\(listing(diagnostics))")
+}
+
+// The packages that ship as `.rvnlib` references. Not the whole tree, and
+// the split is structural: Core, Shading and Geometry are field-less structs
+// of static functions, so nothing in them touches a binding. Material is
+// shaders whose features have bindings, which RVN5001 rightly refuses to
+// export; DistanceFields, IrradianceFields and PunctualShadows each hold a
+// shader whose functions read what it binds.
+let exportedPackages = ["Core", "Shading", "Geometry"]
+
+fn exportedFiles() -> String[>..] {
+    var paths: String[>..] = []
+    for directory in exportedPackages {
+        paths.append(contentsOf: sources(under: "Library/\(directory)"))
+    }
+    paths.sort(by: { $0 < $1 })
+    return paths
+}
+
+fn exportedTrees() -> RavenSyntaxTree[>..] {
+    return exportedFiles().map({ RavenSyntaxTree.parse(readFile($0), path: "\($0.split("/").last!)") })
+}
+
+// A file's name without its directory or extension.
+fn stem(_ path: String) -> String {
+    let name = "\(path.split("/").last!)"
+    return name.slice(from: 0, to: name.count - 4)
+}
+
+// A `.rvnlib` over the exported packages, named for one of them: distinct
+// per artefact, or a consumer referencing several reports RVN5005 and keeps
+// the first. The exported packages only, as LibraryBuilder exports
+// everything in the compilation.
+fn buildLibrary(_ name: String, _ diagnostics: DiagnosticBag) -> CompiledLibrary {
+    let compilation = Compilation.create(name, exportedTrees())
+    expect(compilation.getDiagnostics().isEmpty, listing(compilation.getDiagnostics()))
+    return LibraryBuilder.build(compilation, Lowerer.lowerWithLinks(compilation, diagnostics), diagnostics)
+}
+
+// The library as a `.rvnlib` per exported file, written to a temporary
+// directory and read back; Math is inside every one.
+fn libraryReferences(_ directory: TempDirectory) throws -> RavenReference[>..] {
+    var references: RavenReference[>..] = []
+    for file in exportedFiles() {
+        let bag = DiagnosticBag()
+        let library = buildLibrary(stem(file), bag)
+        expect(!bag.hasErrors, listing(bag.toArray()))
+        let path = "\(directory.path.string!)/\(stem(file))\(CompiledLibraryFormat.fileExtension)"
+        try CompiledLibraryWriter.writeFile(path, library)
+        references.append(try RavenReference.fromFile(path))
+    }
+    return references
+}
+
+// A shader that reaches into the referenced libraries, a stream among them
+// so the interstage path is exercised beside the reference path.
+fn consumerSource() -> String {
+    return readFile("tests/artefacts/Consumer.rvn")
+}
+
+fn lowerConsumer(_ references: RavenReference[>..]) -> IrModule {
+    let tree = RavenSyntaxTree.parse(consumerSource(), path: "Consumer.rvn")
+    let compilation = Compilation.create("Consumer", references: references, [tree])
+    let diagnostics = compilation.getDiagnostics()
+    require(diagnostics.isEmpty, "The consumer does not bind against the library:\n\(listing(diagnostics))")
+    let bag = DiagnosticBag()
+    let irModule = Lowerer.lower(compilation, bag)
+    expect(IrVerifier.verify(irModule, bag), "The linked module does not verify:\n\(listing(bag.toArray()))")
+    expect(bag.isEmpty, listing(bag.toArray()))
+    return irModule
+}
+
+fn generateConsumer(_ target: String) throws -> GeneratedSource[>..] {
+    let directory = try Temp.directory(startingWith: "raven-library-tests-")
+    let irModule = lowerConsumer(try libraryReferences(directory))
+    let bag = DiagnosticBag()
+    let generated = TargetBackends.create(target)!.generate(irModule, bag)
+    let errors = bag.toArray().filter({ $0.isError })
+    expect(errors.isEmpty, listing(errors))
+    try directory.remove()
+    return generated
+}
+
+fn fragmentOfConsumer() throws -> String {
+    let fragments = try generateConsumer("glsl").filter({ $0.stage == .Fragment })
+    require(fragments.count == 1, "\(fragments.count) fragment units")
+    return fragments[0].code
+}
+
+/// Every free-function package compiles to a `.rvnlib`, which is what the
+/// library ships: "the package exports cleanly" and "the package is written
+/// as free functions" are one statement.
+@test
+fn everyExportedLibraryFileExportsToARvnlib() {
+    for file in exportedFiles() {
+        let bag = DiagnosticBag()
+        let library = buildLibrary(stem(file), bag)
+        let errors = bag.toArray().filter({ $0.isError })
+        expect(errors.isEmpty, "\(file) does not export:\n\(listing(errors))")
+        expect(!library.types.isEmpty)
+    }
+}
+
+/// A shader compiles against the library through references, and the
+/// reference tool accepts what comes out (spirv-val; C#'s Validate passed
+/// silently without it, here the case skips).
+@test(arguments: ["glsl", "spirv"])
+fn aShaderCompilesAgainstTheLibraryThroughReferences(_ target: String) async throws {
+    if target == "spirv" {
+        try skip(if: !validatorAvailable(), validatorMissing)
+    }
+    let generated = try generateConsumer(target)
+    expect(generated.map({ $0.stage }) == [ShaderStage.Vertex, ShaderStage.Fragment])
+    if target == "spirv" {
+        for unit in generated {
+            await validate(unit)
+        }
+    }
+}
+
+/// A function reached through several references is emitted once:
+/// `Math.SafeNormalize` arrives from every `.rvnlib`, each built with its own
+/// copy of Math, and one decoder for all the references makes them one.
+@test
+fn aFunctionReachedThroughSeveralReferencesIsEmittedOnce() throws {
+    let fragment = try fragmentOfConsumer()
+    let definitions = fragment.split("\n").filter({ $0.hasPrefix("vec3 SafeNormalize(") && $0.hasSuffix("{") })
+    assertEqual(definitions.count, 1)
+}
+
+/// Referencing a library does not enlarge the shader that uses part of it:
+/// asserted by naming functions that must be absent.
+@test
+fn unreachedLibraryFunctionsAreNotEmitted() throws {
+    let fragment = try fragmentOfConsumer()
+    for absent in ["Halton", "ConcentricDisk", "RadicalInverseBase2", "ImportanceSampleGgx", "OrenNayar", "Burley", "DistributionGgxAnisotropic", "AcesFilmic", "AgXSigmoid", "LinearToPq", "RgbToYCoCg", "EncodeOctahedral", "DecodeOctahedral", "DirectionToEquirectangular"] {
+        expect(!fragment.contains(absent), "\(absent) was emitted")
+    }
+}
+
+/// A referenced library's function lowers to what compiling its source
+/// beside the consumer makes, or a library is a source of divergence between
+/// a developer build and a shipped one. Per function, as pruning makes the
+/// referenced module the smaller.
+@test
+fn aReferencedLibraryFunctionLowersToWhatItsSourceDid() throws {
+    let directory = try Temp.directory(startingWith: "raven-library-tests-")
+    let referenced = lowerConsumer(try libraryReferences(directory))
+    var trees = exportedTrees()
+    trees.append(RavenSyntaxTree.parse(consumerSource(), path: "Consumer.rvn"))
+    let bag = DiagnosticBag()
+    let together = Lowerer.lower(Compilation.create("Together", trees), bag)
+    expect(bag.isEmpty, listing(bag.toArray()))
+    for name in ["VisibilitySmithGgx", "DistributionGgx", "SafeNormalize"] {
+        assertEqualText(printFunction(referenced, name), printFunction(together, name))
+    }
+    try directory.remove()
 }
 
 /// <summary>

@@ -7,19 +7,21 @@ module SizedArrayCodeGenTests
 // tests/Raven.Binding/SizedArrayTests.sb, the lowering half
 // tests/Raven.Lowering/SizedArrayLoweringTests.sb): `float4[4]`, `mat4[N]`, as
 // both backends write them.
-//
-// Not here: ASizedArrayCrossesALibraryBoundary (LibraryBuilder and `.rvnlib`,
-// phase 5).
 
+import ArtefactTestSupport
 import CodeGenTestSupport
-import Raven.Binding
 import LoweringTestSupport
+import Raven.Binding
 import Raven.CodeGen
+import Raven.Diagnostics
+import Raven.IR
+import Raven.Lowering
+import Raven.Parsing
 import Raven.Reflection
-import ReflectionTestSupport
 import ReferenceTools
-import SemanticTestSupport
+import ReflectionTestSupport
 import Sable.Testing
+import SemanticTestSupport
 
 let probe = """
     package A
@@ -223,4 +225,58 @@ fn theReflectionReportsTheStride() {
     assertEqual(weights.arrayStride, 16)
     assertEqual(weights.size, 128)
     assertEqual(weights.offset, 64)
+}
+
+/// A sized array survives compilation to a library and back, as a
+/// parameter and as a return type. The length has to be in the metadata, not
+/// only the IR: a reference resolves signatures out of the symbols, and a
+/// signature that lost it would resolve to a type the source never declared.
+@test
+fn aSizedArrayCrossesALibraryBoundary() {
+    let library = buildLibrary("Lib", """
+        package A.Lib
+
+        struct Windows {
+            static func Blackman(): float[3] => [0.42f, 0.5f, 0.08f]
+
+            static func Sum(kernel: float[3], samples: float[3]): float {
+                var total = 0f
+                for (i in 0 .. 2) {
+                    total = total + kernel[i] * samples[i]
+                }
+
+                return total
+            }
+        }
+
+        """)
+    let compilation = Compilation.create("Use", references: [throughTheContainer(library)], [RavenSyntaxTree.parse("""
+        package A.Use
+
+        import A.Lib
+
+        shader S {
+            [FragmentShader]
+            [Semantic("SV_Target")]
+            func Fragment(): float4 {
+                val k = Windows.Blackman()
+                return float4(Windows.Sum(k, [1f, 2f, 3f]))
+            }
+        }
+
+        """, path: "Use.rvn")])
+    expectEmpty(compilation.getDiagnostics())
+
+    // The length came back through the metadata, not merely the IR.
+    let windows = single(compilation.getReferencedTypes().filter({ $0.name == "Windows" }))
+    let sum = single(windows.getMembers("Sum")) as! MethodSymbol
+    expect((sum.parameters()[0].type() as! ArrayTypeSymbol).length == 3)
+    expect((sum.parameters()[1].type() as! ArrayTypeSymbol).length == 3)
+    let blackman = single(windows.getMembers("Blackman")) as! MethodSymbol
+    expect((blackman.returnType() as! ArrayTypeSymbol).length == 3)
+
+    let bag = DiagnosticBag()
+    let irModule = Lowerer.lower(compilation, bag)
+    expect(IrVerifier.verify(irModule, bag), listing(bag.toArray()))
+    expect(bag.isEmpty, listing(bag.toArray()))
 }

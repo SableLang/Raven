@@ -1,0 +1,323 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.Binding
+
+// C#'s Artefacts/LibraryIr.cs. Departures: the model is in Raven.Binding
+// (CompiledLibrary is), which Raven.IR imports, so it cannot name Raven.IR's
+// enums; a field C# typed IrTypeKind, IrTextureDimension, IrUnaryOp,
+// IrBinaryOp, IrConversionKind or IrIntrinsic is a String holding the C#
+// case's name, which is what the JSON carries (LibraryIrCodec, in
+// Raven.Lowering, maps them). And C#'s statement records, one class each,
+// are the cases of one union, `LibraryIrStatement`, as Raven.IR's
+// `IrStatement` is; its accesses are `LibraryIrAccess`.
+
+/// The lowered half of a `CompiledLibrary`: the structs and functions a
+/// consumer links against, a mirror of `IrModule` without its shaders (a
+/// pipeline stage belongs to the effect that declares it). Cross-references
+/// travel as keys and indices, so the reader can rebuild a graph with
+/// cycles: a call names its callee, a field names its struct, a place its
+/// root by position.
+///
+/// ```sable
+/// let ir = LibraryIr(structs: [LibraryIrStruct(key: "Math::Ray", name: "Ray")])
+/// assert(ir.structs[0].fields.isEmpty && ir.functions.isEmpty)
+/// ```
+public final class LibraryIr {
+    public let structs: LibraryIrStruct[>..]
+    public let functions: LibraryIrFunction[>..]
+
+    public init(structs: LibraryIrStruct[>..] = [], functions: LibraryIrFunction[>..] = []) {
+        self.structs = structs
+        self.functions = functions
+    }
+}
+
+/// A lowered aggregate. `key` is what a reference resolves by, the declaring
+/// library's name and the struct's joined by `::`, so two libraries' `Shape`
+/// stay two; a structurally identified struct (a tuple, an instantiation)
+/// keeps its bare name as its key, since there the name is the identity.
+/// `name` is what it was called, what a backend emits.
+///
+/// ```sable
+/// let shape = LibraryIrStruct(key: "Physics::Shape", name: "Shape", fields: [LibraryIrField("mass", LibraryIrTypeReference(kind: "Float"))])
+/// assert(shape.fields[0].type.kind == "Float")
+/// ```
+public struct LibraryIrStruct {
+    public let key: String
+    public let name: String
+    public let fields: LibraryIrField[>..]
+
+    public init(key: String, name: String, fields: LibraryIrField[>..] = []) {
+        self.key = key
+        self.name = name
+        self.fields = fields
+    }
+}
+
+/// One field of a lowered aggregate.
+///
+/// ```sable
+/// assert(LibraryIrField("x", LibraryIrTypeReference(kind: "Int")).name == "x")
+/// ```
+public struct LibraryIrField {
+    public let name: String
+    public let type: LibraryIrTypeReference
+
+    public init(_ name: String, _ type: LibraryIrTypeReference) {
+        self.name = name
+        self.type = type
+    }
+}
+
+/// A named storage slot: a parameter or a local. `byReference` is part of
+/// the lowered signature, as the IR is linked on its own.
+///
+/// ```sable
+/// assert(!LibraryIrVariable("x", LibraryIrTypeReference(kind: "Float")).byReference)
+/// ```
+public struct LibraryIrVariable {
+    public let name: String
+    public let type: LibraryIrTypeReference
+    public let byReference: Bool
+
+    public init(_ name: String, _ type: LibraryIrTypeReference, byReference: Bool = false) {
+        self.name = name
+        self.type = type
+        self.byReference = byReference
+    }
+}
+
+/// A lowered function: its signature, its storage, the type of each value it
+/// numbers and its structured body. `key` (the declaration's qualified
+/// signature) is what a reference resolves by, unique across every library
+/// a consumer links; `name` is only what it was called. `values` is a table
+/// of `(id, type)` rather than an array by id, as the numbering can have
+/// gaps, so `valueCount` travels apart. `noContraction` is carried, as a
+/// linked function has no declaration in the consumer to say it.
+///
+/// ```sable
+/// let f = LibraryIrFunction(key: "Core.M.One(): float", name: "One", returnType: LibraryIrTypeReference(kind: "Float"))
+/// assert(f.body.statements.isEmpty && f.valueCount == 0 && !f.noContraction)
+/// ```
+public final class LibraryIrFunction {
+    public let key: String
+    public let name: String
+    public let returnType: LibraryIrTypeReference
+    public let parameters: LibraryIrVariable[>..]
+    public let locals: LibraryIrVariable[>..]
+    public let values: LibraryIrValue[>..]
+    public let valueCount: Int
+    public let noContraction: Bool
+    public let body: LibraryIrBlock
+
+    public init(key: String, name: String, returnType: LibraryIrTypeReference, parameters: LibraryIrVariable[>..] = [], locals: LibraryIrVariable[>..] = [], values: LibraryIrValue[>..] = [], valueCount: Int = 0, noContraction: Bool = false, body: LibraryIrBlock = LibraryIrBlock()) {
+        self.key = key
+        self.name = name
+        self.returnType = returnType
+        self.parameters = parameters
+        self.locals = locals
+        self.values = values
+        self.valueCount = valueCount
+        self.noContraction = noContraction
+        self.body = body
+    }
+}
+
+/// One entry of a function's value table.
+///
+/// ```sable
+/// assert(LibraryIrValue(3, LibraryIrTypeReference(kind: "Bool")).id == 3)
+/// ```
+public struct LibraryIrValue {
+    public let id: Int
+    public let type: LibraryIrTypeReference
+
+    public init(_ id: Int, _ type: LibraryIrTypeReference) {
+        self.id = id
+        self.type = type
+    }
+}
+
+/// A type in the lowered IR. `kind`, `component` and `dimension` are the
+/// names of Raven.IR's `IrTypeKind` and `IrTextureDimension` cases (their
+/// first cases, `Void` and `Texture2D`, when not given, as C#'s defaults
+/// were); `struct` is the struct's key.
+///
+/// ```sable
+/// let v = LibraryIrTypeReference(kind: "Vector", component: "Float", size: 3)
+/// assert(v.dimension == "Texture2D" && v.length == none && v.element == none)
+/// ```
+public final class LibraryIrTypeReference {
+    public let kind: String
+    /// The scalar of each lane of a vector or a matrix.
+    public let component: String
+    /// A vector's lane count.
+    public let size: Int
+    public let rows: Int
+    public let columns: Int
+    /// An array's length, none when unsized.
+    public let length: Int?
+    /// An array's element type.
+    public let element: LibraryIrTypeReference?
+    /// The key of the struct, for a struct.
+    public let `struct`: String?
+    public let dimension: String
+    /// What a sample of a texture, or a load of a storage image, gives.
+    public let sampled: LibraryIrTypeReference?
+    /// A storage image's texel format.
+    public let format: String?
+
+    public init(kind: String = "Void", component: String = "Void", size: Int = 0, rows: Int = 0, columns: Int = 0, length: Int? = none, element: LibraryIrTypeReference? = none, `struct`: String? = none, dimension: String = "Texture2D", sampled: LibraryIrTypeReference? = none, format: String? = none) {
+        self.kind = kind
+        self.component = component
+        self.size = size
+        self.rows = rows
+        self.columns = columns
+        self.length = length
+        self.element = element
+        self.`struct` = `struct`
+        self.dimension = dimension
+        self.sampled = sampled
+        self.format = format
+    }
+}
+
+/// A sequence of statements: a function's body, a branch, a loop's part.
+///
+/// ```sable
+/// let block = LibraryIrBlock(statements: [.Return(value: none)])
+/// assert(block.statements.count == 1)
+/// ```
+public final class LibraryIrBlock {
+    public let statements: LibraryIrStatement[>..]
+
+    public init(statements: LibraryIrStatement[>..] = []) {
+        self.statements = statements
+    }
+}
+
+/// A step of a lowered body, written with an `"op"` the way the IR dump
+/// reads (`"op": "call"`). A result is a value id; an op's name
+/// (`op`, `conversionKind`, `intrinsic`) is the C# case's of Raven.IR's
+/// enum; a call names its callee by `LibraryIrFunction.key`, resolved once
+/// every function exists.
+///
+/// ```sable
+/// let add = LibraryIrStatement.Binary(result: 2, op: "Add", left: 0, right: 1)
+/// assert(add.op == "binary" && LibraryIrStatement.Break.op == "break")
+/// ```
+@frozen
+public union LibraryIrStatement {
+    Block(LibraryIrBlock)
+    /// A constant made a value; none is the type's zero.
+    Constant(result: Int, value: LibraryValue?)
+    Load(result: Int, place: LibraryIrPlace)
+    Store(place: LibraryIrPlace, value: Int)
+    Unary(result: Int, op: String, operand: Int)
+    Binary(result: Int, op: String, left: Int, right: Int)
+    Convert(result: Int, conversionKind: String, operand: Int)
+    /// A built-in operation; no result for a void one.
+    Intrinsic(result: Int?, intrinsic: String, arguments: Int[>..])
+    Call(result: Int?, function: String, arguments: LibraryIrArgument[>..])
+    Construct(result: Int, arguments: Int[>..])
+    Extract(result: Int, source: Int, chain: LibraryIrAccess[>..])
+    Select(result: Int, condition: Int, whenTrue: Int, whenFalse: Int)
+    If(condition: Int, then: LibraryIrBlock, otherwise: LibraryIrBlock?)
+    /// A structured loop; `testBeforeBody` is false for `repeat … while`.
+    Loop(condition: LibraryIrBlock, conditionValue: Int, body: LibraryIrBlock, step: LibraryIrBlock?, testBeforeBody: Bool)
+    Return(value: Int?)
+    Break
+    Continue
+    Discard
+}
+
+extension LibraryIrStatement {
+    /// Its discriminator, as the JSON writes it.
+    public var op: String {
+        get {
+            return match self {
+                case .Block(_)            => "block"
+                case .Constant(_, _)      => "const"
+                case .Load(_, _)          => "load"
+                case .Store(_, _)         => "store"
+                case .Unary(_, _, _)      => "unary"
+                case .Binary(_, _, _, _)  => "binary"
+                case .Convert(_, _, _)    => "convert"
+                case .Intrinsic(_, _, _)  => "intrinsic"
+                case .Call(_, _, _)       => "call"
+                case .Construct(_, _)     => "construct"
+                case .Extract(_, _, _)    => "extract"
+                case .Select(_, _, _, _)  => "select"
+                case .If(_, _, _)         => "if"
+                case .Loop(_, _, _, _, _) => "loop"
+                case .Return(_)           => "return"
+                case .Break               => "break"
+                case .Continue            => "continue"
+                case .Discard             => "discard"
+            }
+        }
+    }
+}
+
+/// One argument of a call: a value id, or, passed by reference, the index of
+/// a root (parameters then locals, as `LibraryIrPlace.root` counts), since
+/// what crosses is the storage and there is no value.
+///
+/// ```sable
+/// assert(LibraryIrArgument(value: 3).reference == none && LibraryIrArgument(reference: 1).value == none)
+/// ```
+public struct LibraryIrArgument {
+    public let value: Int?
+    public let reference: Int?
+
+    public init(value: Int? = none, reference: Int? = none) {
+        self.value = value
+        self.reference = reference
+    }
+}
+
+/// A storage location: a root (an index into the function's parameters
+/// then its locals; a library function has no global root, as a body that
+/// reads a binding is refused, RVN5001) and the accesses into it, outermost
+/// first.
+///
+/// ```sable
+/// let place = LibraryIrPlace(0, [.Swizzle(components: [0, 1])])
+/// assert(place.chain[0].at == "swizzle")
+/// ```
+public struct LibraryIrPlace {
+    public let root: Int
+    public let chain: LibraryIrAccess[>..]
+
+    public init(_ root: Int, _ chain: LibraryIrAccess[>..] = []) {
+        self.root = root
+        self.chain = chain
+    }
+}
+
+/// One step of an access chain, written with an `"at"`: a struct field by
+/// index, an index by a value id, or lanes of a vector.
+///
+/// ```sable
+/// assert(LibraryIrAccess.Field(index: 1).at == "field" && LibraryIrAccess.Index(index: 4).at == "index")
+/// ```
+@frozen
+public union LibraryIrAccess {
+    Field(index: Int)
+    Index(index: Int)
+    Swizzle(components: Int[>..])
+}
+
+extension LibraryIrAccess {
+    /// Its discriminator, as the JSON writes it.
+    public var at: String {
+        get {
+            return match self {
+                case .Field(_)   => "field"
+                case .Index(_)   => "index"
+                case .Swizzle(_) => "swizzle"
+            }
+        }
+    }
+}
