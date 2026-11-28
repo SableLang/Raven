@@ -14,8 +14,15 @@
 // Sable.Syntax counts them (C# counts UTF-16 units). A list of one item is that item, and an empty
 // list or an empty slot is nothing: Vixen.Core.Syntax stores them so, and cannot tell them apart.
 //
-// Usage: Snapshots <root> <output dir> <file or directory relative to root>...
+// With --mutants=<file>,<file>..., it also writes <output dir>/mutants/<file>.mutants: for each
+// line n (from 0) of each such file, the SHA-256 of the snapshot of the file with line n taken
+// out ("drop n <hash>") and of the file cut after line n ("cut n <hash>"), a line ending with its
+// '\n'. These are broken files by the hundred, too many to keep whole; a mismatch is found again by
+// writing that mutant out and snapshotting it (MutantTests says which).
+//
+// Usage: Snapshots <root> <output dir> [--mutants=<file>,...] <file or directory relative to root>...
 
+using System.Security.Cryptography;
 using System.Text;
 using Vixen.Core.Syntax;
 using Vixen.Raven.Syntax;
@@ -29,8 +36,14 @@ if (args.Length < 3) {
 var root = Path.GetFullPath(args[0]);
 var output = Path.GetFullPath(args[1]);
 var files = new List<string>();
+var mutated = new List<string>();
 
 foreach (var input in args.Skip(2)) {
+    if (input.StartsWith("--mutants=", StringComparison.Ordinal)) {
+        mutated.AddRange(input["--mutants=".Length..].Split(',', StringSplitOptions.RemoveEmptyEntries));
+        continue;
+    }
+
     var path = Path.Combine(root, input);
     if (Directory.Exists(path)) {
         files.AddRange(Directory.GetFiles(path, "*.rvn", SearchOption.AllDirectories));
@@ -52,6 +65,33 @@ foreach (var file in files) {
         return 1;
     }
 
+    var target = Path.Combine(output, relative + ".tree");
+    Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+    File.WriteAllText(target, Snapshot(tree, text), new UTF8Encoding(false));
+}
+
+foreach (var relative in mutated) {
+    var text = new UTF8Encoding(false, true).GetString(File.ReadAllBytes(Path.Combine(root, relative)));
+    var lines = Lines(text);
+    var builder = new StringBuilder();
+
+    for (var n = 0; n < lines.Count; n++) {
+        var dropped = string.Concat(lines.Take(n)) + string.Concat(lines.Skip(n + 1));
+        var cut = string.Concat(lines.Take(n + 1));
+        builder.Append("drop ").Append(n).Append(' ').Append(Hash(dropped)).Append('\n');
+        builder.Append("cut ").Append(n).Append(' ').Append(Hash(cut)).Append('\n');
+    }
+
+    var target = Path.Combine(output, "mutants", relative + ".mutants");
+    Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+    File.WriteAllText(target, builder.ToString(), new UTF8Encoding(false));
+}
+
+Console.WriteLine($"wrote {files.Count} snapshots and {mutated.Count} sets of mutants to {Path.GetRelativePath(root, output)}");
+return 0;
+
+// The snapshot of a text's tree and diagnostics.
+static string Snapshot(SyntaxTree tree, string text) {
     var builder = new StringBuilder();
     var offsets = Utf8Offsets(text);
     Dump(tree.GetRoot(), builder, 0, offsets);
@@ -65,13 +105,36 @@ foreach (var file in files) {
             .Append(' ').Append(Quote(diagnostic.GetMessage())).Append('\n');
     }
 
-    var target = Path.Combine(output, relative + ".tree");
-    Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-    File.WriteAllText(target, builder.ToString(), new UTF8Encoding(false));
+    return builder.ToString();
 }
 
-Console.WriteLine($"wrote {files.Count} snapshots to {Path.GetRelativePath(root, output)}");
-return 0;
+// The hex SHA-256 of the UTF-8 of the snapshot of a text.
+static string Hash(string text) {
+    var tree = SyntaxTree.ParseText(text);
+    if (tree.GetRoot().ToFullString() != text) {
+        throw new InvalidOperationException("a mutant's tree does not give back its text");
+    }
+
+    return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(Snapshot(tree, text))));
+}
+
+// The text's lines, each with its '\n'; the last without one if the text does not end with one.
+static List<string> Lines(string text) {
+    var lines = new List<string>();
+    var start = 0;
+    for (var i = 0; i < text.Length; i++) {
+        if (text[i] == '\n') {
+            lines.Add(text[start..(i + 1)]);
+            start = i + 1;
+        }
+    }
+
+    if (start < text.Length) {
+        lines.Add(text[start..]);
+    }
+
+    return lines;
+}
 
 // The UTF-8 offset of every UTF-16 offset of the text, its end included.
 static int[] Utf8Offsets(string text) {

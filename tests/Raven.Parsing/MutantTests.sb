@@ -1,0 +1,70 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module MutantTests
+
+// Recovery is the C# parser's on broken files by the hundred: each line of
+// two whole files taken out, and each file cut after each line. The snapshots
+// of the mutants are too many to keep, so tests/snapshots/mutants/ keeps the
+// SHA-256 of each (tools/snapshots/Program.cs); a mutant that differs is named,
+// to be written out and compared whole.
+
+import RavenTestSupport
+import Sable.Crypto
+import Sable.Syntax
+import Sable.Testing
+import Sable.Text
+
+// The text's lines, each with its '\n'; the last without one when the text
+// does not end with one. The C# tool splits them so.
+fn lines(_ text: String) -> String[>..] {
+    var found: String[>..] = []
+    let bytes = text.utf8
+    var start = 0
+    for i in 0..<bytes.count {
+        if bytes[i] == 0x0A {
+            found.append(TextSpan(from: start, to: i + 1).of(text))
+            start = i + 1
+        }
+    }
+    if start < bytes.count {
+        found.append(TextSpan(from: start, to: bytes.count).of(text))
+    }
+    return found
+}
+
+fn joined(_ pieces: String[:]) -> String {
+    let builder = TextBuilder()
+    for piece in pieces {
+        builder.append(piece)
+    }
+    return builder.build()
+}
+
+// The hash of a text's snapshot, as the C# tool writes it.
+fn hash(_ text: String) -> String {
+    let tree = parse(text)
+    require(tree.root.fullText == text, "a mutant's tree does not give back its text")
+    return "\(Sha256.hash(utf8: snapshot(tree)))"
+}
+
+@test(arguments: ["Library/Example1.rvn", "tests/fixtures/all_constructs.rvn"])
+fn everyMutantRecoversAsTheCSharpParserDoes(_ path: String) {
+    let original = lines(readFile(path))
+    let expected = readFile("tests/snapshots/mutants/\(path).mutants").split(separator: '\n').map({ $0.toString() }).filter({ !$0.isEmpty })
+    require(expected.count == original.count * 2, "\(path) has \(original.count) lines and \(expected.count) mutants: run tools/snapshots/make-snapshots.sh")
+    var differing: String[>..] = []
+    for n in 0..<original.count {
+        let dropped = joined(original[0..<n]) + joined(original[(n + 1)..<original.count])
+        let cut = joined(original[0..<(n + 1)])
+        let mutants = [("drop", dropped), ("cut", cut)]
+        for i in 0..<2 {
+            let (name, text) = mutants[i]
+            let line = expected[n * 2 + i]
+            if line != "\(name) \(n) \(hash(text))" {
+                differing.append("\(name) \(n)")
+            }
+        }
+    }
+    expect(differing.isEmpty, "\(differing.count) mutants of \(path) parse otherwise than in C#: \(differing.prefix(20).joined(separator: ", "))")
+}
