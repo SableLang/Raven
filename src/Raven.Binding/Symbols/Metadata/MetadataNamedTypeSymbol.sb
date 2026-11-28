@@ -1,0 +1,157 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.Binding
+
+/// A type read from a compiled library rather than from source. It is a
+/// `NamedTypeSymbol` and nothing more specific, so member lookup, overload
+/// resolution, conversions, conformance and `compose` treat a library's
+/// declarations as a source file's: Roslyn's split between source and PE
+/// symbols, at Raven's scale. It has no declaring syntax, so a diagnostic
+/// about it points at no source, honestly: the source is not in this
+/// compilation.
+///
+/// ```sable
+/// let ray = LibraryType(namespace: "Core", name: "Ray", kind: .Struct, fields: [LibraryField(name: "origin", type: LibraryTypeReference.primitive(.Float3))])
+/// let compilation = Compilation.create("App", references: [RavenReference.fromLibrary(CompiledLibrary(name: "Math", types: [ray]))], [])
+/// let symbol = compilation.getReferencedTypes()[0] as! MetadataNamedTypeSymbol
+/// assert(symbol.toDisplayString() == "Core.Ray" && symbol.libraryName == "Math" && symbol.declaringSyntax() == none)
+/// assert((symbol.getMembers("origin")[0] as! FieldSymbol).type() === BuiltInTypes.float3)
+/// ```
+public final class MetadataNamedTypeSymbol: NamedTypeSymbol {
+    let loader: MetadataLoader
+    var nested: MetadataNamedTypeSymbol[>..] = []
+    var resolvedBase: NamedTypeSymbol? = none
+    var protocols: NamedTypeSymbol[>..] = []
+    var basesResolved: Bool = false
+    var typeParameterList: TypeParameterSymbol[>..]? = none
+    var memberList: Symbol[>..]? = none
+    var membersByName: [String: Symbol[>..]] = [:]
+
+    /// The declaration as the artefact recorded it.
+    public let declaration: LibraryType
+    /// The library it came from.
+    public let libraryName: String
+
+    init(_ loader: MetadataLoader, _ libraryName: String, _ declaration: LibraryType, _ container: Symbol?) {
+        self.loader = loader
+        self.libraryName = libraryName
+        self.declaration = declaration
+        super.init(name: declaration.name, containingSymbol: container, typeKind: declaration.kind)
+    }
+
+    /// The type it is nested in, when it is nested.
+    public var declaringType: MetadataNamedTypeSymbol? => containingSymbol as? MetadataNamedTypeSymbol
+
+    /// The key of the IR struct it lowered to when the library was built, or
+    /// none when it has no storage: how the lowerer gives a library struct
+    /// the identity in a consumer's module it had in its own.
+    public var irStructName: String? => declaration.irStruct
+
+    /// The types declared in it.
+    public var nestedTypes: MetadataNamedTypeSymbol[>..] => nested
+
+    public override fn typeParameters() -> TypeParameterSymbol[>..] {
+        if let made = typeParameterList {
+            return made
+        }
+        var parameters: TypeParameterSymbol[>..] = []
+        var ordered = declaration.typeParameters
+        ordered.sort(by: { $0.ordinal < $1.ordinal })
+        for parameter in ordered {
+            parameters.append(TypeParameterSymbol(self, parameter.name, parameter.ordinal))
+        }
+        // Stored before the constraints are resolved: a constraint may name a
+        // type whose signature reads these parameters back.
+        typeParameterList = parameters
+        for parameter in parameters {
+            for model in declaration.typeParameters {
+                if model.ordinal == parameter.ordinal && !model.constraints.isEmpty {
+                    var constraints: TypeSymbol[>..] = []
+                    for constraint in model.constraints {
+                        constraints.append(resolve(constraint))
+                    }
+                    parameter.setConstraintTypes(constraints)
+                    break
+                }
+            }
+        }
+        return parameters
+    }
+
+    public override fn baseType() -> NamedTypeSymbol? {
+        ensureBases()
+        return resolvedBase
+    }
+
+    public override fn interfaces() -> NamedTypeSymbol[>..] {
+        ensureBases()
+        return protocols
+    }
+
+    public override fn getMembers() -> Symbol[>..] {
+        ensureMembers()
+        return memberList!
+    }
+
+    public override fn getMembers(_ name: String) -> Symbol[>..] {
+        ensureMembers()
+        return membersByName[name] ?? []
+    }
+
+    fn resolve(_ reference: LibraryTypeReference?, _ method: MetadataMethodSymbol? = none) -> TypeSymbol {
+        return loader.resolve(reference, MetadataScope(self, method), libraryName)
+    }
+
+    fn addNestedType(_ type: MetadataNamedTypeSymbol) {
+        nested.append(type)
+    }
+
+    fn ensureBases() {
+        if basesResolved {
+            return
+        }
+        basesResolved = true
+        if let declared = declaration.baseType {
+            if let resolved = resolve(declared) as? NamedTypeSymbol, !resolved.isErrorType {
+                resolvedBase = resolved
+            }
+        }
+        var found: NamedTypeSymbol[>..] = []
+        for declared in declaration.interfaces {
+            if let resolved = resolve(declared) as? NamedTypeSymbol, !resolved.isErrorType {
+                found.append(resolved)
+            }
+        }
+        protocols = found
+    }
+
+    fn ensureMembers() {
+        if memberList != none {
+            return
+        }
+        // Fields first, in the artefact's order: a struct with no `init` is
+        // built from its fields by position, so the order is its surface.
+        var built: Symbol[>..] = []
+        for field in declaration.fields {
+            built.append(MetadataFieldSymbol(self, field))
+        }
+        for property in declaration.properties {
+            built.append(MetadataPropertySymbol(self, property))
+        }
+        for method in declaration.methods {
+            built.append(MetadataMethodSymbol(self, method))
+        }
+        for type in nested {
+            built.append(type)
+        }
+        var byName: [String: Symbol[>..]] = [:]
+        for member in built {
+            var list = byName[member.name] ?? []
+            list.append(member)
+            byName[member.name] = list
+        }
+        membersByName = byName
+        memberList = built
+    }
+}

@@ -18,9 +18,9 @@ import Sable.Syntax
 /// diagnostic. Declarations are made on first use, a tree's bodies when its
 /// semantic model is first asked.
 ///
-/// Lowering and emitting (C#'s `Compilation.Lower`, `Emit`) are later
-/// phases'; references to compiled libraries (`RavenReference`) are phase
-/// 5's.
+/// It may reference compiled libraries (`RavenReference`): their types
+/// bind as the source's do, and lowering links their IR in. Lowering is
+/// `Raven.Lowering`'s (`compilation.lower`).
 ///
 /// ```sable
 /// let tree = RavenSyntaxTree.parse("package A\n\nshader S {\n    [FragmentShader]\n    func Fragment(): float4 => float4(1)\n}\n", path: "S.rvn")
@@ -43,6 +43,7 @@ public final class Compilation {
     var recursionChecked: Bool = false
     var reservedNamesChecked: Bool = false
     var usedKeys: Set<String> = Set<String>()
+    var loader: MetadataLoader? = none
 
     /// Its name.
     public let assemblyName: String
@@ -52,12 +53,17 @@ public final class Compilation {
     public let permutationValues: PermutationValues
     /// Which shader each compose slot is bound to.
     public let composeBindings: ComposeBindings
+    /// The compiled libraries it binds against, in the order given. A
+    /// library named twice is reported (RVN5005) and the first is used: two
+    /// loads of one library would give its types two identities.
+    public let references: RavenReference[>..]
 
-    init(_ assemblyName: String, _ syntaxTrees: RavenSyntaxTree[>..], _ permutationValues: PermutationValues, _ composeBindings: ComposeBindings) {
+    init(_ assemblyName: String, _ syntaxTrees: RavenSyntaxTree[>..], _ permutationValues: PermutationValues, _ composeBindings: ComposeBindings, _ references: RavenReference[>..] = []) {
         self.assemblyName = assemblyName
         self.syntaxTrees = syntaxTrees
         self.permutationValues = permutationValues
         self.composeBindings = composeBindings
+        self.references = references
         for (i, tree) in syntaxTrees.enumerated() {
             treeByRoot[tree.root] = i
         }
@@ -76,6 +82,17 @@ public final class Compilation {
     /// A compilation of the trees, with values and compose bindings.
     public static fn create(_ assemblyName: String, _ permutationValues: PermutationValues, _ composeBindings: ComposeBindings, _ syntaxTrees: RavenSyntaxTree[:]) -> Compilation {
         return Compilation(assemblyName, syntaxTrees.toArray(), permutationValues, composeBindings)
+    }
+
+    /// A compilation of the trees that binds against compiled libraries.
+    public static fn create(_ assemblyName: String, references: RavenReference[:], _ syntaxTrees: RavenSyntaxTree[:]) -> Compilation {
+        return Compilation(assemblyName, syntaxTrees.toArray(), PermutationValues.empty, ComposeBindings.empty, references.toArray())
+    }
+
+    /// A compilation of the trees, with values, compose bindings and
+    /// compiled libraries.
+    public static fn create(_ assemblyName: String, _ permutationValues: PermutationValues, _ composeBindings: ComposeBindings, references: RavenReference[:], _ syntaxTrees: RavenSyntaxTree[:]) -> Compilation {
+        return Compilation(assemblyName, syntaxTrees.toArray(), permutationValues, composeBindings, references.toArray())
     }
 
     /// The permutation keys whose values the output read, in order: what a
@@ -166,11 +183,34 @@ public final class Compilation {
         }
     }
 
-    /// The types of the libraries it references: none until references are
-    /// ported (phase 5).
+    /// Every type the libraries it references declare, a nested one after
+    /// the type it is in. Apart from `getAllTypes`, what the compilation
+    /// declares, which lowering lowers: a library's types are not lowered
+    /// again.
     public fn getReferencedTypes() -> NamedTypeSymbol[>..] {
         ensureDeclarations()
-        return []
+        var result: NamedTypeSymbol[>..] = []
+        if let loader = loader {
+            for type in loader.topLevelTypes {
+                Compilation.collect(type, &result)
+            }
+        }
+        return result
+    }
+
+    static fn collect(_ type: MetadataNamedTypeSymbol, _ result: inout NamedTypeSymbol[>..]) {
+        result.append(type)
+        for nested in type.nestedTypes {
+            collect(nested, &result)
+        }
+    }
+
+    /// The symbols of the references, or none when it references nothing.
+    public var metadata: MetadataLoader? {
+        get {
+            ensureDeclarations()
+            return loader
+        }
     }
 
     /// The top-level types the tree declares.
@@ -299,6 +339,7 @@ public final class Compilation {
         declarationsBuilt = true
         let ns = NamespaceSymbol("", none)
         global = ns
+        loadReferences(ns)
         // Pass 1: namespaces and each file's scope. Its imports resolve
         // lazily, once every declaration below exists.
         for (i, tree) in syntaxTrees.enumerated() {
@@ -319,7 +360,18 @@ public final class Compilation {
                 }
                 let symbol = SourceNamedTypeSymbol(binder.packageNamespace, declaration, binder)
                 let arity = declaration.typeParameterList?.parameters?.count ?? 0
-                if binder.packageNamespace.getTypeMember(symbol.name, arity) != none {
+                let existing = binder.packageNamespace.getTypeMember(symbol.name, arity)
+                // A source declaration shadows a referenced library's type of
+                // the same name, as in every compiler with references; said,
+                // as silently preferring one is how a shader binds against
+                // the definition its author was not reading.
+                if let shadowed = existing as? MetadataNamedTypeSymbol {
+                    declarationDiagnostics.add(LibraryDiagnostics.referenceHiddenBySource, location(of: declaration.identifier), [shadowed.declaration.qualifiedName, shadowed.libraryName])
+                    binder.packageNamespace.replaceType(shadowed, symbol)
+                    declared.append(symbol)
+                    continue
+                }
+                if existing != none {
                     declarationDiagnostics.add(SemanticDiagnostics.duplicateDeclaration, location(of: declaration.identifier), [symbol.name])
                     continue
                 }
@@ -327,6 +379,27 @@ public final class Compilation {
                 declared.append(symbol)
             }
             typesByTree[i] = declared
+        }
+    }
+
+    // Loads every referenced library's declarations into the global
+    // namespace, before any source declaration, so a source type can shadow
+    // one and be seen to; resolution in the libraries stays lazy, so the order
+    // two are loaded in does not decide whether a reference between them
+    // resolves.
+    fn loadReferences(_ ns: NamespaceSymbol) {
+        if references.isEmpty {
+            return
+        }
+        let made = MetadataLoader(declarationDiagnostics)
+        loader = made
+        var loaded = Set<String>()
+        for reference in references {
+            if !loaded.insert(reference.name) {
+                declarationDiagnostics.add(LibraryDiagnostics.duplicateReference, Location.nowhere, [reference.name])
+                continue
+            }
+            _ = made.load(reference.library, ns)
         }
     }
 
