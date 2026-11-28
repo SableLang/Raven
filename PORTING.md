@@ -510,11 +510,10 @@ command line and the transpiler.
 | `StageBuiltInTests`, `BindlessTextureTests`, `TextureIntrinsicTests`, `SampleGradTests` | `tests/Raven.Binding/` of the same names | the binding halves; the code generation (phase 4) and reflection (phase 5) halves in `tests/Raven.CodeGen/<Name>CodeGenTests.sb` |
 | `StorageImageTests`, `SampledTextureTests`, `DepthTextureTests`, `BitCastTests`, `RayQueryTests` | `tests/Raven.Lowering/` of the same names | ported, every test (code generation in phase 4, below; reflection in phase 5) |
 | `UnprovenDiagnosticTests`, `OperatorOverloadTests`, `SwitchTests`, `ElseIfTests` (its lowering) | `tests/Raven.Lowering/` of the same names | ported (the backend tests in phase 4); `everyDeclaredDescriptorHasARaiseSite` covers every descriptor, LibraryDiagnostics' since phase 5 |
-| `ReadmeExampleTests`, `LibraryExampleTests`, `LibraryTreeTests` | `tests/Raven.Lowering/` of the same names | ported (most as their IR halves; the GLSL-only ones in phase 4; LibraryTreeTests' five references tests, `.rvnlib`, in phase 5) |
+| `ReadmeExampleTests`, `LibraryExampleTests`, `LibraryTreeTests` | `tests/Raven.Lowering/` of the same names | ported (most as their IR halves; the GLSL-only ones in phase 4; LibraryTreeTests' five references tests, `.rvnlib`, in phase 5; ReadmeExampleTests' stream, compute, atomic and group-shared examples in phase 6, with README.md's `### Compute`, `### Workgroup-shared memory`, `### Atomics` and `### Streams` copied from Vixen's) |
 | `GlslBackendTests`, `GoldenGlslTests`, `SpirvBackendTests`, `SpirvNameTests`, `GoldenSpirvTests`, `SpirvValidationTests`, `SpirvDifferentialTests` (+ `SpirvInterface`), `FloatComparisonTests` | `tests/Raven.CodeGen/` of the same names | ported (phase 4), every test |
 | `TupleTests`, `ConventionTests` | `tests/Raven.CodeGen/` of the same names | ported, every test (the two that reflect in phase 5) |
 | The code generation halves of the classes above (phase 4) | `tests/Raven.CodeGen/<Name>CodeGenTests.sb`, and the phase 3 "partial" tests finished where they are | every test ported: what needs only generated code or the plans in phase 4; what reflects (24 tests, 14 partials finished) or builds or references a library (17 cases) in phase 5 |
-| `ReadmeExampleTests`' stream, compute, atomic and group-shared examples | — | not ported: this repository's README.md has no such sections (Vixen's has) |
 | `DiagnosticCoverageTests` | — | not ported: it checks the whole C# suite's numbers and documents this repository does not have |
 | `ReflectionTests`, `LibraryReflectionTests` | `tests/Raven.Reflection/` of the same names (`ReflectionTestSupport.sb` what they share) | ported, every test (29, 5); LibraryReflectionTests compares every `Library/**/*.reflect.json` |
 | `CompiledEffectTests`, `CompiledLibraryTests` | `tests/Raven.Artefacts/` of the same names (`ArtefactTestSupport.sb` what they share) | ported, every test (18 and 2 new; 24 and 4 new, of the departures) |
@@ -523,6 +522,20 @@ command line and the transpiler.
 
 The C# tests use `Vixen.Fuzz`'s raven target, which is not ported; its findings are rows of the
 tests above.
+
+The six phase 1 syntax classes were checked case by case against their C# (phase 6): C# methods
+(cases) → Sable tests (cases).
+
+| C# class | C# | Sable | Where |
+|---|---|---|---|
+| `RemovedConstructsTests` | 18 (62) | 12 (64) | `RecoveryTests` (the nine methods that only parse as two theories, the interpolation tests' parse halves as `anInterpolatedStringIsOneInvalidCharacter`), `SyntaxBindingTests` (the eight that bind) |
+| `LineBreakTests` | 5 (13) | 5 (13) | `RecoveryTests` (the parse and trivia facts as one), `SyntaxBindingTests.breakingASignatureDoesNotChangeIt` |
+| `RoundTripTests` (with `Example1RoundTripTests`) | 7 (87) | 5 (87) | `RecoveryTests` (the three fixture facts as one theory), `SyntaxBindingTests.anAttributedBlockIsToldItsAttributesDoNothing` |
+| `DiagnosticFormatterTests` | 10 (10) | 11 (13) | `DiagnosticsTests` (and a parse-only `aRunOfDiagnosticsIsSeparatedByABlankLine`; `aSeverityHasAColourOfItsOwn` also checks Hidden), `SyntaxBindingTests.aRunOfDiagnosticsIsSeparatedByABlankLine` |
+| `ExpressionPrecedenceTests` | 9 (9) | 9 (15) | `ParserTests` (the ladder a theory, with `\|`/`^` and `<<` rows of its own) |
+| `NestedGenericTests` | 4 (13) | 4 (13) | `RecoveryTests` |
+
+Every C# case has its counterpart but one, added then: `RoundTripTests`' `struct Widget` round trip.
 
 ## Candidates for Sable.Syntax
 
