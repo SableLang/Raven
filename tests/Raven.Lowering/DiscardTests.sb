@@ -1,0 +1,285 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module DiscardTests
+
+// Vixen's DiscardTests: `discard` is a terminator, not a call (a signature
+// cannot say control does not come back), and which stages may reach it is a
+// call-graph question, as a helper belongs to whichever stages call it.
+//
+// Not here (code generation, phase 4): GLSL_spells_it_discard,
+// SPIRV_spells_it_OpKill, It_survives_a_call_boundary,
+// The_GLSL_backend_closes_a_function_the_kill_left_open,
+// A_function_that_cannot_discard_is_left_alone.
+
+import Raven.Binding
+import Raven.Diagnostics
+import Raven.IR
+import Raven.Lowering
+import Raven.Parsing
+import Raven.Syntax
+import LoweringTestSupport
+import SemanticTestSupport
+import Sable.Testing
+
+let cutout = """
+    package A
+
+    shader S {
+        var opacityMap: Texture2D
+        var opacitySampler: Sampler
+        var alphaCutoff: float = 0.5f
+
+        [FragmentShader]
+        [Semantic("SV_Target")]
+        func Fragment(uv: float2): float4 {
+            if (opacityMap.Sample(opacitySampler, uv).a < alphaCutoff) {
+                discard
+            }
+
+            return float4(1f, 1f, 1f, 1f)
+        }
+    }
+
+    """
+
+// --- Through the pipeline ----------------------------------------------------
+
+@test
+fn itLowersToATerminatorOfItsOwn() {
+    let irModule = lower(cutout)
+
+    // Not a call, not a return: the IR keeps it as the terminator it is, so
+    // both backends can see that the block ends here without a callee.
+    expectContains("discard", printFunction(irModule, "Fragment"))
+    expect(!irModule.allFunctions.contains(where: { $0.name == "discard" }))
+}
+
+// --- The terminator rule -----------------------------------------------------
+
+/// A path that discards does not fall off the end, so a value-returning
+/// function whose only other exit is a `discard` is complete.
+@test
+fn aFunctionWhoseLastPathDiscardsNeedsNoReturn() {
+    expectEmpty(
+        diagnose(
+            """
+            package A
+
+            shader S {
+                var tint: float4
+
+                [FragmentShader]
+                [Semantic("SV_Target")]
+                func Fragment(): float4 {
+                    if (tint.a > 0f) {
+                        return tint
+                    }
+
+                    discard
+                }
+            }
+
+            """
+        )
+    )
+}
+
+/// Anything after it is dead, and says so, naming the `discard`, not a return.
+@test
+fn aStatementAfterItIsUnreachable() {
+    let warning = single(
+        diagnose(
+            """
+            package A
+
+            shader S {
+                var tint: float4
+
+                [FragmentShader]
+                [Semantic("SV_Target")]
+                func Fragment(): float4 {
+                    discard
+                    return tint
+                }
+            }
+
+            """
+        ),
+        { $0.id == "RVN2128" }
+    )
+
+    expect(!warning.isError)
+    expectContains("a 'discard'", warning.message)
+}
+
+/// Both arms leaving means the statement leaves, whichever way each does it.
+@test
+fn anIfWhoseArmsReturnAndDiscardLeavesTheFunction() {
+    expectEmpty(
+        diagnose(
+            """
+            package A
+
+            shader S {
+                var tint: float4
+
+                [FragmentShader]
+                [Semantic("SV_Target")]
+                func Fragment(): float4 {
+                    if (tint.a > 0f) {
+                        return tint
+                    } else {
+                        discard
+                    }
+                }
+            }
+
+            """
+        )
+    )
+}
+
+// --- Which stages may reach it -----------------------------------------------
+
+/// Reachability rather than where the keyword is written: the helper is fine
+/// for the fragment stage that calls it and wrong for the vertex stage that
+/// also does.
+@test
+fn aDiscardReachableFromAVertexStageIsRefused() {
+    let error = single(
+        loweringDiagnosticsOf(
+            """
+            package A
+
+            shader S {
+                var cutoff: float = 0.5f
+
+                [VertexShader]
+                [Semantic("SV_Position")]
+                func Vertex(position: float3): float4 {
+                    Cut(position.x)
+                    return float4(position, 1f)
+                }
+
+                [FragmentShader]
+                [Semantic("SV_Target")]
+                func Fragment(): float4 {
+                    Cut(cutoff)
+                    return float4(1f, 1f, 1f, 1f)
+                }
+
+                func Cut(v: float) {
+                    if (v < cutoff) {
+                        discard
+                    }
+                }
+            }
+
+            """
+        ),
+        { $0.id == "RVN3008" }
+    )
+
+    expect(error.isError)
+
+    // The span is the keyword, not the entry point: that is where the fix goes.
+    expectContains("vertex entry point 'Vertex'", error.message)
+}
+
+@test
+fn aDiscardInAComputeStageIsRefused() {
+    let diagnostics = loweringDiagnosticsOf(
+        """
+        package A
+
+        shader S {
+            var output: RWBuffer<float>
+
+            [ComputeShader(64)]
+            func Main(threadId: uint3) {
+                if (output[int(threadId.x)] < 0f) {
+                    discard
+                }
+
+                output[int(threadId.x)] = 1f
+            }
+        }
+
+        """
+    )
+
+    expectContains(diagnostics, { $0.id == "RVN3008" })
+}
+
+/// One function that discards is one diagnostic, however many bad stages
+/// reach it.
+@test
+fn itIsSaidOncePerFunction() {
+    let diagnostics = loweringDiagnosticsOf(
+        """
+        package A
+
+        shader S {
+            var cutoff: float = 0.5f
+            var output: RWBuffer<float>
+
+            [VertexShader]
+            [Semantic("SV_Position")]
+            func Vertex(position: float3): float4 {
+                Cut(position.x)
+                return float4(position, 1f)
+            }
+
+            [ComputeShader(64)]
+            func Main(threadId: uint3) {
+                Cut(output[int(threadId.x)])
+            }
+
+            func Cut(v: float) {
+                if (v < cutoff) {
+                    discard
+                }
+            }
+        }
+
+        """
+    )
+
+    _ = single(diagnostics, { $0.id == "RVN3008" })
+}
+
+// --- Syntax ------------------------------------------------------------------
+
+/// A statement, so it takes a line of its own like `break`: not an expression
+/// that could hide inside a condition.
+@test
+fn itIsAStatementRatherThanAnExpression() {
+    let tree = RavenSyntaxTree.parse(
+        """
+        package A
+
+        shader S {
+            [FragmentShader]
+            func Fragment(): float4 {
+                return discard
+            }
+        }
+
+        """,
+        path: "Test.rvn"
+    )
+
+    expect(!tree.diagnostics.isEmpty)
+}
+
+/// The keyword round-trips, so the tree still reproduces the file byte for
+/// byte.
+@test
+fn itRoundTripsThroughTheTree() {
+    let tree = RavenSyntaxTree.parse(cutout, path: "Test.rvn")
+
+    expectEmpty(tree.diagnostics)
+    assertEqualText(tree.root.fullText, cutout)
+    _ = single(findAll(tree, .DiscardStatement))
+}

@@ -1,0 +1,368 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module StreamTests
+
+// Vixen's StreamTests: `stream`, a value one pipeline stage writes and the
+// next reads, declared once on the shader. Its direction is derived from what
+// a stage's call graph does, so a helper can contribute a stream no signature
+// mentions.
+//
+// Not here (their phases): TheTwoStagesAgreeOnEveryLocation,
+// ParametersAreLocatedAfterTheStreams, AFragmentOutputStaysAtLocationZero
+// (StreamPlan and GLSL), AVertexStreamReadIsAVertexAttribute (reflection),
+// SpirvDecoratesTheSameLocations, AnIntegerStreamIsFlat,
+// GlslQualifiesTheSameStreamFlatAtBothEnds,
+// SpirvGivesAnUnreadStreamPrivateStorageAndNoLocation (code generation),
+// ALibraryCannotExportABodyThatUsesAStream (LibraryBuilder). The tests marked
+// partial keep the IR half and leave the GLSL or reflection half for later.
+
+import Raven.Binding
+import Raven.Diagnostics
+import Raven.IR
+import Raven.Lowering
+import Raven.Parsing
+import LoweringTestSupport
+import SemanticTestSupport
+import Sable.Testing
+
+let source = """
+    package A
+
+    shader Lit {
+        stream var normalWS: float3
+        stream var uv: float2
+
+        var scale: float
+
+        func WriteNormal(n: float3) {
+            normalWS = n * scale
+        }
+
+        [VertexShader]
+        func Vertex([Semantic("POSITION")] position: float3): float4 {
+            WriteNormal(float3(position.x, position.y, 1f))
+            uv = float2(position.x, position.y)
+            return float4(position.x, position.y, position.z, 1f)
+        }
+
+        [FragmentShader]
+        func Shade(): float4 {
+            val n = normalize(normalWS)
+            return float4(n.x, n.y, uv.x, 1f)
+        }
+    }
+
+    """
+
+fn litOf(_ irModule: IrModule) -> IrShader {
+    return findShader(irModule, "Lit")
+}
+
+fn stage(_ irModule: IrModule, _ stage: ShaderStage, _ shader: String = "Lit") -> IrEntryPoint {
+    return single(findShader(irModule, shader).entryPoints.filter({ $0.stage == stage }))
+}
+
+fn names(_ streams: IrStream[:]) -> String[>..] {
+    return streams.map({ $0.name })
+}
+
+// --- Direction ---------------------------------------------------------------
+
+/// A stream a stage writes is an output; one it reads is an input. Neither is
+/// declared: both come from what the stage's code does.
+@test
+fn directionComesFromUse() {
+    let irModule = lower(source)
+
+    let vertex = stage(irModule, .Vertex)
+    assertEqual(names(vertex.streamOutputs), ["normalWS", "uv"])
+    expectEmpty(vertex.streamInputs)
+
+    let fragment = stage(irModule, .Fragment)
+    assertEqual(names(fragment.streamInputs), ["normalWS", "uv"])
+    expectEmpty(fragment.streamOutputs)
+}
+
+/// A stream written by a helper the entry point calls is still the stage's
+/// output: nothing between `WriteNormal` and the pipeline mentions
+/// `normalWS`.
+@test
+fn aHelperCanContributeAStream() {
+    let irModule = lower(source)
+
+    let writer = findFunction(irModule, "WriteNormal")
+    let vertex = stage(irModule, .Vertex)
+
+    // The entry point does not touch normalWS itself; only the helper does.
+    expect(CallGraph.calls(vertex.function.body).contains(where: { $0 === writer }))
+    expectContains("normalWS", names(vertex.streamOutputs))
+}
+
+/// Reading a stream the same stage produced is not an input: the value wanted
+/// is the one just written. Partial: the GLSL half (the read resolves to the
+/// out variable) waits for code generation.
+@test
+fn readingBackWhatTheStageWroteIsNotAnInput() {
+    let irModule = lower(
+        """
+        package A
+
+        shader Lit {
+            stream var normalWS: float3
+
+            [VertexShader]
+            func Vertex([Semantic("POSITION")] position: float3): float4 {
+                normalWS = float3(position.x, position.y, 1f)
+                val n = normalize(normalWS)
+                return float4(n.x, n.y, n.z, 1f)
+            }
+        }
+
+        """
+    )
+
+    let vertex = stage(irModule, .Vertex)
+    _ = single(vertex.streamOutputs)
+    expectEmpty(vertex.streamInputs)
+}
+
+/// Writing part of a stream keeps the rest, so it reads before it writes: the
+/// stage needs both directions (SPIR-V's read-modify-write loads from the
+/// Input variable).
+@test
+fn aPartialWriteReadsToo() {
+    let irModule = lower(
+        """
+        package A
+
+        shader Lit {
+            stream var normalWS: float3
+
+            [VertexShader]
+            func Vertex([Semantic("POSITION")] position: float3): float4 {
+                normalWS.x = position.x
+                return float4(position.x, position.y, position.z, 1f)
+            }
+        }
+
+        """
+    )
+
+    let vertex = stage(irModule, .Vertex)
+    _ = single(vertex.streamInputs)
+    _ = single(vertex.streamOutputs)
+}
+
+/// A stream is not a binding. Partial: the reflection half waits for phase 5.
+@test
+fn aStreamIsNotABinding() {
+    let shader = litOf(lower(source))
+
+    // The one binding is the uniform `scale`, not the two streams.
+    assertEqual(shader.bindings.map({ $0.name }), ["scale"])
+}
+
+// --- Diagnostics -------------------------------------------------------------
+
+/// A stream only means something on the type that is the pipeline.
+@test
+fn aStreamOutsideAShaderIsReported() {
+    let diagnostics = diagnose(
+        """
+        package A
+
+        struct Vertex {
+            stream var normalWS: float3
+        }
+
+        """
+    )
+
+    expectContains(diagnostics, { $0.id == "RVN2100" })
+}
+
+/// A stream cannot also be a constant or a slot: none of those has storage to
+/// thread between stages.
+@test(arguments: ["stream const val x = 1f", "[Permutation] stream val x: bool = false", "stream compose val x: IFeature"])
+fn aStreamThatIsAlsoAConstantIsReported(_ declaration: String) {
+    let diagnostics = diagnose(
+        """
+        package A
+
+        protocol IFeature {
+            func F(): float
+        }
+
+        shader Lit {
+            \(declaration)
+        }
+
+        """
+    )
+
+    expectContains(diagnostics, { $0.id == "RVN2101" })
+}
+
+/// A stream's value comes from the stage that writes it, so an initializer is
+/// dead text.
+@test
+fn aStreamWithAnInitializerIsReported() {
+    let diagnostics = diagnose(
+        """
+        package A
+
+        shader Lit {
+            stream var uv: float2 = float2(0f, 0f)
+        }
+
+        """
+    )
+
+    expectContains(diagnostics, { $0.id == "RVN2102" })
+}
+
+/// A stream must be something a stage interface can carry, said at the
+/// declaration rather than twice over by the two backends.
+@test(arguments: ["stream var flag: bool", "stream var m: mat4", "stream var t: Texture2D"])
+fn aStreamOfAnUncarryableTypeIsReported(_ declaration: String) {
+    let diagnostics = diagnose(
+        """
+        package A
+
+        shader Lit {
+            \(declaration)
+        }
+
+        """
+    )
+
+    expectContains(diagnostics, { $0.id == "RVN2103" })
+}
+
+/// A stream written by a fragment stage has nothing downstream to read it,
+/// and the shader still compiles: a warning, on the RVN2091 pattern.
+@test
+fn aStreamWrittenByTheFragmentStageIsReported() {
+    let diagnostics = loweringDiagnosticsOf(
+        """
+        package A
+
+        shader Lit {
+            stream var normalWS: float3
+
+            [FragmentShader]
+            func Shade(): float4 {
+                normalWS = float3(1f, 0f, 0f)
+                return float4(1f, 1f, 1f, 1f)
+            }
+        }
+
+        """
+    )
+
+    let warning = single(diagnostics, { $0.id == "RVN3005" })
+    expect(warning.severity == .Warning)
+    expectContains("normalWS", warning.message)
+}
+
+// --- A stream nothing reads --------------------------------------------------
+
+/// A prepass whose only read of its stream sits inside a permutation: the
+/// shape all three library shaders that spent a varying on nothing had.
+let gated = """
+    package A
+
+    shader Prepass {
+        [Permutation] val AlphaTested: bool = false
+
+        stream var uv: float2
+
+        [VertexShader]
+        [Semantic("SV_Position")]
+        func Vertex(position: float3, texcoord: float2): float4 {
+            uv = texcoord
+            return float4(position, 1f)
+        }
+
+        [FragmentShader]
+        [Semantic("SV_Target")]
+        func Fragment(): float4 {
+            if (AlphaTested) {
+                return float4(uv.x, uv.y, 0f, 1f)
+            }
+
+            return float4(1f, 1f, 1f, 1f)
+        }
+    }
+
+    """
+
+/// One pipeline written as two `shader` declarations, as `Ui.rvn` and
+/// `Line.rvn` are: the vertex stage's consumer is not in its own shader.
+let split = """
+    package A
+
+    shader Blit {
+        stream var colour: float4
+
+        [VertexShader]
+        [Semantic("SV_Position")]
+        func Vertex(position: float3, vertexColour: float4): float4 {
+            colour = vertexColour
+            return float4(position, 1f)
+        }
+    }
+
+    shader Tint {
+        stream var colour: float4
+
+        [FragmentShader]
+        [Semantic("SV_Target")]
+        func Fragment(): float4 {
+            return colour
+        }
+    }
+
+    """
+
+/// A stream the folded variant's fragment stage never reads costs the vertex
+/// stage no varying: it is written to a private global instead. Decided per
+/// variant, as a permutation value makes the read dead. Partial: the GLSL
+/// half (the declaration loses its `out`, the store stays) waits for code
+/// generation.
+@test
+fn aStreamTheFoldedVariantNeverReadsTakesNoVaryingSlot() {
+    let irModule = lower(gated, PermutationValues.empty)
+    let vertex = stage(irModule, .Vertex, "Prepass")
+    let fragment = stage(irModule, .Fragment, "Prepass")
+
+    expectEmpty(vertex.streamOutputs)
+    assertEqual(names(vertex.privateStreams), ["uv"])
+    expectEmpty(fragment.streamInputs)
+}
+
+/// And the other value of the same permutation keeps it: a variant's answer,
+/// not the shader's. Partial, as above.
+@test
+fn theVariantThatReadsTheStreamStillGetsAVarying() {
+    let values = PermutationValues.create([("AlphaTested", ConstantValue.Bool(true))]).ok!
+    let vertex = stage(lower(gated, values), .Vertex, "Prepass")
+
+    assertEqual(names(vertex.streamOutputs), ["uv"])
+    expectEmpty(vertex.privateStreams)
+}
+
+/// A shader with no stage after the writer keeps every stream it writes, as
+/// its reader is in another `shader` declaration this compilation cannot see
+/// (Ui.rvn, Line.rvn: drop them and the fragment module reads locations
+/// nothing writes). Partial, as above: the two halves' matching locations
+/// wait for code generation.
+@test
+fn aVertexOnlyShaderKeepsEveryStreamItWrites() {
+    let irModule = lower(split, PermutationValues.empty)
+    let vertex = single(findShader(irModule, "Blit").entryPoints)
+
+    assertEqual(names(vertex.streamOutputs), ["colour"])
+    expectEmpty(vertex.privateStreams)
+}

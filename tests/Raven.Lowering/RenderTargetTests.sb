@@ -1,0 +1,197 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module RenderTargetTests
+
+// Vixen's RenderTargetTests: a fragment stage that writes several targets
+// returns a struct, and the entry point takes it apart, one output a member
+// in declaration order (the rule StreamPlan uses for streams).
+//
+// Not here: GLSL_declares_one_out_per_target_and_destructures_once,
+// SPIR_V_extracts_each_member_from_one_call,
+// An_aggregate_return_from_a_vertex_stage_is_still_refused,
+// A_target_of_a_type_no_location_can_carry_is_refused (RVN4001, a backend's),
+// GLSL_for_the_folded_variant_declares_only_the_written_target (code
+// generation, phase 4); The_reflection_reports_one_colour_attachment_per_target
+// (reflection, phase 5); A_pruned_target_leaves_a_hole_rather_than_renumbering
+// (GLSL and the reflection's locations). A_single_value_return_is_unchanged is
+// partial: its GLSL line waits.
+
+import Raven.Binding
+import Raven.Diagnostics
+import Raven.IR
+import Raven.Lowering
+import Raven.Parsing
+import LoweringTestSupport
+import SemanticTestSupport
+import Sable.Testing
+
+let gBuffer = """
+    package A
+
+    struct GBufferData {
+        var albedo: float4
+        var normal: float4
+        var material: float4
+    }
+
+    shader S {
+        var tint: float4
+
+        [FragmentShader]
+        func Fragment(normalWS: float3): GBufferData {
+            var g: GBufferData
+            g.albedo = tint
+            g.normal = float4(normalWS, 0f)
+            g.material = float4(0.5f, 0.5f, 0f, 1f)
+            return g
+        }
+    }
+
+    """
+
+fn entryOf(_ irModule: IrModule) -> IrEntryPoint {
+    return single(findShader(irModule, "S").entryPoints)
+}
+
+@test
+fn aReturnedStructBecomesOneOutputPerMemberInDeclarationOrder() {
+    let entry = entryOf(lower(gBuffer))
+
+    assertEqual(entry.outputs.map({ $0.name }), ["albedo", "normal", "material"])
+    let members: Int?[>..] = entry.outputs.map({ $0.member })
+    let expected: Int?[>..] = [0, 1, 2]
+    assertEqual(members, expected)
+
+    // The semantic is synthesized from the index rather than declared, so the
+    // target a member writes cannot disagree with the location the plan gives.
+    let semantics: String?[>..] = entry.outputs.map({ $0.semantic })
+    let expectedSemantics: String?[>..] = ["SV_Target0", "SV_Target1", "SV_Target2"]
+    assertEqual(semantics, expectedSemantics)
+
+    // `output` means "the one output", and there is not one.
+    expect(entry.output == none)
+}
+
+/// Partial: the GLSL half (`out_result = Fragment();`) waits for code
+/// generation.
+@test
+fn aSingleValueReturnIsUnchanged() {
+    let entry = entryOf(
+        lower(
+            """
+            package A
+
+            shader S {
+                [FragmentShader]
+                [Semantic("SV_Target")]
+                func Fragment(): float4 => float4(1, 0, 0, 1)
+            }
+
+            """
+        )
+    )
+    let output = single(entry.outputs)
+
+    // No member index: the output is the returned value, so nothing is
+    // extracted.
+    expect(output.member == none)
+    assertEqual(output.name, "result")
+    assertEqual(output.semantic, "SV_Target")
+}
+
+/// A struct member only one permutation stores: the shape of
+/// `ForwardPlus.SplitOutputs`, one shader both halves of an MRT split.
+let gated = """
+    package A
+
+    struct SplitTargets {
+        var color: float4
+        var normal: float4
+    }
+
+    shader S {
+        [Permutation] val Split: bool = false
+
+        var tint: float4
+
+        [FragmentShader]
+        func Fragment(normalWS: float3): SplitTargets {
+            var t: SplitTargets
+            t.color = tint
+
+            if (Split) {
+                t.normal = float4(normalWS, 1f)
+            }
+
+            return t
+        }
+    }
+
+    """
+
+/// A target nothing writes is not an output: the streams' rule at the other
+/// end of the fragment stage. With the permutation folded off, the pipeline is
+/// owed one attachment rather than two.
+@test
+fn aMemberStoredOnlyUnderAFalsePermutationIsNotAnOutput() {
+    let output = single(entryOf(lower(gated)).outputs)
+
+    assertEqual(output.name, "color")
+    assertEqual(output.member, 0)
+}
+
+@test
+fn theSameMemberIsAnOutputWhenThePermutationIsOn() {
+    let tree = RavenSyntaxTree.parse(gated, path: "Test.rvn")
+    let values = PermutationValues.create([("Split", ConstantValue.Bool(true))]).ok!
+    let compilation = Compilation.create("Test", values, [tree])
+    expectEmpty(compilation.getDiagnostics())
+
+    let bag = DiagnosticBag()
+    let irModule = Lowerer.lower(compilation, bag)
+    expectEmpty(bag.toArray())
+
+    let entry = entryOf(irModule)
+
+    assertEqual(entry.outputs.map({ $0.name }), ["color", "normal"])
+    let members: Int?[>..] = entry.outputs.map({ $0.member })
+    let expected: Int?[>..] = [0, 1]
+    assertEqual(members, expected)
+}
+
+/// A whole-value store hides what each member carries, so nothing is pruned:
+/// keeping a spare target is recoverable, dropping a written one is a black
+/// attachment.
+@test
+fn aWholesaleCopyKeepsEveryMember() {
+    let entry = entryOf(
+        lower(
+            """
+            package A
+
+            struct Pair {
+                var color: float4
+                var normal: float4
+            }
+
+            shader S {
+                func Make(): Pair {
+                    var p: Pair
+                    p.color = float4(1f, 1f, 1f, 1f)
+                    return p
+                }
+
+                [FragmentShader]
+                func Fragment(): Pair {
+                    var t = Make()
+                    return t
+                }
+            }
+
+            """
+        )
+    )
+
+    assertEqual(entry.outputs.count, 2)
+}

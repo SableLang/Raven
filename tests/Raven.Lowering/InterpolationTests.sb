@@ -1,0 +1,152 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module InterpolationTests
+
+// Vixen's InterpolationTests: `[Interpolation("…")]` on a varying, the
+// author's `noperspective`, `flat` and `centroid` beside the `flat` the
+// compiler applies to an integer.
+//
+// Not here (code generation, phase 4): GlslQualifiesBothEndsWithTheDeclaredWord,
+// AStreamThatAskedForNothingTakesNoQualifier, SpirvDecoratesOnlyTheFragmentInput,
+// AFragmentParameterCarriesItToo. The asymmetry they pin (SPIR-V decorates
+// the fragment input only, GLSL both ends) is the backends'.
+
+import Raven.Binding
+import Raven.Diagnostics
+import Raven.IR
+import Raven.Lowering
+import LoweringTestSupport
+import SemanticTestSupport
+import Sable.Testing
+
+/// One shader carrying all four modes.
+let source = """
+    package A
+
+    shader Lit {
+        [Interpolation("noperspective")] stream var screenUv: float2
+        [Interpolation("flat")] stream var faceTint: float3
+        [Interpolation("centroid")] stream var edgeSafe: float4
+        stream var normalWS: float3
+
+        [VertexShader]
+        func Vertex([Semantic("POSITION")] position: float3): float4 {
+            screenUv = float2(position.x, position.y)
+            faceTint = float3(1f, 0f, 0f)
+            edgeSafe = float4(position.x, position.y, 0f, 1f)
+            normalWS = float3(0f, 1f, 0f)
+            return float4(position.x, position.y, position.z, 1f)
+        }
+
+        [FragmentShader]
+        func Shade(): float4 {
+            return float4(screenUv.x, faceTint.y, edgeSafe.z, normalWS.y)
+        }
+    }
+
+    """
+
+// --- The mode reaches the IR -------------------------------------------------
+
+/// The declaration's word arrives on the stream, and a declaration with no
+/// attribute is `Smooth`. Asserted before either backend, so a mode that never
+/// left the binder fails here rather than as a missing word in the emitted
+/// code.
+@test
+fn theDeclaredModeReachesTheIr() {
+    var streams: [String: InterpolationMode] = [:]
+    for stream in findShader(lower(source), "Lit").streams {
+        streams[stream.name] = stream.interpolation
+    }
+
+    assertEqual(streams["screenUv"], InterpolationMode.NoPerspective)
+    assertEqual(streams["faceTint"], InterpolationMode.Flat)
+    assertEqual(streams["edgeSafe"], InterpolationMode.Centroid)
+    assertEqual(streams["normalWS"], InterpolationMode.Smooth)
+}
+
+// --- Diagnostics -------------------------------------------------------------
+
+/// A word that is not one of the four is RVN2143 rather than a fallback to
+/// smooth, which would hand a typo the default the attribute was written to
+/// decline.
+@test
+fn anUnrecognisedWordIsReported() {
+    let reported = single(diagnose(fixture("[Interpolation(\"nopersective\")] stream var screenUv: float2")), { $0.id == "RVN2143" })
+
+    expect(reported.isError)
+    expectContains("nopersective", reported.message)
+    expectContains("noperspective", reported.message)
+}
+
+/// An interpolation other than `flat` on an integer varying is RVN2144: the
+/// type has no interpolation to take (the question `StageInterface.MustBeFlat`
+/// answers of the lowered type).
+@test(arguments: ["int", "uint", "int2"])
+fn anInterpolationOnAnIntegerVaryingIsRefused(_ type: String) {
+    let reported = single(diagnose(fixture("[Interpolation(\"noperspective\")] stream var id: \(type)")), { $0.id == "RVN2144" })
+
+    expect(reported.isError)
+    expectContains(type, reported.message)
+}
+
+/// `flat` on an integer varying is accepted: it says what the compiler was
+/// going to do.
+@test
+fn flatOnAnIntegerVaryingIsAccepted() {
+    expectDoesNotContain(diagnose(fixture("[Interpolation(\"flat\")] stream var id: int")), { $0.id == "RVN2144" })
+}
+
+/// The attribute on a declaration nothing interpolates is RVN2145, a warning
+/// on RVN2091's policy: the shader compiles to what it says, but the author
+/// believes something is happening.
+@test(arguments: [("[Interpolation(\"flat\")] var scale: float", "not a stream"), ("[Interpolation(\"flat\")] groupshared var tile: float", "not a stream"), ("[Interpolation(\"flat\")] const val Tap: int = 4", "not a stream")])
+fn theAttributeOnSomethingThatIsNotAVaryingIsReported(_ declaration: String, _ because: String) {
+    let reported = single(diagnose(fixture(declaration)), { $0.id == "RVN2145" })
+
+    expect(!reported.isError)
+    expectContains(because, reported.message)
+}
+
+/// And on a vertex stage's parameter, which is a vertex attribute read from a
+/// buffer: the one an author is most likely to reach for.
+@test
+fn theAttributeOnAVertexParameterIsReported() {
+    let reported = single(
+        diagnose(
+            """
+            package A
+
+            shader Lit {
+                [VertexShader]
+                func Vertex([Interpolation("flat")] [Semantic("POSITION")] position: float3): float4 {
+                    return float4(position.x, position.y, position.z, 1f)
+                }
+            }
+
+            """
+        ),
+        { $0.id == "RVN2145" }
+    )
+
+    expect(!reported.isError)
+    expectContains("vertex attributes", reported.message)
+}
+
+/// A shader carrying one declaration, so a fixture is one line.
+fn fixture(_ declaration: String) -> String {
+    return """
+        package A
+
+        shader Lit {
+            \(declaration)
+
+            [VertexShader]
+            func Vertex([Semantic("POSITION")] position: float3): float4 {
+                return float4(position.x, position.y, position.z, 1f)
+            }
+        }
+
+        """
+}

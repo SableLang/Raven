@@ -1,0 +1,123 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module StageBuiltInTests
+
+// Vixen's StageBuiltInTests: the `[Semantic]`s the pipeline supplies rather
+// than the host (`SV_VertexID`, `SV_InstanceID`, `SV_IsFrontFace`, a fragment's
+// `SV_Position`). The vertex table is open where the compute one is closed: an
+// unrecognised semantic on a vertex parameter is an ordinary attribute.
+//
+// Not here: A_built_in_consumes_no_location_so_the_attributes_keep_theirs,
+// SPIR_V_decorates_it_BuiltIn_rather_than_Location,
+// An_unrecognised_vertex_semantic_is_still_an_attribute,
+// The_dispatch_ids_still_work_the_way_they_did,
+// GLSL_threads_gl_FrontFacing_through_and_declares_no_input_for_it,
+// SPIR_V_decorates_the_boolean_BuiltIn_FrontFacing,
+// GLSL_threads_gl_FragCoord_through_and_declares_no_input_for_it,
+// SPIR_V_decorates_the_fragment_position_BuiltIn_FragCoord (code generation,
+// phase 4); The_vertex_layout_holds_only_what_the_host_binds,
+// A_shader_can_be_drawn_with_no_vertex_buffer_at_all,
+// It_is_absent_from_the_vertex_layout_the_host_binds (the reflection's vertex
+// inputs, phase 5, and the first also generates both targets).
+
+import Raven.Binding
+import Raven.Diagnostics
+import SemanticTestSupport
+import Sable.Testing
+
+@test(arguments: [("SV_VertexID", StageBuiltIn.VertexId, "gl_VertexIndex"), ("SV_InstanceID", StageBuiltIn.InstanceId, "gl_InstanceIndex")])
+fn theTableAnswersForTheVertexStageAndNotForOthers(_ semantic: String, _ expected: StageBuiltIn, _ glsl: String) {
+    let builtIn = require(StageBuiltIns.of(semantic, .Vertex))
+
+    assertEqual(builtIn.builtIn, expected)
+    assertEqual(builtIn.glslName, glsl)
+
+    // Signed in both targets, unlike the dispatch ids and unlike HLSL.
+    expect(builtIn.type === BuiltInTypes.int)
+
+    // A stage that does not supply it does not recognise the name.
+    expect(StageBuiltIns.of(semantic, .Fragment) == none)
+    expect(StageBuiltIns.of(semantic, .Compute) == none)
+}
+
+@test
+fn aBuiltInDeclaredAtTheWrongTypeIsRefused() {
+    let error = single(
+        diagnose(
+            """
+            package A
+
+            shader S {
+                [VertexShader]
+                func Vertex([Semantic("SV_VertexID")] id: uint): float4 => float4(float(id), 0, 0, 1)
+            }
+
+            """
+        ),
+        { $0.id == "RVN2109" }
+    )
+
+    expect(error.isError)
+    expectContains("int", error.message)
+}
+
+/// `SV_IsFrontFace`, the fragment stage's entry in the same table, and the
+/// one built-in whose type is `bool`.
+@test
+fn theTableAnswersForTheFragmentStageAndNotForOthers() {
+    let builtIn = require(StageBuiltIns.of("SV_IsFrontFace", .Fragment))
+
+    assertEqual(builtIn.builtIn, StageBuiltIn.IsFrontFace)
+    assertEqual(builtIn.glslName, "gl_FrontFacing")
+    expect(builtIn.type === BuiltInTypes.bool)
+
+    // The vertex table is open, so an unrecognised name there is an ordinary
+    // attribute rather than this built-in reached from the wrong stage.
+    expect(StageBuiltIns.of("SV_IsFrontFace", .Vertex) == none)
+    expect(StageBuiltIns.of("SV_IsFrontFace", .Compute) == none)
+}
+
+/// A boolean is accepted as a built-in and refused as a located input.
+@test
+fn aBooleanThatIsNotABuiltInIsStillRefused() {
+    let error = single(
+        diagnose(
+            """
+            package A
+
+            shader S {
+                stream var lit: bool
+
+                [VertexShader]
+                [Semantic("SV_Position")]
+                func Vertex(position: float3): float4 {
+                    lit = position.x > 0f
+                    return float4(position, 1f)
+                }
+            }
+
+            """
+        ),
+        { $0.id == "RVN2103" }
+    )
+
+    expect(error.isError)
+}
+
+/// `SV_Position` on a fragment parameter: the window coordinate, not a
+/// varying. It had no fragment-stage entry, so a fragment declaring it got a
+/// located input past the streams, which the vertex stage never writes.
+@test
+fn theFragmentPositionAnswersForTheFragmentStageAndNotForOthers() {
+    let builtIn = require(StageBuiltIns.of("SV_Position", .Fragment))
+
+    assertEqual(builtIn.builtIn, StageBuiltIn.FragmentPosition)
+    assertEqual(builtIn.glslName, "gl_FragCoord")
+    expect(builtIn.type === BuiltInTypes.float4)
+
+    // The vertex table stays open: SV_Position there is the output semantic,
+    // and an input spelled that way is an ordinary attribute.
+    expect(StageBuiltIns.of("SV_Position", .Vertex) == none)
+    expect(StageBuiltIns.of("SV_Position", .Compute) == none)
+}
