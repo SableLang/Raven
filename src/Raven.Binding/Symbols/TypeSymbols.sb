@@ -1,0 +1,738 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.Binding
+
+import Raven.Parsing
+import Sable.Syntax
+
+/// A built-in scalar, vector or matrix (`int`, `float3`, `mat3x4`). Each is
+/// one object owned by `BuiltInTypes`, so the object is the type.
+///
+/// ```sable
+/// let v = BuiltInTypes.float4
+/// assert(v.componentCount == 4 && v.componentType === BuiltInTypes.float)
+/// let xy = v.getMembers("xy")
+/// assert(xy.count == 1 && (xy[0] as! FieldSymbol).type() === BuiltInTypes.float2)
+/// assert(v.getMembers("xy")[0] === xy[0])
+/// assert(v.getMembers("xr").isEmpty)
+/// ```
+public final class PrimitiveTypeSymbol: NamedTypeSymbol {
+    // The swizzle members handed out so far, so `v.xy` is one symbol.
+    var swizzles: [String: Symbol] = [:]
+
+    /// The scalar each component holds (itself, for a scalar type).
+    public let componentSpecialType: SpecialType
+    public let rows: Int
+    public let columns: Int
+
+    init(_ name: String, _ specialType: SpecialType, _ typeKind: TypeKind, componentType: SpecialType = .None, rows: Int = 1, columns: Int = 1) {
+        self.componentSpecialType = componentType == .None ? specialType : componentType
+        self.rows = rows
+        self.columns = columns
+        super.init(name: name, containingSymbol: none, typeKind: typeKind, specialType: specialType)
+    }
+
+    /// The number of components: the vector length, or rows × columns for a
+    /// matrix.
+    public var componentCount: Int => rows * columns
+
+    /// The scalar type of a component.
+    public var componentType: PrimitiveTypeSymbol => BuiltInTypes.fromSpecialType(componentSpecialType)
+
+    public override fn toDisplayString() -> String {
+        return name
+    }
+
+    /// A vector's swizzles: `v.x`, `v.xy`, `c.rgb`. A one-component swizzle is
+    /// the scalar, a longer one a vector of that length. The two component
+    /// sets may not be mixed.
+    public override fn getMembers(_ name: String) -> Symbol[>..] {
+        let count = name.count
+        if typeKind != .Vector || count == 0 || count > 4 {
+            return []
+        }
+        if let cached = swizzles[name] {
+            return [cached]
+        }
+        let xyzw = "xyzw"
+        let rgba = "rgba"
+        let first = name.first!
+        var components = ""
+        if xyzw.contains(character: first) {
+            components = xyzw
+        } else if rgba.contains(character: first) {
+            components = rgba
+        } else {
+            return []
+        }
+        var used: Char[>..] = []
+        for character in name {
+            guard let index = components.indexOf(character: character) else {
+                return []
+            }
+            if index >= componentCount {
+                return []
+            }
+            if !used.contains(character) {
+                used.append(character)
+            }
+        }
+        var resultType: PrimitiveTypeSymbol? = componentType
+        if count > 1 {
+            resultType = BuiltInTypes.vector(componentSpecialType, count)
+        }
+        guard let type = resultType else {
+            return []
+        }
+        // A swizzle over distinct components is assignable; `v.xx` is not.
+        let writable = used.count == count
+        let symbol = SynthesizedFieldSymbol(self, name, type, isReadOnly: !writable)
+        swizzles[name] = symbol
+        return [symbol]
+    }
+
+    // GAP: override-hides-overload. Overriding one `getMembers` hides the other
+    // (and super-inherited-member: `super.getMembers` is not found here).
+    public override fn getMembers() -> Symbol[>..] {
+        return []
+    }
+}
+
+/// A compiler-supplied named type that is not a primitive: a texture, a
+/// sampler, an acceleration structure. Its members are the built-in methods
+/// (`Sample`, `GetDimensions`).
+///
+/// ```sable
+/// assert(BuiltInTypes.texture2D.resourceKind == ResourceKind.Texture)
+/// assert(BuiltInTypes.texture2D.getMembers("Sample").count == 1)
+/// ```
+public final class BuiltInNamedTypeSymbol: NamedTypeSymbol {
+    var members: Symbol[>..]? = none
+
+    init(_ name: String, _ specialType: SpecialType, _ typeKind: TypeKind, _ resourceKind: ResourceKind = .None) {
+        super.init(name: name, containingSymbol: none, typeKind: typeKind, specialType: specialType, resourceKind: resourceKind)
+    }
+
+    public override fn getMembers() -> Symbol[>..] {
+        if let made = members {
+            return made
+        }
+        let made = BuiltInTypes.resourceMembers(of: self)
+        members = made
+        return made
+    }
+
+    // GAP: override-hides-overload. Overriding one `getMembers` hides the other
+    // (and super-inherited-member: `super.getMembers` is not found here).
+    public override fn getMembers(_ name: String) -> Symbol[>..] {
+        return TypeSymbol.named(getMembers(), name)
+    }
+
+    public override fn toDisplayString() -> String {
+        return name
+    }
+}
+
+/// The stand-in for a type that could not be resolved. The binder makes it
+/// once, reports one diagnostic, and lets it flow through the rest of the
+/// expression so one mistake does not cascade into a wall of errors.
+///
+/// ```sable
+/// assert(ErrorTypeSymbol.instance.kind == .ErrorType && ErrorTypeSymbol.instance.toDisplayString() == "?")
+/// ```
+public final class ErrorTypeSymbol: NamedTypeSymbol {
+    /// The one error type.
+    public static let instance: ErrorTypeSymbol = ErrorTypeSymbol("?")
+
+    init(_ name: String) {
+        super.init(kind: .ErrorType, name: name, containingSymbol: none, typeKind: .Error)
+    }
+
+    public override fn toDisplayString() -> String {
+        return name
+    }
+}
+
+/// An array type: `T[4]`, `T[]`, `T[,]`, `T[][]`.
+///
+/// A sized array and an unsized one are different types: the length is part
+/// of the memory layout every backend needs. Only rank 1 can be sized; a
+/// multi-dimensional array is unsized because neither target has one. An
+/// array of resources is a resource (one binding with a count), so its
+/// resource kind is its element's.
+///
+/// ```sable
+/// let sized = ArrayTypeSymbol(BuiltInTypes.float, length: 4)
+/// assert(sized.toDisplayString() == "float[4]")
+/// assert(ArrayTypeSymbol(BuiltInTypes.float, rank: 2).toDisplayString() == "float[,]")
+/// assert(!sized.equals(ArrayTypeSymbol(BuiltInTypes.float)))
+/// assert((sized.getMembers("Length")[0] as! FieldSymbol).constantValue() == .Int(4))
+/// ```
+public final class ArrayTypeSymbol: TypeSymbol {
+    public let elementType: TypeSymbol
+    /// The number of dimensions; `T[,]` has rank 2.
+    public let rank: Int
+    /// The element count, or none when the array is unsized.
+    public let length: Int?
+
+    public init(_ elementType: TypeSymbol, rank: Int = 1, length: Int? = none) {
+        self.elementType = elementType
+        self.rank = rank
+        self.length = rank == 1 ? length : none
+        super.init(kind: .ArrayType, name: "", containingSymbol: none, typeKind: .Array, resourceKind: elementType.resourceKind)
+    }
+
+    /// `Length`; indexing is the binder's. On a sized array it is a constant,
+    /// so `xs.Length` folds and can size another array.
+    public override fn getMembers() -> Symbol[>..] {
+        var value: ConstantValue? = none
+        if let count = length {
+            value = .Int(I32(count))
+        }
+        return [SynthesizedFieldSymbol(self, "Length", BuiltInTypes.int, isReadOnly: true, constantValue: value)]
+    }
+
+    // GAP: override-hides-overload. Overriding one `getMembers` hides the other
+    // (and super-inherited-member: `super.getMembers` is not found here).
+    public override fn getMembers(_ name: String) -> Symbol[>..] {
+        return TypeSymbol.named(getMembers(), name)
+    }
+
+    public override fn toDisplayString() -> String {
+        if let count = length {
+            return "\(elementType.toDisplayString())[\(count)]"
+        }
+        return "\(elementType.toDisplayString())[\(",".repeated(rank - 1))]"
+    }
+
+    public override fn equals(_ other: Symbol) -> Bool {
+        guard let array = other as? ArrayTypeSymbol else {
+            return false
+        }
+        return rank == array.rank && length == array.length && elementType.equals(array.elementType)
+    }
+
+    public override fn hashInto(_ hasher: inout Hasher) {
+        elementType.hashInto(&hasher)
+        hasher.combine(rank)
+        hasher.combine(length ?? -1)
+    }
+}
+
+/// A tuple type: `(int, float)` or `(code: int, scale: float)`. Element
+/// names are not part of its identity.
+///
+/// ```sable
+/// let types: TypeSymbol[>..] = [BuiltInTypes.int, BuiltInTypes.float]
+/// let tuple = TupleTypeSymbol(types, ["code", none])
+/// assert(tuple.toDisplayString() == "(code: int, float)")
+/// assert(tuple.getMembers("Item2").count == 1 && tuple.getMembers("code").count == 1)
+/// assert(tuple.equals(TupleTypeSymbol(types, [none, none])))
+/// ```
+public final class TupleTypeSymbol: TypeSymbol {
+    var elements: Symbol[>..] = []
+
+    public let elementTypes: TypeSymbol[>..]
+    public let elementNames: String?[>..]
+
+    public init(_ elementTypes: TypeSymbol[:], _ elementNames: String?[:]) {
+        self.elementTypes = elementTypes.toArray()
+        self.elementNames = elementNames.toArray()
+        super.init(kind: .TupleType, name: "", containingSymbol: none, typeKind: .Tuple)
+        var made: Symbol[>..] = []
+        for i in 0..<self.elementTypes.count {
+            // An unnamed element is still reachable by position: Item1, Item2 …
+            var name = "Item\(i + 1)"
+            if i < self.elementNames.count {
+                if let given = self.elementNames[i] {
+                    if !given.isEmpty {
+                        name = given
+                    }
+                }
+            }
+            made.append(SynthesizedFieldSymbol(self, name, self.elementTypes[i], isReadOnly: true))
+        }
+        elements = made
+    }
+
+    public override fn getMembers() -> Symbol[>..] {
+        return elements
+    }
+
+    // GAP: override-hides-overload. Overriding one `getMembers` hides the other
+    // (and super-inherited-member: `super.getMembers` is not found here).
+    public override fn getMembers(_ name: String) -> Symbol[>..] {
+        return TypeSymbol.named(getMembers(), name)
+    }
+
+    public override fn toDisplayString() -> String {
+        var parts: String[>..] = []
+        for (index, type) in elementTypes.enumerated() {
+            var label = ""
+            if index < elementNames.count {
+                if let name = elementNames[index] {
+                    if !name.isEmpty {
+                        label = name + ": "
+                    }
+                }
+            }
+            parts.append(label + type.toDisplayString())
+        }
+        return "(" + parts.joined(separator: ", ") + ")"
+    }
+
+    public override fn equals(_ other: Symbol) -> Bool {
+        guard let tuple = other as? TupleTypeSymbol else {
+            return false
+        }
+        if elementTypes.count != tuple.elementTypes.count {
+            return false
+        }
+        for i in 0..<elementTypes.count {
+            if !elementTypes[i].equals(tuple.elementTypes[i]) {
+                return false
+            }
+        }
+        return true
+    }
+
+    public override fn hashInto(_ hasher: inout Hasher) {
+        hasher.combine("tuple")
+        for type in elementTypes {
+            type.hashInto(&hasher)
+        }
+    }
+}
+
+/// An iterable sequence of `elementType`, made by a range expression
+/// (`1..10`): what `for (i in …)` takes besides arrays.
+///
+/// ```sable
+/// assert(SequenceTypeSymbol(BuiltInTypes.int).toDisplayString() == "int..")
+/// ```
+public final class SequenceTypeSymbol: TypeSymbol {
+    public let elementType: TypeSymbol
+
+    public init(_ elementType: TypeSymbol) {
+        self.elementType = elementType
+        super.init(kind: .NamedType, name: "", containingSymbol: none, typeKind: .Struct)
+    }
+
+    public override fn toDisplayString() -> String {
+        return "\(elementType.toDisplayString()).."
+    }
+
+    public override fn equals(_ other: Symbol) -> Bool {
+        guard let sequence = other as? SequenceTypeSymbol else {
+            return false
+        }
+        return elementType.equals(sequence.elementType)
+    }
+
+    public override fn hashInto(_ hasher: inout Hasher) {
+        hasher.combine("sequence")
+        elementType.hashInto(&hasher)
+    }
+}
+
+/// A storage buffer of `T`: `Buffer<T>` read-only, `RWBuffer<T>` writable.
+/// Structural, so `Buffer<Particle>` is one type wherever it is written.
+///
+/// ```sable
+/// let buffer = BufferTypeSymbol(BuiltInTypes.float4, isWritable: true)
+/// assert(buffer.toDisplayString() == "RWBuffer<float4>" && buffer.isWritableResource)
+/// assert(buffer.resourceKind == ResourceKind.StorageBuffer)
+/// ```
+public final class BufferTypeSymbol: TypeSymbol {
+    public static let readOnlyName: String = "Buffer"
+    public static let readWriteName: String = "RWBuffer"
+
+    public let elementType: TypeSymbol
+    public let isWritable: Bool
+
+    public init(_ elementType: TypeSymbol, isWritable: Bool) {
+        self.elementType = elementType
+        self.isWritable = isWritable
+        super.init(kind: .NamedType, name: isWritable ? BufferTypeSymbol.readWriteName : BufferTypeSymbol.readOnlyName, containingSymbol: none, typeKind: .Resource, resourceKind: .StorageBuffer, isWritableResource: isWritable)
+    }
+
+    public override fn getMembers() -> Symbol[>..] {
+        return [SynthesizedFieldSymbol(self, "Length", BuiltInTypes.int, isReadOnly: true)]
+    }
+
+    // GAP: override-hides-overload. Overriding one `getMembers` hides the other
+    // (and super-inherited-member: `super.getMembers` is not found here).
+    public override fn getMembers(_ name: String) -> Symbol[>..] {
+        return TypeSymbol.named(getMembers(), name)
+    }
+
+    public override fn toDisplayString() -> String {
+        return "\(name)<\(elementType.toDisplayString())>"
+    }
+
+    public override fn equals(_ other: Symbol) -> Bool {
+        guard let buffer = other as? BufferTypeSymbol else {
+            return false
+        }
+        return isWritable == buffer.isWritable && elementType.equals(buffer.elementType)
+    }
+
+    public override fn hashInto(_ hasher: inout Hasher) {
+        elementType.hashInto(&hasher)
+        hasher.combine(isWritable)
+    }
+}
+
+/// A sampled texture of integer texels, `Texture2D<int4>` or
+/// `Texture2D<uint4>`: read with `Load`, never filtered.
+///
+/// ```sable
+/// let texture = SampledTextureTypeSymbol(BuiltInTypes.uint4)
+/// assert(texture.toDisplayString() == "Texture2D<uint4>")
+/// assert(texture.getMembers("Load").count == 1)
+/// ```
+public final class SampledTextureTypeSymbol: TypeSymbol {
+    public static let texture2DName: String = "Texture2D"
+
+    var members: Symbol[>..]? = none
+
+    public let elementType: PrimitiveTypeSymbol
+
+    public init(_ elementType: PrimitiveTypeSymbol) {
+        self.elementType = elementType
+        super.init(kind: .NamedType, name: SampledTextureTypeSymbol.texture2DName, containingSymbol: none, typeKind: .Resource, resourceKind: .Texture)
+    }
+
+    public override fn getMembers() -> Symbol[>..] {
+        if let made = members {
+            return made
+        }
+        let made: Symbol[>..] = [
+            SynthesizedMethodSymbol(self, "Load", elementType, [typed("coordinate", BuiltInTypes.int3)]),
+            SynthesizedMethodSymbol(self, "GetDimensions", BuiltInTypes.int2, [typed("lod", BuiltInTypes.int)]),
+        ]
+        members = made
+        return made
+    }
+
+    // GAP: override-hides-overload. Overriding one `getMembers` hides the other
+    // (and super-inherited-member: `super.getMembers` is not found here).
+    public override fn getMembers(_ name: String) -> Symbol[>..] {
+        return TypeSymbol.named(getMembers(), name)
+    }
+
+    public override fn toDisplayString() -> String {
+        return "\(name)<\(elementType.toDisplayString())>"
+    }
+
+    public override fn equals(_ other: Symbol) -> Bool {
+        guard let texture = other as? SampledTextureTypeSymbol else {
+            return false
+        }
+        return elementType.equals(texture.elementType)
+    }
+
+    public override fn hashInto(_ hasher: inout Hasher) {
+        hasher.combine(name)
+        elementType.hashInto(&hasher)
+    }
+}
+
+/// A storage image: `RWTexture2D<T>` or `RWTexture3D<T>`, loaded and stored
+/// a texel at a time. Its texel format (`[Format("rgba16f")]`) is part of its
+/// type, as SPIR-V's.
+///
+/// ```sable
+/// let image = StorageImageTypeSymbol(BuiltInTypes.float4, isVolume: false).withFormat("rgba16f")
+/// assert(image.toDisplayString() == "RWTexture2D<float4>" && image.format == "rgba16f")
+/// assert(image.equals(StorageImageTypeSymbol(BuiltInTypes.float4, isVolume: false).withFormat("RGBA16F")))
+/// ```
+public final class StorageImageTypeSymbol: TypeSymbol {
+    public static let texture2DName: String = "RWTexture2D"
+    public static let texture3DName: String = "RWTexture3D"
+
+    var members: Symbol[>..]? = none
+
+    public let elementType: PrimitiveTypeSymbol
+    public let isVolume: Bool
+    /// The texel format, or none when the declaration gave none.
+    public let format: String?
+
+    public init(_ elementType: PrimitiveTypeSymbol, isVolume: Bool, format: String? = none) {
+        self.elementType = elementType
+        self.isVolume = isVolume
+        self.format = format
+        super.init(kind: .NamedType, name: isVolume ? StorageImageTypeSymbol.texture3DName : StorageImageTypeSymbol.texture2DName, containingSymbol: none, typeKind: .Resource, resourceKind: .StorageImage, isWritableResource: true)
+    }
+
+    /// The coordinate a texel is addressed by.
+    public var coordinateType: PrimitiveTypeSymbol => isVolume ? BuiltInTypes.int3 : BuiltInTypes.int2
+
+    public override fn getMembers() -> Symbol[>..] {
+        if let made = members {
+            return made
+        }
+        let made: Symbol[>..] = [
+            SynthesizedMethodSymbol(self, "Load", elementType, [typed("coordinate", coordinateType)]),
+            SynthesizedMethodSymbol(self, "Store", BuiltInTypes.void, [typed("coordinate", coordinateType), typed("value", elementType)]),
+            // No level: a storage image is a single mip.
+            SynthesizedMethodSymbol(self, "GetDimensions", coordinateType, []),
+        ]
+        members = made
+        return made
+    }
+
+    // GAP: override-hides-overload. Overriding one `getMembers` hides the other
+    // (and super-inherited-member: `super.getMembers` is not found here).
+    public override fn getMembers(_ name: String) -> Symbol[>..] {
+        return TypeSymbol.named(getMembers(), name)
+    }
+
+    /// The same image with that format.
+    public fn withFormat(_ format: String?) -> StorageImageTypeSymbol {
+        return StorageImageTypeSymbol(elementType, isVolume: isVolume, format: format)
+    }
+
+    public override fn toDisplayString() -> String {
+        return "\(name)<\(elementType.toDisplayString())>"
+    }
+
+    public override fn equals(_ other: Symbol) -> Bool {
+        guard let image = other as? StorageImageTypeSymbol else {
+            return false
+        }
+        let a = format?.lowercased()
+        let b = image.format?.lowercased()
+        return isVolume == image.isVolume && elementType.equals(image.elementType) && a == b
+    }
+
+    public override fn hashInto(_ hasher: inout Hasher) {
+        elementType.hashInto(&hasher)
+        hasher.combine(isVolume)
+        hasher.combine(format?.lowercased() ?? "")
+    }
+}
+
+/// A generic type with its arguments put in: `Pair<int, float>`. Its members
+/// are the definition's, substituted.
+///
+/// ```sable
+/// let tree = RavenSyntaxTree.parse("package A\n\nstruct Box<T> {\n    val item: T\n}\n")
+/// let box = Compilation.create("Test", [tree]).getAllTypes()[0]
+/// let arguments: TypeSymbol[>..] = [BuiltInTypes.float]
+/// let constructed = ConstructedNamedTypeSymbol(box, arguments)
+/// assert(constructed.toDisplayString() == "A.Box<float>")
+/// assert((constructed.getMembers("item")[0] as! FieldSymbol).type() === BuiltInTypes.float)
+/// ```
+public final class ConstructedNamedTypeSymbol: NamedTypeSymbol {
+    let map: TypeMap
+    let arguments: TypeSymbol[>..]
+    var members: Symbol[>..]? = none
+
+    let definition: NamedTypeSymbol
+
+    public init(_ definition: NamedTypeSymbol, _ typeArguments: TypeSymbol[:]) {
+        self.definition = definition
+        self.arguments = typeArguments.toArray()
+        self.map = TypeMap(definition.typeParameters(), typeArguments)
+        super.init(name: definition.name, containingSymbol: definition.containingSymbol, typeKind: definition.typeKind, specialType: definition.specialType, isConstructed: true)
+    }
+
+    public override fn originalDefinition() -> NamedTypeSymbol {
+        return definition
+    }
+
+    public override fn declaringSyntax() -> SyntaxNode? {
+        return definition.declaringSyntax()
+    }
+
+    public override fn typeParameters() -> TypeParameterSymbol[>..] {
+        return definition.typeParameters()
+    }
+
+    public override fn typeArguments() -> TypeSymbol[>..] {
+        return arguments
+    }
+
+    public override fn baseType() -> NamedTypeSymbol? {
+        guard let base = definition.baseType() else {
+            return none
+        }
+        return map.substitute(base) as? NamedTypeSymbol
+    }
+
+    public override fn interfaces() -> NamedTypeSymbol[>..] {
+        var result: NamedTypeSymbol[>..] = []
+        for proto in definition.interfaces() {
+            result.append((map.substitute(proto) as? NamedTypeSymbol) ?? proto)
+        }
+        return result
+    }
+
+    public override fn getMembers() -> Symbol[>..] {
+        if let made = members {
+            return made
+        }
+        var made: Symbol[>..] = []
+        for member in definition.getMembers() {
+            made.append(SubstitutedSymbols.substitute(member, self, map))
+        }
+        members = made
+        return made
+    }
+
+    // GAP: override-hides-overload. Overriding one `getMembers` hides the other
+    // (and super-inherited-member: `super.getMembers` is not found here).
+    public override fn getMembers(_ name: String) -> Symbol[>..] {
+        return TypeSymbol.named(getMembers(), name)
+    }
+
+    public override fn equals(_ other: Symbol) -> Bool {
+        guard let constructed = other as? ConstructedNamedTypeSymbol else {
+            return false
+        }
+        if !definition.equals(constructed.definition) || arguments.count != constructed.arguments.count {
+            return false
+        }
+        for i in 0..<arguments.count {
+            if !arguments[i].equals(constructed.arguments[i]) {
+                return false
+            }
+        }
+        return true
+    }
+
+    public override fn hashInto(_ hasher: inout Hasher) {
+        definition.hashInto(&hasher)
+        for argument in arguments {
+            argument.hashInto(&hasher)
+        }
+    }
+}
+
+/// A generic type's or method's type parameter: the `T` of `Box<T>`. Its
+/// constraints (`where T: Shape`) are its protocols, and lookup on it looks
+/// in them.
+///
+/// ```sable
+/// let tree = RavenSyntaxTree.parse("package A\n\nstruct Box<T> {\n    val item: T\n}\n")
+/// let box = Compilation.create("Test", [tree]).getAllTypes()[0]
+/// let t = box.typeParameters()[0]
+/// assert(t.name == "T" && t.ordinal == 0 && t.typeKind == .TypeParameter)
+/// ```
+public final class TypeParameterSymbol: TypeSymbol {
+    var constraints: TypeSymbol[>..] = []
+    let syntax: SyntaxNode?
+
+    /// Where it is in its list.
+    public let ordinal: Int
+
+    public init(_ container: Symbol, _ name: String, _ ordinal: Int, syntax: SyntaxNode? = none) {
+        self.ordinal = ordinal
+        self.syntax = syntax
+        super.init(kind: .TypeParameter, name: name, containingSymbol: container, typeKind: .TypeParameter)
+    }
+
+    public override fn declaringSyntax() -> SyntaxNode? {
+        return syntax
+    }
+
+    /// The types its constraints name.
+    public var constraintTypes: TypeSymbol[>..] => constraints
+
+    public override fn interfaces() -> NamedTypeSymbol[>..] {
+        var result: NamedTypeSymbol[>..] = []
+        for constraint in constraints {
+            if let named = constraint as? NamedTypeSymbol {
+                result.append(named)
+            }
+        }
+        return result
+    }
+
+    public override fn getMembers(_ name: String) -> Symbol[>..] {
+        for constraint in constraints {
+            let members = constraint.getMembers(name)
+            if !members.isEmpty {
+                return members
+            }
+        }
+        return []
+    }
+
+    // GAP: override-hides-overload. Overriding one `getMembers` hides the other
+    // (and super-inherited-member: `super.getMembers` is not found here).
+    public override fn getMembers() -> Symbol[>..] {
+        return []
+    }
+
+    fn setConstraintTypes(_ types: TypeSymbol[>..]) {
+        constraints = types
+    }
+}
+
+/// What each type parameter stands for, put in wherever a type names one.
+///
+/// ```sable
+/// let tree = RavenSyntaxTree.parse("package A\n\nstruct Box<T> {\n    val item: T\n}\n")
+/// let box = Compilation.create("Test", [tree]).getAllTypes()[0]
+/// let arguments: TypeSymbol[>..] = [BuiltInTypes.int]
+/// let map = TypeMap(box.typeParameters(), arguments)
+/// assert(map.substitute(ArrayTypeSymbol(box.typeParameters()[0], length: 2)).toDisplayString() == "int[2]")
+/// ```
+public final class TypeMap {
+    var parameters: TypeParameterSymbol[>..] = []
+    var arguments: TypeSymbol[>..] = []
+
+    public init(_ parameters: TypeParameterSymbol[:], _ arguments: TypeSymbol[:]) {
+        var i = 0
+        while i < parameters.count && i < arguments.count {
+            self.parameters.append(parameters[i])
+            self.arguments.append(arguments[i])
+            i += 1
+        }
+    }
+
+    /// Whether it puts nothing in.
+    public var isEmpty: Bool => parameters.isEmpty
+
+    /// The type with each parameter it maps replaced.
+    public fn substitute(_ type: TypeSymbol) -> TypeSymbol {
+        if let parameter = type as? TypeParameterSymbol {
+            for i in 0..<parameters.count {
+                if parameters[i] === parameter {
+                    return arguments[i]
+                }
+            }
+            return parameter
+        }
+        if let array = type as? ArrayTypeSymbol {
+            let element = substitute(array.elementType)
+            return element.equals(array.elementType) ? array : ArrayTypeSymbol(element, rank: array.rank, length: array.length)
+        }
+        if let tuple = type as? TupleTypeSymbol {
+            var elements: TypeSymbol[>..] = []
+            var same = true
+            for element in tuple.elementTypes {
+                let substituted = substitute(element)
+                same = same && substituted.equals(element)
+                elements.append(substituted)
+            }
+            return same ? tuple : TupleTypeSymbol(elements, tuple.elementNames)
+        }
+        if let constructed = type as? NamedTypeSymbol {
+            if constructed.isConstructed {
+                var substitutedArguments: TypeSymbol[>..] = []
+                var same = true
+                for argument in constructed.typeArguments() {
+                    let substituted = substitute(argument)
+                    same = same && substituted.equals(argument)
+                    substitutedArguments.append(substituted)
+                }
+                return same ? constructed : ConstructedNamedTypeSymbol(constructed.originalDefinition(), substitutedArguments)
+            }
+        }
+        return type
+    }
+}

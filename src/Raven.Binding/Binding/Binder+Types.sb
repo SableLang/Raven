@@ -1,0 +1,355 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.Binding
+
+import Raven.Diagnostics
+import Raven.Syntax
+import Sable.Syntax
+
+extension Binder {
+    /// The type the syntax names, or the error type, reported.
+    public fn bindType(_ syntax: TypeSyntax?) -> TypeSymbol {
+        guard let given = syntax else {
+            return ErrorTypeSymbol.instance
+        }
+        let type = bindTypeCore(given)
+        context().record(given.node, BoundTypeExpression(given.node, type))
+        return type
+    }
+
+    fn bindTypeCore(_ syntax: TypeSyntax) -> TypeSymbol {
+        if let predefined = syntax.asPredefinedType {
+            guard let kind = predefined.keyword.ravenKind else {
+                report(SemanticDiagnostics.typeNotFound, syntax.node, [predefined.keyword.text])
+                return ErrorTypeSymbol.instance
+            }
+            guard let type = BuiltInTypes.fromKeyword(kind) else {
+                report(SemanticDiagnostics.typeNotFound, syntax.node, [predefined.keyword.text])
+                return ErrorTypeSymbol.instance
+            }
+            return type
+        }
+        if let name = syntax.asName {
+            if let identifier = name.asIdentifierName {
+                return bindNamedType(identifier.identifier.text, [], identifier.node)
+            }
+            if let generic = name.asGenericName {
+                var arguments: TypeSymbol[>..] = []
+                for argument in generic.typeArgumentList.arguments {
+                    arguments.append(bindType(argument))
+                }
+                return bindNamedType(generic.identifier.text, arguments, generic.node)
+            }
+            if let qualified = name.asQualifiedName {
+                return bindQualifiedType(qualified)
+            }
+        }
+        if let array = syntax.asArrayType {
+            var element = bindType(array.elementType)
+            // `T[a][b]` nests right to left: `b` is the inner extent, so the type
+            // reads "`a` arrays of `b` elements", as C and GLSL give it.
+            let ranks = array.rankSpecifiers
+            var i = ranks.count - 1
+            while i >= 0 {
+                let rank = ranks[i]
+                let size = bindArraySize(rank.size)
+                // No length, and nowhere one could go: both targets need a
+                // constant extent to lay an array out. An array of textures is
+                // the exception, a bindless table of descriptors with no layout.
+                if size == none && rank.size == none && !Binder.isUnsizedTextureArray(element, rank) {
+                    report(SemanticDiagnostics.arrayNeedsLength, rank.node, [ArrayTypeSymbol(element, rank: rank.commas.count + 1).toDisplayString(), element.toDisplayString(), BufferTypeSymbol.readOnlyName])
+                }
+                element = ArrayTypeSymbol(element, rank: rank.commas.count + 1, length: size)
+                i -= 1
+            }
+            return element
+        }
+        if let tuple = syntax.asTupleType {
+            var types: TypeSymbol[>..] = []
+            var names: String?[>..] = []
+            for element in tuple.elements {
+                types.append(bindType(element.type))
+                names.append(element.identifier?.text)
+            }
+            return TupleTypeSymbol(types, names)
+        }
+        report(SemanticDiagnostics.notAType, syntax.node, [syntax.node.text])
+        return ErrorTypeSymbol.instance
+    }
+
+    static fn isUnsizedTextureArray(_ element: TypeSymbol, _ rank: ArrayRankSpecifierSyntax) -> Bool {
+        return !(element is ArrayTypeSymbol) && element.resourceKind == .Texture && rank.commas.count == 0
+    }
+
+    fn bindArraySize(_ syntax: ExpressionSyntax?) -> Int? {
+        guard let expression = syntax else {
+            return none
+        }
+        let bound = bindValue(expression)
+        if bound.type().isErrorType {
+            // Already reported by bindValue.
+            return none
+        }
+        guard let value = ConstantEvaluator.evaluate(bound) else {
+            report(SemanticDiagnostics.arraySizeNotConstant, expression.node, [expression.node.text])
+            return none
+        }
+        // A uint size is as good as an int one; anything else is no count.
+        let count = value.asCount
+        if let given = count {
+            if given > 0 {
+                return given
+            }
+        }
+        let what = count == none ? "of type '\(bound.type().toDisplayString())'" : "\(count!)"
+        report(SemanticDiagnostics.arraySizeNotPositive, expression.node, [expression.node.text, what])
+        return none
+    }
+
+    fn bindNamedType(_ name: String, _ typeArguments: TypeSymbol[>..], _ syntax: SyntaxNode) -> TypeSymbol {
+        if let buffer = bindBufferType(name, typeArguments, syntax) {
+            return buffer
+        }
+        if let image = bindStorageImageType(name, typeArguments, syntax) {
+            return image
+        }
+        if let sampled = bindSampledTextureType(name, typeArguments, syntax) {
+            return sampled
+        }
+        guard let type = lookupType(name, typeArguments.count) else {
+            // Found under another arity? Say so rather than "not found".
+            if let mismatched = lookupAnyArity(name) {
+                report(SemanticDiagnostics.wrongTypeArgumentCount, syntax, [name, "\(mismatched.arity)", "\(typeArguments.count)"])
+                return ErrorTypeSymbol.instance
+            }
+            report(SemanticDiagnostics.typeNotFound, syntax, [name])
+            return ErrorTypeSymbol.instance
+        }
+        return construct(type, typeArguments, syntax)
+    }
+
+    fn bindBufferType(_ name: String, _ typeArguments: TypeSymbol[>..], _ syntax: SyntaxNode) -> TypeSymbol? {
+        let writable = name == BufferTypeSymbol.readWriteName
+        if !writable && name != BufferTypeSymbol.readOnlyName {
+            return none
+        }
+        if typeArguments.count != 1 {
+            report(SemanticDiagnostics.wrongTypeArgumentCount, syntax, [name, "1", "\(typeArguments.count)"])
+            return ErrorTypeSymbol.instance
+        }
+        let element = typeArguments[0]
+        if element.isErrorType {
+            return ErrorTypeSymbol.instance
+        }
+        // An element has to have a layout the host can write: no descriptor,
+        // no void, no buffer in a buffer.
+        if element.resourceKind != .None || element.isVoid || element is BufferTypeSymbol {
+            report(SemanticDiagnostics.bufferElementNotStorable, syntax, [element.toDisplayString(), name])
+            return ErrorTypeSymbol.instance
+        }
+        return BufferTypeSymbol(element, isWritable: writable)
+    }
+
+    fn bindStorageImageType(_ name: String, _ typeArguments: TypeSymbol[>..], _ syntax: SyntaxNode) -> TypeSymbol? {
+        let volume = name == StorageImageTypeSymbol.texture3DName
+        if !volume && name != StorageImageTypeSymbol.texture2DName {
+            return none
+        }
+        if typeArguments.count != 1 {
+            report(SemanticDiagnostics.wrongTypeArgumentCount, syntax, [name, "1", "\(typeArguments.count)"])
+            return ErrorTypeSymbol.instance
+        }
+        let element = typeArguments[0]
+        if element.isErrorType {
+            return ErrorTypeSymbol.instance
+        }
+        if let texel = element as? PrimitiveTypeSymbol {
+            let component = texel.componentSpecialType
+            if texel.typeKind == .Vector && texel.componentCount == 4 && (component == .Float || component == .Int || component == .UInt) {
+                return StorageImageTypeSymbol(texel, isVolume: volume)
+            }
+        }
+        report(SemanticDiagnostics.storageImageElementNotATexel, syntax, [element.toDisplayString(), name])
+        return ErrorTypeSymbol.instance
+    }
+
+    fn bindSampledTextureType(_ name: String, _ typeArguments: TypeSymbol[>..], _ syntax: SyntaxNode) -> TypeSymbol? {
+        if name != SampledTextureTypeSymbol.texture2DName || typeArguments.isEmpty {
+            return none
+        }
+        if typeArguments.count != 1 {
+            report(SemanticDiagnostics.wrongTypeArgumentCount, syntax, [name, "1", "\(typeArguments.count)"])
+            return ErrorTypeSymbol.instance
+        }
+        let element = typeArguments[0]
+        if element.isErrorType {
+            return ErrorTypeSymbol.instance
+        }
+        if let texel = element as? PrimitiveTypeSymbol {
+            let component = texel.componentSpecialType
+            if texel.typeKind == .Vector && texel.componentCount == 4 && (component == .Int || component == .UInt) {
+                return SampledTextureTypeSymbol(texel)
+            }
+        }
+        report(SemanticDiagnostics.sampledTextureElementNotIntegral, syntax, [element.toDisplayString(), name])
+        return ErrorTypeSymbol.instance
+    }
+
+    fn construct(_ type: TypeSymbol, _ typeArguments: TypeSymbol[>..], _ syntax: SyntaxNode) -> TypeSymbol {
+        if typeArguments.isEmpty {
+            return type
+        }
+        guard let named = type as? NamedTypeSymbol else {
+            return type
+        }
+        checkConstraints(named, typeArguments, syntax)
+        return ConstructedNamedTypeSymbol(named, typeArguments)
+    }
+
+    fn checkConstraints(_ type: NamedTypeSymbol, _ typeArguments: TypeSymbol[>..], _ syntax: SyntaxNode) {
+        let parameters = type.typeParameters()
+        var i = 0
+        while i < typeArguments.count && i < parameters.count {
+            for declared in parameters[i].constraintTypes {
+                let constraint = Binder.substitute(declared, parameters, typeArguments)
+                if !Binder.satisfiesConstraint(typeArguments[i], constraint) {
+                    report(SemanticDiagnostics.typeArgumentDoesNotSatisfyConstraint, syntax, [typeArguments[i].toDisplayString(), constraint.toDisplayString(), parameters[i].name, type.name])
+                }
+            }
+            i += 1
+        }
+    }
+
+    static fn substitute(_ constraint: TypeSymbol, _ parameters: TypeParameterSymbol[>..], _ typeArguments: TypeSymbol[>..]) -> TypeSymbol {
+        guard let parameter = constraint as? TypeParameterSymbol else {
+            return constraint
+        }
+        var i = 0
+        while i < parameters.count && i < typeArguments.count {
+            if parameters[i] === parameter {
+                return typeArguments[i]
+            }
+            i += 1
+        }
+        return constraint
+    }
+
+    // A type parameter passed through satisfies what its own constraints
+    // imply. Not redundant with `isSubtypeOf`: `where T: U` gives T only a
+    // type-parameter constraint, which its protocols do not include, and this
+    // is the one arm that can say yes to it.
+    static fn satisfiesConstraint(_ argument: TypeSymbol, _ constraint: TypeSymbol) -> Bool {
+        if argument.isErrorType || constraint.isErrorType {
+            return true
+        }
+        if argument.isSubtypeOf(constraint) {
+            return true
+        }
+        guard let parameter = argument as? TypeParameterSymbol else {
+            return false
+        }
+        return parameter.constraintTypes.contains(where: { Binder.satisfiesConstraint($0, constraint) })
+    }
+
+    fn lookupAnyArity(_ name: String) -> NamedTypeSymbol? {
+        var binder: Binder? = self
+        while let current = binder {
+            for symbol in current.lookupInScope(name) {
+                if let named = symbol as? NamedTypeSymbol {
+                    return named
+                }
+            }
+            binder = current.next
+        }
+        return none
+    }
+
+    fn bindQualifiedType(_ syntax: QualifiedNameSyntax) -> TypeSymbol {
+        guard let container = bindNamespaceOrTypeQualifier(syntax.left) else {
+            return ErrorTypeSymbol.instance
+        }
+        let (name, typeArguments) = splitSimpleName(syntax.right)
+        var member: TypeSymbol? = none
+        if let ns = container as? NamespaceSymbol {
+            if let found = ns.getTypeMember(name, typeArguments.count) {
+                member = found
+            }
+        } else if let type = container as? TypeSymbol {
+            // GAP: optional-class-upcast (unwrapped to be put in a `TypeSymbol?`).
+            if let nested = Binder.nestedType(type, name, typeArguments.count) {
+                member = nested
+            }
+        }
+        guard let found = member else {
+            report(SemanticDiagnostics.typeNotFound, syntax.node, [syntax.node.text])
+            return ErrorTypeSymbol.instance
+        }
+        return construct(found, typeArguments, syntax.node)
+    }
+
+    // The first nested type of that name and arity a type or its bases has.
+    static fn nestedType(_ type: TypeSymbol, _ name: String, _ arity: Int) -> NamedTypeSymbol? {
+        for member in Binder.lookupMembers(type, name) {
+            if let named = member as? NamedTypeSymbol {
+                if named.arity == arity {
+                    return named
+                }
+            }
+        }
+        return none
+    }
+
+    fn bindNamespaceOrTypeQualifier(_ syntax: NameSyntax) -> Symbol? {
+        if let qualified = syntax.asQualifiedName {
+            guard let container = bindNamespaceOrTypeQualifier(qualified.left) else {
+                return none
+            }
+            let (name, typeArguments) = splitSimpleName(qualified.right)
+            var member: Symbol? = none
+            if let ns = container as? NamespaceSymbol {
+                if let type = ns.getTypeMember(name, typeArguments.count) {
+                    member = type
+                } else if let inner = ns.getNamespace(name) {
+                    member = inner
+                }
+            } else if let type = container as? TypeSymbol {
+                if let nested = Binder.nestedType(type, name, typeArguments.count) {
+                    member = nested
+                }
+            }
+            guard let found = member else {
+                report(SemanticDiagnostics.typeNotFound, qualified.node, [qualified.node.text])
+                return none
+            }
+            if let type = found as? TypeSymbol {
+                return construct(type, typeArguments, qualified.node)
+            }
+            return found
+        }
+        if let simple = syntax.asSimpleName {
+            let (name, typeArguments) = splitSimpleName(simple)
+            if let type = lookupType(name, typeArguments.count) {
+                return construct(type, typeArguments, simple.node)
+            }
+            if let ns = lookupNamespace(name) {
+                return ns
+            }
+            report(SemanticDiagnostics.typeNotFound, simple.node, [name])
+            return none
+        }
+        report(SemanticDiagnostics.notAType, syntax.node, [syntax.node.text])
+        return none
+    }
+
+    fn splitSimpleName(_ syntax: SimpleNameSyntax) -> (String, TypeSymbol[>..]) {
+        if let generic = syntax.asGenericName {
+            var arguments: TypeSymbol[>..] = []
+            for argument in generic.typeArgumentList.arguments {
+                arguments.append(bindType(argument))
+            }
+            return (generic.identifier.text, arguments)
+        }
+        return (syntax.identifier.text, [])
+    }
+}

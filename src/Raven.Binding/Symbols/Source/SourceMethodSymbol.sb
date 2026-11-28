@@ -1,0 +1,577 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.Binding
+
+import Raven.Diagnostics
+import Raven.Syntax
+import Sable.Syntax
+
+/// A method, constructor (`.ctor`) or operator (`operator+`) a source type
+/// declares. Its signature resolves on first use.
+public final class SourceMethodSymbol: MethodSymbol {
+    let binder: Binder
+    var foldingWorkgroupSize: Bool = false
+    var methodScope: Binder? = none
+    var parameterList: ParameterSymbol[>..]? = none
+    var resolvingReturnType: Bool = false
+    var result: TypeSymbol? = none
+    var typeParameterConstraintsResolved: Bool = false
+    var typeParameterList: TypeParameterSymbol[>..]? = none
+    var typeScope: Binder? = none
+    var size: WorkgroupSize? = none
+    var workgroupSizeComputed: Bool = false
+
+    /// Its declaration.
+    public let syntax: SyntaxNode
+
+    init(_ container: Symbol, _ syntax: SyntaxNode, _ binder: Binder) {
+        self.syntax = syntax
+        self.binder = binder
+        var name = ""
+        var kind = MethodKind.Ordinary
+        if let method = MethodDeclarationSyntax.cast(syntax) {
+            name = method.identifier.text
+        } else if ConstructorDeclarationSyntax.cast(syntax) != none {
+            name = ".ctor"
+            kind = .Constructor
+        } else if let op = OperatorDeclarationSyntax.cast(syntax) {
+            name = "operator" + op.operatorToken.text
+            kind = .Operator
+        }
+        super.init(name: name, containingSymbol: container, methodKind: kind)
+    }
+
+    public override fn declaringSyntax() -> SyntaxNode? {
+        return syntax
+    }
+
+    var member: MemberDeclarationSyntax? => MemberDeclarationSyntax.cast(syntax)
+
+    var modifiers: SyntaxTokenList => member?.modifiers ?? SyntaxTokenList(none)
+
+    var attributeLists: SyntaxList<AttributeListSyntax> => member?.attributeLists ?? SyntaxList<AttributeListSyntax>(none)
+
+    var parameterListSyntax: ParameterListSyntax? {
+        get {
+            if let method = MethodDeclarationSyntax.cast(syntax) {
+                return method.parameterList
+            }
+            if let constructor = ConstructorDeclarationSyntax.cast(syntax) {
+                return constructor.parameterList
+            }
+            if let op = OperatorDeclarationSyntax.cast(syntax) {
+                return op.parameterList
+            }
+            return none
+        }
+    }
+
+    var typeParameterListSyntax: TypeParameterListSyntax? => MethodDeclarationSyntax.cast(syntax)?.typeParameterList
+
+    var constraintClauses: SyntaxList<TypeParameterConstraintClauseSyntax> => MethodDeclarationSyntax.cast(syntax)?.constraintClauses ?? SyntaxList<TypeParameterConstraintClauseSyntax>(none)
+
+    var returnTypeSyntax: TypeSyntax? {
+        get {
+            if let method = MethodDeclarationSyntax.cast(syntax) {
+                return method.returnType
+            }
+            if let op = OperatorDeclarationSyntax.cast(syntax) {
+                return op.type
+            }
+            return none
+        }
+    }
+
+    /// Its block body, or none.
+    public var body: BlockSyntax? {
+        get {
+            if let method = MethodDeclarationSyntax.cast(syntax) {
+                return method.body
+            }
+            if let constructor = ConstructorDeclarationSyntax.cast(syntax) {
+                return constructor.body
+            }
+            if let op = OperatorDeclarationSyntax.cast(syntax) {
+                return op.body
+            }
+            return none
+        }
+    }
+
+    /// Its `=> expression` body, or none.
+    public var expressionBody: ArrowExpressionClauseSyntax? {
+        get {
+            if let method = MethodDeclarationSyntax.cast(syntax) {
+                return method.expressionBody
+            }
+            if let constructor = ConstructorDeclarationSyntax.cast(syntax) {
+                return constructor.expressionBody
+            }
+            if let op = OperatorDeclarationSyntax.cast(syntax) {
+                return op.expressionBody
+            }
+            return none
+        }
+    }
+
+    public override fn isStatic() -> Bool {
+        return DeclarationFacts.has(modifiers, .StaticKeyword)
+    }
+
+    public override fn stage() -> ShaderStage {
+        return DeclarationFacts.shaderStage(attributeLists)
+    }
+
+    public override fn workgroupSize() -> WorkgroupSize? {
+        if !workgroupSizeComputed {
+            size = DeclarationFacts.workgroupSize(attributeLists, fold: { self.foldWorkgroupDimension($0) })
+            workgroupSizeComputed = true
+        }
+        return size
+    }
+
+    public override fn semanticName() -> String? {
+        return DeclarationFacts.semanticName(attributeLists)
+    }
+
+    public override fn noContraction() -> Bool {
+        return DeclarationFacts.isNoContraction(attributeLists)
+    }
+
+    public override fn parameters() -> ParameterSymbol[>..] {
+        if let made = parameterList {
+            return made
+        }
+        let made = resolveParameters()
+        parameterList = made
+        return made
+    }
+
+    public override fn typeParameters() -> TypeParameterSymbol[>..] {
+        ensureTypeParameters()
+        return typeParameterList!
+    }
+
+    public override fn returnType() -> TypeSymbol {
+        if let type = result {
+            return type
+        }
+        let type = resolveReturnType()
+        result = type
+        return type
+    }
+
+    /// The scope its body binds in.
+    var methodBinder: Binder {
+        get {
+            if let made = methodScope {
+                return made
+            }
+            let made = MemberBinder(binder, self, returnType(), parameters(), typeParameters())
+            methodScope = made
+            return made
+        }
+    }
+
+    // The scope its signature binds in: its own type parameters, if any.
+    var typeScopedBinder: Binder {
+        get {
+            if let made = typeScope {
+                return made
+            }
+            let made: Binder = typeParameters().isEmpty ? binder : MemberBinder(binder, self, none, [], typeParameters())
+            typeScope = made
+            return made
+        }
+    }
+
+    fn resolveParameters() -> ParameterSymbol[>..] {
+        guard let list = parameterListSyntax else {
+            return []
+        }
+        var built: ParameterSymbol[>..] = []
+        var ordinal = 0
+        for parameter in list.parameters {
+            // A parameter's type may name the method's own type parameters.
+            built.append(SourceParameterSymbol(self, parameter, ordinal, typeScopedBinder))
+            ordinal += 1
+        }
+        return built
+    }
+
+    fn ensureTypeParameters() {
+        if typeParameterList == none {
+            var built: TypeParameterSymbol[>..] = []
+            if let list = typeParameterListSyntax {
+                var ordinal = 0
+                for parameter in list.parameters {
+                    built.append(TypeParameterSymbol(self, parameter.identifier.text, ordinal, syntax: parameter.node))
+                    ordinal += 1
+                }
+            }
+            typeParameterList = built
+        }
+        if typeParameterConstraintsResolved || typeParameterList!.isEmpty {
+            return
+        }
+        typeParameterConstraintsResolved = true
+        ConstraintResolution.apply(typeParameterList!, constraintClauses, binder)
+    }
+
+    // The guard is around the whole resolution, not only the inferred branch:
+    // an array rank in the annotation folds its size, which can call this very
+    // method (`func F(): float[F()]`).
+    fn resolveReturnType() -> TypeSymbol {
+        if methodKind == .Constructor {
+            return BuiltInTypes.void
+        }
+        if resolvingReturnType {
+            binder.diagnostics.add(SemanticDiagnostics.circularDefinition, binder.location(syntax), [name])
+            return ErrorTypeSymbol.instance
+        }
+        resolvingReturnType = true
+        let type = resolveReturnTypeCore()
+        resolvingReturnType = false
+        return type
+    }
+
+    fn resolveReturnTypeCore() -> TypeSymbol {
+        if let annotation = returnTypeSyntax {
+            return typeScopedBinder.bindType(annotation)
+        }
+        // `func f() => expr` with no annotation takes its type from the body.
+        if let arrow = expressionBody {
+            return MemberBinder(binder, self, none, parameters(), typeParameters()).inferType(arrow.expression)
+        }
+        return BuiltInTypes.void
+    }
+
+    fn foldWorkgroupDimension(_ syntax: ExpressionSyntax) -> Int? {
+        if foldingWorkgroupSize {
+            return none
+        }
+        foldingWorkgroupSize = true
+        let bound = binder.bindValue(syntax)
+        var value: Int? = none
+        if !bound.type().isErrorType {
+            value = ConstantEvaluator.evaluate(bound)?.asCount
+        }
+        foldingWorkgroupSize = false
+        return value
+    }
+
+    fn ensureSignatureResolved() {
+        _ = returnType()
+        _ = typeParameters()
+        for parameter in parameters() {
+            _ = parameter.type()
+        }
+    }
+}
+
+/// A parameter a source method declares.
+public final class SourceParameterSymbol: ParameterSymbol {
+    let binder: Binder
+    let syntax: ParameterSyntax
+    var resolving: Bool = false
+    var resolvedType: TypeSymbol? = none
+    let position: Int
+
+    init(_ container: Symbol, _ syntax: ParameterSyntax, _ ordinal: Int, _ binder: Binder) {
+        self.syntax = syntax
+        self.binder = binder
+        self.position = ordinal
+        super.init(name: syntax.identifier.text, containingSymbol: container)
+    }
+
+    /// Its attributes.
+    public var attributeLists: SyntaxList<AttributeListSyntax> => syntax.attributeLists
+
+    public override fn ordinal() -> Int {
+        return position
+    }
+
+    public override fn declaringSyntax() -> SyntaxNode? {
+        return syntax.node
+    }
+
+    public override fn hasDefaultValue() -> Bool {
+        return syntax.`default` != none
+    }
+
+    public override fn defaultValue() -> ConstantValue? {
+        guard let clause = syntax.`default` else {
+            return none
+        }
+        guard let literal = clause.value.asLiteralExpression else {
+            return none
+        }
+        return LiteralParser.parse(literal).1
+    }
+
+    public override fn type() -> TypeSymbol {
+        if let type = resolvedType {
+            return type
+        }
+        let type = resolveType()
+        resolvedType = type
+        return type
+    }
+
+    public override fn semanticName() -> String? {
+        return DeclarationFacts.semanticName(syntax.attributeLists)
+    }
+
+    public override fn interpolation() -> InterpolationMode {
+        return DeclarationFacts.interpolation(syntax.attributeLists).0 ?? .Smooth
+    }
+
+    public override fn refKind() -> RefKind {
+        return DeclarationFacts.has(syntax.modifiers, .InOutKeyword) ? .InOut : .None
+    }
+
+    // The cycle guard every source symbol that resolves a type carries: a
+    // parameter reaches its own type through overload resolution in
+    // `func F(x: float[F(1f)])`.
+    fn resolveType() -> TypeSymbol {
+        if resolving {
+            binder.diagnostics.add(SemanticDiagnostics.circularDefinition, binder.location(syntax.identifier), [name])
+            return ErrorTypeSymbol.instance
+        }
+        resolving = true
+        let type = resolveTypeCore()
+        resolving = false
+        return type
+    }
+
+    fn resolveTypeCore() -> TypeSymbol {
+        if let annotation = syntax.type {
+            let bound = binder.bindType(annotation)
+            // A parameter carries its own `[Format]`: the format is part of the
+            // image type in SPIR-V.
+            if let image = bound as? StorageImageTypeSymbol {
+                return image.withFormat(DeclarationFacts.imageFormat(syntax.attributeLists))
+            }
+            return bound
+        }
+        // A default with no annotation still determines the type.
+        if let clause = syntax.`default` {
+            return binder.inferType(clause.value)
+        }
+        binder.diagnostics.add(SemanticDiagnostics.missingTypeOrInitializer, binder.location(syntax.identifier), [name])
+        return ErrorTypeSymbol.instance
+    }
+}
+
+/// A property or indexer a source type declares.
+public final class SourcePropertySymbol: PropertySymbol {
+    let binder: Binder
+    var resolving: Bool = false
+    var resolvedType: TypeSymbol? = none
+
+    /// Its declaration.
+    public let syntax: MemberDeclarationSyntax
+
+    init(_ containingType: NamedTypeSymbol, _ syntax: MemberDeclarationSyntax, _ binder: Binder) {
+        self.syntax = syntax
+        self.binder = binder
+        super.init(name: syntax.asPropertyDeclaration?.identifier?.text ?? "", containingSymbol: containingType)
+    }
+
+    public override fn declaringSyntax() -> SyntaxNode? {
+        return syntax.node
+    }
+
+    public override fn isStatic() -> Bool {
+        return DeclarationFacts.has(syntax.modifiers, .StaticKeyword)
+    }
+
+    public override fn type() -> TypeSymbol {
+        if let type = resolvedType {
+            return type
+        }
+        let type = resolveType()
+        resolvedType = type
+        return type
+    }
+
+    /// Its accessors, or none.
+    public var accessorList: AccessorListSyntax? => syntax.asPropertyDeclaration?.accessorList
+
+    /// Its `=> expression` getter, or none.
+    public var expressionBody: ArrowExpressionClauseSyntax? => syntax.asPropertyDeclaration?.expressionBody
+
+    /// Its `= value`, or none.
+    public var initializer: EqualsValueClauseSyntax? => syntax.asPropertyDeclaration?.initializer
+
+    public override fn hasGetter() -> Bool {
+        return expressionBody != none || hasAccessor(.GetAccessorDeclaration)
+    }
+
+    public override fn hasSetter() -> Bool {
+        return hasAccessor(.SetAccessorDeclaration) || hasAccessor(.WillSetAccessorDeclaration) || hasAccessor(.DidSetAccessorDeclaration)
+    }
+
+    public override fn parameters() -> ParameterSymbol[>..] {
+        return []
+    }
+
+    fn hasAccessor(_ kind: RavenKind) -> Bool {
+        guard let list = accessorList else {
+            return false
+        }
+        for accessor in list.accessors {
+            if accessor.kind == kind {
+                return true
+            }
+        }
+        return false
+    }
+
+    fn resolveType() -> TypeSymbol {
+        if resolving {
+            binder.diagnostics.add(SemanticDiagnostics.circularDefinition, binder.location(syntax.node), [name])
+            return ErrorTypeSymbol.instance
+        }
+        resolving = true
+        let type = resolveTypeCore()
+        resolving = false
+        return type
+    }
+
+    fn resolveTypeCore() -> TypeSymbol {
+        if let annotation = syntax.asPropertyDeclaration?.type {
+            return binder.bindType(annotation)
+        }
+        // No annotation: the getter body's type, or the initializer's.
+        if let arrow = expressionBody {
+            return binder.inferType(arrow.expression)
+        }
+        if let clause = initializer {
+            return binder.inferType(clause.value)
+        }
+        if let list = accessorList {
+            for accessor in list.accessors {
+                if accessor.kind == .GetAccessorDeclaration {
+                    if let getter = accessor.expressionBody {
+                        return binder.inferType(getter.expression)
+                    }
+                }
+            }
+        }
+        binder.diagnostics.add(SemanticDiagnostics.missingTypeOrInitializer, binder.location(syntax.node), [name])
+        return ErrorTypeSymbol.instance
+    }
+
+    fn ensureSignatureResolved() {
+        _ = type()
+        for parameter in parameters() {
+            _ = parameter.type()
+        }
+    }
+}
+
+/// A shader's `val` parameter: `shader Blur<val TapCount: int>`. A constant
+/// whose value the compilation supplies (`Blur.TapCount=4`, or `TapCount=4`).
+public final class SourceValueParameterSymbol: FieldSymbol {
+    let binder: Binder
+    let syntax: TypeParameterSyntax
+    var resolving: Bool = false
+    var resolvedType: TypeSymbol? = none
+
+    /// Where it is among its type's `val` parameters.
+    public let ordinal: Int
+
+    init(_ containingType: NamedTypeSymbol, _ syntax: TypeParameterSyntax, _ ordinal: Int, _ binder: Binder) {
+        self.syntax = syntax
+        self.ordinal = ordinal
+        self.binder = binder
+        super.init(name: syntax.identifier.text, containingSymbol: containingType)
+    }
+
+    public override fn declaringSyntax() -> SyntaxNode? {
+        return syntax.node
+    }
+
+    public override fn type() -> TypeSymbol {
+        if let type = resolvedType {
+            return type
+        }
+        let type = resolveType()
+        resolvedType = type
+        return type
+    }
+
+    public override fn isConst() -> Bool {
+        return true
+    }
+
+    public override fn isStatic() -> Bool {
+        return true
+    }
+
+    public override fn isReadOnly() -> Bool {
+        return true
+    }
+
+    public override fn isValueParameter() -> Bool {
+        return true
+    }
+
+    public override fn resourceKind() -> ResourceKind {
+        return .None
+    }
+
+    /// The supplied value when it fits the declared type, else the type's
+    /// zero: a missing or mismatched value is reported once, at the
+    /// declaration.
+    public override fn constantValue() -> ConstantValue? {
+        binder.compilation.recordPermutationUse(name)
+        let values = binder.compilation.permutationValues
+        var supplied: ConstantValue? = none
+        if let containing = containingType {
+            // GAP: optional-coalesce (`either`).
+            supplied = either(values.value(of: "\(containing.name).\(name)"), values.value(of: name))
+        } else {
+            supplied = values.value(of: name)
+        }
+        if let given = supplied {
+            if let coerced = SuppliedValue.coerce(type(), given) {
+                return coerced
+            }
+        }
+        return zeroOfDeclaredType()
+    }
+
+    fn resolveType() -> TypeSymbol {
+        if resolving {
+            binder.diagnostics.add(SemanticDiagnostics.circularDefinition, binder.location(syntax.identifier), [name])
+            return ErrorTypeSymbol.instance
+        }
+        resolving = true
+        var type: TypeSymbol = ErrorTypeSymbol.instance
+        if let annotation = syntax.type {
+            type = binder.bindType(annotation)
+        }
+        resolving = false
+        return type
+    }
+
+    /// Whether a supplied value fits its declared type.
+    public fn matchesDeclaredType(_ value: ConstantValue) -> Bool {
+        return SuppliedValue.coerce(type(), value) != none
+    }
+
+    fn zeroOfDeclaredType() -> ConstantValue? {
+        guard let primitive = type() as? PrimitiveTypeSymbol else {
+            return none
+        }
+        return match primitive.specialType {
+            case .Bool => .Bool(false)
+            case .Int  => .Int(0)
+            case .UInt => .UInt(0)
+            default    => none
+        }
+    }
+}

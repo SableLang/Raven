@@ -1,0 +1,446 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.Binding
+
+// GAP: class-property-override. A binder's `context()`, `containingType()`,
+// `containingMember()`, `returnType()` and `isInLoop()` are methods.
+
+import Raven.Diagnostics
+import Raven.Syntax
+import Sable.Syntax
+
+/// What one binding records: the bound node of each syntax node, the symbol
+/// each declaration declares, the type each converted expression was
+/// converted to, and the diagnostics.
+public final class BindingContext {
+    // Unowned: the compilation holds its declaration context, and outlives
+    // every context.
+    public unowned let compilation: Compilation
+    public let diagnostics: DiagnosticBag
+    var boundNodes: [SyntaxNode: BoundNode] = [:]
+    var declaredSymbols: [SyntaxNode: Symbol] = [:]
+    var convertedTypes: [SyntaxNode: TypeSymbol] = [:]
+
+    public init(_ compilation: Compilation, _ diagnostics: DiagnosticBag) {
+        self.compilation = compilation
+        self.diagnostics = diagnostics
+    }
+
+    fn record(_ syntax: SyntaxNode, _ bound: BoundNode) {
+        boundNodes[syntax] = bound
+    }
+
+    fn recordConversion(_ syntax: SyntaxNode, _ target: TypeSymbol) {
+        convertedTypes[syntax] = target
+    }
+
+    fn recordDeclaration(_ syntax: SyntaxNode, _ symbol: Symbol) {
+        declaredSymbols[syntax] = symbol
+    }
+
+    /// The bound node recorded for the syntax, or none.
+    public fn boundNode(of syntax: SyntaxNode) -> BoundNode? {
+        return boundNodes[syntax]
+    }
+
+    /// The symbol the syntax declares, or none.
+    public fn declaredSymbol(of syntax: SyntaxNode) -> Symbol? {
+        return declaredSymbols[syntax]
+    }
+
+    /// The type the expression was converted to, or none.
+    public fn convertedType(of syntax: SyntaxNode) -> TypeSymbol? {
+        return convertedTypes[syntax]
+    }
+}
+
+/// A scope: what a name means here, and the binding of the expressions and
+/// statements in it. Scopes chain outwards (`next`) to the global one; the
+/// binding itself is in `Binder+Expressions.sb`, `+Invocations`,
+/// `+Statements`, `+Types`, `+Conversions`, `+Operators`, `+Remainders`.
+public open class Binder {
+    /// The scope this one is in, or none for the global one.
+    public let next: Binder?
+
+    public init(_ next: Binder?) {
+        self.next = next
+    }
+
+    /// What its binding records.
+    public open fn context() -> BindingContext {
+        return next!.context()
+    }
+
+    public var compilation: Compilation => context().compilation
+
+    public var diagnostics: DiagnosticBag => context().diagnostics
+
+    /// The type being bound, or none.
+    public open fn containingType() -> NamedTypeSymbol? {
+        return next?.containingType()
+    }
+
+    /// The member whose body is being bound, or none.
+    public open fn containingMember() -> Symbol? {
+        return next?.containingMember()
+    }
+
+    /// What a `return` here returns, or none outside a body.
+    public open fn returnType() -> TypeSymbol? {
+        return next?.returnType()
+    }
+
+    /// Whether `break` and `continue` have a loop to leave.
+    public open fn isInLoop() -> Bool {
+        return next?.isInLoop() ?? false
+    }
+
+    /// The symbols the name means in the nearest scope that has it.
+    public fn lookup(_ name: String) -> Symbol[>..] {
+        var binder: Binder? = self
+        while let current = binder {
+            let results = current.lookupInScope(name)
+            if !results.isEmpty {
+                return results
+            }
+            binder = current.next
+        }
+        return []
+    }
+
+    /// The type of that name and arity in the nearest scope that has one.
+    public fn lookupType(_ name: String, _ arity: Int) -> TypeSymbol? {
+        var binder: Binder? = self
+        while let current = binder {
+            for symbol in current.lookupInScope(name) {
+                if let named = symbol as? NamedTypeSymbol {
+                    if named.arity == arity {
+                        return named
+                    }
+                } else if let type = symbol as? TypeSymbol {
+                    if arity == 0 {
+                        return type
+                    }
+                }
+            }
+            binder = current.next
+        }
+        return none
+    }
+
+    /// The namespace of that name in the nearest scope that has one.
+    public fn lookupNamespace(_ name: String) -> NamespaceSymbol? {
+        var binder: Binder? = self
+        while let current = binder {
+            for symbol in current.lookupInScope(name) {
+                if let ns = symbol as? NamespaceSymbol {
+                    return ns
+                }
+            }
+            binder = current.next
+        }
+        return none
+    }
+
+    /// The members of that name of the type or the nearest of its bases that
+    /// has one.
+    public static fn lookupMembers(_ type: TypeSymbol, _ name: String) -> Symbol[>..] {
+        for current in type.typeAndBases() {
+            let members = current.getMembers(name)
+            if !members.isEmpty {
+                return members
+            }
+        }
+        return []
+    }
+
+    /// What the name means in this scope alone.
+    public open fn lookupInScope(_ _name: String) -> Symbol[>..] {
+        return []
+    }
+
+    /// Where the node is, in its tree.
+    public fn location(_ node: SyntaxNode) -> Location {
+        return compilation.location(of: node)
+    }
+
+    /// Where the token is, in its tree.
+    public fn location(_ token: SyntaxToken) -> Location {
+        return compilation.location(of: token)
+    }
+
+    fn report(_ descriptor: DiagnosticDescriptor, _ syntax: SyntaxNode, _ arguments: String[:] = []) {
+        diagnostics.add(descriptor, location(syntax), arguments)
+    }
+}
+
+/// The outermost scope: the global namespace, the built-in types and the
+/// intrinsics.
+public final class GlobalBinder: Binder {
+    let bindingContext: BindingContext
+
+    public init(_ context: BindingContext) {
+        self.bindingContext = context
+        super.init(none)
+    }
+
+    public override fn context() -> BindingContext {
+        return bindingContext
+    }
+
+    public override fn lookupInScope(_ name: String) -> Symbol[>..] {
+        var results = compilation.globalNamespace.getMembers(name)
+        if let builtIn = BuiltInTypes.lookup(name) {
+            results.append(builtIn)
+        }
+        for method in Intrinsics.lookup(name) {
+            results.append(method)
+        }
+        return results
+    }
+}
+
+/// A type's scope: its type parameters, then its members and its bases'.
+public final class NamedTypeBinder: Binder {
+    /// The type.
+    public let type: NamedTypeSymbol
+
+    public init(_ next: Binder, _ type: NamedTypeSymbol) {
+        self.type = type
+        super.init(next)
+    }
+
+    public override fn containingType() -> NamedTypeSymbol? {
+        return type
+    }
+
+    public override fn lookupInScope(_ name: String) -> Symbol[>..] {
+        var results: Symbol[>..] = []
+        for parameter in type.typeParameters() {
+            if parameter.name == name {
+                results.append(parameter)
+            }
+        }
+        if !results.isEmpty {
+            return results
+        }
+        return Binder.lookupMembers(type, name)
+    }
+}
+
+/// A member's scope: its type parameters and parameters, and what it
+/// returns.
+public final class MemberBinder: Binder {
+    let parameterList: ParameterSymbol[>..]
+    let typeParameterList: TypeParameterSymbol[>..]
+    let result: TypeSymbol?
+
+    /// The member.
+    public let member: Symbol
+
+    public init(_ next: Binder, _ member: Symbol, _ returnType: TypeSymbol?, _ parameters: ParameterSymbol[:] = [], _ typeParameters: TypeParameterSymbol[:] = []) {
+        self.member = member
+        self.result = returnType
+        self.parameterList = parameters.toArray()
+        self.typeParameterList = typeParameters.toArray()
+        super.init(next)
+    }
+
+    public override fn containingMember() -> Symbol? {
+        return member
+    }
+
+    public override fn returnType() -> TypeSymbol? {
+        return result
+    }
+
+    public override fn lookupInScope(_ name: String) -> Symbol[>..] {
+        var results: Symbol[>..] = []
+        for parameter in typeParameterList {
+            if parameter.name == name {
+                results.append(parameter)
+            }
+        }
+        for parameter in parameterList {
+            if parameter.name == name {
+                results.append(parameter)
+            }
+        }
+        return results
+    }
+}
+
+/// A block's scope: the locals declared in it so far.
+public final class BlockBinder: Binder {
+    var declared: Symbol[>..] = []
+    let isLoopBody: Bool
+
+    public init(_ next: Binder, isLoopBody: Bool = false) {
+        self.isLoopBody = isLoopBody
+        super.init(next)
+    }
+
+    public override fn isInLoop() -> Bool {
+        return isLoopBody || (next?.isInLoop() ?? false)
+    }
+
+    /// The locals declared in it.
+    public var locals: LocalSymbol[>..] {
+        get {
+            var all: LocalSymbol[>..] = []
+            for symbol in declared {
+                if let local = symbol as? LocalSymbol {
+                    all.append(local)
+                }
+            }
+            return all
+        }
+    }
+
+    /// Declares the symbol, or says no when the name is taken (local
+    /// functions may overload each other; nothing else may).
+    fn tryDeclare(_ symbol: Symbol) -> Bool {
+        for existing in declared {
+            if existing.name == symbol.name && (!(existing is MethodSymbol) || !(symbol is MethodSymbol)) {
+                return false
+            }
+        }
+        declared.append(symbol)
+        return true
+    }
+
+    public override fn lookupInScope(_ name: String) -> Symbol[>..] {
+        var results: Symbol[>..] = []
+        for symbol in declared {
+            if symbol.name == name {
+                results.append(symbol)
+            }
+        }
+        return results
+    }
+}
+
+/// A scope that records into another context: a semantic model's, or a
+/// speculative one whose diagnostics are dropped.
+public final class ContextBinder: Binder {
+    let bindingContext: BindingContext
+
+    public init(_ next: Binder, _ context: BindingContext) {
+        self.bindingContext = context
+        super.init(next)
+    }
+
+    public override fn context() -> BindingContext {
+        return bindingContext
+    }
+}
+
+/// A file's scope: its package's namespaces (`package A.B` puts both `A.B`
+/// and `A` in scope, innermost first), then its imports, then its static
+/// imports' static members. An import that names nothing is not reported;
+/// the missing name is, where it is used.
+public final class ImportBinder: Binder {
+    var importedNamespaces: NamespaceSymbol[>..]? = none
+    var packageChain: NamespaceSymbol[>..]? = none
+    var staticImports: TypeSymbol[>..] = []
+    let unit: CompilationUnitSyntax
+
+    /// Its package's namespace.
+    public let packageNamespace: NamespaceSymbol
+
+    public init(_ next: Binder, _ packageNamespace: NamespaceSymbol, _ unit: CompilationUnitSyntax) {
+        self.packageNamespace = packageNamespace
+        self.unit = unit
+        super.init(next)
+    }
+
+    fn ensureResolved() {
+        if packageChain != none {
+            return
+        }
+        var chain: NamespaceSymbol[>..] = []
+        var ns: NamespaceSymbol? = packageNamespace
+        while let current = ns {
+            if current.isGlobalNamespace {
+                break
+            }
+            chain.append(current)
+            ns = current.containingSymbol as? NamespaceSymbol
+        }
+        packageChain = chain
+        var namespaces: NamespaceSymbol[>..] = []
+        var types: TypeSymbol[>..] = []
+        for directive in unit.imports {
+            let path = ImportBinder.flattenName(directive.name)
+            if path.isEmpty {
+                continue
+            }
+            if directive.staticKeyword != none {
+                var qualifier: String[>..] = []
+                for i in 0..<(path.count - 1) {
+                    qualifier.append(path[i])
+                }
+                if let container = resolveNamespace(qualifier) {
+                    if let type = container.getTypeMember(path[path.count - 1]) {
+                        types.append(type)
+                    }
+                }
+                continue
+            }
+            if let resolved = resolveNamespace(path) {
+                namespaces.append(resolved)
+            }
+        }
+        importedNamespaces = namespaces
+        staticImports = types
+    }
+
+    fn resolveNamespace(_ path: String[:]) -> NamespaceSymbol? {
+        var current = compilation.globalNamespace
+        for segment in path {
+            guard let next = current.getNamespace(segment) else {
+                return none
+            }
+            current = next
+        }
+        return current
+    }
+
+    /// A dotted name's parts, outermost first.
+    public static fn flattenName(_ syntax: NameSyntax?) -> String[>..] {
+        var segments: String[>..] = []
+        if let name = syntax {
+            walk(name, &segments)
+        }
+        return segments
+    }
+
+    static fn walk(_ node: NameSyntax, _ segments: inout String[>..]) {
+        if let qualified = node.asQualifiedName {
+            walk(qualified.left, &segments)
+            segments.append(qualified.right.identifier.text)
+        } else if let simple = node.asSimpleName {
+            segments.append(simple.identifier.text)
+        }
+    }
+
+    public override fn lookupInScope(_ name: String) -> Symbol[>..] {
+        ensureResolved()
+        var results: Symbol[>..] = []
+        for ns in packageChain! {
+            results.append(contentsOf: ns.getMembers(name))
+        }
+        for ns in importedNamespaces! {
+            results.append(contentsOf: ns.getMembers(name))
+        }
+        for type in staticImports {
+            for member in Binder.lookupMembers(type, name) {
+                if member.isStatic() {
+                    results.append(member)
+                }
+            }
+        }
+        return results
+    }
+}

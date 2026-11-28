@@ -1,0 +1,185 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.Binding
+
+/// The values a compilation gives its permutation keys and value parameters,
+/// by name (`UseShadows`, or `Blur.TapCount` for one shader's): a bool, an
+/// int or a uint each. A key a shader declares and the compilation does not
+/// supply takes its declared default.
+///
+/// ```sable
+/// let values = PermutationValues.parse(["UseShadows", "TapCount=4", " Big = 3000000000 "])
+/// assert(values.value(of: "UseShadows") == .Bool(true))
+/// assert(values.value(of: "TapCount") == .Int(4) && values.value(of: "Big") == .UInt(3000000000))
+/// assert(values.count == 3 && !values.contains("Other"))
+/// let (_, error) = PermutationValues.tryParse(["=1"])
+/// assert(error == "Malformed permutation define '=1': the name is empty.")
+/// ```
+public final class PermutationValues: Sequence {
+    /// No values.
+    public static let empty: PermutationValues = PermutationValues([:])
+
+    let values: [String: ConstantValue]
+
+    init(_ values: [String: ConstantValue]) {
+        self.values = values
+    }
+
+    /// How many there are.
+    public var count: Int => values.count
+
+    public fn makeIterator() -> DictionaryIterator<String, ConstantValue> {
+        return values.makeIterator()
+    }
+
+    /// The values given, each a bool, an int or a uint; none for another
+    /// kind of value, with the reason C# threw.
+    public static fn create(_ values: (String, ConstantValue)[:]) -> Outcome<PermutationValues, String> {
+        var map: [String: ConstantValue] = [:]
+        for (key, value) in values {
+            if value.asBool == none && value.asInt == none && value.asUInt == none {
+                return .Err("Permutation key '\(key)' was given a \(value.typeName); permutation values must be bool, int or uint.")
+            }
+            map[key] = value
+        }
+        return .Ok(map.isEmpty ? PermutationValues.empty : PermutationValues(map))
+    }
+
+    /// The values of `-D` defines: `Name` is true, `Name=value` a bool, an
+    /// int or a uint. A blank define is skipped. A malformed one traps; use
+    /// `tryParse` for its message.
+    public static fn parse(_ defines: String[:]) -> PermutationValues {
+        let (values, error) = PermutationValues.tryParse(defines)
+        if let message = error {
+            fatalError(message)
+        }
+        return values
+    }
+
+    /// The values of the defines, or `empty` and why one is malformed.
+    public static fn tryParse(_ defines: String[:]) -> (PermutationValues, String?) {
+        var map: [String: ConstantValue] = [:]
+        for define in defines {
+            if define.trimmed().isEmpty {
+                continue
+            }
+            guard let parts = define.splitOnce("=") else {
+                map[define.trimmed()] = .Bool(true)
+                continue
+            }
+            let name = parts.0.trimmed()
+            let text = parts.1.trimmed()
+            if name.isEmpty {
+                return (PermutationValues.empty, "Malformed permutation define '\(define)': the name is empty.")
+            }
+            guard let value = PermutationValues.parseValue(text) else {
+                return (PermutationValues.empty, "Malformed permutation define '\(define)': '\(text)' is not a bool, int or uint.")
+            }
+            map[name] = value
+        }
+        return (map.isEmpty ? PermutationValues.empty : PermutationValues(map), none)
+    }
+
+    /// The value of that name, or none.
+    public fn value(of key: String) -> ConstantValue? {
+        return values[key]
+    }
+
+    /// Whether a value of that name is given.
+    public fn contains(_ key: String) -> Bool {
+        return values[key] != none
+    }
+
+    // bool.TryParse, then int, then uint, as C# reads a define.
+    static fn parseValue(_ text: String) -> ConstantValue? {
+        let lower = text.lowercased()
+        if lower == "true" {
+            return .Bool(true)
+        }
+        if lower == "false" {
+            return .Bool(false)
+        }
+        if let signed = text.toI32() {
+            return .Int(signed)
+        }
+        if let unsigned = text.toU32() {
+            return .UInt(unsigned)
+        }
+        return none
+    }
+}
+
+/// Which shader each compose slot is bound to: `light=PointLight` for every
+/// shader's `light`, `Lit.light=PointLight` for one shader's.
+///
+/// ```sable
+/// let bindings = ComposeBindings.parse(["light=PointLight", "Lit.light = SpotLight"])
+/// assert(bindings.resolve("Lit", "light") == "SpotLight")
+/// assert(bindings.resolve("Unlit", "light") == "PointLight")
+/// let (_, error) = ComposeBindings.tryParse(["light"])
+/// assert(error == "Malformed compose binding 'light': expected slot=Shader.")
+/// ```
+public final class ComposeBindings: Sequence {
+    /// No bindings.
+    public static let empty: ComposeBindings = ComposeBindings([:])
+
+    let bindings: [String: String]
+
+    init(_ bindings: [String: String]) {
+        self.bindings = bindings
+    }
+
+    /// How many there are.
+    public var count: Int => bindings.count
+
+    public fn makeIterator() -> DictionaryIterator<String, String> {
+        return bindings.makeIterator()
+    }
+
+    /// The bindings given, slot to shader.
+    public static fn create(_ bindings: (String, String)[:]) -> ComposeBindings {
+        var map: [String: String] = [:]
+        for (slot, shader) in bindings {
+            map[slot] = shader
+        }
+        return map.isEmpty ? ComposeBindings.empty : ComposeBindings(map)
+    }
+
+    /// The bindings of `slot=Shader` entries. A blank entry is skipped; a
+    /// malformed one traps; use `tryParse` for its message.
+    public static fn parse(_ entries: String[:]) -> ComposeBindings {
+        let (bindings, error) = ComposeBindings.tryParse(entries)
+        if let message = error {
+            fatalError(message)
+        }
+        return bindings
+    }
+
+    /// The bindings of the entries, or `empty` and why one is malformed.
+    public static fn tryParse(_ entries: String[:]) -> (ComposeBindings, String?) {
+        var map: [String: String] = [:]
+        for entry in entries {
+            if entry.trimmed().isEmpty {
+                continue
+            }
+            guard let parts = entry.splitOnce("=") else {
+                return (ComposeBindings.empty, "Malformed compose binding '\(entry)': expected slot=Shader.")
+            }
+            let slot = parts.0.trimmed()
+            let shader = parts.1.trimmed()
+            if slot.isEmpty || shader.isEmpty {
+                return (ComposeBindings.empty, "Malformed compose binding '\(entry)': both the slot and the shader must be named.")
+            }
+            map[slot] = shader
+        }
+        return (map.isEmpty ? ComposeBindings.empty : ComposeBindings(map), none)
+    }
+
+    /// The shader bound to the slot of that shader: its own binding, then
+    /// every shader's.
+    public fn resolve(_ containingShader: String, _ slot: String) -> String? {
+        // GAP: optional-coalesce (`either`).
+        return either(bindings["\(containingShader).\(slot)"], bindings[slot])
+    }
+}

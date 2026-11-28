@@ -1,0 +1,258 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module BindingTests
+
+// Vixen's BindingTests: expressions bind to typed bound nodes, their symbols
+// resolved and their conversions explicit.
+
+import Raven.Binding
+import Raven.Syntax
+import SemanticTestSupport
+import Sable.Syntax
+import Sable.Testing
+
+// The type a probe local takes from the expression, in a shader method with
+// those members.
+fn typeOfExpression(_ expression: String, _ members: String = "") -> String {
+    let source = "package A\n\nshader S {\n\(members)    func Probe() {\n        var probe = \(expression)\n    }\n}\n"
+    let compiled = compile(source)
+    let diagnostics = compiled.compilation.getDiagnostics()
+    expect(diagnostics.isEmpty, listing(diagnostics))
+    let declaration = findNode(compiled.tree, .VariableDeclaration, where: { VariableDeclarationSyntax.cast($0)!.identifier.text == "probe" })
+    let local = require(compiled.model.getDeclaredSymbol(declaration) as? LocalSymbol)
+    return local.type.toDisplayString()
+}
+
+@test(arguments: [("42", "int"), ("42u", "uint"), ("4.5", "double"), ("4.5f", "float"), ("0x1F", "int"), ("0b1010", "int"), ("true", "bool")])
+fn literalsGetTheirType(_ literal: String, _ expected: String) {
+    assertEqual(typeOfExpression(literal), expected)
+}
+
+@test(arguments: [("1 + 2", "int"), ("1 + 2.0", "double"), ("1 / 2f", "float"), ("1 < 2", "bool"), ("true && false", "bool"), ("1 == 2", "bool"), ("-1", "int"), ("!true", "bool"), ("1 ..  4", "int.."), ("true ? 1 : 2f", "float")])
+fn operatorsProduceTheExpectedType(_ expression: String, _ expected: String) {
+    assertEqual(typeOfExpression(expression), expected)
+}
+
+@test(arguments: [("float3(1, 2, 3)", "float3"), ("float3(0)", "float3"), ("float4(float3(1, 2, 3), 1)", "float4"), ("mat3(1)", "mat3"), ("int(1.5)", "int")])
+fn builtInTypesAreConstructible(_ expression: String, _ expected: String) {
+    assertEqual(typeOfExpression(expression), expected)
+}
+
+@test(arguments: [("v.x", "float"), ("v.xy", "float2"), ("v.xyz", "float3"), ("v.rgb", "float3"), ("v.wzyx", "float4")])
+fn vectorSwizzlesBindToSynthesizedMembers(_ expression: String, _ expected: String) {
+    assertEqual(typeOfExpression(expression, "    val v: float4\n"), expected)
+}
+
+@test(arguments: [("v * 2", "float3"), ("2 * v", "float3"), ("v + v", "float3"), ("m * v", "float3"), ("m * m", "mat3"), ("v < v", "bool3")])
+fn vectorAndMatrixArithmeticResolves(_ expression: String, _ expected: String) {
+    assertEqual(typeOfExpression(expression, "    val v: float3\n    val m: mat3\n"), expected)
+}
+
+@test(arguments: [("dot(v, v)", "float"), ("normalize(v)", "float3"), ("cross(v, v)", "float3"), ("length(v)", "float"), ("clamp(v, v, v)", "float3"), ("lerp(v, v, f)", "float3"), ("mul(m, v)", "float3"), ("abs(1)", "int"), ("max(1, 2)", "int"), ("max(1f, 2f)", "float")])
+fn intrinsicsResolveThroughOverloadResolution(_ expression: String, _ expected: String) {
+    assertEqual(typeOfExpression(expression, "    val v: float3\n    val m: mat3\n    val f: float\n"), expected)
+}
+
+// A slice keeps the source's length rather than the range's, which is wrong
+// (this one has two elements, not four); pinned as it is, as the C# test
+// does, so the day it matters this says so.
+@test(arguments: [("numbers[0]", "int"), ("numbers[1 .. 2]", "int[4]"), ("v[0]", "float"), ("m[0]", "float3")])
+fn indexingYieldsTheElementType(_ expression: String, _ expected: String) {
+    assertEqual(typeOfExpression(expression, "    val numbers: int[4]\n    val v: float3\n    val m: mat3\n"), expected)
+}
+
+@test
+fn tuplesAndCollectionsInferAStructuralType() {
+    assertEqual(typeOfExpression("(1, 2f)"), "(int, float)")
+    assertEqual(typeOfExpression("(code: 1, scale: 2f)"), "(code: int, scale: float)")
+    // A collection literal knows its own length, so it is a sized array.
+    assertEqual(typeOfExpression("[1, 2, 3]"), "int[3]")
+    assertEqual(typeOfExpression("[1, 2f, 3]"), "float[3]")
+    assertEqual(typeOfExpression("[1, ..[2, 3, 4], 5]"), "int[5]")
+}
+
+@test
+fn memberAccessResolvesThroughTheBaseChain() {
+    let compiled = compile("""
+        package A
+
+        struct Base {
+            val count: int
+        }
+
+        shader S : Base {
+            func Read(): int {
+                return count
+            }
+        }
+
+        """)
+    expect(compiled.compilation.getDiagnostics().isEmpty)
+    let name = identifier(compiled.tree, "count", parent: .ReturnStatement)
+    let field = require(compiled.model.getSymbolInfo(name).symbol as? FieldSymbol)
+    assertEqual(field.containingType?.name, "Base")
+}
+
+@test
+fn anUnqualifiedInstanceMemberGetsAnImplicitSelfReceiver() {
+    let compiled = compile("""
+        package A
+
+        shader S {
+            val scale: float
+
+            func Read(): float {
+                return scale
+            }
+        }
+
+        """)
+    expect(compiled.compilation.getDiagnostics().isEmpty)
+    let name = identifier(compiled.tree, "scale", parent: .ReturnStatement)
+    let bound = require(compiled.model.getBoundNode(name) as? BoundFieldExpression)
+    expect(bound.receiver is BoundSelfExpression)
+}
+
+@test
+fn conversionsAreMaterializedInTheBoundTree() {
+    let compiled = compile("""
+        package A
+
+        shader S {
+            func Widen(): float {
+                val narrow: int = 1
+                return narrow
+            }
+        }
+
+        """)
+    expect(compiled.compilation.getDiagnostics().isEmpty)
+    let name = identifier(compiled.tree, "narrow", parent: .ReturnStatement)
+    let info = compiled.model.getTypeInfo(name)
+    assertEqual(info.type?.toDisplayString(), "int")
+    assertEqual(info.convertedType?.toDisplayString(), "float")
+}
+
+fn returnTypeOfCall(_ model: SemanticModel, _ call: SyntaxNode) -> String {
+    let bound = require(model.getBoundNode(call) as? BoundInvocationExpression)
+    return bound.type().toDisplayString()
+}
+
+@test
+fn overloadResolutionPrefersTheCloserMatch() {
+    let compiled = compile("""
+        package A
+
+        shader S {
+            func Take(value: int): int {
+                return value
+            }
+
+            func Take(value: float): float {
+                return value
+            }
+
+            func Use() {
+                var whole = Take(1)
+                var real = Take(1.5f)
+            }
+        }
+
+        """)
+    expect(compiled.compilation.getDiagnostics().isEmpty)
+    let calls = findAll(compiled.tree, .InvocationExpression)
+    assertEqual(calls.count, 2)
+    assertEqual(returnTypeOfCall(compiled.model, calls[0]), "int")
+    assertEqual(returnTypeOfCall(compiled.model, calls[1]), "float")
+}
+
+@test
+fn namedArgumentsAreMatchedByParameterName() {
+    let compiled = compile("""
+        package A
+
+        shader S {
+            func Blend(a: float, b: float): float {
+                return a
+            }
+
+            func Use() {
+                var result = Blend(b: 1f, a: 2f)
+            }
+        }
+
+        """)
+    expect(compiled.compilation.getDiagnostics().isEmpty)
+    let call = findNode(compiled.tree, .InvocationExpression)
+    let bound = require(compiled.model.getBoundNode(call) as? BoundInvocationExpression)
+    // Put in parameter order: `a` gets the literal 2.
+    assertEqual(bound.arguments[0].constantValue(), ConstantValue.Float(2))
+    assertEqual(bound.arguments[1].constantValue(), ConstantValue.Float(1))
+}
+
+@test
+fn defaultArgumentsFillTheMissingParameters() {
+    let compiled = compile("""
+        package A
+
+        shader S {
+            func Scale(value: float, factor: float = 2): float {
+                return value * factor
+            }
+
+            func Use() {
+                var scaled = Scale(1f)
+            }
+        }
+
+        """)
+    expect(compiled.compilation.getDiagnostics().isEmpty)
+    let call = findNode(compiled.tree, .InvocationExpression)
+    let bound = require(compiled.model.getBoundNode(call) as? BoundInvocationExpression)
+    assertEqual(bound.arguments.count, 2)
+}
+
+@test
+fn forOverARangeBindsAnIntIterationVariable() {
+    let compiled = compile("""
+        package A
+
+        shader S {
+            func Loop() {
+                var total = 0
+                for (i in 0 .. 10) {
+                    total = total + i
+                }
+            }
+        }
+
+        """)
+    expect(compiled.compilation.getDiagnostics().isEmpty)
+    let statement = findNode(compiled.tree, .ForStatement)
+    let bound = require(compiled.model.getBoundNode(statement) as? BoundForStatement)
+    assertEqual(bound.iterationVariable.type.toDisplayString(), "int")
+}
+
+@test
+fn genericMethodTypeArgumentsSubstituteIntoTheSignature() {
+    let compiled = compile("""
+        package A
+
+        shader S {
+            func Identity<T>(value: T): T {
+                return value
+            }
+
+            func Use() {
+                var result = Identity<int>(1)
+            }
+        }
+
+        """)
+    expect(compiled.compilation.getDiagnostics().isEmpty)
+    let call = findNode(compiled.tree, .InvocationExpression)
+    let bound = require(compiled.model.getBoundNode(call) as? BoundInvocationExpression)
+    assertEqual(bound.method.returnType().toDisplayString(), "int")
+    assertEqual(bound.type().toDisplayString(), "int")
+}

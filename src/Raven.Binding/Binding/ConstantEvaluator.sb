@@ -1,0 +1,321 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.Binding
+
+/// Folds a bound expression to its value when it is known at compile time:
+/// literals, consts, conversions, unary and binary operators, and vector
+/// constructions. Arithmetic is C#'s: integers wrap, a division by zero (or
+/// `int.MinValue / -1`) folds to nothing, a conversion that overflows folds
+/// to nothing, and one from a real to an integer rounds half to even.
+public enum ConstantEvaluator {
+    /// The expression's value, or none when it is not a constant. A const
+    /// field still evaluating (a cycle) answers none, and the caller reports.
+    public static fn evaluate(_ expression: BoundExpression) -> ConstantValue? {
+        if let literal = expression as? BoundLiteralExpression {
+            return literal.constantValue()
+        }
+        if let field = expression as? BoundFieldExpression {
+            return field.field.isConst() ? field.field.constantValue() : none
+        }
+        if let conversion = expression as? BoundConversionExpression {
+            guard let value = evaluate(conversion.operand) else {
+                return none
+            }
+            return convert(value, conversion.type())
+        }
+        if let unary = expression as? BoundUnaryExpression {
+            guard let value = evaluate(unary.operand) else {
+                return none
+            }
+            return evaluateUnary(unary.operatorKind, value)
+        }
+        if let binary = expression as? BoundBinaryExpression {
+            guard let left = evaluate(binary.left) else {
+                return none
+            }
+            guard let right = evaluate(binary.right) else {
+                return none
+            }
+            return evaluateBinary(binary.operatorKind, left, right)
+        }
+        // `float4(1f, 1f, 1f, 1f)`: a vector's default is a construction, and a
+        // declared default must reach the host as a scalar's does.
+        if let creation = expression as? BoundObjectCreationExpression {
+            if let vector = creation.type() as? PrimitiveTypeSymbol {
+                if vector.typeKind == .Vector {
+                    return evaluateVector(vector, creation.arguments)
+                }
+            }
+        }
+        return none
+    }
+
+    static fn evaluateVector(_ vector: PrimitiveTypeSymbol, _ arguments: BoundExpression[>..]) -> ConstantValue? {
+        let lanes = vector.componentCount
+        if arguments.count != lanes && arguments.count != 1 {
+            return none
+        }
+        var values: ConstantValue[>..] = []
+        for lane in 0..<lanes {
+            guard let value = evaluate(arguments[arguments.count == 1 ? 0 : lane]) else {
+                return none
+            }
+            values.append(value)
+        }
+        return .Vector(values)
+    }
+
+    // ---- Conversions (System.Convert's) ------------------------------------------
+
+    static fn convert(_ value: ConstantValue, _ type: TypeSymbol) -> ConstantValue? {
+        guard let primitive = type as? PrimitiveTypeSymbol else {
+            return none
+        }
+        return match primitive.specialType {
+            case .Bool   => toBool(value)
+            case .Int    => toInteger(value, -2147483648, 2147483647).map({ ConstantValue.Int($0 unchecked as I32) })
+            case .UInt   => toInteger(value, 0, 4294967295).map({ ConstantValue.UInt($0 unchecked as U32) })
+            case .Int64  => toInt64(value).map({ ConstantValue.Int64($0) })
+            case .UInt64 => toUInt64(value).map({ ConstantValue.UInt64($0) })
+            case .Float  => toDouble(value).map({ ConstantValue.Float($0 as F32) })
+            case .Double => toDouble(value).map({ ConstantValue.Double($0) })
+            default      => none
+        }
+    }
+
+    static fn toBool(_ value: ConstantValue) -> ConstantValue? {
+        return match value {
+            case .Bool(_)       => value
+            case .Int(let v)    => .Bool(v != 0)
+            case .UInt(let v)   => .Bool(v != 0)
+            case .Int64(let v)  => .Bool(v != 0)
+            case .UInt64(let v) => .Bool(v != 0)
+            case .Float(let v)  => .Bool(v != 0)
+            case .Double(let v) => .Bool(v != 0)
+            default             => none
+        }
+    }
+
+    // An integer in [low, high], as an I64 (a uint's range fits), or none.
+    // A real rounds half to even first, and is in range when it is within half
+    // of it, as Convert.ToInt32(double) has it.
+    static fn toInteger(_ value: ConstantValue, _ low: I64, _ high: I64) -> I64? {
+        var whole: I64 = 0
+        if case .Bool(let v) = value {
+            whole = v ? 1 : 0
+        } else if case .Int(let v) = value {
+            whole = v as I64
+        } else if case .UInt(let v) = value {
+            whole = v as I64
+        } else if case .Int64(let v) = value {
+            whole = v
+        } else if case .UInt64(let v) = value {
+            if v > (high as U64) {
+                return none
+            }
+            whole = v as I64
+        } else if case .Float(let v) = value {
+            return realToInteger(v as F64, low, high)
+        } else if case .Double(let v) = value {
+            return realToInteger(v, low, high)
+        } else {
+            return none
+        }
+        return whole >= low && whole <= high ? whole : none
+    }
+
+    static fn realToInteger(_ value: F64, _ low: I64, _ high: I64) -> I64? {
+        if value.isNaN || value < (low as F64) - 0.5 || value >= (high as F64) + 0.5 {
+            return none
+        }
+        return value.rounded(.ToNearestOrEven) as I64
+    }
+
+    static fn toInt64(_ value: ConstantValue) -> I64? {
+        return match value {
+            case .Bool(let v)   => v ? 1 : 0
+            case .Int(let v)    => v as I64
+            case .UInt(let v)   => v as I64
+            case .Int64(let v)  => v
+            case .UInt64(let v) => v <= 9223372036854775807 ? v as I64 : none
+            case .Float(let v)  => roundedInt64(v as F64)
+            case .Double(let v) => roundedInt64(v)
+            default             => none
+        }
+    }
+
+    // checked((long)Math.Round(value)).
+    static fn roundedInt64(_ value: F64) -> I64? {
+        let rounded = value.rounded(.ToNearestOrEven)
+        if rounded.isNaN || rounded < -9223372036854775808.0 || rounded >= 9223372036854775808.0 {
+            return none
+        }
+        return rounded as I64
+    }
+
+    static fn toUInt64(_ value: ConstantValue) -> U64? {
+        return match value {
+            case .Bool(let v)   => v ? 1 : 0
+            case .Int(let v)    => v >= 0 ? v as U64 : none
+            case .UInt(let v)   => v as U64
+            case .Int64(let v)  => v >= 0 ? v as U64 : none
+            case .UInt64(let v) => v
+            case .Float(let v)  => roundedUInt64(v as F64)
+            case .Double(let v) => roundedUInt64(v)
+            default             => none
+        }
+    }
+
+    // checked((ulong)Math.Round(value)).
+    static fn roundedUInt64(_ value: F64) -> U64? {
+        let rounded = value.rounded(.ToNearestOrEven)
+        if rounded.isNaN || rounded <= -1.0 || rounded >= 18446744073709551616.0 {
+            return none
+        }
+        return rounded < 0 ? 0 : rounded as U64
+    }
+
+    static fn toDouble(_ value: ConstantValue) -> F64? {
+        return match value {
+            case .Bool(let v)   => v ? 1 : 0
+            case .Int(let v)    => v as F64
+            case .UInt(let v)   => v as F64
+            case .Int64(let v)  => v as F64
+            case .UInt64(let v) => v as F64
+            case .Float(let v)  => v as F64
+            case .Double(let v) => v
+            default             => none
+        }
+    }
+
+    // ---- Operators --------------------------------------------------------------
+
+    static fn evaluateUnary(_ kind: UnaryOperatorKind, _ operand: ConstantValue) -> ConstantValue? {
+        return match (kind, operand) {
+            case (.Plus, .Int(_)), (.Plus, .UInt(_)), (.Plus, .Float(_)), (.Plus, .Double(_)) => operand
+            case (.Minus, .Int(let i))                                                        => .Int(0 &- i)
+            case (.Minus, .Float(let f))                                                      => .Float(-f)
+            case (.Minus, .Double(let d))                                                     => .Double(-d)
+            case (.BitwiseNot, .Int(let i))                                                   => .Int(~i)
+            case (.BitwiseNot, .UInt(let u))                                                  => .UInt(~u)
+            case (.LogicalNot, .Bool(let b))                                                  => .Bool(!b)
+            default                                                                           => none
+        }
+    }
+
+    static fn evaluateBinary(_ kind: BinaryOperatorKind, _ left: ConstantValue, _ right: ConstantValue) -> ConstantValue? {
+        return match (left, right) {
+            case (.Bool(let a), .Bool(let b)) => evaluateBool(kind, a, b)
+            case (.Int(let a), .Int(let b))   => evaluateInt(kind, a, b)
+            case (.UInt(let a), .UInt(let b)) => evaluateUInt(kind, a, b)
+            // A shift's count is an int even for a uint value.
+            case (.UInt(let a), .Int(let b))      => evaluateUIntShift(kind, a, b)
+            case (.Float(let a), .Float(let b))   => evaluateFloat(kind, a, b)
+            case (.Double(let a), .Double(let b)) => evaluateDoubles(kind, a, b)
+            default                               => none
+        }
+    }
+
+    static fn evaluateDoubles(_ kind: BinaryOperatorKind, _ a: F64, _ b: F64) -> ConstantValue? {
+        if let d = evaluateDouble(kind, a, b) {
+            return .Double(d)
+        }
+        return evaluateComparison(kind, a, b)
+    }
+
+    static fn evaluateFloat(_ kind: BinaryOperatorKind, _ a: F32, _ b: F32) -> ConstantValue? {
+        // In double, then rounded once, as C# does it.
+        if let d = evaluateDouble(kind, a as F64, b as F64) {
+            return .Float(d as F32)
+        }
+        return evaluateComparison(kind, a as F64, b as F64)
+    }
+
+    static fn evaluateBool(_ kind: BinaryOperatorKind, _ a: Bool, _ b: Bool) -> ConstantValue? {
+        return match kind {
+            case .LogicalAnd, .BitwiseAnd => .Bool(a && b)
+            case .LogicalOr, .BitwiseOr   => .Bool(a || b)
+            case .BitwiseXor              => .Bool(a != b)
+            case .Equal                   => .Bool(a == b)
+            case .NotEqual                => .Bool(a != b)
+            default                       => none
+        }
+    }
+
+    static fn evaluateInt(_ kind: BinaryOperatorKind, _ a: I32, _ b: I32) -> ConstantValue? {
+        // A division by zero throws in C#, and so does int.MinValue / -1.
+        let undefined = b == 0 || (a == -2147483648 && b == -1)
+        return match kind {
+            case .Add                => .Int(a &+ b)
+            case .Subtract           => .Int(a &- b)
+            case .Multiply           => .Int(a &* b)
+            case .Divide             => undefined ? none : .Int(a / b)
+            case .Modulo             => undefined ? none : .Int(a % b)
+            case .LeftShift          => .Int(a.wrappingShl(b as Int))
+            case .RightShift         => .Int(a.wrappingShr(b as Int))
+            case .UnsignedRightShift => .Int((a unchecked as U32).wrappingShr(b as Int) unchecked as I32)
+            case .BitwiseAnd         => .Int(a & b)
+            case .BitwiseOr          => .Int(a | b)
+            case .BitwiseXor         => .Int(a ^ b)
+            case .Equal              => .Bool(a == b)
+            case .NotEqual           => .Bool(a != b)
+            case .LessThan           => .Bool(a < b)
+            case .LessThanOrEqual    => .Bool(a <= b)
+            case .GreaterThan        => .Bool(a > b)
+            case .GreaterThanOrEqual => .Bool(a >= b)
+            default                  => none
+        }
+    }
+
+    static fn evaluateUInt(_ kind: BinaryOperatorKind, _ a: U32, _ b: U32) -> ConstantValue? {
+        return match kind {
+            case .Add                => .UInt(a &+ b)
+            case .Subtract           => .UInt(a &- b)
+            case .Multiply           => .UInt(a &* b)
+            case .Divide             => b == 0 ? none : .UInt(a / b)
+            case .Modulo             => b == 0 ? none : .UInt(a % b)
+            case .BitwiseAnd         => .UInt(a & b)
+            case .BitwiseOr          => .UInt(a | b)
+            case .BitwiseXor         => .UInt(a ^ b)
+            case .Equal              => .Bool(a == b)
+            case .NotEqual           => .Bool(a != b)
+            case .LessThan           => .Bool(a < b)
+            case .LessThanOrEqual    => .Bool(a <= b)
+            case .GreaterThan        => .Bool(a > b)
+            case .GreaterThanOrEqual => .Bool(a >= b)
+            default                  => evaluateUIntShift(kind, a, b unchecked as I32)
+        }
+    }
+
+    static fn evaluateUIntShift(_ kind: BinaryOperatorKind, _ a: U32, _ b: I32) -> ConstantValue? {
+        return match kind {
+            case .LeftShift                       => .UInt(a.wrappingShl(b as Int))
+            case .RightShift, .UnsignedRightShift => .UInt(a.wrappingShr(b as Int))
+            default                               => none
+        }
+    }
+
+    static fn evaluateDouble(_ kind: BinaryOperatorKind, _ a: F64, _ b: F64) -> F64? {
+        return match kind {
+            case .Add      => a + b
+            case .Subtract => a - b
+            case .Multiply => a * b
+            case .Divide   => a / b
+            case .Modulo   => a.truncatingRemainder(dividingBy: b)
+            default        => none
+        }
+    }
+
+    static fn evaluateComparison(_ kind: BinaryOperatorKind, _ a: F64, _ b: F64) -> ConstantValue? {
+        return match kind {
+            case .Equal              => .Bool(a == b)
+            case .NotEqual           => .Bool(a != b)
+            case .LessThan           => .Bool(a < b)
+            case .LessThanOrEqual    => .Bool(a <= b)
+            case .GreaterThan        => .Bool(a > b)
+            case .GreaterThanOrEqual => .Bool(a >= b)
+            default                  => none
+        }
+    }
+}

@@ -1,0 +1,104 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module SemanticTestSupport
+
+// What the tests of binding share: Vixen's SemanticTestBase. A source is
+// parsed (with no syntax error), put in a compilation and bound; a test asks
+// the compilation's diagnostics, its types, or its semantic model.
+
+import Raven.Binding
+import Raven.Diagnostics
+import Raven.Parsing
+import Raven.Syntax
+import RavenTestSupport
+import Sable.Syntax
+import Sable.Testing
+
+/// A compilation of one tree, the tree and its semantic model.
+public struct Compiled {
+    public let compilation: Compilation
+    public let tree: RavenSyntaxTree
+    public let model: SemanticModel
+}
+
+/// One source, parsed with no syntax error and put in a compilation.
+public fn compile(_ source: String) -> Compiled {
+    let tree = RavenSyntaxTree.parse(source, path: "Test.rvn")
+    expect(tree.diagnostics.isEmpty, "syntax errors: \(tree.diagnostics.map({ "\($0)" }).joined(separator: "\n"))")
+    let compilation = Compilation.create("Test", [tree])
+    return Compiled(compilation: compilation, tree: tree, model: compilation.getSemanticModel(tree))
+}
+
+/// Every diagnostic the compilation of the source reports.
+public fn diagnose(_ source: String) -> Diagnostic[>..] {
+    return compile(source).compilation.getDiagnostics()
+}
+
+/// The diagnostics, one a line, as a failure shows them.
+public fn listing(_ diagnostics: Diagnostic[:]) -> String {
+    return diagnostics.map({ "\($0)" }).joined(separator: "\n")
+}
+
+/// Setup: a compilation of a source expected to be valid, failing loudly if
+/// it is not. Not the assertion (that is `assertNoDiagnostics`).
+public fn compileClean(_ source: String) -> Compilation {
+    let compiled = compile(source)
+    let diagnostics = compiled.compilation.getDiagnostics()
+    expect(diagnostics.isEmpty, "Expected no diagnostics, got:\n\(listing(diagnostics))")
+    return compiled.compilation
+}
+
+/// The assertion: the source is valid and the compiler says nothing.
+public fn assertNoDiagnostics(_ source: String) {
+    _ = compileClean(source)
+}
+
+/// That exactly these diagnostic codes are reported, in order; the
+/// diagnostics.
+public fn assertDiagnostics(_ source: String, _ expectedIds: String[:]) -> Diagnostic[>..] {
+    let diagnostics = diagnose(source)
+    let actual = diagnostics.map({ $0.id })
+    expect(actual == expectedIds.toArray(), "Expected [\(expectedIds.toArray().joined(separator: ", "))] but got:\n\(listing(diagnostics))")
+    return diagnostics
+}
+
+/// The one type of that name.
+public fn findType(_ compilation: Compilation, _ name: String) -> NamedTypeSymbol {
+    let found = compilation.getAllTypes().filter({ $0.name == name })
+    require(found.count == 1, "\(found.count) types named '\(name)'")
+    return found[0]
+}
+
+/// The one member of that name of a type.
+public fn member(_ type: TypeSymbol, _ name: String) -> Symbol {
+    let found = type.getMembers(name)
+    require(found.count == 1, "\(found.count) members named '\(name)' in \(type.toDisplayString())")
+    return found[0]
+}
+
+/// The first node of the kind in the tree, in source order, that the test
+/// holds of.
+public fn findNode(_ tree: RavenSyntaxTree, _ kind: RavenKind, where test: (SyntaxNode) -> Bool = { _ in true }) -> SyntaxNode {
+    for node in descendants(tree.root) {
+        if node.kind == kind.raw && test(node) {
+            return node
+        }
+    }
+    fatalError("No \(kind) found.")
+}
+
+/// Every node of the kind in the tree, in source order.
+public fn findAll(_ tree: RavenSyntaxTree, _ kind: RavenKind) -> SyntaxNode[>..] {
+    return all(kind, in: tree.root)
+}
+
+/// The identifier name `name` whose parent is of the kind.
+public fn identifier(_ tree: RavenSyntaxTree, _ name: String, parent: RavenKind) -> SyntaxNode {
+    return findNode(tree, .IdentifierName, where: { IdentifierNameSyntax.cast($0)!.identifier.text == name && $0.parent?.kind == parent.raw })
+}
+
+/// The ids of the diagnostics.
+public fn ids(_ diagnostics: Diagnostic[:]) -> String[>..] {
+    return diagnostics.map({ $0.id })
+}

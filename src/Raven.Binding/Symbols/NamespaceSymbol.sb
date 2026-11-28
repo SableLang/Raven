@@ -1,0 +1,137 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.Binding
+
+import Raven.Parsing
+
+/// A package's namespace: `package Vixen.Lighting` puts its types in
+/// `Lighting` inside `Vixen` inside the global namespace.
+///
+/// ```sable
+/// let tree = RavenSyntaxTree.parse("package Vixen.Lighting\n\nstruct Light {\n    val power: float\n}\n")
+/// let global = Compilation.create("Test", [tree]).globalNamespace
+/// let lighting = global.getNamespace("Vixen")!.getNamespace("Lighting")!
+/// assert(lighting.qualifiedName == "Vixen.Lighting" && lighting.getTypeMember("Light") != none)
+/// assert(global.toDisplayString() == "<global namespace>")
+/// ```
+public final class NamespaceSymbol: Symbol {
+    var namespaces: [String: NamespaceSymbol] = [:]
+    var types: [String: NamedTypeSymbol[>..]] = [:]
+
+    init(_ name: String, _ container: NamespaceSymbol?) {
+        // GAP: optional-class-upcast (unwrapped to be passed as a `Symbol?`).
+        var parent: Symbol? = none
+        if let given = container {
+            parent = given
+        }
+        super.init(kind: .Namespace, name: name, containingSymbol: parent)
+    }
+
+    /// Whether it is the global namespace, which is in none.
+    public var isGlobalNamespace: Bool => containingSymbol == none
+
+    /// Its dotted name from the global namespace: `Vixen.Lighting`.
+    public var qualifiedName: String {
+        get {
+            if isGlobalNamespace {
+                return ""
+            }
+            let parent = containingSymbol as! NamespaceSymbol
+            return parent.isGlobalNamespace ? name : parent.qualifiedName + "." + name
+        }
+    }
+
+    /// The namespaces in it.
+    public var namespaceMembers: NamespaceSymbol[>..] {
+        get {
+            var all: NamespaceSymbol[>..] = []
+            for (_, ns) in namespaces {
+                all.append(ns)
+            }
+            return all
+        }
+    }
+
+    /// The types in it.
+    public var typeMembers: NamedTypeSymbol[>..] {
+        get {
+            var all: NamedTypeSymbol[>..] = []
+            for (_, list) in types {
+                all.append(contentsOf: list)
+            }
+            return all
+        }
+    }
+
+    /// Its namespaces, then its types.
+    public fn getMembers() -> Symbol[>..] {
+        var all: Symbol[>..] = []
+        for ns in namespaceMembers {
+            all.append(ns)
+        }
+        for type in typeMembers {
+            all.append(type)
+        }
+        return all
+    }
+
+    /// The namespace and the types of that name.
+    public fn getMembers(_ name: String) -> Symbol[>..] {
+        var found: Symbol[>..] = []
+        if let ns = namespaces[name] {
+            found.append(ns)
+        }
+        if let matches = types[name] {
+            for type in matches {
+                found.append(type)
+            }
+        }
+        return found
+    }
+
+    /// The namespace of that name in it, or none.
+    public fn getNamespace(_ name: String) -> NamespaceSymbol? {
+        return namespaces[name]
+    }
+
+    /// The type of that name and arity in it, or none.
+    public fn getTypeMember(_ name: String, _ arity: Int = 0) -> NamedTypeSymbol? {
+        guard let matches = types[name] else {
+            return none
+        }
+        for type in matches {
+            if type.arity == arity {
+                return type
+            }
+        }
+        return none
+    }
+
+    public override fn toDisplayString() -> String {
+        return isGlobalNamespace ? "<global namespace>" : qualifiedName
+    }
+
+    fn getOrAddNamespace(_ name: String) -> NamespaceSymbol {
+        if let existing = namespaces[name] {
+            return existing
+        }
+        let created = NamespaceSymbol(name, self)
+        namespaces[name] = created
+        return created
+    }
+
+    fn getOrAddNamespace(path: String[:]) -> NamespaceSymbol {
+        var current = self
+        for segment in path {
+            current = current.getOrAddNamespace(segment)
+        }
+        return current
+    }
+
+    fn addType(_ type: NamedTypeSymbol) {
+        var list = types[type.name] ?? []
+        list.append(type)
+        types[type.name] = list
+    }
+}

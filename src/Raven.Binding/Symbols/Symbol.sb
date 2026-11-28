@@ -1,0 +1,342 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.Binding
+
+// GAP: class-property-override. Every member a C# subclass overrides is a
+// method here (`type()`, `getMembers()`, `baseType()`), and every one that is
+// fixed when the symbol is made is a stored property set through `init`
+// (`kind`, `name`, `typeKind`): an overriding property is not dispatched
+// through a class in between. PORTING.md lists the hierarchies.
+
+import Sable.Syntax
+
+/// What kind of entity a `Symbol` denotes.
+///
+/// ```sable
+/// assert(BuiltInTypes.float.kind == SymbolKind.NamedType)
+/// assert(ArrayTypeSymbol(BuiltInTypes.float).kind == .ArrayType)
+/// ```
+@derive(Equatable, Hashable, Debug)
+public enum SymbolKind {
+    Namespace
+    NamedType
+    ArrayType
+    NullableType
+    TupleType
+    TypeParameter
+    ErrorType
+    Method
+    Field
+    Property
+    Parameter
+    Local
+}
+
+/// The shape of a `TypeSymbol`. Shader languages care about the
+/// scalar/vector/matrix distinction, so those are first-class here rather
+/// than folded into "struct".
+///
+/// ```sable
+/// assert(BuiltInTypes.float3.typeKind == TypeKind.Vector)
+/// assert(TypeKind.Struct.name == "struct")
+/// ```
+@derive(Equatable, Hashable, Debug)
+public enum TypeKind {
+    /// A type that could not be resolved; absorbs further errors silently.
+    Error
+    Void
+    Scalar
+    Vector
+    Matrix
+    /// A GPU resource: texture, sampler or buffer.
+    Resource
+    Struct
+    Shader
+    Protocol
+    Enum
+    Array
+    Tuple
+    TypeParameter
+}
+
+extension TypeKind {
+    /// Its name in lower case, as a message names it: `struct`.
+    public var name: String => "\(self)".lowercased()
+}
+
+/// The root of the semantic model's entities: a namespace, type, member,
+/// parameter or local. Mirrors Roslyn's symbol model; the concrete classes
+/// are the public surface.
+///
+/// Two symbols are equal when they are the same one, except for the types
+/// whose identity is structural (an array, a tuple, a constructed generic):
+/// two `int[4]` built apart are equal, so the binder makes types on demand
+/// without interning them.
+///
+/// ```sable
+/// let a = ArrayTypeSymbol(BuiltInTypes.int, length: 4)
+/// let b = ArrayTypeSymbol(BuiltInTypes.int, length: 4)
+/// assert(a.equals(b) && !(a === b))
+/// assert(a.toDisplayString() == "int[4]")
+/// ```
+public open class Symbol: Equatable, Hashable, Formattable {
+    /// What kind of entity it is.
+    public let kind: SymbolKind
+    /// Its name; empty for a symbol nobody declared (an array type).
+    public let name: String
+    /// The symbol it is declared in (namespace, type, or member), or none.
+    public let containingSymbol: Symbol?
+
+    public init(kind: SymbolKind, name: String, containingSymbol: Symbol?) {
+        self.kind = kind
+        self.name = name
+        self.containingSymbol = containingSymbol
+    }
+
+    /// The nearest enclosing type, or none for namespaces and top-level
+    /// entities.
+    public var containingType: NamedTypeSymbol? {
+        get {
+            var symbol = containingSymbol
+            while let current = symbol {
+                if let type = current as? NamedTypeSymbol {
+                    return type
+                }
+                symbol = current.containingSymbol
+            }
+            return none
+        }
+    }
+
+    /// The nearest enclosing namespace, or none for intrinsic symbols.
+    public var containingNamespace: NamespaceSymbol? {
+        get {
+            var symbol = containingSymbol
+            while let current = symbol {
+                if let ns = current as? NamespaceSymbol {
+                    return ns
+                }
+                symbol = current.containingSymbol
+            }
+            return none
+        }
+    }
+
+    /// Whether it belongs to its type rather than to a value of it.
+    public open fn isStatic() -> Bool {
+        return false
+    }
+
+    /// The syntax that declared it, or none when the compiler made it.
+    public open fn declaringSyntax() -> SyntaxNode? {
+        return none
+    }
+
+    /// True for symbols the compiler creates rather than reads from source.
+    public var isImplicitlyDeclared: Bool => declaringSyntax() == none
+
+    /// A readable, fully-qualified-enough name for diagnostics and tests.
+    public open fn toDisplayString() -> String {
+        return name
+    }
+
+    /// Whether it is the same symbol as the other: the same object, unless
+    /// its kind's identity is structural.
+    public open fn equals(_ other: Symbol) -> Bool {
+        return self === other
+    }
+
+    /// Hashes what `equals` compares.
+    public open fn hashInto(_ hasher: inout Hasher) {
+        hasher.combine(name)
+    }
+
+    public operator == (lhs: Symbol, rhs: Symbol) -> Bool {
+        return lhs.equals(rhs)
+    }
+
+    public fn hash(into hasher: inout Hasher) {
+        hashInto(&hasher)
+    }
+
+    public fn format(_ spec: FormatSpec) -> String {
+        return spec.padded(toDisplayString())
+    }
+}
+
+/// Everything usable as a type. Identity is structural for the types made on
+/// demand (arrays, tuples, buffers, constructed generics) and the symbol
+/// itself for the rest.
+///
+/// ```sable
+/// assert(BuiltInTypes.float.isNumericLike && !BuiltInTypes.bool2.isErrorType)
+/// assert(ErrorTypeSymbol.instance.isErrorType)
+/// ```
+public open class TypeSymbol: Symbol {
+    /// Its shape.
+    public let typeKind: TypeKind
+    /// The intrinsic type it is, or `SpecialType.None`.
+    public let specialType: SpecialType
+    /// How a shader field of it binds on the GPU, or `ResourceKind.None` when
+    /// it is not a resource at all. On the type, not only the built-in named
+    /// ones, because a buffer is structural: `Buffer<Particle>` and
+    /// `Buffer<Light>` bind the same way.
+    public let resourceKind: ResourceKind
+    /// Whether a shader may store into a binding of it. False for everything
+    /// the host uploads.
+    public let isWritableResource: Bool
+
+    public init(kind: SymbolKind, name: String, containingSymbol: Symbol?, typeKind: TypeKind, specialType: SpecialType = .None, resourceKind: ResourceKind = .None, isWritableResource: Bool = false) {
+        self.typeKind = typeKind
+        self.specialType = specialType
+        self.resourceKind = resourceKind
+        self.isWritableResource = isWritableResource
+        super.init(kind: kind, name: name, containingSymbol: containingSymbol)
+    }
+
+    /// True when it stands in for a type that failed to resolve.
+    public var isErrorType: Bool => typeKind == .Error
+
+    public var isVoid: Bool => typeKind == .Void
+
+    /// Scalar, vector or matrix: the types arithmetic operators accept.
+    public var isNumericLike: Bool => typeKind == .Scalar || typeKind == .Vector || typeKind == .Matrix
+
+    /// The type it derives from, or none.
+    public open fn baseType() -> NamedTypeSymbol? {
+        return none
+    }
+
+    /// The protocols it conforms to.
+    public open fn interfaces() -> NamedTypeSymbol[>..] {
+        return []
+    }
+
+    /// Its members, in declaration order.
+    public open fn getMembers() -> Symbol[>..] {
+        return []
+    }
+
+    /// Its members of that name, in declaration order.
+    public open fn getMembers(_ name: String) -> Symbol[>..] {
+        return TypeSymbol.named(getMembers(), name)
+    }
+
+    /// The members of that name, in order.
+    public static fn named(_ members: Symbol[:], _ name: String) -> Symbol[>..] {
+        var matches: Symbol[>..] = []
+        for member in members {
+            if member.name == name {
+                matches.append(member)
+            }
+        }
+        return matches
+    }
+
+    /// It, then its base types and protocols, nearest first. Member lookup
+    /// walks these and stops at the first type with a match.
+    public fn typeAndBases() -> TypeSymbol[>..] {
+        var seen: [Symbol: Bool] = [:]
+        var queue: TypeSymbol[>..] = [self]
+        var result: TypeSymbol[>..] = []
+        var next = 0
+        while next < queue.count {
+            let current = queue[next]
+            next += 1
+            if seen[current] != none {
+                continue
+            }
+            seen[current] = true
+            result.append(current)
+            if let base = current.baseType() {
+                queue.append(base)
+            }
+            for proto in current.interfaces() {
+                queue.append(proto)
+            }
+        }
+        return result
+    }
+
+    /// Whether the other is it or one of its bases or protocols.
+    public fn isSubtypeOf(_ other: TypeSymbol) -> Bool {
+        for type in typeAndBases() {
+            if type.equals(other) {
+                return true
+            }
+        }
+        return false
+    }
+}
+
+/// A type referred to by name: a source `shader`, `struct`, `protocol` or
+/// `enum`, or one the compiler supplies, as `float3` or `Texture2D`.
+///
+/// ```sable
+/// assert(BuiltInTypes.texture2D.arity == 0 && !BuiltInTypes.texture2D.isConstructed)
+/// assert(BuiltInTypes.texture2D.originalDefinition() === BuiltInTypes.texture2D)
+/// ```
+public open class NamedTypeSymbol: TypeSymbol {
+    /// Whether type arguments have been put in for its parameters.
+    public let isConstructed: Bool
+
+    public init(kind: SymbolKind = .NamedType, name: String, containingSymbol: Symbol?, typeKind: TypeKind, specialType: SpecialType = .None, resourceKind: ResourceKind = .None, isWritableResource: Bool = false, isConstructed: Bool = false) {
+        self.isConstructed = isConstructed
+        super.init(kind: kind, name: name, containingSymbol: containingSymbol, typeKind: typeKind, specialType: specialType, resourceKind: resourceKind, isWritableResource: isWritableResource)
+    }
+
+    /// Its type parameters, in order.
+    public open fn typeParameters() -> TypeParameterSymbol[>..] {
+        return []
+    }
+
+    /// The arguments it was constructed with; a generic definition's are its
+    /// own type parameters.
+    public open fn typeArguments() -> TypeSymbol[>..] {
+        var arguments: TypeSymbol[>..] = []
+        for parameter in typeParameters() {
+            arguments.append(parameter)
+        }
+        return arguments
+    }
+
+    /// How many type parameters it has.
+    public var arity: Int => typeParameters().count
+
+    /// The generic definition it was constructed from, or itself.
+    public open fn originalDefinition() -> NamedTypeSymbol {
+        return self
+    }
+
+    /// The instance constructors declared on it.
+    public var constructors: MethodSymbol[>..] {
+        get {
+            var found: MethodSymbol[>..] = []
+            for member in getMembers() {
+                if let method = member as? MethodSymbol {
+                    if method.isConstructor {
+                        found.append(method)
+                    }
+                }
+            }
+            return found
+        }
+    }
+
+    public override fn toDisplayString() -> String {
+        var qualifier = ""
+        if let ns = containingSymbol as? NamespaceSymbol {
+            if !ns.isGlobalNamespace {
+                qualifier = ns.qualifiedName + "."
+            }
+        } else if let type = containingSymbol as? NamedTypeSymbol {
+            qualifier = type.toDisplayString() + "."
+        }
+        let full = qualifier + name
+        if arity == 0 {
+            return full
+        }
+        return "\(full)<\(typeArguments().map({ $0.toDisplayString() }).joined(separator: ", "))>"
+    }
+}

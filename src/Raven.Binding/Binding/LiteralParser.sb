@@ -1,0 +1,177 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.Binding
+
+import Raven.Syntax
+import Sable.Syntax
+import Sable.Text
+
+/// A literal's type and value, from its token's text: the lexer makes no
+/// values (C#'s `SyntaxToken.Value`), so the binder reads them here.
+///
+/// ```sable
+/// let (type, value) = LiteralParser.parseNumeric("0x1Fu")
+/// assert(type === BuiltInTypes.uint && value == .UInt(31))
+/// assert(LiteralParser.parseNumeric("4.5f").1 == .Float(4.5))
+/// assert(LiteralParser.parseNumeric("3000000000").0 === BuiltInTypes.uint)
+/// assert(LiteralParser.parseString("\"a\\tb\"") == "a\tb")
+/// ```
+public enum LiteralParser {
+    /// The literal's type and value. `default` and a string have no type of
+    /// their own (the error type flows anywhere without reporting); a
+    /// string's value is for attribute readers.
+    public static fn parse(_ syntax: LiteralExpressionSyntax) -> (TypeSymbol, ConstantValue?) {
+        let error: TypeSymbol = ErrorTypeSymbol.instance
+        let bool: TypeSymbol = BuiltInTypes.bool
+        return match syntax.kind {
+            case .TrueLiteralExpression    => (bool, .Bool(true))
+            case .FalseLiteralExpression   => (bool, .Bool(false))
+            case .DefaultLiteralExpression => (error, none)
+            case .StringLiteralExpression  => (error, .String(parseString(syntax.token.text)))
+            default                        => parseNumeric(syntax.token.text)
+        }
+    }
+
+    /// A number's type and value: an untyped integer is `int`, or `uint` when
+    /// `int` cannot hold it; `u` makes it `uint`, `f` a `float`, `d` (or `m`)
+    /// and a point or an exponent a `double`.
+    public static fn parseNumeric(_ text: String) -> (TypeSymbol, ConstantValue?) {
+        let digits = text.replacing("_", with: "")
+        let bytes = digits.utf8
+        // A radix prefix takes only integer suffixes: in `0x1F` the `F` is a
+        // digit, not a float marker.
+        if bytes.count > 2 && bytes[0] == 0x30 && (bytes[1] == 0x78 || bytes[1] == 0x58 || bytes[1] == 0x62 || bytes[1] == 0x42) {
+            let radix: U64 = bytes[1] == 0x78 || bytes[1] == 0x58 ? 16 : 2
+            let (prefixed, suffix) = splitSuffix(TextSpan(from: 2, to: bytes.count).of(digits), "uU")
+            return fromInteger(parseUnsigned(prefixed, radix), suffix)
+        }
+        let (body, suffix) = splitSuffix(digits, "uUfFdDmM")
+        let isReal = suffix == "f" || suffix == "d" || suffix == "m" || body.contains(character: '.') || body.contains(character: 'e') || body.contains(character: 'E')
+        if isReal {
+            let value = body.toF64() ?? 0
+            if suffix == "f" {
+                return (BuiltInTypes.float, .Float(value as F32))
+            }
+            return (BuiltInTypes.double, .Double(value))
+        }
+        return fromInteger(body.toU64() ?? 0, suffix)
+    }
+
+    static fn fromInteger(_ value: U64, _ suffix: String) -> (TypeSymbol, ConstantValue?) {
+        if suffix.contains(character: 'u') {
+            return (BuiltInTypes.uint, .UInt(value unchecked as U32))
+        }
+        if suffix == "f" {
+            return (BuiltInTypes.float, .Float(value as F32))
+        }
+        if suffix == "d" || suffix == "m" {
+            return (BuiltInTypes.double, .Double(value as F64))
+        }
+        return value <= 2147483647 ? (BuiltInTypes.int, .Int(value unchecked as I32)) : (BuiltInTypes.uint, .UInt(value unchecked as U32))
+    }
+
+    // Each character read as a hexadecimal digit, as C#'s Convert.ToInt32(c, 16)
+    // does, whatever the radix; the sum wraps.
+    static fn parseUnsigned(_ digits: String, _ radix: U64) -> U64 {
+        var value: U64 = 0
+        for byte in digits.utf8 {
+            var digit: U64 = 0
+            if byte >= 0x30 && byte <= 0x39 {
+                digit = (byte - 0x30) as U64
+            } else if byte >= 0x61 && byte <= 0x66 {
+                digit = (byte - 0x61 + 10) as U64
+            } else if byte >= 0x41 && byte <= 0x46 {
+                digit = (byte - 0x41 + 10) as U64
+            }
+            value = value &* radix &+ digit
+        }
+        return value
+    }
+
+    // The text without its trailing suffix characters, and the suffix in
+    // lower case.
+    static fn splitSuffix(_ text: String, _ suffixCharacters: String) -> (String, String) {
+        let bytes = text.utf8
+        var end = bytes.count
+        while end > 0 && suffixCharacters.utf8.contains(bytes[end - 1]) {
+            end -= 1
+        }
+        return (TextSpan(from: 0, to: end).of(text), TextSpan(from: end, to: bytes.count).of(text).lowercased())
+    }
+
+    /// A string literal's value: its text inside the quotes, escapes read.
+    public static fn parseString(_ text: String) -> String {
+        let count = text.utf8Count
+        if count < 2 {
+            return ""
+        }
+        return unescape(TextSpan(from: 1, to: count - 1).of(text))
+    }
+
+    static fn unescape(_ text: String) -> String {
+        if !text.contains(character: '\\') {
+            return text
+        }
+        var characters: Char[>..] = []
+        for c in text {
+            characters.append(c)
+        }
+        let builder = TextBuilder()
+        var i = 0
+        while i < characters.count {
+            if characters[i] != '\\' || i + 1 >= characters.count {
+                builder.append(characters[i])
+                i += 1
+                continue
+            }
+            i += 1
+            let escape = characters[i]
+            if escape == 'n' {
+                builder.append("\n")
+            } else if escape == 't' {
+                builder.append("\t")
+            } else if escape == 'r' {
+                builder.append("\r")
+            } else if escape == '0' {
+                builder.append("\u{0}")
+            } else if escape == 'a' {
+                builder.append("\u{7}")
+            } else if escape == 'b' {
+                builder.append("\u{8}")
+            } else if escape == 'f' {
+                builder.append("\u{C}")
+            } else if escape == 'v' {
+                builder.append("\u{B}")
+            } else if escape == 'u' && i + 4 < characters.count {
+                // A UTF-16 unit, as C#'s char; a lone surrogate is no scalar and
+                // stays as written.
+                var code = 0
+                var valid = true
+                for k in 1...4 {
+                    let digit = characters[i + k]
+                    if !digit.isAsciiHexDigit {
+                        valid = false
+                        break
+                    }
+                    let point = digit.codePoint
+                    code = code * 16 + (point <= 0x39 ? point - 0x30 : (point | 0x20) - 0x61 + 10)
+                }
+                if valid {
+                    if let scalar = Char.fromCodePoint(value: code) {
+                        builder.append(scalar)
+                        i += 4
+                    } else {
+                        builder.append(escape)
+                    }
+                } else {
+                    builder.append(escape)
+                }
+            } else {
+                builder.append(escape)
+            }
+            i += 1
+        }
+        return builder.build()
+    }
+}

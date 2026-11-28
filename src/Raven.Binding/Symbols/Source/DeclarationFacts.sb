@@ -1,0 +1,283 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.Binding
+
+import Raven.Syntax
+import Sable.Syntax
+
+/// What a declaration's modifiers and attributes say: its stage, its
+/// resource set, whether it is a permutation key, its semantic. Read off the
+/// syntax, never bound.
+///
+/// ```sable
+/// assert(DeclarationFacts.isKnownAttributeName("FragmentShader") && !DeclarationFacts.isKnownAttributeName("Unroll"))
+/// assert(DeclarationFacts.knownAttributeNamesText.hasPrefix("VertexShader, FragmentShader"))
+/// ```
+public enum DeclarationFacts {
+    static let stageAttributes: (String, ShaderStage)[>..] = [("VertexShader", .Vertex), ("FragmentShader", .Fragment), ("GeometryShader", .Geometry), ("ComputeShader", .Compute)]
+    static let setAttributes: (String, ResourceSet)[>..] = [("PerFrame", .PerFrame), ("PerView", .PerView), ("PerMaterial", .PerMaterial), ("PerDraw", .PerDraw), ("Bindless", .Bindless)]
+    static let markerAttributes: String[>..] = ["Permutation", "PushConstant", "Shared", "MaterialIndex", "Format", "Semantic", "DynamicOffset", "Interpolation", "NoContraction"]
+    static let interpolationModes: (String, InterpolationMode)[>..] = [("smooth", .Smooth), ("flat", .Flat), ("noperspective", .NoPerspective), ("centroid", .Centroid)]
+
+    /// The interpolation modes' names, as a message lists them.
+    public static var interpolationModeNamesText: String => DeclarationFacts.interpolationModes.map({ $0.0 }).joined(separator: ", ")
+
+    /// Every attribute the compiler reads.
+    public static var knownAttributeNames: String[>..] {
+        get {
+            var names: String[>..] = []
+            for (name, _) in DeclarationFacts.stageAttributes {
+                names.append(name)
+            }
+            for (name, _) in DeclarationFacts.setAttributes {
+                names.append(name)
+            }
+            names.append(contentsOf: DeclarationFacts.markerAttributes)
+            return names
+        }
+    }
+
+    /// The known attributes, as a message lists them.
+    public static var knownAttributeNamesText: String => DeclarationFacts.knownAttributeNames.joined(separator: ", ")
+
+    public static fn isKnownAttributeName(_ name: String) -> Bool {
+        return DeclarationFacts.knownAttributeNames.contains(name)
+    }
+
+    /// Whether the modifiers include that keyword.
+    public static fn has(_ modifiers: SyntaxTokenList, _ kind: RavenKind) -> Bool {
+        for modifier in modifiers {
+            if modifier.kind == kind.raw {
+                return true
+            }
+        }
+        return false
+    }
+
+    /// An attribute's name, its qualifier and an `Attribute` suffix dropped.
+    public static fn attributeName(_ attribute: AttributeSyntax) -> String {
+        var name = attribute.name.node.text
+        if let qualified = attribute.name.asQualifiedName {
+            name = qualified.right.identifier.text
+        } else if let simple = attribute.name.asSimpleName {
+            name = simple.identifier.text
+        }
+        if name.hasSuffix("Attribute") && name.utf8Count > 9 {
+            return TextSpan(from: 0, to: name.utf8Count - 9).of(name)
+        }
+        return name
+    }
+
+    /// The attributes of the lists, in order.
+    public static fn attributes(_ attributeLists: SyntaxList<AttributeListSyntax>) -> AttributeSyntax[>..] {
+        var all: AttributeSyntax[>..] = []
+        for list in attributeLists {
+            for attribute in list.attributes {
+                all.append(attribute)
+            }
+        }
+        return all
+    }
+
+    static fn hasAttribute(_ attributeLists: SyntaxList<AttributeListSyntax>, _ name: String) -> Bool {
+        for attribute in attributes(attributeLists) {
+            if attributeName(attribute) == name {
+                return true
+            }
+        }
+        return false
+    }
+
+    static fn stageOf(_ name: String) -> ShaderStage? {
+        for (attribute, stage) in DeclarationFacts.stageAttributes {
+            if attribute == name {
+                return stage
+            }
+        }
+        return none
+    }
+
+    static fn setOf(_ name: String) -> ResourceSet? {
+        for (attribute, resourceSet) in DeclarationFacts.setAttributes {
+            if attribute == name {
+                return resourceSet
+            }
+        }
+        return none
+    }
+
+    /// The stage its first stage attribute names, or `ShaderStage.None`.
+    public static fn shaderStage(_ attributeLists: SyntaxList<AttributeListSyntax>) -> ShaderStage {
+        for attribute in attributes(attributeLists) {
+            if let stage = stageOf(attributeName(attribute)) {
+                return stage
+            }
+        }
+        return .None
+    }
+
+    public static fn isStageAttributeName(_ name: String) -> Bool {
+        return stageOf(name) != none
+    }
+
+    /// The workgroup size a stage attribute's arguments give, `invalid` for
+    /// arguments that are not one to three positive constants, or none when
+    /// it has none. `fold` evaluates an argument that is not a literal.
+    public static fn workgroupSize(_ attributeLists: SyntaxList<AttributeListSyntax>, fold: ((ExpressionSyntax) -> Int?)? = none) -> WorkgroupSize? {
+        for attribute in attributes(attributeLists) {
+            if stageOf(attributeName(attribute)) == none {
+                continue
+            }
+            guard let list = attribute.argumentList else {
+                return none
+            }
+            let arguments = list.arguments
+            if arguments.count == 0 {
+                return none
+            }
+            if arguments.count > 3 {
+                return WorkgroupSize.invalid
+            }
+            var dimensions: Int[>..] = [1, 1, 1]
+            var index = 0
+            for argument in arguments {
+                guard let value = dimension(argument, fold) else {
+                    return WorkgroupSize.invalid
+                }
+                dimensions[index] = value
+                index += 1
+            }
+            return WorkgroupSize(x: dimensions[0], y: dimensions[1], z: dimensions[2])
+        }
+        return none
+    }
+
+    // A named argument is refused rather than matched by name: `[ComputeShader(y: 8)]`
+    // would have to mean "x is 1". The positivity check is here, so a literal and
+    // a folded constant are held to one rule.
+    static fn dimension(_ argument: AttributeArgumentSyntax, _ fold: ((ExpressionSyntax) -> Int?)?) -> Int? {
+        if argument.nameColon != none {
+            return none
+        }
+        var value: Int? = none
+        if let literal = argument.expression.asLiteralExpression {
+            if literal.kind == .NumericLiteralExpression {
+                value = LiteralParser.parse(literal).1?.asCount
+            } else if let folding = fold {
+                value = folding(argument.expression)
+            }
+        } else if let folding = fold {
+            value = folding(argument.expression)
+        }
+        guard let count = value else {
+            return none
+        }
+        return count > 0 ? count : none
+    }
+
+    public static fn isPermutation(_ attributeLists: SyntaxList<AttributeListSyntax>) -> Bool {
+        return hasAttribute(attributeLists, "Permutation")
+    }
+
+    /// The resource-set attributes, by name and set, in order.
+    public static fn resourceSets(_ attributeLists: SyntaxList<AttributeListSyntax>) -> (String, ResourceSet)[>..] {
+        var sets: (String, ResourceSet)[>..] = []
+        for attribute in attributes(attributeLists) {
+            let name = attributeName(attribute)
+            if let resourceSet = setOf(name) {
+                sets.append((name, resourceSet))
+            }
+        }
+        return sets
+    }
+
+    /// The first resource-set attribute's set, or none.
+    public static fn resourceSet(_ attributeLists: SyntaxList<AttributeListSyntax>) -> ResourceSet? {
+        let sets = resourceSets(attributeLists)
+        return sets.isEmpty ? none : sets[0].1
+    }
+
+    public static fn isResourceSetAttributeName(_ name: String) -> Bool {
+        return setOf(name) != none
+    }
+
+    public static fn isPushConstant(_ attributeLists: SyntaxList<AttributeListSyntax>) -> Bool {
+        return hasAttribute(attributeLists, "PushConstant")
+    }
+
+    public static fn isNoContraction(_ attributeLists: SyntaxList<AttributeListSyntax>) -> Bool {
+        return hasAttribute(attributeLists, "NoContraction")
+    }
+
+    public static fn isShared(_ attributeLists: SyntaxList<AttributeListSyntax>) -> Bool {
+        return hasAttribute(attributeLists, "Shared")
+    }
+
+    public static fn isDynamicOffset(_ attributeLists: SyntaxList<AttributeListSyntax>) -> Bool {
+        return hasAttribute(attributeLists, "DynamicOffset")
+    }
+
+    public static fn isMaterialIndex(_ attributeLists: SyntaxList<AttributeListSyntax>) -> Bool {
+        return hasAttribute(attributeLists, "MaterialIndex")
+    }
+
+    /// `[MaterialIndex("Key")]`'s permutation key, or none.
+    public static fn materialIndexCondition(_ attributeLists: SyntaxList<AttributeListSyntax>) -> String? {
+        return stringArgument(attributeLists, "MaterialIndex")
+    }
+
+    /// `[Format("…")]`'s format, or none.
+    public static fn imageFormat(_ attributeLists: SyntaxList<AttributeListSyntax>) -> String? {
+        return stringArgument(attributeLists, "Format")
+    }
+
+    public static fn hasFormat(_ attributeLists: SyntaxList<AttributeListSyntax>) -> Bool {
+        return hasAttribute(attributeLists, "Format")
+    }
+
+    /// `[Semantic("…")]`'s name, or none.
+    public static fn semanticName(_ attributeLists: SyntaxList<AttributeListSyntax>) -> String? {
+        return stringArgument(attributeLists, "Semantic")
+    }
+
+    /// The mode `[Interpolation("…")]` names, or none, and what was written
+    /// (none when there is no such attribute).
+    public static fn interpolation(_ attributeLists: SyntaxList<AttributeListSyntax>) -> (InterpolationMode?, String?) {
+        if !hasInterpolation(attributeLists) {
+            return (none, none)
+        }
+        let written = stringArgument(attributeLists, "Interpolation") ?? ""
+        for (name, mode) in DeclarationFacts.interpolationModes {
+            if name == written {
+                return (mode, written)
+            }
+        }
+        return (none, written)
+    }
+
+    public static fn hasInterpolation(_ attributeLists: SyntaxList<AttributeListSyntax>) -> Bool {
+        return hasAttribute(attributeLists, "Interpolation")
+    }
+
+    // The first string literal argument of the first attribute of that name
+    // that has one.
+    static fn stringArgument(_ attributeLists: SyntaxList<AttributeListSyntax>, _ name: String) -> String? {
+        for attribute in attributes(attributeLists) {
+            if attributeName(attribute) != name {
+                continue
+            }
+            guard let list = attribute.argumentList else {
+                continue
+            }
+            for argument in list.arguments {
+                if let literal = argument.expression.asLiteralExpression {
+                    if literal.kind == .StringLiteralExpression {
+                        return LiteralParser.parse(literal).1?.asString
+                    }
+                }
+            }
+        }
+        return none
+    }
+}

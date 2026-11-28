@@ -1,0 +1,486 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.Binding
+
+import Raven.Diagnostics
+import Raven.Syntax
+import Sable.Syntax
+
+/// An argument as written: its name, if it has one, its bound value and its
+/// syntax.
+public struct BoundArgument {
+    public let name: String?
+    public let expression: BoundExpression
+    public let syntax: SyntaxNode
+
+    public init(_ name: String?, _ expression: BoundExpression, _ syntax: SyntaxNode) {
+        self.name = name
+        self.expression = expression
+        self.syntax = syntax
+    }
+}
+
+/// An overload that takes the arguments: its arguments in parameter order,
+/// converted, and what the conversions cost.
+public struct Candidate {
+    public let method: MethodSymbol
+    public let arguments: BoundExpression[>..]
+    public let cost: Int
+
+    public init(_ method: MethodSymbol, _ arguments: BoundExpression[>..], _ cost: Int) {
+        self.method = method
+        self.arguments = arguments
+        self.cost = cost
+    }
+}
+
+extension Binder {
+    fn expressions(_ arguments: BoundArgument[>..]) -> BoundExpression[>..] {
+        return arguments.map({ $0.expression })
+    }
+
+    fn bindInvocation(_ syntax: InvocationExpressionSyntax) -> BoundExpression {
+        let node = syntax.node
+        let callee = bindExpression(syntax.expression)
+        let arguments = bindArguments(syntax.argumentList.arguments)
+        if let group = callee as? BoundMethodGroupExpression {
+            return bindCall(group, arguments, node)
+        }
+        if let type = callee as? BoundTypeExpression {
+            return bindConstruction(type.referencedType, arguments, node)
+        }
+        if callee is BoundErrorExpression {
+            return BoundErrorExpression(node, expressions(arguments))
+        }
+        // Before the error-type guard: a namespace's type is the error type,
+        // and the guard, there to stay quiet about what was already reported,
+        // once let `Vixen(1, 1, 1, 1)` through to `OpConstantNull %void`.
+        if let ns = callee as? BoundNamespaceExpression {
+            report(SemanticDiagnostics.notInvocable, node, [ns.namespace.toDisplayString()])
+            return BoundErrorExpression(node, expressions(arguments))
+        }
+        if !callee.type().isErrorType {
+            report(SemanticDiagnostics.notInvocable, node, [syntax.expression.node.text])
+        }
+        return BoundErrorExpression(node, expressions(arguments))
+    }
+
+    fn bindArguments(_ arguments: SeparatedSyntaxList<ArgumentSyntax>) -> BoundArgument[>..] {
+        var result: BoundArgument[>..] = []
+        for argument in arguments {
+            result.append(BoundArgument(argument.nameColon?.name?.identifier?.text, bindValue(argument.expression), argument.expression.node))
+        }
+        return result
+    }
+
+    // The first of the cheapest.
+    static fn cheapest(_ candidates: Candidate[>..]) -> Candidate {
+        var best = candidates[0]
+        for candidate in candidates {
+            if candidate.cost < best.cost {
+                best = candidate
+            }
+        }
+        return best
+    }
+
+    fn bindCall(_ group: BoundMethodGroupExpression, _ arguments: BoundArgument[>..], _ syntax: SyntaxNode) -> BoundExpression {
+        var applicable: Candidate[>..] = []
+        for candidate in group.methods {
+            var method = candidate
+            if !group.typeArguments.isEmpty {
+                if candidate.arity != group.typeArguments.count {
+                    continue
+                }
+                // Explicit type arguments only; there is no inference yet.
+                method = SubstitutedMethodSymbol(candidate, candidate.containingSymbol, TypeMap(candidate.typeParameters(), group.typeArguments), group.typeArguments)
+            }
+            if let mapped = Binder.tryMapArguments(method, arguments, syntax) {
+                applicable.append(mapped)
+            }
+        }
+        let name = group.methods[0].name
+        if applicable.isEmpty {
+            // Stay quiet when an argument already failed to bind.
+            if !arguments.contains(where: { $0.expression.type().isErrorType }) {
+                reportNoOverload(group.methods, arguments, name, syntax)
+            }
+            return BoundErrorExpression(syntax, expressions(arguments))
+        }
+        let best = Binder.cheapest(applicable)
+        var tied: Candidate[>..] = []
+        for candidate in applicable {
+            if candidate.cost == best.cost {
+                tied.append(candidate)
+            }
+        }
+        if tied.count > 1 {
+            report(SemanticDiagnostics.ambiguousInvocation, syntax, [name, "\(tied[0].method.toDisplayString()) and \(tied[1].method.toDisplayString())"])
+            return BoundErrorExpression(syntax, expressions(arguments))
+        }
+        checkInOutArguments(best.method, best.arguments, arguments)
+        checkAtomicTarget(best.method, best.arguments, arguments)
+        return BoundInvocationExpression(syntax, group.receiver, best.method, best.arguments)
+    }
+
+    // The argument as written for a mapped one, found by identity (a named
+    // argument may be in any order); a conversion is overload resolution's
+    // wrapper around a widened one.
+    static fn writtenSyntax(_ mapped: BoundExpression, _ arguments: BoundArgument[>..]) -> SyntaxNode? {
+        for supplied in arguments {
+            if supplied.expression === mapped {
+                return supplied.syntax
+            }
+            if let converted = mapped as? BoundConversionExpression {
+                if supplied.expression === converted.operand {
+                    return supplied.syntax
+                }
+            }
+        }
+        return none
+    }
+
+    fn checkAtomicTarget(_ method: MethodSymbol, _ mapped: BoundExpression[>..], _ arguments: BoundArgument[>..]) {
+        if method.methodKind != .Intrinsic || !Intrinsics.isAtomic(method.name) || mapped.isEmpty {
+            return
+        }
+        let target = mapped[0]
+        if target.type().isErrorType {
+            return
+        }
+        guard let location = Binder.writtenSyntax(target, arguments) else {
+            return
+        }
+        if target is BoundConversionExpression || !Binder.isInOutPlace(target) {
+            report(SemanticDiagnostics.atomicTargetMustBeStorage, location, [method.name, "an atomic operates on memory, and this is a value"])
+            return
+        }
+        // The storage has to be reachable by more than one invocation: a
+        // writable resource is the dispatch's, groupshared the workgroup's.
+        if Binder.rootBinding(target) == none && Binder.rootGroupShared(target) == none {
+            report(SemanticDiagnostics.atomicTargetMustBeStorage, location, [method.name, "an atomic operates on memory more than one invocation can reach, and this is private to one — store into a '\(BufferTypeSymbol.readWriteName)' or a 'groupshared' variable instead"])
+            return
+        }
+        checkAssignable(target, location)
+    }
+
+    fn checkInOutArguments(_ method: MethodSymbol, _ mapped: BoundExpression[>..], _ arguments: BoundArgument[>..]) {
+        let parameters = method.parameters()
+        for i in 0..<parameters.count {
+            let parameter = parameters[i]
+            if parameter.refKind() != .InOut || i >= mapped.count {
+                continue
+            }
+            let argument = mapped[i]
+            // A parameter filled from a default has none, and that is RVN2113
+            // at the declaration already.
+            guard let location = Binder.writtenSyntax(argument, arguments) else {
+                continue
+            }
+            // An implicit conversion is right for a by-value parameter and not
+            // for this one: the value comes back out.
+            if let conversion = argument as? BoundConversionExpression {
+                if !conversion.operand.type().isErrorType {
+                    report(SemanticDiagnostics.inOutArgumentTypeMustMatch, location, [parameter.name, conversion.operand.type().toDisplayString(), parameter.type().toDisplayString()])
+                }
+                continue
+            }
+            if argument.type().isErrorType {
+                continue
+            }
+            if !Binder.isInOutPlace(argument) {
+                report(SemanticDiagnostics.inOutArgumentMustBeAssignable, location, [parameter.name])
+                continue
+            }
+            // The reasons an assignment would give, each with its message.
+            checkAssignable(argument, location)
+        }
+    }
+
+    static fn isInOutPlace(_ expression: BoundExpression) -> Bool {
+        if expression is BoundLocalExpression || expression is BoundParameterExpression || expression is BoundFieldExpression {
+            return true
+        }
+        if let access = expression as? BoundArrayAccessExpression {
+            return access.indices.count == 1
+        }
+        return false
+    }
+
+    fn reportNoOverload(_ candidates: MethodSymbol[>..], _ arguments: BoundArgument[>..], _ name: String, _ syntax: SyntaxNode) {
+        // One candidate of the wrong arity gets the more specific message.
+        if candidates.count == 1 && (arguments.count > candidates[0].parameters().count || arguments.count < candidates[0].minimumArgumentCount) {
+            report(SemanticDiagnostics.wrongArgumentCount, syntax, [candidates[0].toDisplayString(), "\(candidates[0].parameters().count)", "\(arguments.count)"])
+            return
+        }
+        let signature = arguments.map({ $0.expression.type().toDisplayString() }).joined(separator: ", ")
+        report(SemanticDiagnostics.noApplicableOverload, syntax, [name, signature])
+    }
+
+    /// The arguments in the method's parameter order, converted, with what
+    /// the conversions cost; none when they do not fit.
+    public static fn tryMapArguments(_ method: MethodSymbol, _ arguments: BoundArgument[>..], _ syntax: SyntaxNode) -> Candidate? {
+        let parameters = method.parameters()
+        var slots: BoundArgument?[>..] = []
+        for _ in 0..<parameters.count {
+            slots.append(none)
+        }
+        var positional = 0
+        for argument in arguments {
+            guard let name = argument.name else {
+                if positional >= parameters.count {
+                    return none
+                }
+                slots[positional] = argument
+                positional += 1
+                continue
+            }
+            var index = -1
+            for i in 0..<parameters.count {
+                if parameters[i].name == name {
+                    index = i
+                    break
+                }
+            }
+            if index < 0 || slots[index] != none {
+                return none
+            }
+            slots[index] = argument
+        }
+        var result: BoundExpression[>..] = []
+        var cost = 0
+        for i in 0..<parameters.count {
+            let parameter = parameters[i]
+            if let supplied = slots[i] {
+                let conversion = Binder.classifyConversion(supplied.expression, parameter.type())
+                if !conversion.exists || !conversion.isImplicit {
+                    return none
+                }
+                cost = cost + conversion.cost
+                result.append(conversion.isIdentity ? supplied.expression : BoundConversionExpression(supplied.syntax, supplied.expression, parameter.type(), conversion))
+                continue
+            }
+            if !parameter.hasDefaultValue() {
+                return none
+            }
+            result.append(BoundLiteralExpression(syntax, parameter.type(), parameter.defaultValue()))
+        }
+        return Candidate(method, result, cost)
+    }
+
+    // ---- Construction ---------------------------------------------------------
+
+    fn bindConstruction(_ type: TypeSymbol, _ arguments: BoundArgument[>..], _ syntax: SyntaxNode) -> BoundExpression {
+        let values = expressions(arguments)
+        if type.isErrorType {
+            return BoundErrorExpression(syntax, values)
+        }
+        if let primitive = type as? PrimitiveTypeSymbol {
+            return bindPrimitiveConstruction(primitive, arguments, syntax)
+        }
+        guard let named = type as? NamedTypeSymbol else {
+            report(SemanticDiagnostics.noConstructor, syntax, [type.toDisplayString()])
+            return BoundErrorExpression(syntax, values)
+        }
+        let constructors = named.constructors
+        if constructors.isEmpty {
+            if arguments.isEmpty {
+                return BoundObjectCreationExpression(syntax, named, none, [])
+            }
+            return bindPositionalConstruction(named, arguments, syntax)
+        }
+        var applicable: Candidate[>..] = []
+        for constructor in constructors {
+            if let mapped = Binder.tryMapArguments(constructor, arguments, syntax) {
+                applicable.append(mapped)
+            }
+        }
+        if applicable.isEmpty {
+            report(SemanticDiagnostics.noConstructor, syntax, [named.toDisplayString()])
+            return BoundErrorExpression(syntax, values)
+        }
+        let best = Binder.cheapest(applicable)
+        return BoundObjectCreationExpression(syntax, named, best.method, best.arguments)
+    }
+
+    // Only a struct is data: a shader is a pipeline, a protocol has no
+    // storage, an enum's members are constants. Positional only.
+    fn bindPositionalConstruction(_ type: NamedTypeSymbol, _ arguments: BoundArgument[>..], _ syntax: SyntaxNode) -> BoundExpression {
+        let values = expressions(arguments)
+        if type.typeKind != .Struct {
+            report(SemanticDiagnostics.noConstructor, syntax, [type.toDisplayString()])
+            return BoundErrorExpression(syntax, values)
+        }
+        var fields: FieldSymbol[>..] = []
+        for member in type.getMembers() {
+            if let field = member as? FieldSymbol {
+                if !field.isConst() && !field.isCompose() {
+                    fields.append(field)
+                }
+            }
+        }
+        if fields.count != arguments.count {
+            report(SemanticDiagnostics.wrongArgumentCount, syntax, [type.toDisplayString(), "\(fields.count)", "\(arguments.count)"])
+            return BoundErrorExpression(syntax, values)
+        }
+        var converted: BoundExpression[>..] = []
+        for i in 0..<fields.count {
+            if arguments[i].name != none {
+                report(SemanticDiagnostics.noConstructor, syntax, [type.toDisplayString()])
+                return BoundErrorExpression(syntax, values)
+            }
+            let conversion = Binder.classifyConversion(values[i], fields[i].type())
+            if !conversion.exists || !conversion.isImplicit {
+                report(SemanticDiagnostics.cannotConvert, arguments[i].syntax, [values[i].type().toDisplayString(), fields[i].type().toDisplayString()])
+                return BoundErrorExpression(syntax, values)
+            }
+            converted.append(convert(values[i], fields[i].type(), arguments[i].syntax))
+        }
+        return BoundObjectCreationExpression(syntax, type, none, converted)
+    }
+
+    fn bindPrimitiveConstruction(_ type: PrimitiveTypeSymbol, _ arguments: BoundArgument[>..], _ syntax: SyntaxNode) -> BoundExpression {
+        let values = expressions(arguments)
+        // A single scalar broadcasts across every lane: `float3(0)`, `mat3(1)`.
+        if values.count == 1 && (type.typeKind == .Vector || type.typeKind == .Matrix) {
+            if let scalar = values[0].type() as? PrimitiveTypeSymbol {
+                if scalar.typeKind == .Scalar {
+                    return BoundObjectCreationExpression(syntax, type, none, [convert(values[0], type.componentType, arguments[0].syntax)])
+                }
+            }
+        }
+        // Any other single argument is a conversion.
+        if values.count == 1 {
+            return convertExplicit(values[0], type, syntax)
+        }
+        if type.typeKind == .Scalar {
+            report(SemanticDiagnostics.wrongArgumentCount, syntax, [type.name, "1", "\(values.count)"])
+            return BoundErrorExpression(syntax, values)
+        }
+        let component = type.componentType
+        var supplied = 0
+        var converted: BoundExpression[>..] = []
+        for argument in arguments {
+            let argumentType = argument.expression.type()
+            var lanes = 1
+            if let vector = argumentType as? PrimitiveTypeSymbol {
+                if vector.typeKind == .Vector || vector.typeKind == .Matrix {
+                    lanes = vector.componentCount
+                }
+            }
+            supplied += lanes
+            // Each argument gives its lanes as they are; only a scalar's type
+            // has to line up.
+            converted.append(lanes == 1 ? convert(argument.expression, component, argument.syntax) : argument.expression)
+        }
+        if supplied != type.componentCount {
+            report(SemanticDiagnostics.wrongArgumentCount, syntax, [type.name, "\(type.componentCount)", "\(supplied)"])
+            return BoundErrorExpression(syntax, values)
+        }
+        return BoundObjectCreationExpression(syntax, type, none, converted)
+    }
+
+    // ---- Indexing -------------------------------------------------------------
+
+    fn bindElementAccess(_ syntax: ElementAccessExpressionSyntax) -> BoundExpression {
+        let node = syntax.node
+        let receiver = bindValue(syntax.expression)
+        let arguments = bindArguments(syntax.argumentList.arguments)
+        let indices = expressions(arguments)
+        if receiver.type().isErrorType {
+            return BoundErrorExpression(node, indices)
+        }
+        // `a[1..3]` slices: the result keeps the container's shape.
+        let isSlice = indices.count == 1 && indices[0].type() is SequenceTypeSymbol
+        let type = receiver.type()
+        if let array = type as? ArrayTypeSymbol {
+            if !isSlice {
+                checkConstantIndex(array, indices)
+            }
+            let result: TypeSymbol = isSlice ? array : array.elementType
+            return BoundArrayAccessExpression(node, receiver, convertIndices(indices, arguments), result)
+        }
+        // A buffer indexes like an array and is not sliceable: a view of host
+        // memory would be a second descriptor rather than a value.
+        if let buffer = type as? BufferTypeSymbol {
+            return BoundArrayAccessExpression(node, receiver, convertIndices(indices, arguments), buffer.elementType)
+        }
+        if let sequence = type as? SequenceTypeSymbol {
+            let result: TypeSymbol = isSlice ? sequence : sequence.elementType
+            return BoundArrayAccessExpression(node, receiver, convertIndices(indices, arguments), result)
+        }
+        if let primitive = type as? PrimitiveTypeSymbol {
+            if primitive.typeKind == .Vector {
+                return BoundArrayAccessExpression(node, receiver, convertIndices(indices, arguments), primitive.componentType)
+            }
+            // A column, not a row: as many lanes as the matrix has rows. Both
+            // targets index a matrix by column.
+            if primitive.typeKind == .Matrix {
+                var column: TypeSymbol = ErrorTypeSymbol.instance
+                if let vector = BuiltInTypes.vector(primitive.componentSpecialType, primitive.rows) {
+                    column = vector
+                }
+                return BoundArrayAccessExpression(node, receiver, convertIndices(indices, arguments), column)
+            }
+        }
+        // A user-defined indexer, declared as `self[…]`.
+        for member in Binder.lookupMembers(type, "self[]") {
+            if let indexer = member as? PropertySymbol {
+                if let mapped = Binder.tryMapIndexerArguments(indexer, arguments) {
+                    return BoundPropertyExpression(node, receiver, indexer, mapped)
+                }
+            }
+        }
+        report(SemanticDiagnostics.cannotIndex, node, [type.toDisplayString()])
+        return BoundErrorExpression(node, indices)
+    }
+
+    fn checkConstantIndex(_ array: ArrayTypeSymbol, _ indices: BoundExpression[>..]) {
+        guard let length = array.length else {
+            return
+        }
+        if indices.count != 1 {
+            return
+        }
+        // GAP: optional-coalesce (`either`).
+        guard let index = either(ConstantEvaluator.evaluate(indices[0])?.asCount, Binder.negativeIndex(indices[0])) else {
+            return
+        }
+        if index < 0 || index >= length {
+            report(SemanticDiagnostics.indexOutOfRange, indices[0].syntax, ["\(index)", array.toDisplayString(), "\(length)"])
+        }
+    }
+
+    // A negative `int` index, which `asCount` does not take.
+    static fn negativeIndex(_ index: BoundExpression) -> Int? {
+        guard let value = ConstantEvaluator.evaluate(index)?.asInt else {
+            return none
+        }
+        return value as Int
+    }
+
+    fn convertIndices(_ indices: BoundExpression[>..], _ arguments: BoundArgument[>..]) -> BoundExpression[>..] {
+        var result: BoundExpression[>..] = []
+        for i in 0..<indices.count {
+            result.append(indices[i].type() is SequenceTypeSymbol ? indices[i] : convert(indices[i], BuiltInTypes.int, arguments[i].syntax))
+        }
+        return result
+    }
+
+    static fn tryMapIndexerArguments(_ indexer: PropertySymbol, _ arguments: BoundArgument[>..]) -> BoundExpression[>..]? {
+        let parameters = indexer.parameters()
+        if parameters.count != arguments.count {
+            return none
+        }
+        var result: BoundExpression[>..] = []
+        for i in 0..<arguments.count {
+            let conversion = Binder.classifyConversion(arguments[i].expression, parameters[i].type())
+            if !conversion.exists || !conversion.isImplicit {
+                return none
+            }
+            result.append(conversion.isIdentity ? arguments[i].expression : BoundConversionExpression(arguments[i].syntax, arguments[i].expression, parameters[i].type(), conversion))
+        }
+        return result
+    }
+}

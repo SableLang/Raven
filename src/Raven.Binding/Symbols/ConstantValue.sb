@@ -1,0 +1,123 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.Binding
+
+import Sable.Syntax
+
+/// A value known when the shader is compiled: a literal's, a folded
+/// expression's, a `const`'s, a permutation key's. C#'s boxed `object`, whose
+/// runtime type was the value's type; here the case is.
+///
+/// ```sable
+/// let value = ConstantValue.Int(3)
+/// assert(value.asInt == 3 && value.asUInt == none)
+/// assert("\(ConstantValue.Vector([.Float(1), .Float(0.5)]))" == "[1, 0.5]")
+/// ```
+@derive(Equatable, Debug)
+public union ConstantValue: Formattable {
+    Bool(Bool)
+    Int(I32)
+    UInt(U32)
+    Int64(I64)
+    UInt64(U64)
+    Float(F32)
+    Double(F64)
+    /// A string literal's value, which only an attribute reads.
+    String(String)
+    /// A vector's lanes, from `float4(1f, 1f, 1f, 1f)`.
+    Vector(ConstantValue[>..])
+}
+
+extension ConstantValue {
+    /// The `int` it holds, or none.
+    public var asInt: I32? {
+        get {
+            if case .Int(let value) = self {
+                return value
+            }
+            return none
+        }
+    }
+
+    /// The `uint` it holds, or none.
+    public var asUInt: U32? {
+        get {
+            if case .UInt(let value) = self {
+                return value
+            }
+            return none
+        }
+    }
+
+    /// The `bool` it holds, or none.
+    public var asBool: Bool? {
+        get {
+            if case .Bool(let value) = self {
+                return value
+            }
+            return none
+        }
+    }
+
+    /// The string it holds, or none.
+    public var asString: String? {
+        get {
+            if case .String(let value) = self {
+                return value
+            }
+            return none
+        }
+    }
+
+    /// The count it is: an `int`, or a `uint` an `int` can hold.
+    public var asCount: Int? {
+        get {
+            return match self {
+                case .Int(let value)  => value as Int
+                case .UInt(let value) => value <= 2147483647 ? value as Int : none
+                default               => none
+            }
+        }
+    }
+
+    /// The name of its type, as a message says what was supplied: `uint`.
+    public var typeName: String {
+        get {
+            return match self {
+                case .Bool(_)   => "bool"
+                case .Int(_)    => "int"
+                case .UInt(_)   => "uint"
+                case .Int64(_)  => "int64"
+                case .UInt64(_) => "uint64"
+                case .Float(_)  => "float"
+                case .Double(_) => "double"
+                case .String(_) => "string"
+                case .Vector(_) => "vector"
+            }
+        }
+    }
+
+    // A real as .NET writes it: no `.0` on a whole number, `E` for the
+    // exponent.
+    static fn real(_ text: String) -> String {
+        let plain = text.hasSuffix(".0") ? TextSpan(from: 0, to: text.utf8Count - 2).of(text) : text
+        return plain.replacing("e", with: "E")
+    }
+
+    /// The value as C# writes it: `True`, `3`, `0.5`, `[1, 2]`.
+    public fn format(_ spec: FormatSpec) -> String {
+        let text = match self {
+            case .Bool(let value)   => value ? "True" : "False"
+            case .Int(let value)    => "\(value)"
+            case .UInt(let value)   => "\(value)"
+            case .Int64(let value)  => "\(value)"
+            case .UInt64(let value) => "\(value)"
+            case .Float(let value)  => ConstantValue.real("\(value)")
+            case .Double(let value) => ConstantValue.real("\(value)")
+            case .String(let value) => value
+            case .Vector(let lanes) => "[\(lanes.map({ "\($0)" }).joined(separator: ", "))]"
+        }
+        return spec.padded(text)
+    }
+}

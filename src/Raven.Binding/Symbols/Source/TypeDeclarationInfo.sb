@@ -1,0 +1,124 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.Binding
+
+import Raven.Syntax
+import Sable.Syntax
+
+/// What every type declaration has, whichever kind it is: a shader, a
+/// struct, a protocol or an enum.
+public final class TypeDeclarationInfo {
+    /// The declaration.
+    public let syntax: MemberDeclarationSyntax
+    public let attributeLists: SyntaxList<AttributeListSyntax>
+    public let modifiers: SyntaxTokenList
+    public let identifier: SyntaxToken
+    public let typeParameterList: TypeParameterListSyntax?
+    public let baseList: BaseListSyntax?
+    public let constraintClauses: SyntaxList<TypeParameterConstraintClauseSyntax>
+    /// Its members, an enum's cases among them.
+    public let members: MemberDeclarationSyntax[>..]
+    /// Which kind of type it declares.
+    public let kind: TypeKind
+
+    init(_ syntax: MemberDeclarationSyntax, _ attributeLists: SyntaxList<AttributeListSyntax>, _ modifiers: SyntaxTokenList, _ identifier: SyntaxToken, _ typeParameterList: TypeParameterListSyntax?, _ baseList: BaseListSyntax?, _ constraintClauses: SyntaxList<TypeParameterConstraintClauseSyntax>, _ members: MemberDeclarationSyntax[>..], _ kind: TypeKind) {
+        self.syntax = syntax
+        self.attributeLists = attributeLists
+        self.modifiers = modifiers
+        self.identifier = identifier
+        self.typeParameterList = typeParameterList
+        self.baseList = baseList
+        self.constraintClauses = constraintClauses
+        self.members = members
+        self.kind = kind
+    }
+
+    /// Its name.
+    public var name: String => identifier.text
+
+    /// The declaration's, or none for a member that declares no type.
+    public static fn from(_ syntax: MemberDeclarationSyntax) -> TypeDeclarationInfo? {
+        if let s = syntax.asShaderDeclaration {
+            return TypeDeclarationInfo(syntax, s.attributeLists, s.modifiers, s.identifier, s.typeParameterList, s.baseList, s.constraintClauses, members(s.members), .Shader)
+        }
+        if let s = syntax.asStructDeclaration {
+            return TypeDeclarationInfo(syntax, s.attributeLists, s.modifiers, s.identifier, s.typeParameterList, s.baseList, s.constraintClauses, members(s.members), .Struct)
+        }
+        if let s = syntax.asProtocolDeclaration {
+            return TypeDeclarationInfo(syntax, s.attributeLists, s.modifiers, s.identifier, s.typeParameterList, s.baseList, s.constraintClauses, members(s.members), .Protocol)
+        }
+        if let s = syntax.asEnumDeclaration {
+            var cases: MemberDeclarationSyntax[>..] = []
+            for member in s.members {
+                cases.append(member.asMemberDeclaration)
+            }
+            return TypeDeclarationInfo(syntax, s.attributeLists, s.modifiers, s.identifier, none, s.baseList, SyntaxList<TypeParameterConstraintClauseSyntax>(none), cases, .Enum)
+        }
+        return none
+    }
+
+    static fn members(_ list: SyntaxList<MemberDeclarationSyntax>) -> MemberDeclarationSyntax[>..] {
+        var result: MemberDeclarationSyntax[>..] = []
+        for member in list {
+            result.append(member)
+        }
+        return result
+    }
+}
+
+/// A generic declaration's `where` clauses, put on its type parameters.
+enum ConstraintResolution {
+    static fn apply(_ typeParameters: TypeParameterSymbol[>..], _ clauses: SyntaxList<TypeParameterConstraintClauseSyntax>, _ binder: Binder) {
+        for clause in clauses {
+            let name = clause.name.identifier.text
+            var found: TypeParameterSymbol? = none
+            for parameter in typeParameters {
+                if parameter.name == name {
+                    found = parameter
+                    break
+                }
+            }
+            guard let parameter = found else {
+                continue
+            }
+            var constraints: TypeSymbol[>..] = []
+            for constraint in clause.constraints {
+                // `default` carries no type; only type constraints contribute.
+                if let typeConstraint = constraint.asTypeConstraint {
+                    let type = binder.bindType(typeConstraint.type)
+                    if !type.isErrorType {
+                        constraints.append(type)
+                    }
+                }
+            }
+            parameter.setConstraintTypes(constraints)
+        }
+    }
+}
+
+/// A value supplied from outside (a permutation define, a value parameter)
+/// as the declared type's: an `int` define where a `uint` is declared is
+/// taken when it is not negative, and one above `int`'s range (parsed as
+/// `uint`) where an `int` is not.
+enum SuppliedValue {
+    static fn coerce(_ type: TypeSymbol, _ value: ConstantValue) -> ConstantValue? {
+        guard let primitive = type as? PrimitiveTypeSymbol else {
+            return none
+        }
+        return match primitive.specialType {
+            case .Bool => value.asBool != none ? value : none
+            case .Int => match value {
+                case .Int(_)             => value
+                case .UInt(let unsigned) => unsigned <= 2147483647 ? ConstantValue.Int(unsigned unchecked as I32) : none
+                default                  => none
+            }
+            case .UInt => match value {
+                case .UInt(_)         => value
+                case .Int(let signed) => signed >= 0 ? ConstantValue.UInt(signed unchecked as U32) : none
+                default               => none
+            }
+            default => none
+        }
+    }
+}

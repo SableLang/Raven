@@ -1,0 +1,663 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.Binding
+
+import Raven.Diagnostics
+import Raven.Syntax
+import Sable.Collections
+import Sable.Syntax
+
+extension Binder {
+    /// The expression bound, recorded for the semantic model.
+    public fn bindExpression(_ syntax: ExpressionSyntax) -> BoundExpression {
+        let bound = bindExpressionCore(syntax)
+        context().record(syntax.node, bound)
+        return bound
+    }
+
+    /// The expression bound as a value: a type, a namespace or a method group
+    /// is reported.
+    public fn bindValue(_ syntax: ExpressionSyntax) -> BoundExpression {
+        let bound = bindExpression(syntax)
+        if let type = bound as? BoundTypeExpression {
+            if !type.referencedType.isErrorType {
+                report(SemanticDiagnostics.typeUsedAsValue, syntax.node, [type.referencedType.toDisplayString()])
+                return BoundErrorExpression(syntax.node)
+            }
+            return bound
+        }
+        if let ns = bound as? BoundNamespaceExpression {
+            report(SemanticDiagnostics.typeUsedAsValue, syntax.node, [ns.namespace.toDisplayString()])
+            return BoundErrorExpression(syntax.node)
+        }
+        if let group = bound as? BoundMethodGroupExpression {
+            report(SemanticDiagnostics.notInvocable, syntax.node, [group.methods[0].name])
+            return BoundErrorExpression(syntax.node)
+        }
+        return bound
+    }
+
+    fn bindExpressionCore(_ syntax: ExpressionSyntax) -> BoundExpression {
+        let node = syntax.node
+        if let literal = syntax.asLiteralExpression {
+            // A string is for attributes, read off the syntax and never bound.
+            if literal.kind == .StringLiteralExpression {
+                report(SemanticDiagnostics.stringLiteralIsNotAValue, node)
+                return BoundErrorExpression(node)
+            }
+            let (type, value) = LiteralParser.parse(literal)
+            return BoundLiteralExpression(node, type, value)
+        }
+        if let parenthesized = syntax.asParenthesizedExpression {
+            return bindExpression(parenthesized.expression)
+        }
+        if let type = syntax.asType {
+            if type.asPredefinedType != none || type.asArrayType != none || type.asTupleType != none {
+                return BoundTypeExpression(node, bindType(type))
+            }
+            if let name = type.asName {
+                if let simple = name.asSimpleName {
+                    return bindSimpleName(simple)
+                }
+                if let qualified = name.asQualifiedName {
+                    return bindQualifiedNameExpression(qualified)
+                }
+            }
+        }
+        if let memberAccess = syntax.asMemberAccessExpression {
+            return bindMemberOf(bindExpression(memberAccess.expression), memberAccess.name, node)
+        }
+        if let invocation = syntax.asInvocationExpression {
+            return bindInvocation(invocation)
+        }
+        if let elementAccess = syntax.asElementAccessExpression {
+            return bindElementAccess(elementAccess)
+        }
+        if syntax.asSelfExpression != none {
+            return bindSelf(node)
+        }
+        if syntax.asBaseExpression != none {
+            return bindBase(node)
+        }
+        if let binary = syntax.asBinaryExpression {
+            return bindBinary(binary)
+        }
+        if let assignment = syntax.asAssignmentExpression {
+            return bindAssignment(assignment)
+        }
+        if let prefixed = syntax.asPrefixUnaryExpression {
+            return bindUnary(node, prefixed.operand, Binder.mapPrefixOperator(prefixed.kind))
+        }
+        if let postfixed = syntax.asPostfixUnaryExpression {
+            return bindUnary(node, postfixed.operand, Binder.mapPostfixOperator(postfixed.kind))
+        }
+        if let conditional = syntax.asConditionalExpression {
+            return bindConditional(conditional)
+        }
+        if let cast = syntax.asCastExpression {
+            let operand = bindValue(cast.expression)
+            return convertExplicit(operand, bindType(cast.type), node)
+        }
+        if let defaultExpression = syntax.asDefaultExpression {
+            return BoundLiteralExpression(node, bindType(defaultExpression.type), none)
+        }
+        if let range = syntax.asRangeExpression {
+            return bindRange(range)
+        }
+        if let tuple = syntax.asTupleExpression {
+            return bindTuple(tuple)
+        }
+        if let collection = syntax.asCollectionExpression {
+            return bindCollection(collection)
+        }
+        report(SemanticDiagnostics.undefinedName, node, [node.text])
+        return BoundErrorExpression(node)
+    }
+
+    // ---- Names ----------------------------------------------------------------
+
+    fn bindSimpleName(_ syntax: SimpleNameSyntax) -> BoundExpression {
+        let node = syntax.node
+        let name = syntax.identifier.text
+        var typeArguments: TypeSymbol[>..] = []
+        if let generic = syntax.asGenericName {
+            for argument in generic.typeArgumentList.arguments {
+                typeArguments.append(bindType(argument))
+            }
+        }
+        let candidates = lookup(name)
+        if candidates.isEmpty {
+            report(SemanticDiagnostics.undefinedName, node, [name])
+            return BoundErrorExpression(node)
+        }
+        var methods: MethodSymbol[>..] = []
+        for candidate in candidates {
+            if let method = candidate as? MethodSymbol {
+                methods.append(method)
+            }
+        }
+        if !methods.isEmpty {
+            return BoundMethodGroupExpression(node, implicitReceiver(node, methods[0]), methods, typeArguments)
+        }
+        let first = candidates[0]
+        if let local = first as? LocalSymbol {
+            return BoundLocalExpression(node, local)
+        }
+        if let parameter = first as? ParameterSymbol {
+            return BoundParameterExpression(node, parameter)
+        }
+        if let field = first as? FieldSymbol {
+            return BoundFieldExpression(node, implicitReceiver(node, field), field)
+        }
+        if let property = first as? PropertySymbol {
+            return BoundPropertyExpression(node, implicitReceiver(node, property), property, [])
+        }
+        if let ns = first as? NamespaceSymbol {
+            return BoundNamespaceExpression(node, ns)
+        }
+        if let type = first as? TypeSymbol {
+            return BoundTypeExpression(node, construct(type, typeArguments, node))
+        }
+        return BoundErrorExpression(node)
+    }
+
+    // Only a member of the enclosing type or one of its bases gets an implicit
+    // receiver; anything else reached this scope some other way.
+    fn implicitReceiver(_ syntax: SyntaxNode, _ member: Symbol) -> BoundExpression? {
+        if member.isStatic() {
+            return none
+        }
+        guard let type = containingType() else {
+            return none
+        }
+        guard let declaring = member.containingSymbol as? TypeSymbol else {
+            return none
+        }
+        return type.isSubtypeOf(declaring) ? BoundSelfExpression(syntax, type) : none
+    }
+
+    fn bindQualifiedNameExpression(_ syntax: QualifiedNameSyntax) -> BoundExpression {
+        let left = bindExpression(syntax.left.asType.asExpression)
+        return bindMemberOf(left, syntax.right, syntax.node)
+    }
+
+    fn bindMemberOf(_ receiver: BoundExpression, _ nameSyntax: SimpleNameSyntax, _ syntax: SyntaxNode) -> BoundExpression {
+        let name = nameSyntax.identifier.text
+        var typeArguments: TypeSymbol[>..] = []
+        if let generic = nameSyntax.asGenericName {
+            for argument in generic.typeArgumentList.arguments {
+                typeArguments.append(bindType(argument))
+            }
+        }
+        if receiver is BoundErrorExpression {
+            return BoundErrorExpression(syntax)
+        }
+        if let ns = receiver as? BoundNamespaceExpression {
+            for member in ns.namespace.getMembers(name) {
+                if let nested = member as? NamespaceSymbol {
+                    return BoundNamespaceExpression(syntax, nested)
+                }
+                if let type = member as? NamedTypeSymbol {
+                    if type.arity == typeArguments.count {
+                        let referenced: TypeSymbol = typeArguments.isEmpty ? type : ConstructedNamedTypeSymbol(type, typeArguments)
+                        return BoundTypeExpression(syntax, referenced)
+                    }
+                }
+            }
+            report(SemanticDiagnostics.memberNotFound, syntax, [ns.namespace.toDisplayString(), name])
+            return BoundErrorExpression(syntax)
+        }
+        if let typeExpression = receiver as? BoundTypeExpression {
+            return bindMemberOfType(none, typeExpression.referencedType, name, typeArguments, syntax)
+        }
+        // A method group is the one receiver typed as an error with nothing
+        // reported, so it is said here: `min.y` once bound clean and emitted
+        // `OpFMul %void`.
+        if let group = receiver as? BoundMethodGroupExpression {
+            report(SemanticDiagnostics.memberNotFound, syntax, [group.methods[0].name, name])
+            return BoundErrorExpression(syntax)
+        }
+        if receiver.type().isErrorType {
+            return BoundErrorExpression(syntax)
+        }
+        return bindMemberOfType(receiver, receiver.type(), name, typeArguments, syntax)
+    }
+
+    fn bindMemberOfType(_ receiver: BoundExpression?, _ type: TypeSymbol, _ name: String, _ typeArguments: TypeSymbol[>..], _ syntax: SyntaxNode) -> BoundExpression {
+        let members = Binder.lookupMembers(type, name)
+        if members.isEmpty {
+            report(SemanticDiagnostics.memberNotFound, syntax, [type.toDisplayString(), name])
+            return BoundErrorExpression(syntax)
+        }
+        var methods: MethodSymbol[>..] = []
+        for member in members {
+            if let method = member as? MethodSymbol {
+                methods.append(method)
+            }
+        }
+        if !methods.isEmpty {
+            return BoundMethodGroupExpression(syntax, receiver, methods, typeArguments)
+        }
+        let first = members[0]
+        if let field = first as? FieldSymbol {
+            return BoundFieldExpression(syntax, field.isStatic() ? none : receiver, field)
+        }
+        if let property = first as? PropertySymbol {
+            return BoundPropertyExpression(syntax, property.isStatic() ? none : receiver, property, [])
+        }
+        if let nested = first as? NamedTypeSymbol {
+            let referenced: TypeSymbol = typeArguments.isEmpty ? nested : ConstructedNamedTypeSymbol(nested, typeArguments)
+            return BoundTypeExpression(syntax, referenced)
+        }
+        return BoundErrorExpression(syntax)
+    }
+
+    fn bindSelf(_ syntax: SyntaxNode) -> BoundExpression {
+        guard let type = containingType() else {
+            report(SemanticDiagnostics.selfOutsideType, syntax, ["self"])
+            return BoundErrorExpression(syntax)
+        }
+        return BoundSelfExpression(syntax, type)
+    }
+
+    fn bindBase(_ syntax: SyntaxNode) -> BoundExpression {
+        guard let type = containingType() else {
+            report(SemanticDiagnostics.selfOutsideType, syntax, ["base"])
+            return BoundErrorExpression(syntax)
+        }
+        guard let base = type.baseType() else {
+            report(SemanticDiagnostics.noBaseType, syntax, [type.toDisplayString()])
+            return BoundErrorExpression(syntax)
+        }
+        return BoundBaseExpression(syntax, base)
+    }
+
+    // ---- Operators ------------------------------------------------------------
+
+    fn bindBinary(_ syntax: BinaryExpressionSyntax) -> BoundExpression {
+        let node = syntax.node
+        let operatorText = syntax.operatorToken.text
+        let left = bindValue(syntax.left)
+        let right = bindValue(syntax.right)
+        guard let kind = Binder.mapBinaryOperator(operatorText) else {
+            report(SemanticDiagnostics.binaryOperatorNotDefined, node, [operatorText, left.type().toDisplayString(), right.type().toDisplayString()])
+            return BoundErrorExpression(node, [left, right])
+        }
+        guard let signature = Binder.resolveBinaryOperator(kind, left.type(), right.type()) else {
+            // A user-defined operator is looked for only once the built-ins have
+            // failed, so a declaration can never change what `float + float` is.
+            if let call = bindUserDefinedOperator(node, operatorText, [left, right], [syntax.left.node, syntax.right.node]) {
+                return call
+            }
+            if !left.type().isErrorType && !right.type().isErrorType {
+                report(SemanticDiagnostics.binaryOperatorNotDefined, node, [operatorText, left.type().toDisplayString(), right.type().toDisplayString()])
+            }
+            return BoundErrorExpression(node, [left, right])
+        }
+        if kind == .Modulo && Binder.isSigned(signature.resultType) && Binder.writtenNegative(left) {
+            report(SemanticDiagnostics.signedRemainderOfNegative, node, [signature.resultType.toDisplayString()])
+        }
+        return BoundBinaryExpression(node, kind, convert(left, signature.leftType, syntax.left.node), convert(right, signature.rightType, syntax.right.node), signature.resultType)
+    }
+
+    static fn isSigned(_ type: TypeSymbol) -> Bool {
+        guard let primitive = type as? PrimitiveTypeSymbol else {
+            return false
+        }
+        return (primitive.typeKind == .Scalar || primitive.typeKind == .Vector) && (primitive.componentSpecialType == .Int || primitive.componentSpecialType == .Int64)
+    }
+
+    static fn writtenNegative(_ dividend: BoundExpression) -> Bool {
+        let expression = Binder.unconverted(dividend)
+        if let unary = expression as? BoundUnaryExpression {
+            return unary.operatorKind == .Minus
+        }
+        if let sum = expression as? BoundBinaryExpression {
+            if sum.operatorKind == .Add || sum.operatorKind == .Subtract {
+                return Binder.isSignedRemainder(sum.left) || Binder.isSignedRemainder(sum.right)
+            }
+        }
+        return false
+    }
+
+    static fn isSignedRemainder(_ expression: BoundExpression) -> Bool {
+        guard let remainder = Binder.unconverted(expression) as? BoundBinaryExpression else {
+            return false
+        }
+        return remainder.operatorKind == .Modulo && Binder.isSigned(remainder.type())
+    }
+
+    static fn unconverted(_ expression: BoundExpression) -> BoundExpression {
+        var current = expression
+        while let conversion = current as? BoundConversionExpression {
+            current = conversion.operand
+        }
+        return current
+    }
+
+    fn bindUserDefinedOperator(_ syntax: SyntaxNode, _ operatorText: String, _ operands: BoundExpression[>..], _ operandSyntax: SyntaxNode[>..]) -> BoundExpression? {
+        for operand in operands {
+            if operand.type().isErrorType {
+                return none
+            }
+        }
+        let name = "operator" + operatorText
+        var arguments: BoundArgument[>..] = []
+        for (i, operand) in operands.enumerated() {
+            arguments.append(BoundArgument(none, operand, operandSyntax[i]))
+        }
+        var applicable: Candidate[>..] = []
+        var seen = Set<Symbol>()
+        var types: TypeSymbol[>..] = []
+        for operand in operands {
+            let type = operand.type()
+            if !types.contains(where: { $0.equals(type) }) {
+                types.append(type)
+            }
+        }
+        for type in types {
+            for member in Binder.lookupMembers(type, name) {
+                guard let candidate = member as? MethodSymbol else {
+                    continue
+                }
+                if candidate.methodKind != .Operator || candidate.parameters().count != operands.count || !seen.insert(candidate) {
+                    continue
+                }
+                if let mapped = Binder.tryMapArguments(candidate, arguments, syntax) {
+                    applicable.append(mapped)
+                }
+            }
+        }
+        if applicable.isEmpty {
+            return none
+        }
+        let best = Binder.cheapest(applicable)
+        // No receiver: an operator takes every operand as a parameter.
+        return BoundInvocationExpression(syntax, none, best.method, best.arguments)
+    }
+
+    fn bindUnary(_ syntax: SyntaxNode, _ operandSyntax: ExpressionSyntax, _ kind: UnaryOperatorKind?) -> BoundExpression {
+        let operand = bindValue(operandSyntax)
+        guard let operatorKind = kind else {
+            report(SemanticDiagnostics.unaryOperatorNotDefined, syntax, [syntax.text, operand.type().toDisplayString()])
+            return BoundErrorExpression(syntax, [operand])
+        }
+        guard let resultType = Binder.resolveUnaryOperator(operatorKind, operand.type()) else {
+            if let call = bindUserDefinedOperator(syntax, Binder.operatorText(operatorKind), [operand], [operandSyntax.node]) {
+                return call
+            }
+            if !operand.type().isErrorType {
+                report(SemanticDiagnostics.unaryOperatorNotDefined, syntax, [Binder.operatorText(operatorKind), operand.type().toDisplayString()])
+            }
+            return BoundErrorExpression(syntax, [operand])
+        }
+        if operatorKind == .PreIncrement || operatorKind == .PreDecrement || operatorKind == .PostIncrement || operatorKind == .PostDecrement {
+            checkAssignable(operand, operandSyntax.node)
+        }
+        return BoundUnaryExpression(syntax, operatorKind, operand, resultType)
+    }
+
+    static fn mapPrefixOperator(_ kind: RavenKind) -> UnaryOperatorKind? {
+        return match kind {
+            case .UnaryPlusExpression    => .Plus
+            case .UnaryMinusExpression   => .Minus
+            case .BitwiseNotExpression   => .BitwiseNot
+            case .LogicalNotExpression   => .LogicalNot
+            case .PreIncrementExpression => .PreIncrement
+            case .PreDecrementExpression => .PreDecrement
+            default                      => none
+        }
+    }
+
+    static fn mapPostfixOperator(_ kind: RavenKind) -> UnaryOperatorKind? {
+        return match kind {
+            case .PostIncrementExpression => .PostIncrement
+            case .PostDecrementExpression => .PostDecrement
+            default                       => none
+        }
+    }
+
+    static fn operatorText(_ kind: UnaryOperatorKind) -> String {
+        return match kind {
+            case .Plus                         => "+"
+            case .Minus                        => "-"
+            case .BitwiseNot                   => "~"
+            case .LogicalNot                   => "!"
+            case .PreIncrement, .PostIncrement => "++"
+            case .PreDecrement, .PostDecrement => "--"
+        }
+    }
+
+    // ---- Assignment -----------------------------------------------------------
+
+    fn bindAssignment(_ syntax: AssignmentExpressionSyntax) -> BoundExpression {
+        let node = syntax.node
+        let target = bindValue(syntax.left)
+        let value = bindValue(syntax.right)
+        let operatorText = syntax.operatorToken.text
+        checkAssignable(target, syntax.left.node)
+        if operatorText == "=" {
+            return BoundAssignmentExpression(node, target, convert(value, target.type(), syntax.right.node), none)
+        }
+        var resolved: (BinaryOperatorKind, BinaryOperatorSignature)? = none
+        if let kind = Binder.mapCompoundAssignment(operatorText) {
+            if let signature = Binder.resolveBinaryOperator(kind, target.type(), value.type()) {
+                resolved = (kind, signature)
+            }
+        }
+        guard let pair = resolved else {
+            if !target.type().isErrorType && !value.type().isErrorType {
+                report(SemanticDiagnostics.binaryOperatorNotDefined, node, [operatorText, target.type().toDisplayString(), value.type().toDisplayString()])
+            }
+            return BoundErrorExpression(node, [target, value])
+        }
+        let kind = pair.0
+        let signature = pair.1
+        // The result of the operation has to fit back into the target.
+        let converted = convert(value, signature.rightType, syntax.right.node)
+        if !signature.resultType.isErrorType && !Conversions.hasImplicitConversion(signature.resultType, target.type()) {
+            report(SemanticDiagnostics.cannotConvert, node, [signature.resultType.toDisplayString(), target.type().toDisplayString()])
+        }
+        return BoundAssignmentExpression(node, target, converted, kind)
+    }
+
+    fn checkAssignable(_ target: BoundExpression, _ syntax: SyntaxNode) {
+        checkBindingIsWritable(target, syntax)
+        if let local = target as? BoundLocalExpression {
+            if local.local.isReadOnly {
+                report(SemanticDiagnostics.notAssignable, syntax, [local.local.name])
+            }
+            return
+        }
+        if let field = target as? BoundFieldExpression {
+            // A permutation key's value is fixed when the shader is compiled,
+            // so even a constructor cannot set it; the message says why.
+            if field.field.isPermutation() {
+                report(SemanticDiagnostics.permutationCannotBeAssigned, syntax, [field.field.name])
+            } else if field.field.isCompose() {
+                report(SemanticDiagnostics.composeCannotBeAssigned, syntax, [field.field.name])
+            } else if field.field is SourceValueParameterSymbol {
+                report(SemanticDiagnostics.valueParameterCannotBeAssigned, syntax, [field.field.name])
+            } else if field.field.isReadOnly() && !isInsideInitializerOf(field.field) {
+                report(SemanticDiagnostics.notAssignable, syntax, [field.field.name])
+            }
+            return
+        }
+        if let property = target as? BoundPropertyExpression {
+            if !property.property.hasSetter() {
+                report(SemanticDiagnostics.notAssignable, syntax, [property.property.name])
+            }
+            return
+        }
+        if target is BoundParameterExpression || target is BoundArrayAccessExpression || target is BoundErrorExpression {
+            return
+        }
+        report(SemanticDiagnostics.notAnLValue, syntax)
+    }
+
+    fn checkBindingIsWritable(_ target: BoundExpression, _ syntax: SyntaxNode) {
+        guard let field = Binder.rootBinding(target) else {
+            return
+        }
+        // Assigning the descriptor is never a write into what it points at; a
+        // writable resource is written through (`data[i] = x`, `image.Store`).
+        if let whole = target as? BoundFieldExpression {
+            let kind = field.type().resourceKind
+            if whole.field === field && kind != .None && kind != .Uniform {
+                report(SemanticDiagnostics.cannotWriteToBinding, syntax, [field.name, "a '\(field.type().toDisplayString())' is a descriptor rather than a value, so it is written through rather than assigned to"])
+                return
+            }
+        }
+        if field.type().isWritableResource {
+            return
+        }
+        // A read-only buffer is a one-character fix, so it has its own reason.
+        let reason = field.type() is BufferTypeSymbol ? "a '\(BufferTypeSymbol.readOnlyName)' is read-only — declare it '\(BufferTypeSymbol.readWriteName)' to store into it" : "it is a binding the host supplies, and a shader cannot write back to one"
+        report(SemanticDiagnostics.cannotWriteToBinding, syntax, [field.name, reason])
+    }
+
+    static fn rootBinding(_ expression: BoundExpression) -> FieldSymbol? {
+        if let field = expression as? BoundFieldExpression {
+            if field.field.isBinding {
+                return field.field
+            }
+            guard let receiver = field.receiver else {
+                return none
+            }
+            return Binder.rootBinding(receiver)
+        }
+        if let access = expression as? BoundArrayAccessExpression {
+            return Binder.rootBinding(access.receiver)
+        }
+        return none
+    }
+
+    static fn rootGroupShared(_ expression: BoundExpression) -> FieldSymbol? {
+        if let field = expression as? BoundFieldExpression {
+            if field.field.isGroupShared() {
+                return field.field
+            }
+            guard let receiver = field.receiver else {
+                return none
+            }
+            return Binder.rootGroupShared(receiver)
+        }
+        if let access = expression as? BoundArrayAccessExpression {
+            return Binder.rootGroupShared(access.receiver)
+        }
+        return none
+    }
+
+    fn isInsideInitializerOf(_ field: FieldSymbol) -> Bool {
+        guard let method = containingMember() as? MethodSymbol else {
+            return false
+        }
+        guard let owner = method.containingSymbol else {
+            return false
+        }
+        guard let fieldOwner = field.containingSymbol else {
+            return false
+        }
+        return method.methodKind == .Constructor && owner === fieldOwner
+    }
+
+    // ---- Composite expressions ------------------------------------------------
+
+    fn bindConditional(_ syntax: ConditionalExpressionSyntax) -> BoundExpression {
+        let condition = bindCondition(syntax.condition)
+        let whenTrue = bindValue(syntax.whenTrue)
+        let whenFalse = bindValue(syntax.whenFalse)
+        var common: TypeSymbol = ErrorTypeSymbol.instance
+        if let found = Conversions.findCommonType(whenTrue.type(), whenFalse.type()) {
+            common = found
+        } else if !whenTrue.type().isErrorType && !whenFalse.type().isErrorType {
+            report(SemanticDiagnostics.cannotConvert, syntax.node, [whenFalse.type().toDisplayString(), whenTrue.type().toDisplayString()])
+        }
+        return BoundConditionalExpression(syntax.node, condition, convert(whenTrue, common, syntax.whenTrue.node), convert(whenFalse, common, syntax.whenFalse.node), common)
+    }
+
+    fn bindRange(_ syntax: RangeExpressionSyntax) -> BoundExpression {
+        let left = bindValue(syntax.left)
+        let right = bindValue(syntax.right)
+        var element: TypeSymbol = ErrorTypeSymbol.instance
+        if let found = Conversions.findCommonType(left.type(), right.type()) {
+            element = found
+        } else if !left.type().isErrorType && !right.type().isErrorType {
+            report(SemanticDiagnostics.cannotConvert, syntax.node, [right.type().toDisplayString(), left.type().toDisplayString()])
+        }
+        return BoundRangeExpression(syntax.node, convert(left, element, syntax.left.node), convert(right, element, syntax.right.node), SequenceTypeSymbol(element))
+    }
+
+    fn bindTuple(_ syntax: TupleExpressionSyntax) -> BoundExpression {
+        var elements: BoundExpression[>..] = []
+        var types: TypeSymbol[>..] = []
+        var names: String?[>..] = []
+        for argument in syntax.arguments {
+            let bound = bindValue(argument.expression)
+            elements.append(bound)
+            types.append(bound.type())
+            names.append(argument.nameColon?.name?.identifier?.text)
+        }
+        return BoundTupleExpression(syntax.node, elements, TupleTypeSymbol(types, names))
+    }
+
+    // The literal's own length is what makes it a sized array, and what lets
+    // a spread be flattened; it is lost the moment one contribution's is.
+    fn bindCollection(_ syntax: CollectionExpressionSyntax) -> BoundExpression {
+        var elements: BoundCollectionElement[>..] = []
+        var elementType: TypeSymbol? = none
+        var length: Int? = 0
+        for element in syntax.elements {
+            var expression: ExpressionSyntax? = none
+            var isSpread = false
+            if let value = element.asExpressionElement {
+                expression = value.expression
+            } else if let spread = element.asSpreadElement {
+                expression = spread.expression
+                isSpread = true
+            }
+            guard let given = expression else {
+                continue
+            }
+            let bound = bindValue(given)
+            // A spread contributes its element type and its own count.
+            var spreadOf: ArrayTypeSymbol? = none
+            if isSpread {
+                spreadOf = bound.type() as? ArrayTypeSymbol
+            }
+            let contributed = spreadOf?.elementType ?? bound.type()
+            elements.append(BoundCollectionElement(bound, isSpread: isSpread))
+            let contribution: Int? = isSpread ? spreadOf?.length : 1
+            if let total = length {
+                if let added = contribution {
+                    length = total + added
+                } else {
+                    length = none
+                }
+            }
+            if let previous = elementType {
+                elementType = Conversions.findCommonType(previous, contributed)
+            } else {
+                elementType = contributed
+            }
+            if elementType == none {
+                report(SemanticDiagnostics.cannotConvert, given.node, [contributed.toDisplayString(), "the element type"])
+                elementType = ErrorTypeSymbol.instance
+            }
+        }
+        // Nothing contributed: nothing to infer from, and no context.
+        guard let type = elementType else {
+            report(SemanticDiagnostics.emptyCollectionHasNoElementType, syntax.node)
+            return BoundCollectionExpression(syntax.node, elements, ArrayTypeSymbol(ErrorTypeSymbol.instance, rank: 1, length: length))
+        }
+        return BoundCollectionExpression(syntax.node, elements, ArrayTypeSymbol(type, rank: 1, length: length))
+    }
+
+    /// The expression's type, its diagnostics dropped: what a declaration
+    /// with no annotation takes.
+    public fn inferType(_ syntax: ExpressionSyntax) -> TypeSymbol {
+        let speculative = BindingContext(compilation, DiagnosticBag())
+        return ContextBinder(self, speculative).bindExpression(syntax).type()
+    }
+}

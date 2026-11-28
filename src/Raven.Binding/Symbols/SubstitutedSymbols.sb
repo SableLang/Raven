@@ -1,0 +1,219 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.Binding
+
+import Sable.Syntax
+
+/// A generic definition's members seen through a constructed type: the same
+/// members, their types with the arguments put in.
+public enum SubstitutedSymbols {
+    /// The member as a member of the container, through the map.
+    public static fn substitute(_ member: Symbol, _ container: Symbol, _ map: TypeMap) -> Symbol {
+        if let field = member as? FieldSymbol {
+            return SubstitutedFieldSymbol(field, container, map)
+        }
+        if let property = member as? PropertySymbol {
+            return SubstitutedPropertySymbol(property, container, map)
+        }
+        if let method = member as? MethodSymbol {
+            return SubstitutedMethodSymbol(method, container, map, [])
+        }
+        return member
+    }
+}
+
+/// A field of a constructed type.
+public final class SubstitutedFieldSymbol: FieldSymbol {
+    /// The definition's field.
+    public let originalDefinition: FieldSymbol
+    let fieldType: TypeSymbol
+
+    public init(_ definition: FieldSymbol, _ container: Symbol, _ map: TypeMap) {
+        self.originalDefinition = definition
+        self.fieldType = map.substitute(definition.type())
+        super.init(name: definition.name, containingSymbol: container)
+    }
+
+    public override fn type() -> TypeSymbol {
+        return fieldType
+    }
+
+    public override fn isReadOnly() -> Bool {
+        return originalDefinition.isReadOnly()
+    }
+
+    public override fn isConst() -> Bool {
+        return originalDefinition.isConst()
+    }
+
+    public override fn constantValue() -> ConstantValue? {
+        return originalDefinition.constantValue()
+    }
+
+    public override fn resourceKind() -> ResourceKind {
+        return originalDefinition.resourceKind()
+    }
+
+    public override fn semanticName() -> String? {
+        return originalDefinition.semanticName()
+    }
+
+    public override fn interpolation() -> InterpolationMode {
+        return originalDefinition.interpolation()
+    }
+
+    public override fn isStatic() -> Bool {
+        return originalDefinition.isStatic()
+    }
+
+    public override fn declaringSyntax() -> SyntaxNode? {
+        return originalDefinition.declaringSyntax()
+    }
+}
+
+/// A property of a constructed type.
+public final class SubstitutedPropertySymbol: PropertySymbol {
+    var parameterList: ParameterSymbol[>..] = []
+    let propertyType: TypeSymbol
+
+    /// The definition's property.
+    public let originalDefinition: PropertySymbol
+
+    public init(_ definition: PropertySymbol, _ container: Symbol, _ map: TypeMap) {
+        self.originalDefinition = definition
+        self.propertyType = map.substitute(definition.type())
+        super.init(name: definition.name, containingSymbol: container)
+        var made: ParameterSymbol[>..] = []
+        for parameter in definition.parameters() {
+            made.append(SubstitutedParameterSymbol(parameter, self, map))
+        }
+        parameterList = made
+    }
+
+    public override fn type() -> TypeSymbol {
+        return propertyType
+    }
+
+    public override fn hasGetter() -> Bool {
+        return originalDefinition.hasGetter()
+    }
+
+    public override fn hasSetter() -> Bool {
+        return originalDefinition.hasSetter()
+    }
+
+    public override fn parameters() -> ParameterSymbol[>..] {
+        return parameterList
+    }
+
+    public override fn isStatic() -> Bool {
+        return originalDefinition.isStatic()
+    }
+
+    public override fn declaringSyntax() -> SyntaxNode? {
+        return originalDefinition.declaringSyntax()
+    }
+}
+
+/// A method of a constructed type, or a generic method given its type
+/// arguments.
+public final class SubstitutedMethodSymbol: MethodSymbol {
+    var parameterList: ParameterSymbol[>..] = []
+    let result: TypeSymbol
+
+    /// The definition's method.
+    public let originalDefinition: MethodSymbol
+    /// The type arguments it was given, if it is a generic method's.
+    public let typeArguments: TypeSymbol[>..]
+
+    public init(_ definition: MethodSymbol, _ container: Symbol?, _ map: TypeMap, _ typeArguments: TypeSymbol[:]) {
+        self.originalDefinition = definition
+        self.result = map.substitute(definition.returnType())
+        self.typeArguments = typeArguments.toArray()
+        super.init(name: definition.name, containingSymbol: container, methodKind: definition.methodKind)
+        var made: ParameterSymbol[>..] = []
+        for parameter in definition.parameters() {
+            made.append(SubstitutedParameterSymbol(parameter, self, map))
+        }
+        parameterList = made
+    }
+
+    public override fn returnType() -> TypeSymbol {
+        return result
+    }
+
+    public override fn parameters() -> ParameterSymbol[>..] {
+        return parameterList
+    }
+
+    public override fn typeParameters() -> TypeParameterSymbol[>..] {
+        return originalDefinition.typeParameters()
+    }
+
+    public override fn stage() -> ShaderStage {
+        return originalDefinition.stage()
+    }
+
+    public override fn semanticName() -> String? {
+        return originalDefinition.semanticName()
+    }
+
+    public override fn noContraction() -> Bool {
+        return originalDefinition.noContraction()
+    }
+
+    public override fn isStatic() -> Bool {
+        return originalDefinition.isStatic()
+    }
+
+    public override fn declaringSyntax() -> SyntaxNode? {
+        return originalDefinition.declaringSyntax()
+    }
+}
+
+/// A parameter of a substituted method or property.
+public final class SubstitutedParameterSymbol: ParameterSymbol {
+    let parameterType: TypeSymbol
+
+    /// The definition's parameter.
+    public let originalDefinition: ParameterSymbol
+
+    public init(_ definition: ParameterSymbol, _ container: Symbol, _ map: TypeMap) {
+        self.originalDefinition = definition
+        self.parameterType = map.substitute(definition.type())
+        super.init(name: definition.name, containingSymbol: container)
+    }
+
+    public override fn type() -> TypeSymbol {
+        return parameterType
+    }
+
+    public override fn ordinal() -> Int {
+        return originalDefinition.ordinal()
+    }
+
+    public override fn hasDefaultValue() -> Bool {
+        return originalDefinition.hasDefaultValue()
+    }
+
+    public override fn defaultValue() -> ConstantValue? {
+        return originalDefinition.defaultValue()
+    }
+
+    public override fn semanticName() -> String? {
+        return originalDefinition.semanticName()
+    }
+
+    public override fn interpolation() -> InterpolationMode {
+        return originalDefinition.interpolation()
+    }
+
+    public override fn refKind() -> RefKind {
+        return originalDefinition.refKind()
+    }
+
+    public override fn declaringSyntax() -> SyntaxNode? {
+        return originalDefinition.declaringSyntax()
+    }
+}

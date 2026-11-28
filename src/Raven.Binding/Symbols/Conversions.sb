@@ -1,0 +1,206 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.Binding
+
+/// What a conversion is.
+@derive(Equatable, Hashable, Debug)
+public enum ConversionKind {
+    None
+    Identity
+    ImplicitNumeric
+    ImplicitConstant
+    ImplicitSplat
+    ImplicitReference
+    ExplicitNumeric
+    ExplicitReference
+    ExplicitEnumeration
+}
+
+/// How a value of one type becomes another, and what that costs overload
+/// resolution.
+///
+/// ```sable
+/// let widen = Conversions.classify(BuiltInTypes.int, BuiltInTypes.float)
+/// assert(widen.kind == .ImplicitNumeric && widen.isImplicit && widen.cost == 1)
+/// assert(!Conversions.classify(BuiltInTypes.float, BuiltInTypes.int).isImplicit)
+/// ```
+@derive(Equatable, Hashable, Debug)
+public struct Conversion: Formattable {
+    public static var noConversion: Conversion => Conversion(.None)
+    public static var identity: Conversion => Conversion(.Identity)
+
+    public let kind: ConversionKind
+
+    public init(_ kind: ConversionKind) {
+        self.kind = kind
+    }
+
+    public var exists: Bool => kind != .None
+
+    public var isImplicit: Bool {
+        get {
+            return match kind {
+                case .Identity, .ImplicitNumeric, .ImplicitConstant, .ImplicitSplat, .ImplicitReference => true
+                default                                                                                 => false
+            }
+        }
+    }
+
+    public var isIdentity: Bool => kind == .Identity
+
+    /// Its cost to overload resolution, the cheapest candidate winning.
+    public var cost: Int {
+        get {
+            return match kind {
+                case .Identity          => 0
+                case .ImplicitNumeric   => 1
+                case .ImplicitConstant  => 1
+                case .ImplicitSplat     => 3
+                case .ImplicitReference => 4
+                default                 => Int.max
+            }
+        }
+    }
+
+    public fn format(_ spec: FormatSpec) -> String {
+        return spec.padded("\(kind)")
+    }
+}
+
+/// The conversions between types.
+///
+/// ```sable
+/// assert(Conversions.findCommonType(BuiltInTypes.int2, BuiltInTypes.float2)! === BuiltInTypes.float2)
+/// assert(Conversions.classify(BuiltInTypes.float, BuiltInTypes.float3).kind == .ImplicitSplat)
+/// ```
+public enum Conversions {
+    // int and uint widen to float and double, float to double.
+    static fn isImplicitScalar(_ source: SpecialType, _ target: SpecialType) -> Bool {
+        return match source {
+            case .Int, .UInt => target == .Float || target == .Double
+            case .Float      => target == .Double
+            default          => false
+        }
+    }
+
+    static fn isNumericScalar(_ type: SpecialType) -> Bool {
+        return match type {
+            case .Int, .UInt, .Float, .Double, .Int64, .UInt64 => true
+            default                                            => false
+        }
+    }
+
+    /// How the source converts to the target.
+    public static fn classify(_ source: TypeSymbol, _ target: TypeSymbol) -> Conversion {
+        // An unresolved type already produced a diagnostic; let it convert
+        // anywhere so a single mistake reports once.
+        if source.isErrorType || target.isErrorType {
+            return Conversion.identity
+        }
+        if source.equals(target) {
+            return Conversion.identity
+        }
+        if source.isVoid || target.isVoid {
+            return Conversion.noConversion
+        }
+        let numeric = classifyNumeric(source, target)
+        if numeric.exists {
+            return numeric
+        }
+        // An enum and its underlying integer.
+        let targetIntegral = target.specialType == .Int || target.specialType == .UInt
+        let sourceIntegral = source.specialType == .Int || source.specialType == .UInt
+        if (source.typeKind == .Enum && targetIntegral) || (target.typeKind == .Enum && sourceIntegral) {
+            return Conversion(.ExplicitEnumeration)
+        }
+        if source.isSubtypeOf(target) {
+            return Conversion(.ImplicitReference)
+        }
+        if target.isSubtypeOf(source) {
+            return Conversion(.ExplicitReference)
+        }
+        return Conversion.noConversion
+    }
+
+    /// Whether the source converts to the target without being asked.
+    public static fn hasImplicitConversion(_ source: TypeSymbol, _ target: TypeSymbol) -> Bool {
+        let conversion = classify(source, target)
+        return conversion.exists && conversion.isImplicit
+    }
+
+    /// The type both convert to, or none.
+    public static fn findCommonType(_ left: TypeSymbol, _ right: TypeSymbol) -> TypeSymbol? {
+        if left.equals(right) {
+            return left
+        }
+        if hasImplicitConversion(left, right) {
+            return right
+        }
+        if hasImplicitConversion(right, left) {
+            return left
+        }
+        // int2 + float2 -> float2: no conversion either way when the component
+        // types widen in opposite directions, so widen componentwise.
+        if let leftVector = left as? PrimitiveTypeSymbol {
+            if let rightVector = right as? PrimitiveTypeSymbol {
+                if leftVector.typeKind == .Vector && rightVector.typeKind == .Vector && leftVector.componentCount == rightVector.componentCount {
+                    guard let component = findCommonScalar(leftVector.componentSpecialType, rightVector.componentSpecialType) else {
+                        return none
+                    }
+                    // GAP: optional-class-upcast (unwrapped to be returned as a `TypeSymbol?`).
+                    if let vector = BuiltInTypes.vector(component, leftVector.componentCount) {
+                        return vector
+                    }
+                    return none
+                }
+            }
+        }
+        return none
+    }
+
+    static fn findCommonScalar(_ left: SpecialType, _ right: SpecialType) -> SpecialType? {
+        if left == right {
+            return left
+        }
+        if isImplicitScalar(left, right) {
+            return right
+        }
+        if isImplicitScalar(right, left) {
+            return left
+        }
+        return none
+    }
+
+    static fn classifyNumeric(_ source: TypeSymbol, _ target: TypeSymbol) -> Conversion {
+        guard let from = source as? PrimitiveTypeSymbol else {
+            return Conversion.noConversion
+        }
+        guard let to = target as? PrimitiveTypeSymbol else {
+            return Conversion.noConversion
+        }
+        let fromScalar = from.typeKind == .Scalar
+        let toScalar = to.typeKind == .Scalar
+        if fromScalar && toScalar {
+            if isImplicitScalar(from.specialType, to.specialType) {
+                return Conversion(.ImplicitNumeric)
+            }
+            return isNumericScalar(from.specialType) && isNumericScalar(to.specialType) ? Conversion(.ExplicitNumeric) : Conversion.noConversion
+        }
+        // A scalar to a vector: broadcast, if the component widens implicitly.
+        if fromScalar && to.typeKind == .Vector {
+            let component = to.componentSpecialType
+            if from.specialType == component || isImplicitScalar(from.specialType, component) {
+                return Conversion(.ImplicitSplat)
+            }
+            return isNumericScalar(from.specialType) && isNumericScalar(component) ? Conversion(.ExplicitNumeric) : Conversion.noConversion
+        }
+        if from.typeKind == .Vector && to.typeKind == .Vector && from.componentCount == to.componentCount {
+            if isImplicitScalar(from.componentSpecialType, to.componentSpecialType) {
+                return Conversion(.ImplicitNumeric)
+            }
+            return isNumericScalar(from.componentSpecialType) && isNumericScalar(to.componentSpecialType) ? Conversion(.ExplicitNumeric) : Conversion.noConversion
+        }
+        return Conversion.noConversion
+    }
+}

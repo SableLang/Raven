@@ -1,0 +1,176 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.Binding
+
+/// The built-in functions (`dot`, `normalize`, `mul`, `atomicAdd` …), each
+/// name a set of overloads that overload resolution picks from.
+///
+/// ```sable
+/// assert(Intrinsics.isIntrinsic("normalize") && !Intrinsics.isIntrinsic("normalise"))
+/// assert(Intrinsics.lookup("cross").count == 1)
+/// assert(Intrinsics.isAtomic("atomicAdd") && Intrinsics.isBarrier("barrier"))
+/// ```
+public enum Intrinsics {
+    static let byName: [String: MethodSymbol[>..]] = Intrinsics.make()
+
+    /// Every intrinsic, a name's overloads together.
+    public static var all: MethodSymbol[>..] {
+        get {
+            var methods: MethodSymbol[>..] = []
+            for (_, overloads) in Intrinsics.byName {
+                methods.append(contentsOf: overloads)
+            }
+            return methods
+        }
+    }
+
+    /// The overloads of that name, or none.
+    public static fn lookup(_ name: String) -> MethodSymbol[>..] {
+        return Intrinsics.byName[name] ?? []
+    }
+
+    public static fn isIntrinsic(_ name: String) -> Bool {
+        return Intrinsics.byName[name] != none
+    }
+
+    public static fn isBarrier(_ name: String) -> Bool {
+        return name == "barrier" || name == "memoryBarrierShared"
+    }
+
+    public static fn isAtomic(_ name: String) -> Bool {
+        return name.hasPrefix("atomic") && isIntrinsic(name)
+    }
+
+    static fn method(_ name: String, _ returnType: TypeSymbol, _ parameters: (String, TypeSymbol)[:]) -> MethodSymbol {
+        return SynthesizedMethodSymbol(none, name, returnType, parameters)
+    }
+
+    static fn make() -> [String: MethodSymbol[>..]] {
+        let floatTypes: PrimitiveTypeSymbol[>..] = [BuiltInTypes.float, BuiltInTypes.float2, BuiltInTypes.float3, BuiltInTypes.float4]
+        let intTypes: PrimitiveTypeSymbol[>..] = [BuiltInTypes.int, BuiltInTypes.int2, BuiltInTypes.int3, BuiltInTypes.int4]
+        let boolVectors: PrimitiveTypeSymbol[>..] = [BuiltInTypes.bool2, BuiltInTypes.bool3, BuiltInTypes.bool4]
+        let floatUnary: String[>..] = ["abs", "sign", "floor", "ceil", "round", "trunc", "frac", "saturate", "sqrt", "rsqrt", "exp", "exp2", "log", "log2", "sin", "cos", "tan", "asin", "acos", "atan", "radians", "degrees", "ddx", "ddy"]
+        let floatBinary: String[>..] = ["min", "max", "pow", "atan2", "mod", "step"]
+        let float = BuiltInTypes.float
+        var methods: MethodSymbol[>..] = []
+        for name in floatUnary {
+            for type in floatTypes {
+                methods.append(method(name, type, [typed("x", type)]))
+            }
+        }
+        // abs, min, max and clamp also make sense on integers.
+        for type in intTypes {
+            methods.append(method("abs", type, [typed("x", type)]))
+            methods.append(method("sign", BuiltInTypes.int, [typed("x", type)]))
+            methods.append(method("min", type, [typed("a", type), typed("b", type)]))
+            methods.append(method("max", type, [typed("a", type), typed("b", type)]))
+            methods.append(method("clamp", type, [typed("x", type), typed("min", type), typed("max", type)]))
+        }
+        for name in floatBinary {
+            for type in floatTypes {
+                methods.append(method(name, type, [typed("a", type), typed("b", type)]))
+            }
+        }
+        for type in floatTypes {
+            methods.append(method("clamp", type, [typed("x", type), typed("min", type), typed("max", type)]))
+            methods.append(method("lerp", type, [typed("a", type), typed("b", type), typed("t", type)]))
+            methods.append(method("mix", type, [typed("a", type), typed("b", type), typed("t", type)]))
+            methods.append(method("smoothstep", type, [typed("edge0", type), typed("edge1", type), typed("x", type)]))
+            methods.append(method("length", float, [typed("x", type)]))
+            methods.append(method("distance", float, [typed("a", type), typed("b", type)]))
+            methods.append(method("dot", float, [typed("a", type), typed("b", type)]))
+            methods.append(method("normalize", type, [typed("x", type)]))
+            methods.append(method("reflect", type, [typed("incident", type), typed("normal", type)]))
+            methods.append(method("refract", type, [typed("incident", type), typed("normal", type), typed("eta", float)]))
+        }
+        methods.append(method("cross", BuiltInTypes.float3, [typed("a", BuiltInTypes.float3), typed("b", BuiltInTypes.float3)]))
+        for type in boolVectors {
+            methods.append(method("all", BuiltInTypes.bool, [typed("x", type)]))
+            methods.append(method("any", BuiltInTypes.bool, [typed("x", type)]))
+        }
+        addMatrixIntrinsics(&methods)
+        addBitCastIntrinsics(&methods)
+        addAtomicIntrinsics(&methods)
+        // Barriers.
+        methods.append(method("barrier", BuiltInTypes.void, []))
+        methods.append(method("memoryBarrierShared", BuiltInTypes.void, []))
+        // Grouped by name, the names in the order they first appear.
+        var byName: [String: MethodSymbol[>..]] = [:]
+        for m in methods {
+            var overloads = byName[m.name] ?? []
+            overloads.append(m)
+            byName[m.name] = overloads
+        }
+        return byName
+    }
+
+    static fn matrices() -> PrimitiveTypeSymbol[>..] {
+        return [BuiltInTypes.mat2, BuiltInTypes.mat2x3, BuiltInTypes.mat2x4, BuiltInTypes.mat3, BuiltInTypes.mat3x2, BuiltInTypes.mat3x4, BuiltInTypes.mat4, BuiltInTypes.mat4x2, BuiltInTypes.mat4x3]
+    }
+
+    static fn findMatrix(_ rows: Int, _ columns: Int) -> PrimitiveTypeSymbol? {
+        for m in matrices() {
+            if m.rows == rows && m.columns == columns {
+                return m
+            }
+        }
+        return none
+    }
+
+    static fn addMatrixIntrinsics(_ methods: inout MethodSymbol[>..]) {
+        for matrix in matrices() {
+            // transpose(matRxC) -> matCxR
+            if let transposed = findMatrix(matrix.columns, matrix.rows) {
+                methods.append(method("transpose", transposed, [typed("m", matrix)]))
+            }
+            methods.append(method("mul", matrix, [typed("m", matrix), typed("s", BuiltInTypes.float)]))
+            // mul(matRxC, vecC) -> vecR and mul(vecR, matRxC) -> vecC, named for
+            // their lane counts.
+            if let vecC = BuiltInTypes.vector(.Float, matrix.columns) {
+                if let vecR = BuiltInTypes.vector(.Float, matrix.rows) {
+                    methods.append(method("mul", vecR, [typed("m", matrix), typed("v", vecC)]))
+                    methods.append(method("mul", vecC, [typed("v", vecR), typed("m", matrix)]))
+                }
+            }
+            // mul(matRxK, matKxC) -> matRxC
+            for other in matrices() {
+                if matrix.columns != other.rows {
+                    continue
+                }
+                if let product = findMatrix(matrix.rows, other.columns) {
+                    methods.append(method("mul", product, [typed("a", matrix), typed("b", other)]))
+                }
+            }
+        }
+    }
+
+    static fn addBitCastIntrinsics(_ methods: inout MethodSymbol[>..]) {
+        let components: SpecialType[>..] = [.Float, .Int, .UInt]
+        let targets: (String, SpecialType)[>..] = [("asfloat", .Float), ("asint", .Int), ("asuint", .UInt)]
+        for (name, target) in targets {
+            for lanes in 1...4 {
+                guard let returnType = BuiltInTypes.vector(target, lanes) else {
+                    continue
+                }
+                for component in components {
+                    if let parameter = BuiltInTypes.vector(component, lanes) {
+                        methods.append(method(name, returnType, [typed("x", parameter)]))
+                    }
+                }
+            }
+        }
+    }
+
+    static fn addAtomicIntrinsics(_ methods: inout MethodSymbol[>..]) {
+        let binary: String[>..] = ["atomicAdd", "atomicMin", "atomicMax", "atomicAnd", "atomicOr", "atomicXor", "atomicExchange"]
+        let types: PrimitiveTypeSymbol[>..] = [BuiltInTypes.int, BuiltInTypes.uint, BuiltInTypes.int64, BuiltInTypes.uint64]
+        for type in types {
+            for name in binary {
+                methods.append(method(name, type, [typed("target", type), typed("value", type)]))
+            }
+            // Comparand before value, as GLSL's atomicCompSwap orders them.
+            methods.append(method("atomicCompareExchange", type, [typed("target", type), typed("comparand", type), typed("value", type)]))
+        }
+    }
+}

@@ -1,0 +1,315 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.Binding
+
+import Raven.Diagnostics
+import Raven.Parsing
+import Raven.Syntax
+import Sable.Syntax
+
+/// A type a source file declares: a shader, struct, protocol or enum.
+///
+/// Its type parameters, bases and members are made on first use, so a type
+/// may name one declared after it, and a member's signature may name its
+/// own type. The checks that read other types (`ensureValidated`) run once
+/// every type of a tree has resolved its signature.
+///
+/// ```sable
+/// let tree = RavenSyntaxTree.parse("package A\n\nstruct Base {\n    val count: int\n}\n\nstruct Derived: Base {\n    val scale: float\n}\n")
+/// let types = Compilation.create("Test", [tree]).getAllTypes()
+/// assert(types[1].name == "Derived" && types[1].baseType()! === types[0])
+/// assert(types[1].getMembers().count == 1 && types[1].typeKind == TypeKind.Struct)
+/// ```
+public final class SourceNamedTypeSymbol: NamedTypeSymbol {
+    let outerBinder: Binder
+    var nested: SourceNamedTypeSymbol[>..] = []
+    var resolvedBase: NamedTypeSymbol? = none
+    var basesResolved: Bool = false
+    var membersByName: [String: Symbol[>..]]? = none
+    var memberList: Symbol[>..]? = none
+    var protocols: NamedTypeSymbol[>..] = []
+    var resolvingBases: Bool = false
+    var scope: NamedTypeBinder? = none
+    var typeParameterConstraintsResolved: Bool = false
+    var typeParameterList: TypeParameterSymbol[>..]? = none
+    var validated: Bool = false
+
+    /// What its declaration says.
+    public let declaration: TypeDeclarationInfo
+
+    init(_ container: Symbol, _ declaration: TypeDeclarationInfo, _ outerBinder: Binder) {
+        self.declaration = declaration
+        self.outerBinder = outerBinder
+        super.init(name: declaration.name, containingSymbol: container, typeKind: declaration.kind)
+    }
+
+    public override fn declaringSyntax() -> SyntaxNode? {
+        return declaration.syntax.node
+    }
+
+    public override fn isStatic() -> Bool {
+        return DeclarationFacts.has(declaration.modifiers, .StaticKeyword)
+    }
+
+    public override fn typeParameters() -> TypeParameterSymbol[>..] {
+        ensureTypeParameters()
+        return typeParameterList!
+    }
+
+    public override fn baseType() -> NamedTypeSymbol? {
+        ensureBases()
+        return resolvedBase
+    }
+
+    public override fn interfaces() -> NamedTypeSymbol[>..] {
+        ensureBases()
+        return protocols
+    }
+
+    /// The types declared inside it.
+    public var nestedTypes: SourceNamedTypeSymbol[>..] {
+        get {
+            ensureMembers()
+            return nested
+        }
+    }
+
+    /// Its entry points: the methods with a stage attribute.
+    public var entryPoints: MethodSymbol[>..] {
+        get {
+            var found: MethodSymbol[>..] = []
+            for member in getMembers() {
+                if let method = member as? MethodSymbol {
+                    if method.stage() != .None {
+                        found.append(method)
+                    }
+                }
+            }
+            return found
+        }
+    }
+
+    /// The scope its members bind in: its type parameters and members, then
+    /// its file's.
+    public var typeBinder: Binder {
+        get {
+            if let made = scope {
+                return made
+            }
+            let made = NamedTypeBinder(outerBinder, self)
+            scope = made
+            return made
+        }
+    }
+
+    public override fn getMembers() -> Symbol[>..] {
+        ensureMembers()
+        return memberList!
+    }
+
+    public override fn getMembers(_ name: String) -> Symbol[>..] {
+        ensureMembers()
+        return membersByName![name] ?? []
+    }
+
+    fn ensureTypeParameters() {
+        if typeParameterList == none {
+            var parameters: TypeParameterSymbol[>..] = []
+            if let list = declaration.typeParameterList {
+                var ordinal = 0
+                for parameter in list.parameters {
+                    // A `val` parameter is a constant, not a type: it is a member,
+                    // and does not count towards arity.
+                    if parameter.valKeyword != none {
+                        continue
+                    }
+                    parameters.append(TypeParameterSymbol(self, parameter.identifier.text, ordinal, syntax: parameter.node))
+                    ordinal += 1
+                }
+            }
+            typeParameterList = parameters
+        }
+        if typeParameterConstraintsResolved || typeParameterList!.isEmpty {
+            return
+        }
+        typeParameterConstraintsResolved = true
+        ConstraintResolution.apply(typeParameterList!, declaration.constraintClauses, typeBinder)
+    }
+
+    fn ensureBases() {
+        if basesResolved || resolvingBases {
+            return
+        }
+        resolvingBases = true
+        var found: NamedTypeSymbol[>..] = []
+        if let list = declaration.baseList {
+            for entry in list.types {
+                guard let resolved = typeBinder.bindType(entry.type) as? NamedTypeSymbol else {
+                    continue
+                }
+                if resolved.isErrorType {
+                    continue
+                }
+                if resolved.originalDefinition() === self {
+                    outerBinder.diagnostics.add(SemanticDiagnostics.cyclicBaseType, outerBinder.location(entry.type.node), [name])
+                    continue
+                }
+                if resolved.typeKind == .Protocol {
+                    found.append(resolved)
+                } else if resolvedBase == none {
+                    resolvedBase = resolved
+                } else {
+                    found.append(resolved)
+                }
+            }
+        }
+        protocols = found
+        // A base list that ends up pointing back here would make lookup loop;
+        // drop it and report once.
+        if let base = resolvedBase {
+            if containsSelf(base) {
+                outerBinder.diagnostics.add(SemanticDiagnostics.cyclicBaseType, outerBinder.location(declaration.identifier), [name])
+                resolvedBase = none
+            }
+        }
+        resolvingBases = false
+        basesResolved = true
+    }
+
+    fn containsSelf(_ candidate: NamedTypeSymbol) -> Bool {
+        var current: NamedTypeSymbol? = candidate
+        while let type = current {
+            if type.originalDefinition() === self {
+                return true
+            }
+            current = type.baseType()
+        }
+        return false
+    }
+
+    fn ensureMembers() {
+        if memberList != none {
+            return
+        }
+        let built = buildMembers()
+        // Published before validating: the checks read member signatures,
+        // which resolve types through this type's own scope.
+        memberList = built
+        var byName: [String: Symbol[>..]] = [:]
+        for member in built {
+            var group = byName[member.name] ?? []
+            group.append(member)
+            byName[member.name] = group
+        }
+        membersByName = byName
+        reportDuplicates()
+        // Every enum member's value, so a bad initializer (RVN2094) or a cycle
+        // is reported even when nothing reads the member.
+        for member in built {
+            if let enumMember = member as? SourceEnumMemberSymbol {
+                _ = enumMember.constantValue()
+            }
+        }
+    }
+
+    fn buildMembers() -> Symbol[>..] {
+        var result: Symbol[>..] = []
+        // `val` type parameters first: declared in the signature, they are in
+        // scope for every member below.
+        if let list = declaration.typeParameterList {
+            var ordinal = 0
+            for parameter in list.parameters {
+                if parameter.valKeyword != none {
+                    result.append(SourceValueParameterSymbol(self, parameter, ordinal, typeBinder))
+                    ordinal += 1
+                }
+            }
+        }
+        for member in declaration.members {
+            if let field = member.asFieldDeclaration {
+                result.append(SourceFieldSymbol(self, field, typeBinder))
+            } else if member.asPropertyDeclaration != none {
+                result.append(SourcePropertySymbol(self, member, typeBinder))
+            } else if let enumMember = member.asEnumMemberDeclaration {
+                result.append(SourceEnumMemberSymbol(self, enumMember, result.count, typeBinder))
+            } else if member.asMethodDeclaration != none || member.asConstructorDeclaration != none || member.asOperatorDeclaration != none {
+                result.append(SourceMethodSymbol(self, member.node, typeBinder))
+            } else if let info = TypeDeclarationInfo.from(member) {
+                let symbol = SourceNamedTypeSymbol(self, info, typeBinder)
+                nested.append(symbol)
+                result.append(symbol)
+            }
+        }
+        return result
+    }
+
+    fn reportDuplicates() {
+        for (_, group) in membersByName! {
+            if group.count < 2 {
+                continue
+            }
+            // Methods may share a name; anything else may not, and a method may
+            // not share one with a non-method.
+            var seenSignatures: MethodSymbol[>..] = []
+            var seenNonMethod = false
+            for symbol in group {
+                var isDuplicate = false
+                if let method = symbol as? MethodSymbol {
+                    isDuplicate = seenNonMethod || seenSignatures.contains(where: { SourceNamedTypeSymbol.haveSameSignature($0, method) })
+                    seenSignatures.append(method)
+                } else {
+                    isDuplicate = seenNonMethod || !seenSignatures.isEmpty
+                    seenNonMethod = true
+                }
+                if isDuplicate {
+                    reportDuplicate(symbol)
+                }
+            }
+        }
+    }
+
+    fn reportDuplicate(_ symbol: Symbol) {
+        outerBinder.diagnostics.add(SemanticDiagnostics.duplicateDeclaration, locationOf(symbol), [symbol.name])
+    }
+
+    // A member's declaration's location, or nowhere.
+    fn locationOf(_ symbol: Symbol) -> Location {
+        guard let syntax = symbol.declaringSyntax() else {
+            return Location.nowhere
+        }
+        return outerBinder.location(syntax)
+    }
+
+    static fn haveSameSignature(_ left: MethodSymbol, _ right: MethodSymbol) -> Bool {
+        let a = left.parameters()
+        let b = right.parameters()
+        if a.count != b.count || left.arity != right.arity {
+            return false
+        }
+        for i in 0..<a.count {
+            if !a[i].type().equals(b[i].type()) {
+                return false
+            }
+        }
+        return true
+    }
+
+    fn ensureSignatureResolved() {
+        ensureTypeParameters()
+        ensureBases()
+        ensureMembers()
+    }
+
+    /// Runs its checks once: those that read other types, which must not run
+    /// while those types resolve.
+    fn ensureValidated() {
+        if validated {
+            return
+        }
+        validated = true
+        ensureSignatureResolved()
+        reportRecursiveLayoutIssues()
+        reportShaderIssues()
+    }
+}

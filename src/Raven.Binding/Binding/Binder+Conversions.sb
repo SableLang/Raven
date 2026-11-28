@@ -1,0 +1,314 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.Binding
+
+import Raven.Diagnostics
+import Raven.Syntax
+import Sable.Syntax
+
+/// A binary operator's signature: the types its operands are converted to,
+/// and its result's.
+public struct BinaryOperatorSignature {
+    public let leftType: TypeSymbol
+    public let rightType: TypeSymbol
+    public let resultType: TypeSymbol
+
+    public init(_ leftType: TypeSymbol, _ rightType: TypeSymbol, _ resultType: TypeSymbol) {
+        self.leftType = leftType
+        self.rightType = rightType
+        self.resultType = resultType
+    }
+}
+
+extension Binder {
+    // A constant converts where its type would not: a non-negative int to a
+    // uint, an integer to a float, and an integer literal to 64 bits (so
+    // `atomicMax(p, 0)` need not say `uint64(0)`; a variable still must).
+    static fn isConstantConvertible(_ expression: BoundExpression, _ target: TypeSymbol) -> Bool {
+        guard let value = expression.constantValue() else {
+            return false
+        }
+        guard let source = expression.type() as? PrimitiveTypeSymbol else {
+            return false
+        }
+        if source.typeKind != .Scalar || source.specialType == .Bool {
+            return false
+        }
+        guard let destination = target as? PrimitiveTypeSymbol else {
+            return false
+        }
+        if destination.typeKind != .Scalar && destination.typeKind != .Vector {
+            return false
+        }
+        let isInt = value.asInt != none
+        let isUInt = value.asUInt != none
+        let nonNegative = (value.asInt ?? -1) >= 0 || isUInt
+        return match destination.componentSpecialType {
+            // Only a non-negative value may take an unsigned shape.
+            case .UInt => nonNegative
+            // A real constant never silently becomes an integer.
+            case .Int    => isInt || isUInt
+            case .Int64  => isInt || isUInt
+            case .UInt64 => nonNegative
+            case .Float, .Double => match value {
+                case .Int(_), .UInt(_), .Float(_), .Double(_) => true
+                default                                       => false
+            }
+            default => false
+        }
+    }
+
+    /// How the expression converts to the target, a constant's leniency
+    /// counted.
+    public static fn classifyConversion(_ expression: BoundExpression, _ target: TypeSymbol) -> Conversion {
+        let direct = Conversions.classify(expression.type(), target)
+        if direct.exists && direct.isImplicit {
+            return direct
+        }
+        return Binder.isConstantConvertible(expression, target) ? Conversion(.ImplicitConstant) : direct
+    }
+
+    /// The expression converted implicitly to the target, or reported.
+    public fn convert(_ expression: BoundExpression, _ target: TypeSymbol, _ syntax: SyntaxNode) -> BoundExpression {
+        let conversion = Binder.classifyConversion(expression, target)
+        context().recordConversion(syntax, target)
+        if !conversion.exists || !conversion.isImplicit {
+            if !expression.type().isErrorType && !target.isErrorType {
+                report(SemanticDiagnostics.cannotConvert, syntax, [expression.type().toDisplayString(), target.toDisplayString()])
+            }
+            return BoundConversionExpression(syntax, expression, target, Conversion.noConversion)
+        }
+        return conversion.isIdentity ? expression : BoundConversionExpression(syntax, expression, target, conversion)
+    }
+
+    /// The expression converted by a cast, or reported.
+    public fn convertExplicit(_ expression: BoundExpression, _ target: TypeSymbol, _ syntax: SyntaxNode) -> BoundExpression {
+        let conversion = Binder.classifyConversion(expression, target)
+        context().recordConversion(syntax, target)
+        if !conversion.exists {
+            if !expression.type().isErrorType && !target.isErrorType {
+                report(SemanticDiagnostics.noExplicitConversion, syntax, [expression.type().toDisplayString(), target.toDisplayString()])
+            }
+            return BoundConversionExpression(syntax, expression, target, Conversion.noConversion)
+        }
+        return conversion.isIdentity ? expression : BoundConversionExpression(syntax, expression, target, conversion)
+    }
+
+    /// A condition, which is a bool.
+    public fn bindCondition(_ syntax: ExpressionSyntax) -> BoundExpression {
+        let condition = bindValue(syntax)
+        if condition.type().isErrorType || condition.type().specialType == .Bool {
+            return condition
+        }
+        let conversion = Binder.classifyConversion(condition, BuiltInTypes.bool)
+        if conversion.exists && conversion.isImplicit {
+            return BoundConversionExpression(syntax.node, condition, BuiltInTypes.bool, conversion)
+        }
+        report(SemanticDiagnostics.conditionMustBeBool, syntax.node, [condition.type().toDisplayString()])
+        return condition
+    }
+
+    // ---- Operators ------------------------------------------------------------
+
+    static fn resolveLinearAlgebraMultiply(_ left: TypeSymbol, _ right: TypeSymbol) -> BinaryOperatorSignature? {
+        var leftMatrix: PrimitiveTypeSymbol? = none
+        var rightMatrix: PrimitiveTypeSymbol? = none
+        let leftPrimitive = left as? PrimitiveTypeSymbol
+        let rightPrimitive = right as? PrimitiveTypeSymbol
+        if let l = leftPrimitive {
+            if l.typeKind == .Matrix {
+                leftMatrix = l
+            }
+        }
+        if let r = rightPrimitive {
+            if r.typeKind == .Matrix {
+                rightMatrix = r
+            }
+        }
+        if leftMatrix == none && rightMatrix == none {
+            return none
+        }
+        // A matrix by a scalar, either way round, keeps the matrix type.
+        if let m = leftMatrix {
+            if rightPrimitive?.typeKind == .Scalar {
+                return BinaryOperatorSignature(m, BuiltInTypes.float, m)
+            }
+        }
+        if let m = rightMatrix {
+            if leftPrimitive?.typeKind == .Scalar {
+                return BinaryOperatorSignature(BuiltInTypes.float, m, m)
+            }
+        }
+        if let m = leftMatrix {
+            if let column = rightPrimitive {
+                if column.typeKind == .Vector {
+                    if column.componentCount != m.columns {
+                        return none
+                    }
+                    guard let result = BuiltInTypes.vector(.Float, m.rows) else {
+                        return none
+                    }
+                    return BinaryOperatorSignature(m, column, result)
+                }
+            }
+        }
+        if let m = rightMatrix {
+            if let row = leftPrimitive {
+                if row.typeKind == .Vector {
+                    if row.componentCount != m.rows {
+                        return none
+                    }
+                    guard let result = BuiltInTypes.vector(.Float, m.columns) else {
+                        return none
+                    }
+                    return BinaryOperatorSignature(row, m, result)
+                }
+            }
+        }
+        if let a = leftMatrix {
+            if let b = rightMatrix {
+                if a.columns != b.rows {
+                    return none
+                }
+                guard let result = BuiltInTypes.matrix(a.rows, b.columns) else {
+                    return none
+                }
+                return BinaryOperatorSignature(a, b, result)
+            }
+        }
+        return none
+    }
+
+    static fn comparisonResult(_ operandType: TypeSymbol) -> TypeSymbol {
+        if let vector = operandType as? PrimitiveTypeSymbol {
+            if vector.typeKind == .Vector {
+                return BuiltInTypes.vector(.Bool, vector.componentCount) ?? BuiltInTypes.bool
+            }
+        }
+        return BuiltInTypes.bool
+    }
+
+    static fn isBool(_ type: TypeSymbol) -> Bool {
+        return type.specialType == .Bool
+    }
+
+    static fn isBoolLike(_ type: TypeSymbol) -> Bool {
+        guard let primitive = type as? PrimitiveTypeSymbol else {
+            return false
+        }
+        return (primitive.typeKind == .Scalar || primitive.typeKind == .Vector) && primitive.componentSpecialType == .Bool
+    }
+
+    static fn isIntegral(_ type: TypeSymbol) -> Bool {
+        guard let primitive = type as? PrimitiveTypeSymbol else {
+            return false
+        }
+        if primitive.typeKind != .Scalar && primitive.typeKind != .Vector {
+            return false
+        }
+        return match primitive.componentSpecialType {
+            case .Int, .UInt, .Int64, .UInt64 => true
+            default                           => false
+        }
+    }
+
+    /// The binary operator a token's text is, or none.
+    public static fn mapBinaryOperator(_ text: String) -> BinaryOperatorKind? {
+        return match text {
+            case "+"   => .Add
+            case "-"   => .Subtract
+            case "*"   => .Multiply
+            case "/"   => .Divide
+            case "%"   => .Modulo
+            case "<<"  => .LeftShift
+            case ">>"  => .RightShift
+            case ">>>" => .UnsignedRightShift
+            case "&"   => .BitwiseAnd
+            case "|"   => .BitwiseOr
+            case "^"   => .BitwiseXor
+            case "&&"  => .LogicalAnd
+            case "||"  => .LogicalOr
+            case "=="  => .Equal
+            case "!="  => .NotEqual
+            case "<"   => .LessThan
+            case "<="  => .LessThanOrEqual
+            case ">"   => .GreaterThan
+            case ">="  => .GreaterThanOrEqual
+            default    => none
+        }
+    }
+
+    /// The operator a compound assignment (`+=`) applies, or none.
+    public static fn mapCompoundAssignment(_ text: String) -> BinaryOperatorKind? {
+        let count = text.utf8Count
+        if count > 1 && text.hasSuffix("=") {
+            return Binder.mapBinaryOperator(TextSpan(from: 0, to: count - 1).of(text))
+        }
+        return none
+    }
+
+    /// The built-in signature of the operator on those operands, or none.
+    public static fn resolveBinaryOperator(_ kind: BinaryOperatorKind, _ left: TypeSymbol, _ right: TypeSymbol) -> BinaryOperatorSignature? {
+        // An operand that already failed to bind suppresses further errors.
+        if left.isErrorType || right.isErrorType {
+            return BinaryOperatorSignature(left, right, ErrorTypeSymbol.instance)
+        }
+        if kind == .Multiply {
+            if let product = Binder.resolveLinearAlgebraMultiply(left, right) {
+                return product
+            }
+        }
+        return match kind {
+            case .Add, .Subtract, .Multiply, .Divide, .Modulo => Binder.arithmetic(left, right)
+            // The shift amount is independent of the value's type.
+            case .LeftShift, .RightShift, .UnsignedRightShift                   => Binder.isIntegral(left) && Binder.isIntegral(right) ? BinaryOperatorSignature(left, BuiltInTypes.int, left) : none
+            case .BitwiseAnd, .BitwiseOr, .BitwiseXor                           => Binder.bitwise(left, right)
+            case .LogicalAnd, .LogicalOr                                        => Binder.isBool(left) && Binder.isBool(right) ? BinaryOperatorSignature(BuiltInTypes.bool, BuiltInTypes.bool, BuiltInTypes.bool) : none
+            case .Equal, .NotEqual                                              => Binder.comparison(left, right)
+            case .LessThan, .LessThanOrEqual, .GreaterThan, .GreaterThanOrEqual => left.isNumericLike && right.isNumericLike ? Binder.comparison(left, right) : none
+        }
+    }
+
+    static fn arithmetic(_ left: TypeSymbol, _ right: TypeSymbol) -> BinaryOperatorSignature? {
+        if !left.isNumericLike || !right.isNumericLike {
+            return none
+        }
+        guard let common = Conversions.findCommonType(left, right) else {
+            return none
+        }
+        return BinaryOperatorSignature(common, common, common)
+    }
+
+    static fn bitwise(_ left: TypeSymbol, _ right: TypeSymbol) -> BinaryOperatorSignature? {
+        if (Binder.isBoolLike(left) && Binder.isBoolLike(right)) || (Binder.isIntegral(left) && Binder.isIntegral(right)) {
+            guard let common = Conversions.findCommonType(left, right) else {
+                return none
+            }
+            return BinaryOperatorSignature(common, common, common)
+        }
+        return none
+    }
+
+    static fn comparison(_ left: TypeSymbol, _ right: TypeSymbol) -> BinaryOperatorSignature? {
+        guard let common = Conversions.findCommonType(left, right) else {
+            return none
+        }
+        return BinaryOperatorSignature(common, common, Binder.comparisonResult(common))
+    }
+
+    /// The built-in result type of the unary operator on the operand, or
+    /// none.
+    public static fn resolveUnaryOperator(_ kind: UnaryOperatorKind, _ operand: TypeSymbol) -> TypeSymbol? {
+        if operand.isErrorType {
+            return ErrorTypeSymbol.instance
+        }
+        let fits = match kind {
+            case .Plus, .Minus                                                => operand.isNumericLike
+            case .BitwiseNot                                                  => Binder.isIntegral(operand)
+            case .LogicalNot                                                  => Binder.isBoolLike(operand)
+            case .PreIncrement, .PreDecrement, .PostIncrement, .PostDecrement => operand.isNumericLike
+        }
+        return fits ? operand : none
+    }
+}

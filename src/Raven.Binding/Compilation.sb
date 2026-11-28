@@ -1,0 +1,390 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.Binding
+
+// Compilation, Symbols/ and Binding/ are one module because they refer to
+// each other: a source symbol binds its type through a binder, and a binder
+// reads the compilation's namespaces and permutation values.
+
+import Raven.Diagnostics
+import Raven.Parsing
+import Raven.Syntax
+import Raven.Text
+import Sable.Collections
+import Sable.Syntax
+
+/// Syntax trees bound together: their declarations, their bodies, and every
+/// diagnostic. Declarations are made on first use, a tree's bodies when its
+/// semantic model is first asked.
+///
+/// Lowering and emitting (C#'s `Compilation.Lower`, `Emit`) are later
+/// phases'; references to compiled libraries (`RavenReference`) are phase
+/// 5's.
+///
+/// ```sable
+/// let tree = RavenSyntaxTree.parse("package A\n\nshader S {\n    [FragmentShader]\n    func Fragment(): float4 => float4(1)\n}\n", path: "S.rvn")
+/// let compilation = Compilation.create("Test", [tree])
+/// assert(compilation.getDiagnostics().isEmpty)
+/// assert(compilation.getEntryPoints()[0].stage() == .Fragment)
+/// let broken = Compilation.create("Test", [RavenSyntaxTree.parse("package A\n\nstruct S {\n    val x: flaot\n}\n", path: "S.rvn")])
+/// assert("\(broken.getDiagnostics()[0])" == "S.rvn(4,12): error RVN2002: The type or namespace name 'flaot' could not be found")
+/// ```
+public final class Compilation {
+    let declarationDiagnostics: DiagnosticBag = DiagnosticBag()
+    var importBinders: [Int: ImportBinder] = [:]
+    var semanticModels: [Int: SemanticModel] = [:]
+    var typesByTree: [Int: SourceNamedTypeSymbol[>..]] = [:]
+    var treeByRoot: [SyntaxNode: Int] = [:]
+    var declarationContextValue: BindingContext? = none
+    var globalBinderValue: Binder? = none
+    var global: NamespaceSymbol? = none
+    var declarationsBuilt: Bool = false
+    var recursionChecked: Bool = false
+    var reservedNamesChecked: Bool = false
+    var usedKeys: Set<String> = Set<String>()
+
+    /// Its name.
+    public let assemblyName: String
+    /// Its trees, in order.
+    public let syntaxTrees: RavenSyntaxTree[>..]
+    /// What its permutation keys and value parameters are given.
+    public let permutationValues: PermutationValues
+    /// Which shader each compose slot is bound to.
+    public let composeBindings: ComposeBindings
+
+    init(_ assemblyName: String, _ syntaxTrees: RavenSyntaxTree[>..], _ permutationValues: PermutationValues, _ composeBindings: ComposeBindings) {
+        self.assemblyName = assemblyName
+        self.syntaxTrees = syntaxTrees
+        self.permutationValues = permutationValues
+        self.composeBindings = composeBindings
+        for (i, tree) in syntaxTrees.enumerated() {
+            treeByRoot[tree.root] = i
+        }
+    }
+
+    /// A compilation of the trees.
+    public static fn create(_ assemblyName: String, _ syntaxTrees: RavenSyntaxTree[:]) -> Compilation {
+        return Compilation(assemblyName, syntaxTrees.toArray(), PermutationValues.empty, ComposeBindings.empty)
+    }
+
+    /// A compilation of the trees, its permutation keys given those values.
+    public static fn create(_ assemblyName: String, _ permutationValues: PermutationValues, _ syntaxTrees: RavenSyntaxTree[:]) -> Compilation {
+        return Compilation(assemblyName, syntaxTrees.toArray(), permutationValues, ComposeBindings.empty)
+    }
+
+    /// A compilation of the trees, with values and compose bindings.
+    public static fn create(_ assemblyName: String, _ permutationValues: PermutationValues, _ composeBindings: ComposeBindings, _ syntaxTrees: RavenSyntaxTree[:]) -> Compilation {
+        return Compilation(assemblyName, syntaxTrees.toArray(), permutationValues, composeBindings)
+    }
+
+    /// The permutation keys whose values the output read, in order: what a
+    /// cache of its variants is keyed by.
+    public var usedPermutationKeys: String[>..] {
+        get {
+            var keys = usedKeys.toArray()
+            keys.sort(by: { $0 < $1 })
+            return keys
+        }
+    }
+
+    fn recordPermutationUse(_ key: String) {
+        _ = usedKeys.insert(key)
+    }
+
+    /// The global namespace, every package's namespace in it.
+    public var globalNamespace: NamespaceSymbol {
+        get {
+            ensureDeclarations()
+            return global!
+        }
+    }
+
+    /// What binding declarations records.
+    public var declarationContext: BindingContext {
+        get {
+            if let made = declarationContextValue {
+                return made
+            }
+            let made = BindingContext(self, declarationDiagnostics)
+            declarationContextValue = made
+            return made
+        }
+    }
+
+    /// The outermost scope.
+    public var globalBinder: Binder {
+        get {
+            if let made = globalBinderValue {
+                return made
+            }
+            let made = GlobalBinder(declarationContext)
+            globalBinderValue = made
+            return made
+        }
+    }
+
+    fn indexOf(_ tree: RavenSyntaxTree) -> Int {
+        for (i, candidate) in syntaxTrees.enumerated() {
+            if candidate === tree {
+                return i
+            }
+        }
+        fatalError("the tree is not one of the compilation's")
+    }
+
+    /// The semantic model of one of its trees, made once.
+    public fn getSemanticModel(_ syntaxTree: RavenSyntaxTree) -> SemanticModel {
+        return model(indexOf(syntaxTree))
+    }
+
+    fn model(_ index: Int) -> SemanticModel {
+        if let made = semanticModels[index] {
+            return made
+        }
+        let made = SemanticModel(self, syntaxTrees[index])
+        semanticModels[index] = made
+        return made
+    }
+
+    /// Every type its trees declare, a nested one after the type it is in.
+    public fn getAllTypes() -> NamedTypeSymbol[>..] {
+        ensureDeclarations()
+        var result: NamedTypeSymbol[>..] = []
+        for i in 0..<syntaxTrees.count {
+            for type in typesByTree[i] ?? [] {
+                Compilation.collect(type, &result)
+            }
+        }
+        return result
+    }
+
+    static fn collect(_ type: SourceNamedTypeSymbol, _ result: inout NamedTypeSymbol[>..]) {
+        result.append(type)
+        for nested in type.nestedTypes {
+            collect(nested, &result)
+        }
+    }
+
+    /// The types of the libraries it references: none until references are
+    /// ported (phase 5).
+    public fn getReferencedTypes() -> NamedTypeSymbol[>..] {
+        ensureDeclarations()
+        return []
+    }
+
+    /// The top-level types the tree declares.
+    public fn getDeclaredTypes(_ syntaxTree: RavenSyntaxTree) -> NamedTypeSymbol[>..] {
+        return declaredTypes(indexOf(syntaxTree))
+    }
+
+    fn declaredTypes(_ index: Int) -> NamedTypeSymbol[>..] {
+        ensureDeclarations()
+        var result: NamedTypeSymbol[>..] = []
+        for type in typesByTree[index] ?? [] {
+            result.append(type)
+        }
+        return result
+    }
+
+    fn sourceTypes(_ index: Int) -> SourceNamedTypeSymbol[>..] {
+        ensureDeclarations()
+        return typesByTree[index] ?? []
+    }
+
+    /// Every shader's entry points.
+    public fn getEntryPoints() -> MethodSymbol[>..] {
+        var result: MethodSymbol[>..] = []
+        for type in getAllTypes() {
+            if type.typeKind != .Shader {
+                continue
+            }
+            for member in type.getMembers() {
+                if let method = member as? MethodSymbol {
+                    if method.stage() != .None {
+                        result.append(method)
+                    }
+                }
+            }
+        }
+        return result
+    }
+
+    /// Every diagnostic, syntax first found, in the order of file, place and
+    /// code.
+    public fn getDiagnostics() -> Diagnostic[>..] {
+        var all: Diagnostic[>..] = []
+        for tree in syntaxTrees {
+            all.append(contentsOf: tree.diagnostics)
+        }
+        // Binding a tree can force declarations it had not needed yet, so the
+        // trees' diagnostics come before the declarations' are taken.
+        for i in 0..<syntaxTrees.count {
+            all.append(contentsOf: model(i).diagnostics)
+        }
+        reportRecursion()
+        reportGlslBuiltInNames()
+        all.append(contentsOf: declarationDiagnostics.toArray())
+        all.sort(by: { Compilation.before($0, $1) })
+        return all
+    }
+
+    static fn before(_ a: Diagnostic, _ b: Diagnostic) -> Bool {
+        if a.location.filePath != b.location.filePath {
+            return a.location.filePath < b.location.filePath
+        }
+        if a.location.sourceSpan.start != b.location.sourceSpan.start {
+            return a.location.sourceSpan.start < b.location.sourceSpan.start
+        }
+        return a.id < b.id
+    }
+
+    fn reportRecursion() {
+        if recursionChecked {
+            return
+        }
+        recursionChecked = true
+        var bodies: BoundBody[>..] = []
+        for i in 0..<syntaxTrees.count {
+            bodies.append(contentsOf: model(i).getBoundBodies())
+        }
+        RecursionCheck.report(bodies, declarationDiagnostics, self)
+    }
+
+    fn reportGlslBuiltInNames() {
+        if reservedNamesChecked {
+            return
+        }
+        reservedNamesChecked = true
+        for type in getAllTypes() {
+            guard let source = type as? SourceNamedTypeSymbol else {
+                continue
+            }
+            if GlslBuiltIns.isFunctionName(source.name) {
+                declarationDiagnostics.add(SemanticDiagnostics.nameIsAGlslBuiltIn, location(of: source.declaration.identifier), [source.name])
+            }
+            for member in source.getMembers() {
+                if !GlslBuiltIns.isFunctionName(member.name) {
+                    continue
+                }
+                // Which shader fields reach global scope, measured on the
+                // emitted ESSL: a resource binding and a groupshared variable do;
+                // a uniform value is a member of the instanced block, and a
+                // stream is renamed by location, so neither collides.
+                var global = false
+                if member is SourceMethodSymbol {
+                    global = true
+                } else if let field = member as? SourceFieldSymbol {
+                    if source.typeKind == .Shader {
+                        global = field.isGroupShared() || field.type().resourceKind != .None
+                    }
+                }
+                if !global {
+                    continue
+                }
+                guard let syntax = member.declaringSyntax() else {
+                    continue
+                }
+                declarationDiagnostics.add(SemanticDiagnostics.nameIsAGlslBuiltIn, location(of: syntax), [member.name])
+            }
+        }
+    }
+
+    fn ensureDeclarations() {
+        if declarationsBuilt {
+            return
+        }
+        // Published before building: making a type symbol can look names up,
+        // and lookup reads the (still growing) global namespace.
+        declarationsBuilt = true
+        let ns = NamespaceSymbol("", none)
+        global = ns
+        // Pass 1: namespaces and each file's scope. Its imports resolve
+        // lazily, once every declaration below exists.
+        for (i, tree) in syntaxTrees.enumerated() {
+            let unit = tree.compilationUnit
+            let packageNamespace = ns.getOrAddNamespace(path: ImportBinder.flattenName(unit.`package`.packageName))
+            importBinders[i] = ImportBinder(globalBinder, packageNamespace, unit)
+        }
+        // Pass 2: the types.
+        for (i, tree) in syntaxTrees.enumerated() {
+            guard let binder = importBinders[i] else {
+                continue
+            }
+            var declared: SourceNamedTypeSymbol[>..] = []
+            for member in tree.compilationUnit.members {
+                guard let declaration = TypeDeclarationInfo.from(member) else {
+                    reportMemberOutsideAType(member)
+                    continue
+                }
+                let symbol = SourceNamedTypeSymbol(binder.packageNamespace, declaration, binder)
+                let arity = declaration.typeParameterList?.parameters?.count ?? 0
+                if binder.packageNamespace.getTypeMember(symbol.name, arity) != none {
+                    declarationDiagnostics.add(SemanticDiagnostics.duplicateDeclaration, location(of: declaration.identifier), [symbol.name])
+                    continue
+                }
+                binder.packageNamespace.addType(symbol)
+                declared.append(symbol)
+            }
+            typesByTree[i] = declared
+        }
+    }
+
+    fn reportMemberOutsideAType(_ member: MemberDeclarationSyntax) {
+        var name = member.node.text
+        var kind = "declaration"
+        var at = location(of: member.node)
+        if let method = member.asMethodDeclaration {
+            name = method.identifier.text
+            kind = "function"
+            at = location(of: method.identifier)
+        } else if let property = member.asPropertyDeclaration {
+            name = property.identifier.text
+            kind = "property"
+            at = location(of: property.identifier)
+        } else if let field = member.asFieldDeclaration {
+            name = field.declaration.identifier.text
+            kind = field.declaration.keyword.kind == RavenKind.ValKeyword.raw ? "value" : "variable"
+            at = location(of: field.declaration.identifier)
+        } else if let constructor = member.asConstructorDeclaration {
+            name = "init"
+            kind = "constructor"
+            at = location(of: constructor.keyword)
+        } else if let op = member.asOperatorDeclaration {
+            name = op.operatorToken.text
+            kind = "operator"
+            at = location(of: op.operatorKeyword)
+        }
+        declarationDiagnostics.add(SemanticDiagnostics.memberOutsideAType, at, [name, kind])
+    }
+
+    fn importBinder(_ index: Int) -> ImportBinder {
+        ensureDeclarations()
+        return importBinders[index]!
+    }
+
+    /// Where the node is: its tree's file and text, or nowhere for a node of
+    /// no tree of this compilation.
+    public fn location(of node: SyntaxNode) -> Location {
+        return location(node.root, node.span)
+    }
+
+    /// Where the token is.
+    public fn location(of token: SyntaxToken) -> Location {
+        guard let parent = token.parent else {
+            return Location.nowhere
+        }
+        return location(parent.root, token.span)
+    }
+
+    fn location(_ root: SyntaxNode, _ span: TextSpan) -> Location {
+        guard let index = treeByRoot[root] else {
+            return Location.nowhere
+        }
+        let tree = syntaxTrees[index]
+        guard let text = tree.text else {
+            return Location.nowhere
+        }
+        return Location(tree.filePath, span, text)
+    }
+}

@@ -1,0 +1,445 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.Binding
+
+import Sable.Syntax
+
+/// A stored member of a type: a field, a swizzle, an enum member, a tuple
+/// element, a shader's `val` parameter.
+///
+/// ```sable
+/// let x = BuiltInTypes.float3.getMembers("x")[0] as! FieldSymbol
+/// assert(x.kind == .Field && x.type() === BuiltInTypes.float && !x.isReadOnly())
+/// assert(x.toDisplayString() == "float3.x")
+/// ```
+public open class FieldSymbol: Symbol {
+    public init(name: String, containingSymbol: Symbol?) {
+        super.init(kind: .Field, name: name, containingSymbol: containingSymbol)
+    }
+
+    /// Its type.
+    public open fn type() -> TypeSymbol {
+        return ErrorTypeSymbol.instance
+    }
+
+    /// Whether it may not be assigned.
+    public open fn isReadOnly() -> Bool {
+        return false
+    }
+
+    /// Whether its value is folded where it is used.
+    public open fn isConst() -> Bool {
+        return false
+    }
+
+    /// Its folded value, or none.
+    public open fn constantValue() -> ConstantValue? {
+        return none
+    }
+
+    /// Whether it is a `[Permutation]` key.
+    public open fn isPermutation() -> Bool {
+        return false
+    }
+
+    /// Whether it is a shader's `val` parameter (`shader Blur<val N: int>`).
+    public open fn isValueParameter() -> Bool {
+        return false
+    }
+
+    /// Whether it is a `compose` slot.
+    public open fn isCompose() -> Bool {
+        return false
+    }
+
+    /// Whether it is a `stream` field, carried from stage to stage.
+    public open fn isStream() -> Bool {
+        return false
+    }
+
+    /// Whether it is `groupshared`: a compute workgroup's storage.
+    public open fn isGroupShared() -> Bool {
+        return false
+    }
+
+    /// The value its initializer folds to, const or not: a declared default
+    /// the reflection hands the host.
+    public open fn declaredValue() -> ConstantValue? {
+        return none
+    }
+
+    /// The shader a compose slot is bound to, or none.
+    public open fn composedType() -> NamedTypeSymbol? {
+        return none
+    }
+
+    /// How it binds, or `ResourceKind.None`.
+    public open fn resourceKind() -> ResourceKind {
+        return .None
+    }
+
+    /// Whether it is one of a shader's bindings: a shader field that is not a
+    /// constant, a slot, a stream or groupshared storage.
+    public var isBinding: Bool {
+        get {
+            guard let type = containingType else {
+                return false
+            }
+            return type.typeKind == .Shader && !isConst() && !isCompose() && !isStream() && !isGroupShared()
+        }
+    }
+
+    /// The descriptor set it binds in.
+    public open fn resourceSet() -> ResourceSet {
+        return .PerMaterial
+    }
+
+    public open fn isPushConstant() -> Bool {
+        return false
+    }
+
+    public open fn isShared() -> Bool {
+        return false
+    }
+
+    public open fn isDynamicOffset() -> Bool {
+        return false
+    }
+
+    public open fn isMaterialIndex() -> Bool {
+        return false
+    }
+
+    /// A storage image's `[Format]`, or none.
+    public open fn imageFormat() -> ImageFormat? {
+        return none
+    }
+
+    /// Its `[Semantic("…")]`, or none.
+    public open fn semanticName() -> String? {
+        return none
+    }
+
+    /// How it is interpolated, when it is a stream.
+    public open fn interpolation() -> InterpolationMode {
+        return .Smooth
+    }
+
+    public override fn toDisplayString() -> String {
+        if let type = containingType {
+            return "\(type.toDisplayString()).\(name)"
+        }
+        return name
+    }
+}
+
+/// A field the compiler makes: a swizzle, an array's `Length`, a tuple's
+/// element.
+public final class SynthesizedFieldSymbol: FieldSymbol {
+    let fieldType: TypeSymbol
+    let readOnly: Bool
+    let value: ConstantValue?
+
+    public init(_ containingType: TypeSymbol, _ name: String, _ type: TypeSymbol, isReadOnly: Bool, constantValue: ConstantValue? = none) {
+        self.fieldType = type
+        self.readOnly = isReadOnly
+        self.value = constantValue
+        super.init(name: name, containingSymbol: containingType)
+    }
+
+    public override fn type() -> TypeSymbol {
+        return fieldType
+    }
+
+    public override fn isReadOnly() -> Bool {
+        return readOnly
+    }
+
+    public override fn constantValue() -> ConstantValue? {
+        return value
+    }
+
+    public override fn isConst() -> Bool {
+        return value != none
+    }
+}
+
+/// A computed member: `var area: float { get => … }`, or an indexer
+/// (`self[…]`).
+public open class PropertySymbol: Symbol {
+    public init(name: String, containingSymbol: Symbol?) {
+        super.init(kind: .Property, name: name, containingSymbol: containingSymbol)
+    }
+
+    public open fn type() -> TypeSymbol {
+        return ErrorTypeSymbol.instance
+    }
+
+    public open fn hasGetter() -> Bool {
+        return false
+    }
+
+    public open fn hasSetter() -> Bool {
+        return false
+    }
+
+    public var isReadOnly: Bool => !hasSetter()
+
+    /// An indexer's parameters; none for a property.
+    public open fn parameters() -> ParameterSymbol[>..] {
+        return []
+    }
+
+    public var isIndexer: Bool => !parameters().isEmpty
+
+    public override fn toDisplayString() -> String {
+        if let type = containingType {
+            return "\(type.toDisplayString()).\(name)"
+        }
+        return name
+    }
+}
+
+/// What a method is.
+@derive(Equatable, Hashable, Debug)
+public enum MethodKind {
+    Ordinary
+    Constructor
+    PropertyGet
+    PropertySet
+    PropertyObserver
+    Operator
+    Conversion
+    LocalFunction
+    Intrinsic
+}
+
+/// A function: a source method, constructor or operator, an intrinsic
+/// (`dot`, `normalize`), or a resource's built-in method (`Sample`).
+///
+/// ```sable
+/// let dot = Intrinsics.lookup("dot")[0]
+/// assert(dot.methodKind == .Intrinsic && dot.parameters().count == 2)
+/// assert(dot.toDisplayString() == "dot(a: float, b: float): float")
+/// ```
+public open class MethodSymbol: Symbol {
+    /// What it is.
+    public let methodKind: MethodKind
+
+    public init(name: String, containingSymbol: Symbol?, methodKind: MethodKind) {
+        self.methodKind = methodKind
+        super.init(kind: .Method, name: name, containingSymbol: containingSymbol)
+    }
+
+    public open fn returnType() -> TypeSymbol {
+        return BuiltInTypes.void
+    }
+
+    public open fn parameters() -> ParameterSymbol[>..] {
+        return []
+    }
+
+    public open fn typeParameters() -> TypeParameterSymbol[>..] {
+        return []
+    }
+
+    public var arity: Int => typeParameters().count
+
+    public var isConstructor: Bool => methodKind == .Constructor
+
+    /// The stage it is an entry point of, or `ShaderStage.None`.
+    public open fn stage() -> ShaderStage {
+        return .None
+    }
+
+    /// A compute entry point's workgroup size, or none.
+    public open fn workgroupSize() -> WorkgroupSize? {
+        return none
+    }
+
+    /// Its return value's `[Semantic("…")]`, or none.
+    public open fn semanticName() -> String? {
+        return none
+    }
+
+    /// Whether `[NoContraction]` forbids fusing its arithmetic.
+    public open fn noContraction() -> Bool {
+        return false
+    }
+
+    /// The arguments a call must give: the parameters before the trailing
+    /// ones with defaults.
+    public var minimumArgumentCount: Int {
+        get {
+            let all = parameters()
+            var count = all.count
+            while count > 0 && all[count - 1].hasDefaultValue() {
+                count -= 1
+            }
+            return count
+        }
+    }
+
+    public override fn toDisplayString() -> String {
+        var qualifier = ""
+        if let type = containingType {
+            qualifier = type.toDisplayString() + "."
+        }
+        var typeArguments = ""
+        if arity != 0 {
+            typeArguments = "<\(typeParameters().map({ $0.name }).joined(separator: ", "))>"
+        }
+        let list = parameters().map({ $0.toDisplayString() }).joined(separator: ", ")
+        return "\(qualifier)\(name)\(typeArguments)(\(list)): \(returnType().toDisplayString())"
+    }
+}
+
+/// A method the compiler makes: an intrinsic, or a resource's built-in.
+public final class SynthesizedMethodSymbol: MethodSymbol {
+    var parameterList: ParameterSymbol[>..] = []
+    let result: TypeSymbol
+
+    public init(_ container: Symbol?, _ name: String, _ returnType: TypeSymbol, _ parameters: (String, TypeSymbol)[:], methodKind: MethodKind = .Intrinsic) {
+        self.result = returnType
+        super.init(name: name, containingSymbol: container, methodKind: methodKind)
+        var made: ParameterSymbol[>..] = []
+        for (i, parameter) in parameters.enumerated() {
+            made.append(SynthesizedParameterSymbol(self, parameter.0, parameter.1, i))
+        }
+        parameterList = made
+    }
+
+    public override fn returnType() -> TypeSymbol {
+        return result
+    }
+
+    public override fn parameters() -> ParameterSymbol[>..] {
+        return parameterList
+    }
+
+    public override fn isStatic() -> Bool {
+        return containingSymbol == none
+    }
+}
+
+/// How an argument is passed.
+@derive(Equatable, Hashable, Debug)
+public enum RefKind {
+    None
+    InOut
+}
+
+/// A parameter of a method or an indexer.
+public open class ParameterSymbol: Symbol {
+    public init(name: String, containingSymbol: Symbol?) {
+        super.init(kind: .Parameter, name: name, containingSymbol: containingSymbol)
+    }
+
+    public open fn type() -> TypeSymbol {
+        return ErrorTypeSymbol.instance
+    }
+
+    /// Where it is in the list.
+    public open fn ordinal() -> Int {
+        return 0
+    }
+
+    public open fn refKind() -> RefKind {
+        return .None
+    }
+
+    public open fn hasDefaultValue() -> Bool {
+        return false
+    }
+
+    /// The default's value, when it is a literal.
+    public open fn defaultValue() -> ConstantValue? {
+        return none
+    }
+
+    public open fn semanticName() -> String? {
+        return none
+    }
+
+    public open fn interpolation() -> InterpolationMode {
+        return .Smooth
+    }
+
+    public override fn toDisplayString() -> String {
+        let direction = refKind() == .InOut ? "inout " : ""
+        return "\(direction)\(name): \(type().toDisplayString())"
+    }
+}
+
+/// A parameter the compiler makes: an intrinsic's, or a setter's `value`.
+public final class SynthesizedParameterSymbol: ParameterSymbol {
+    let parameterType: TypeSymbol
+    let position: Int
+
+    public init(_ container: Symbol, _ name: String, _ type: TypeSymbol, _ ordinal: Int) {
+        self.parameterType = type
+        self.position = ordinal
+        super.init(name: name, containingSymbol: container)
+    }
+
+    public override fn type() -> TypeSymbol {
+        return parameterType
+    }
+
+    public override fn ordinal() -> Int {
+        return position
+    }
+}
+
+/// A local variable or constant, or a `for` loop's variable.
+///
+/// ```sable
+/// let local = LocalSymbol(none, "x", BuiltInTypes.float, isReadOnly: true, syntax: none)
+/// assert(local.toDisplayString() == "x: float" && local.kind == .Local)
+/// ```
+public final class LocalSymbol: Symbol {
+    var localType: TypeSymbol
+    let syntax: SyntaxNode?
+
+    /// Whether it is a `val`.
+    public let isReadOnly: Bool
+
+    public init(_ container: Symbol?, _ name: String, _ type: TypeSymbol, isReadOnly: Bool, syntax: SyntaxNode?) {
+        self.localType = type
+        self.isReadOnly = isReadOnly
+        self.syntax = syntax
+        super.init(kind: .Local, name: name, containingSymbol: container)
+    }
+
+    public var type: TypeSymbol => localType
+
+    public override fn declaringSyntax() -> SyntaxNode? {
+        return syntax
+    }
+
+    public override fn toDisplayString() -> String {
+        return "\(name): \(type.toDisplayString())"
+    }
+
+    fn setInferredType(_ type: TypeSymbol) {
+        localType = type
+    }
+}
+
+// GAP: tuple-array-upcast. A parameter list is written `[typed("uv", float2)]`
+// rather than `[("uv", float2)]`: an array literal of tuples does not take
+// `(String, TypeSymbol)` from its parameter when an element's type is a
+// subclass, and one of two subclasses is no common type.
+fn typed(_ name: String, _ type: TypeSymbol) -> (String, TypeSymbol) {
+    return (name, type)
+}
+
+// GAP: optional-coalesce. `either(a, b)` is `a ?? b` where `b` is optional
+// too: `??` takes no optional on its right.
+fn either<T>(_ first: T?, _ second: T?) -> T? {
+    if let value = first {
+        return value
+    }
+    return second
+}

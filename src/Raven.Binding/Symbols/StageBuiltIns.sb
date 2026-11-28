@@ -1,0 +1,88 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.Binding
+
+/// A value a stage receives from the pipeline rather than from the stage
+/// before it.
+@derive(Equatable, Hashable, Debug)
+public enum StageBuiltIn {
+    None
+    DispatchThreadId
+    GroupId
+    GroupThreadId
+    GroupIndex
+    VertexId
+    InstanceId
+    FragmentPosition
+    IsFrontFace
+}
+
+/// A built-in's semantic, the stage it is read in, its type and GLSL's name
+/// for it.
+public struct StageBuiltInInfo {
+    public let semantic: String
+    public let builtIn: StageBuiltIn
+    public let stage: ShaderStage
+    public let type: PrimitiveTypeSymbol
+    public let glslName: String
+
+    public init(_ semantic: String, _ builtIn: StageBuiltIn, _ stage: ShaderStage, _ type: PrimitiveTypeSymbol, _ glslName: String) {
+        self.semantic = semantic
+        self.builtIn = builtIn
+        self.stage = stage
+        self.type = type
+        self.glslName = glslName
+    }
+}
+
+/// The built-ins a parameter may name by `[Semantic("…")]`, keyed by the
+/// semantic (in any case) and the stage.
+///
+/// ```sable
+/// let id = StageBuiltIns.of("sv_dispatchthreadid", .Compute)!
+/// assert(id.builtIn == .DispatchThreadId && id.type === BuiltInTypes.uint3)
+/// assert(StageBuiltIns.of("SV_Position", .Vertex) == none)
+/// assert(StageBuiltIns.names(.Vertex) == "SV_VertexID, SV_InstanceID")
+/// ```
+public enum StageBuiltIns {
+    static let known: StageBuiltInInfo[>..] = [
+        StageBuiltInInfo("SV_DispatchThreadID", .DispatchThreadId, .Compute, BuiltInTypes.uint3, "gl_GlobalInvocationID"),
+        StageBuiltInInfo("SV_GroupID", .GroupId, .Compute, BuiltInTypes.uint3, "gl_WorkGroupID"),
+        StageBuiltInInfo("SV_GroupThreadID", .GroupThreadId, .Compute, BuiltInTypes.uint3, "gl_LocalInvocationID"),
+        StageBuiltInInfo("SV_GroupIndex", .GroupIndex, .Compute, BuiltInTypes.uint, "gl_LocalInvocationIndex"),
+        // Signed, unlike HLSL, because both targets declare them signed.
+        StageBuiltInInfo("SV_VertexID", .VertexId, .Vertex, BuiltInTypes.int, "gl_VertexIndex"),
+        StageBuiltInInfo("SV_InstanceID", .InstanceId, .Vertex, BuiltInTypes.int, "gl_InstanceIndex"),
+        // The name a vertex stage returns its clip position under, on the
+        // receiving end: keyed by (semantic, stage), one spelling means both.
+        StageBuiltInInfo("SV_Position", .FragmentPosition, .Fragment, BuiltInTypes.float4, "gl_FragCoord"),
+        // The one bool a stage interface has; the target declares it.
+        StageBuiltInInfo("SV_IsFrontFace", .IsFrontFace, .Fragment, BuiltInTypes.bool, "gl_FrontFacing"),
+    ]
+
+    /// The semantics of a stage, as a message lists them.
+    public static fn names(_ stage: ShaderStage) -> String {
+        var found: String[>..] = []
+        for builtIn in StageBuiltIns.known {
+            if builtIn.stage == stage {
+                found.append(builtIn.semantic)
+            }
+        }
+        return found.joined(separator: ", ")
+    }
+
+    /// The built-in of that semantic in that stage, or none.
+    public static fn of(_ semantic: String?, _ stage: ShaderStage) -> StageBuiltInInfo? {
+        guard let name = semantic else {
+            return none
+        }
+        let lower = name.lowercased()
+        for builtIn in StageBuiltIns.known {
+            if builtIn.stage == stage && builtIn.semantic.lowercased() == lower {
+                return builtIn
+            }
+        }
+        return none
+    }
+}

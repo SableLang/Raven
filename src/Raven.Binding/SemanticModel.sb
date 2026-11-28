@@ -1,0 +1,296 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.Binding
+
+import Raven.Diagnostics
+import Raven.Parsing
+import Raven.Syntax
+import Sable.Syntax
+
+/// The symbol a node refers to: the one it binds to, or none, and the
+/// candidates (a method group's every overload).
+public struct SymbolInfo {
+    /// Nothing.
+    public static var nothing: SymbolInfo => SymbolInfo(none, [])
+
+    public let symbol: Symbol?
+    public let candidateSymbols: Symbol[>..]
+
+    init(_ symbol: Symbol?, _ candidates: Symbol[>..]) {
+        self.symbol = symbol
+        self.candidateSymbols = candidates
+    }
+
+    public var isEmpty: Bool => symbol == none && candidateSymbols.isEmpty
+}
+
+/// An expression's type, and the type it was converted to (its own when it
+/// was not).
+public struct TypeInfo {
+    /// Nothing.
+    public static var nothing: TypeInfo => TypeInfo(none, none)
+
+    public let type: TypeSymbol?
+    public let convertedType: TypeSymbol?
+
+    init(_ type: TypeSymbol?, _ convertedType: TypeSymbol?) {
+        self.type = type
+        // GAP: optional-coalesce (`either`).
+        self.convertedType = either(convertedType, type)
+    }
+
+    public var isEmpty: Bool => type == none
+}
+
+/// What one tree means: the symbol a node refers to, an expression's type,
+/// the symbol a declaration declares, and the tree's diagnostics. Its bodies
+/// are bound the first time it is asked anything.
+///
+/// ```sable
+/// let tree = RavenSyntaxTree.parse("package A\n\nstruct S {\n    val x: float\n\n    func Twice(): float => x * 2\n}\n")
+/// let model = Compilation.create("Test", [tree]).getSemanticModel(tree)
+/// assert(model.diagnostics.isEmpty)
+/// let body = model.getBoundBodies()[0]
+/// assert(body.member.name == "Twice" && body.returnType === BuiltInTypes.float)
+/// ```
+public final class SemanticModel {
+    var boundBodies: BoundBody[>..] = []
+    let context: BindingContext
+    var bound: Bool = false
+
+    public let compilation: Compilation
+    public let syntaxTree: RavenSyntaxTree
+
+    init(_ compilation: Compilation, _ syntaxTree: RavenSyntaxTree) {
+        self.compilation = compilation
+        self.syntaxTree = syntaxTree
+        self.context = BindingContext(compilation, DiagnosticBag())
+    }
+
+    /// What binding the tree's bodies found wrong.
+    public var diagnostics: Diagnostic[>..] {
+        get {
+            ensureBound()
+            return context.diagnostics.toArray()
+        }
+    }
+
+    /// The symbol the node refers to.
+    public fn getSymbolInfo(_ node: SyntaxNode) -> SymbolInfo {
+        ensureBound()
+        guard let expression = findBound(node) as? BoundExpression else {
+            return SymbolInfo.nothing
+        }
+        if let group = expression as? BoundMethodGroupExpression {
+            var candidates: Symbol[>..] = []
+            for method in group.methods {
+                candidates.append(method)
+            }
+            var single: Symbol? = none
+            if group.methods.count == 1 {
+                single = group.methods[0]
+            }
+            return SymbolInfo(single, candidates)
+        }
+        guard let symbol = expression.symbol() else {
+            return SymbolInfo.nothing
+        }
+        return SymbolInfo(symbol, [symbol])
+    }
+
+    /// The expression's type and the type it was converted to.
+    public fn getTypeInfo(_ node: ExpressionSyntax) -> TypeInfo {
+        return getTypeInfo(node.node)
+    }
+
+    /// The type and converted type of the expression the node is.
+    public fn getTypeInfo(_ node: SyntaxNode) -> TypeInfo {
+        ensureBound()
+        guard let expression = findBound(node) as? BoundExpression else {
+            return TypeInfo.nothing
+        }
+        // GAP: optional-coalesce (`either`).
+        let converted = either(context.convertedType(of: node), compilation.declarationContext.convertedType(of: node))
+        return TypeInfo(expression.type(), converted)
+    }
+
+    /// The symbol the declaration declares, or none.
+    public fn getDeclaredSymbol(_ node: SyntaxNode) -> Symbol? {
+        ensureBound()
+        // GAP: optional-coalesce (`either`).
+        return either(context.declaredSymbol(of: node), compilation.declarationContext.declaredSymbol(of: node))
+    }
+
+    /// The tree's bodies, bound: what lowering takes.
+    public fn getBoundBodies() -> BoundBody[>..] {
+        ensureBound()
+        return boundBodies
+    }
+
+    /// The bound node of the syntax, or none.
+    public fn getBoundNode(_ node: SyntaxNode) -> BoundNode? {
+        ensureBound()
+        return findBound(node)
+    }
+
+    fn findBound(_ node: SyntaxNode) -> BoundNode? {
+        // GAP: optional-coalesce (`either`).
+        return either(context.boundNode(of: node), compilation.declarationContext.boundNode(of: node))
+    }
+
+    fn ensureBound() {
+        if bound {
+            return
+        }
+        bound = true
+        let index = compilation.indexOf(syntaxTree)
+        for type in compilation.sourceTypes(index) {
+            bindTypeBodies(type)
+        }
+        // A second pass: a check that reads another type must not run while
+        // that type resolves.
+        for type in compilation.sourceTypes(index) {
+            SemanticModel.validate(type)
+        }
+    }
+
+    static fn validate(_ type: SourceNamedTypeSymbol) {
+        type.ensureValidated()
+        for nested in type.nestedTypes {
+            validate(nested)
+        }
+    }
+
+    fn bindTypeBodies(_ type: SourceNamedTypeSymbol) {
+        context.recordDeclaration(type.declaration.syntax.node, type)
+        type.ensureSignatureResolved()
+        for member in type.getMembers() {
+            if let nested = member as? SourceNamedTypeSymbol {
+                bindTypeBodies(nested)
+            } else if let field = member as? SourceFieldSymbol {
+                bindField(type, field)
+            } else if let enumMember = member as? SourceEnumMemberSymbol {
+                context.recordDeclaration(enumMember.declaringSyntax()!, enumMember)
+            } else if let property = member as? SourcePropertySymbol {
+                bindProperty(type, property)
+            } else if let method = member as? SourceMethodSymbol {
+                bindMethod(type, method)
+            }
+        }
+    }
+
+    fn bindField(_ type: SourceNamedTypeSymbol, _ field: SourceFieldSymbol) {
+        context.recordDeclaration(field.declaringSyntax()!, field)
+        context.recordDeclaration(field.declaration.node, field)
+        field.ensureSignatureResolved()
+        guard let clause = field.declaration.initializer else {
+            return
+        }
+        // A compose slot's initializer names its default shader, not a value:
+        // binding it would report a type used as a value.
+        if field.isCompose() {
+            return
+        }
+        let value = clause.value
+        let binder = memberScope(type, field, none)
+        var initializer = binder.bindValue(value)
+        // Only when the type was declared; otherwise it came from here.
+        if field.declaration.type != none {
+            initializer = binder.convert(initializer, field.type(), value.node)
+        }
+        record(field, .FieldInitializer, [], field.type(), SemanticModel.wrap(initializer, field.type(), value.node))
+    }
+
+    fn bindProperty(_ type: SourceNamedTypeSymbol, _ property: SourcePropertySymbol) {
+        context.recordDeclaration(property.declaringSyntax()!, property)
+        property.ensureSignatureResolved()
+        for parameter in property.parameters() {
+            if let syntax = parameter.declaringSyntax() {
+                context.recordDeclaration(syntax, parameter)
+            }
+        }
+        if let arrow = property.expressionBody {
+            let binder = memberScope(type, property, property.type(), property.parameters())
+            _ = binder.convert(binder.bindValue(arrow.expression), property.type(), arrow.expression.node)
+        }
+        if let clause = property.initializer {
+            let binder = memberScope(type, property, none, property.parameters())
+            _ = binder.convert(binder.bindValue(clause.value), property.type(), clause.value.node)
+        }
+        guard let accessors = property.accessorList else {
+            return
+        }
+        for accessor in accessors.accessors {
+            bindAccessor(type, property, accessor)
+        }
+    }
+
+    fn bindAccessor(_ type: SourceNamedTypeSymbol, _ property: SourcePropertySymbol, _ accessor: AccessorDeclarationSyntax) {
+        let isGetter = accessor.kind == .GetAccessorDeclaration
+        // A setter and the two observers all see the incoming value as `value`.
+        var parameters = property.parameters()
+        if !isGetter {
+            parameters.append(SynthesizedParameterSymbol(property, "value", property.type(), parameters.count))
+        }
+        let returnType: TypeSymbol = isGetter ? property.type() : BuiltInTypes.void
+        let binder = memberScope(type, property, returnType, parameters)
+        let kind: BoundBodyKind = isGetter ? .PropertyGetter : .PropertySetter
+        if let block = accessor.body {
+            record(property, kind, parameters, returnType, binder.bindBlock(block))
+            return
+        }
+        guard let arrow = accessor.expressionBody else {
+            return
+        }
+        var bound = binder.bindValue(arrow.expression)
+        if isGetter {
+            bound = binder.convert(bound, property.type(), arrow.expression.node)
+        }
+        record(property, kind, parameters, returnType, SemanticModel.wrap(bound, returnType, arrow.expression.node))
+    }
+
+    fn bindMethod(_ type: SourceNamedTypeSymbol, _ method: SourceMethodSymbol) {
+        context.recordDeclaration(method.declaringSyntax()!, method)
+        method.ensureSignatureResolved()
+        for parameter in method.parameters() {
+            if let syntax = parameter.declaringSyntax() {
+                context.recordDeclaration(syntax, parameter)
+            }
+        }
+        let binder = memberScope(type, method, method.returnType(), method.parameters(), method.typeParameters())
+        let kind: BoundBodyKind = method.isConstructor ? .Constructor : .Method
+        if let block = method.body {
+            record(method, kind, method.parameters(), method.returnType(), binder.bindBlock(block))
+            return
+        }
+        guard let arrow = method.expressionBody else {
+            return
+        }
+        var bound = binder.bindValue(arrow.expression)
+        if !method.returnType().isVoid && !method.returnType().isErrorType {
+            bound = binder.convert(bound, method.returnType(), arrow.expression.node)
+        }
+        record(method, kind, method.parameters(), method.returnType(), SemanticModel.wrap(bound, method.returnType(), arrow.expression.node))
+    }
+
+    // A body is the unit flow analysis asks about: whether a local is
+    // assigned on every path is only answerable once the whole body exists.
+    fn record(_ member: Symbol, _ kind: BoundBodyKind, _ parameters: ParameterSymbol[>..], _ returnType: TypeSymbol, _ body: BoundBlockStatement) {
+        let made = BoundBody(member, kind, parameters, returnType, body)
+        boundBodies.append(made)
+        FlowAnalysis.analyse(made, context.diagnostics, compilation)
+    }
+
+    static fn wrap(_ expression: BoundExpression, _ returnType: TypeSymbol, _ syntax: SyntaxNode) -> BoundBlockStatement {
+        var statement: BoundStatement = BoundReturnStatement(syntax, expression)
+        if returnType.isVoid {
+            statement = BoundExpressionStatement(syntax, expression)
+        }
+        return BoundBlockStatement(syntax, [statement])
+    }
+
+    fn memberScope(_ type: SourceNamedTypeSymbol, _ member: Symbol, _ returnType: TypeSymbol?, _ parameters: ParameterSymbol[>..] = [], _ typeParameters: TypeParameterSymbol[>..] = []) -> Binder {
+        return MemberBinder(ContextBinder(type.typeBinder, context), member, returnType, parameters, typeParameters)
+    }
+}

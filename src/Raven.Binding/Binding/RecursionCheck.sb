@@ -1,0 +1,203 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.Binding
+
+import Raven.Diagnostics
+import Sable.Collections
+import Sable.Syntax
+
+// A body: a member and which of its bodies (a property has two).
+@derive(Equatable, Hashable)
+struct CallNode {
+    let member: Symbol
+    let kind: BoundBodyKind
+}
+
+// A call from one body to another, where it is written.
+struct CallEdge {
+    let to: CallNode
+    let syntax: SyntaxNode
+}
+
+// A body on the walk's path, and how far through its callees it is.
+final class CallFrame {
+    let node: CallNode
+    let callees: CallEdge[>..]
+    var next: Int = 0
+
+    init(_ node: CallNode, _ callees: CallEdge[>..]) {
+        self.node = node
+        self.callees = callees
+    }
+}
+
+/// Calls that reach their caller again (RVN2139): neither target can
+/// recurse, since a GPU has no stack. A depth-first walk of the call graph
+/// over every bound body, each cycle reported once, at the call that closes
+/// it.
+public enum RecursionCheck {
+    /// Reports each cycle among the bodies into the bag.
+    public static fn report(_ bodies: BoundBody[>..], _ diagnostics: DiagnosticBag, _ compilation: Compilation) {
+        var graph: [CallNode: CallEdge[>..]] = [:]
+        var order: CallNode[>..] = []
+        for body in bodies {
+            let node = CallNode(member: definition(body.member), kind: body.kind)
+            // A second binding of the same tree could add a body again; the
+            // first is kept.
+            if graph[node] != none {
+                continue
+            }
+            graph[node] = callees(body)
+            order.append(node)
+        }
+        var reported = Set<CallNode>()
+        var onPath = Set<CallNode>()
+        var finished = Set<CallNode>()
+        for root in order {
+            if finished.contains(root) {
+                continue
+            }
+            var stack: CallFrame[>..] = [CallFrame(root, graph[root]!)]
+            var path: CallEdge[>..] = []
+            _ = onPath.insert(root)
+            while !stack.isEmpty {
+                let frame = stack[stack.count - 1]
+                if frame.next >= frame.callees.count {
+                    _ = finished.insert(frame.node)
+                    _ = onPath.remove(frame.node)
+                    _ = stack.removeLast()
+                    if !path.isEmpty {
+                        _ = path.removeLast()
+                    }
+                    continue
+                }
+                let edge = frame.callees[frame.next]
+                frame.next += 1
+                // A callee with no body (an intrinsic, an import, a call that did
+                // not resolve) is a leaf: there is nothing behind it.
+                guard let callees = graph[edge.to] else {
+                    continue
+                }
+                if onPath.contains(edge.to) {
+                    reportCycle(path, edge, &reported, diagnostics, compilation)
+                    continue
+                }
+                if finished.contains(edge.to) {
+                    continue
+                }
+                _ = onPath.insert(edge.to)
+                path.append(edge)
+                stack.append(CallFrame(edge.to, callees))
+            }
+        }
+    }
+
+    // The cycle is the path's tail from where the closing call lands; when it
+    // lands on the walk's root, which has no edge, it is the whole path.
+    static fn reportCycle(_ path: CallEdge[>..], _ closing: CallEdge, _ reported: inout Set<CallNode>, _ diagnostics: DiagnosticBag, _ compilation: Compilation) {
+        var from = -1
+        for (i, edge) in path.enumerated() {
+            if edge.to == closing.to {
+                from = i
+                break
+            }
+        }
+        var members: CallNode[>..] = [closing.to]
+        var index = from + 1
+        while index < path.count {
+            members.append(path[index].to)
+            index += 1
+        }
+        if members.contains(where: { reported.contains($0) }) {
+            return
+        }
+        for member in members {
+            _ = reported.insert(member)
+        }
+        var names = members.map({ describe($0) })
+        names.append(describe(closing.to))
+        diagnostics.add(SemanticDiagnostics.recursiveCall, compilation.location(of: closing.syntax), [describe(closing.to), names.joined(separator: " → ")])
+    }
+
+    static fn callees(_ body: BoundBody) -> CallEdge[>..] {
+        var edges: CallEdge[>..] = []
+        var written = Set<BoundNode>()
+        var read = Set<BoundNode>()
+        let all = body.body.descendantsAndSelf()
+        // The assignments first: whether a property reference runs the getter
+        // or the setter is decided by the node above it.
+        for node in all {
+            if let assignment = node as? BoundAssignmentExpression {
+                if let target = assignment.target as? BoundPropertyExpression {
+                    _ = written.insert(target)
+                    // `P += 1` reads P and writes it back; `P = 1` never runs the
+                    // getter.
+                    if assignment.operatorKind != none {
+                        _ = read.insert(target)
+                    }
+                }
+            } else if let unary = node as? BoundUnaryExpression {
+                // `P++` is both, whichever side the tokens are on.
+                let stepping = unary.operatorKind == .PreIncrement || unary.operatorKind == .PreDecrement || unary.operatorKind == .PostIncrement || unary.operatorKind == .PostDecrement
+                if stepping {
+                    if let operand = unary.operand as? BoundPropertyExpression {
+                        _ = written.insert(operand)
+                        _ = read.insert(operand)
+                    }
+                }
+            }
+        }
+        for node in all {
+            if let invocation = node as? BoundInvocationExpression {
+                edges.append(CallEdge(to: nodeFor(invocation.method), syntax: invocation.syntax))
+            } else if let creation = node as? BoundObjectCreationExpression {
+                if let constructor = creation.constructor {
+                    edges.append(CallEdge(to: CallNode(member: definition(constructor), kind: .Constructor), syntax: creation.syntax))
+                }
+            } else if let property = node as? BoundPropertyExpression {
+                let member = definition(property.property)
+                if !written.contains(property) || read.contains(property) {
+                    edges.append(CallEdge(to: CallNode(member: member, kind: .PropertyGetter), syntax: property.syntax))
+                }
+                if written.contains(property) {
+                    edges.append(CallEdge(to: CallNode(member: member, kind: .PropertySetter), syntax: property.syntax))
+                }
+            }
+        }
+        return edges
+    }
+
+    static fn nodeFor(_ method: MethodSymbol) -> CallNode {
+        return CallNode(member: definition(method), kind: method.isConstructor ? .Constructor : .Method)
+    }
+
+    static fn definition(_ member: Symbol) -> Symbol {
+        if let method = member as? SubstitutedMethodSymbol {
+            return method.originalDefinition
+        }
+        if let property = member as? SubstitutedPropertySymbol {
+            return property.originalDefinition
+        }
+        if let field = member as? SubstitutedFieldSymbol {
+            return field.originalDefinition
+        }
+        return member
+    }
+
+    // A property has two bodies and needs telling apart; anything else's name
+    // says which body it is.
+    static fn describe(_ node: CallNode) -> String {
+        var owner = ""
+        if let containing = node.member.containingSymbol {
+            if !(containing is NamespaceSymbol) {
+                owner = "\(containing.name)."
+            }
+        }
+        return match node.kind {
+            case .PropertyGetter => "\(owner)\(node.member.name).get"
+            case .PropertySetter => "\(owner)\(node.member.name).set"
+            default              => "\(owner)\(node.member.name)"
+        }
+    }
+}

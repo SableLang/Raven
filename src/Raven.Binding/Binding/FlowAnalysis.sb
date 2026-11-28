@@ -1,0 +1,318 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.Binding
+
+import Raven.Diagnostics
+import Sable.Collections
+
+// How a statement leaves: by running out, or by a jump.
+@derive(Equatable, Hashable, Debug)
+enum Exit {
+    FallsThrough
+    Returns
+    Discards
+    Breaks
+    Continues
+}
+
+/// The questions a whole body answers: is each local assigned before it is
+/// read (RVN2124), can each statement be reached (RVN2125), and does a
+/// function that returns a value return on every path (RVN2126).
+public enum FlowAnalysis {
+    static fn leaves(_ exit: Exit) -> Bool {
+        return exit == .Returns || exit == .Discards
+    }
+
+    /// Analyses the body, reporting into the bag.
+    public static fn analyse(_ body: BoundBody, _ diagnostics: DiagnosticBag, _ compilation: Compilation) {
+        let state = FlowState(diagnostics, compilation)
+        // Every parameter arrives assigned, a setter's `value` too.
+        for parameter in body.parameters {
+            _ = state.assigned.insert(parameter)
+        }
+        let exit = state.walk(body.body)
+        // A value-returning function whose end is reachable returns whatever
+        // the register held. A constructor hands back the value it built.
+        if exit == .FallsThrough && !body.returnType.isVoid && !body.returnType.isErrorType && body.kind != .Constructor {
+            diagnostics.add(SemanticDiagnostics.notAllPathsReturn, compilation.location(of: body.body.syntax), [body.member.name])
+        }
+    }
+}
+
+// What is assigned at a point of the walk.
+final class FlowState {
+    let diagnostics: DiagnosticBag
+    let compilation: Compilation
+    var assigned: Set<Symbol> = Set<Symbol>()
+
+    init(_ diagnostics: DiagnosticBag, _ compilation: Compilation) {
+        self.diagnostics = diagnostics
+        self.compilation = compilation
+    }
+
+    fn walk(_ statement: BoundStatement) -> Exit {
+        if let block = statement as? BoundBlockStatement {
+            return walkBlock(block.statements)
+        }
+        if let declaration = statement as? BoundLocalDeclarationStatement {
+            if let initializer = declaration.initializer {
+                read(initializer)
+                _ = assigned.insert(declaration.local)
+            }
+            return .FallsThrough
+        }
+        if let expression = statement as? BoundExpressionStatement {
+            read(expression.expression)
+            return .FallsThrough
+        }
+        if let conditional = statement as? BoundIfStatement {
+            return walkIf(conditional)
+        }
+        if let loop = statement as? BoundWhileStatement {
+            read(loop.condition)
+            walkMaybe(loop.body)
+            return .FallsThrough
+        }
+        // The body runs before the first test, so what it assigns is assigned
+        // after.
+        if let loop = statement as? BoundRepeatStatement {
+            let exit = walk(loop.body)
+            read(loop.condition)
+            return FlowAnalysis.leaves(exit) ? exit : .FallsThrough
+        }
+        if let loop = statement as? BoundForStatement {
+            read(loop.sequence)
+            _ = assigned.insert(loop.iterationVariable)
+            walkMaybe(loop.body)
+            return .FallsThrough
+        }
+        if let switchStatement = statement as? BoundSwitchStatement {
+            return walkSwitch(switchStatement)
+        }
+        if let returnStatement = statement as? BoundReturnStatement {
+            if let value = returnStatement.expression {
+                read(value)
+            }
+            return .Returns
+        }
+        if statement is BoundBreakStatement {
+            return .Breaks
+        }
+        if statement is BoundContinueStatement {
+            return .Continues
+        }
+        if statement is BoundDiscardStatement {
+            return .Discards
+        }
+        return .FallsThrough
+    }
+
+    fn walkBlock(_ statements: BoundStatement[>..]) -> Exit {
+        var exit = Exit.FallsThrough
+        var said = false
+        for statement in statements {
+            if exit != .FallsThrough {
+                // Once per run: a block of dead code is one mistake. An empty
+                // statement, which a blank line binds to, is not it.
+                if !said && !(statement is BoundNoOpStatement) {
+                    said = true
+                    let what = match exit {
+                        case .Returns  => "a 'return'"
+                        case .Discards => "a 'discard'"
+                        case .Breaks   => "a 'break'"
+                        default        => "a 'continue'"
+                    }
+                    diagnostics.add(SemanticDiagnostics.unreachableStatement, compilation.location(of: statement.syntax), [what])
+                }
+                // Walked anyway: a mistake inside unreachable code is still one.
+                _ = walk(statement)
+                continue
+            }
+            exit = walk(statement)
+        }
+        return exit
+    }
+
+    fn walkIf(_ conditional: BoundIfStatement) -> Exit {
+        read(conditional.condition)
+        let entry = assigned
+        let thenExit = walk(conditional.consequence)
+        let thenState = assigned
+        assigned = entry
+        guard let alternative = conditional.alternative else {
+            // No else arm: nothing survives but what was assigned before.
+            return .FallsThrough
+        }
+        let elseExit = walk(alternative)
+        merge(thenState, thenExit, elseExit)
+        return FlowState.combine(thenExit, elseExit)
+    }
+
+    fn walkSwitch(_ switchStatement: BoundSwitchStatement) -> Exit {
+        read(switchStatement.governingExpression)
+        let entry = assigned
+        var common: Set<Symbol>? = none
+        let hasDefault = switchStatement.sections.contains(where: { $0.isDefault })
+        var everySectionLeaves = !switchStatement.sections.isEmpty
+        var anySectionReturns = false
+        for section in switchStatement.sections {
+            assigned = entry
+            for label in section.labels {
+                read(label)
+            }
+            let sectionExit = walkBlock(section.statements)
+            if FlowAnalysis.leaves(sectionExit) {
+                anySectionReturns = anySectionReturns || sectionExit == .Returns
+                continue
+            }
+            // A section that leaves by `break`, or by running out, reaches the
+            // code after the switch.
+            everySectionLeaves = false
+            if let so = common {
+                common = so.intersection(assigned)
+            } else {
+                common = assigned
+            }
+        }
+        assigned = entry
+        // Without a `default` the value may match nothing, a path that
+        // assigns nothing.
+        if hasDefault {
+            if let all = common {
+                for symbol in all {
+                    _ = assigned.insert(symbol)
+                }
+            }
+        }
+        if !hasDefault || !everySectionLeaves {
+            return .FallsThrough
+        }
+        return anySectionReturns ? .Returns : .Discards
+    }
+
+    fn walkMaybe(_ body: BoundStatement) {
+        let entry = assigned
+        _ = walk(body)
+        assigned = entry
+    }
+
+    fn read(_ expression: BoundExpression) {
+        if let local = expression as? BoundLocalExpression {
+            require(local.local, local)
+            return
+        }
+        if let parameter = expression as? BoundParameterExpression {
+            require(parameter.parameter, parameter)
+            return
+        }
+        if let assignment = expression as? BoundAssignmentExpression {
+            read(assignment.value)
+            // A compound assignment reads the target first; a plain one does
+            // not.
+            if assignment.operatorKind != none {
+                read(assignment.target)
+            } else {
+                readIndices(assignment.target)
+            }
+            assign(assignment.target)
+            return
+        }
+        if let invocation = expression as? BoundInvocationExpression {
+            readArguments(invocation)
+            return
+        }
+        for child in expression.children() {
+            if let value = child as? BoundExpression {
+                read(value)
+            }
+        }
+    }
+
+    fn readArguments(_ invocation: BoundInvocationExpression) {
+        if let receiver = invocation.receiver {
+            read(receiver)
+        }
+        let parameters = invocation.method.parameters()
+        for (i, argument) in invocation.arguments.enumerated() {
+            if i < parameters.count && parameters[i].refKind() == .InOut {
+                readIndices(argument)
+                assign(argument)
+                continue
+            }
+            read(argument)
+        }
+    }
+
+    fn readIndices(_ target: BoundExpression) {
+        if let field = target as? BoundFieldExpression {
+            if let receiver = field.receiver {
+                readIndices(receiver)
+            }
+            return
+        }
+        if let access = target as? BoundArrayAccessExpression {
+            readIndices(access.receiver)
+            for index in access.indices {
+                read(index)
+            }
+        }
+    }
+
+    fn assign(_ target: BoundExpression) {
+        if let local = FlowState.root(target) as? BoundLocalExpression {
+            _ = assigned.insert(local.local)
+        }
+    }
+
+    // Added rather than tested, so one unassigned local is one diagnostic
+    // however often it is read.
+    fn require(_ symbol: Symbol, _ at: BoundExpression) {
+        if assigned.insert(symbol) {
+            diagnostics.add(SemanticDiagnostics.useOfUnassignedLocal, compilation.location(of: at.syntax), [symbol.name])
+        }
+    }
+
+    static fn root(_ expression: BoundExpression) -> BoundExpression {
+        if let field = expression as? BoundFieldExpression {
+            if let receiver = field.receiver {
+                return FlowState.root(receiver)
+            }
+            return expression
+        }
+        if let access = expression as? BoundArrayAccessExpression {
+            return FlowState.root(access.receiver)
+        }
+        return expression
+    }
+
+    fn merge(_ thenState: Set<Symbol>, _ thenExit: Exit, _ elseExit: Exit) {
+        if thenExit != .FallsThrough {
+            return
+        }
+        if elseExit != .FallsThrough {
+            assigned = thenState
+            return
+        }
+        assigned = thenState.intersection(assigned)
+    }
+
+    // Two different jumps: neither reaches the next statement, and leaving
+    // the function is the one that matters to the caller. `return` outranks
+    // `discard` only so a message names what the caller can act on.
+    static fn combine(_ left: Exit, _ right: Exit) -> Exit {
+        if left == right {
+            return left
+        }
+        if left == .FallsThrough || right == .FallsThrough {
+            return .FallsThrough
+        }
+        if left == .Returns || right == .Returns {
+            return .Returns
+        }
+        if FlowAnalysis.leaves(left) || FlowAnalysis.leaves(right) {
+            return .Discards
+        }
+        return .Breaks
+    }
+}
