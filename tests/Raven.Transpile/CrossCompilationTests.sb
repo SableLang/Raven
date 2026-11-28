@@ -1,0 +1,488 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module CrossCompilationTests
+
+// Vixen's CrossCompilationTests: every shader the engine ships, through
+// SPIRV-Cross, into a real GLSL ES front end. Not that the transpiler runs
+// (SPIRV-Cross returns a string for almost any module) but that what it
+// makes is what a GLES driver accepts, so the oracle is glslangValidator
+// reading `#version 300 es`. A test that needs SPIRV-Cross skips without it
+// (CrossCompilerRequirement, which fails instead when a runner promised
+// it), and one that needs the oracle skips without that.
+
+import CrossCompilerRequirement
+import EsslOracle
+import IrSnapshotTests
+import Raven.Binding
+import Raven.CodeGen
+import Raven.CodeGen.Targets
+import Raven.Diagnostics
+import Raven.IR
+import Raven.Lowering
+import Raven.Parsing
+import Raven.Transpile
+import Sable.Collections
+import Sable.Testing
+import Sable.Text
+
+// The oracle is installed, so everything else here means something: the
+// instrument check. Without glslang it is skipped with the reason (C#
+// failed; PORTING.md, departures), as each test that runs the oracle is.
+@test
+fn theOracleIsInstalledSoThisFileMeansSomething() throws {
+    try skip(if: validator() == none, howToInstall)
+    expect(validator() != none, howToInstall)
+}
+
+// Raven's own GLSL is Vulkan GLSL, and a GLSL ES front end rejects it three
+// ways over: the test that says why the transpiler exists, written as a
+// refutation. The same shader the next test cross-compiles, Raven's GLSL of
+// it handed to the ES front end with its version line made `300 es` (the
+// most generous reading of the runtime's rewriting), must fail. The three
+// reasons are asserted on the artefact, not on glslang's message, which
+// depends on which error it meets first.
+@test
+fn ravensOwnVulkanGlslIsWhatAGlesFrontEndRejects() async throws {
+    try skip(if: validator() == none, howToInstall)
+    let glsl = single(generateUnits(lambert, "glsl"), .Fragment)
+    let versionLine = try! Regex(#"^\s*#version[^\n]*\n"#)
+    let asEs = glsl.code.replacing(versionLine, with: "#version 300 es\n")
+    let verdict = await validate(asEs, .Fragment)
+    expect(!verdict.accepted, "Raven's Vulkan GLSL now compiles as GLSL ES 3.00. If that is genuinely true, Raven.Transpile is redundant and should be deleted rather than kept.\n\n\(asEs)")
+    expect(glsl.code.contains("uniform texture2D"))
+    expect(glsl.code.contains("uniform sampler "))
+    expect(glsl.code.contains("set = "))
+    expect(!glsl.code.contains("precision "))
+    expect(!verdict.log.trimmed().isEmpty, "The ES front end refused it and said nothing.")
+}
+
+// And the same shader, cross-compiled, is accepted: with the test above, a
+// differential, one input, two paths, and they disagree.
+@test
+fn theSameShaderCrossCompiledIsAccepted() async throws {
+    try requireSpirvCross()
+    try skip(if: validator() == none, howToInstall)
+    for unit in generateUnits(lambert, EsslBackend.targetName) {
+        let verdict = await validate(unit.code, unit.stage)
+        expect(verdict.accepted, "\(unit.name) was refused by the ES front end:\n\(verdict.log)\n\n\(unit.code)")
+    }
+}
+
+// A varying loses its location and takes one name at ES 3.00, because
+// below ES 3.10 a varying links by name and Raven names its two ends
+// differently (`out_normalWS`, `in_normalWS`). glslangValidator -l over the
+// pair exits 0 (its linker does not enforce the rule), so the assertion is
+// on the interface: the names a vertex stage writes equal those its
+// fragment stage reads. Held both ways: Raven's own GLSL has the
+// disagreement, and the vertex input and fragment output keep their names.
+@test
+fn aVaryingLosesItsLocationAndTakesOneNameAtEs300() async throws {
+    try requireSpirvCross()
+    let vulkan = generateUnits(streamed, "glsl")
+    let vulkanVertex = single(vulkan, .Vertex).code
+    let vulkanFragment = single(vulkan, .Fragment).code
+    expect(vulkanVertex.contains("layout(location = 0) out vec3 out_normalWS;"), vulkanVertex)
+    expect(vulkanFragment.contains("layout(location = 0) in vec3 in_normalWS;"), vulkanFragment)
+
+    let essl = generateUnits(streamed, EsslBackend.targetName)
+    let vertex = single(essl, .Vertex).code
+    let fragment = single(essl, .Fragment).code
+    let written = stageInterface(vertex, "out")
+    let read = stageInterface(fragment, "in")
+    // The count first: two empty sets are equal on the day the pattern
+    // stops matching.
+    expect(written.count == 2, "the vertex stage writes \(written.sorted())")
+    expect(written == read, "the vertex stage writes \(written.sorted()) and the fragment stage reads \(read.sorted())")
+    expect(!(try! Regex(#"layout\s*\([^)]*location[^)]*\)\s*(?:flat\s+)?out\s"#)).isMatch(vertex), vertex)
+    expect(!(try! Regex(#"layout\s*\([^)]*location[^)]*\)\s*(?:flat\s+)?in\s"#)).isMatch(fragment), fragment)
+    expect(vertex.contains("in_position"), vertex)
+    expect(fragment.contains("out_result"), fragment)
+
+    try skip(if: validator() == none, howToInstall)
+    for unit in essl {
+        let verdict = await validate(unit.code, unit.stage)
+        expect(verdict.accepted, "\(unit.name) was refused by the ES front end:\n\(verdict.log)\n\n\(unit.code)")
+    }
+}
+
+// Over the whole library: every fragment input is written by its own
+// vertex stage, and nothing more is written. The library rather than a
+// fixture, since the name comes from the location and a collision in one
+// stage would let SPIRV-Cross uniquify one end and not the other. Only
+// shaders that declare both stages are paired; the count of pairs and of
+// varyings is asserted, so a sweep that matched nothing is not a pass.
+@test
+fn everyLibraryShadersFragmentInputsAreWrittenByItsVertexStage() throws {
+    try requireSpirvCross()
+    let units = EsslBackend(.Essl300).generate(library(), DiagnosticBag())
+    var vertices: [String: String] = [:]
+    for unit in units {
+        if unit.stage == .Vertex {
+            vertices[shaderOf(unit)] = unit.code
+        }
+    }
+    var mismatched: String[>..] = []
+    var compared = 0
+    var varyings = 0
+    for fragment in units {
+        if fragment.stage != .Fragment {
+            continue
+        }
+        guard let vertex = vertices[shaderOf(fragment)] else {
+            continue
+        }
+        compared += 1
+        let written = stageInterface(vertex, "out")
+        let read = stageInterface(fragment.code, "in")
+        if read != written {
+            mismatched.append("--- \(fragment.name): the fragment stage reads [\(read.sorted().joined(separator: ", "))] and the vertex stage writes [\(written.sorted().joined(separator: ", "))]")
+        }
+        varyings += read.count
+    }
+    expect(compared > 10, "Only \(compared) vertex/fragment pairs were compared; the sweep is not running.")
+    expect(varyings > 20, "Only \(varyings) fragment inputs were found across \(compared) shaders.")
+    expect(mismatched.isEmpty, "\(mismatched.count) of \(compared) shaders do not have matching stage interfaces. A varying links by name below ES 3.10, so a fragment input the vertex stage does not write is a link error; a vertex output nobody reads is legal and wastes one of the sixteen vec4 ES guarantees:\n\(mismatched.joined(separator: "\n"))")
+}
+
+// Every raster entry point of the library cross-compiles, and the ES front
+// end takes all of them. Failures are collected and reported together.
+@test
+fn everyRasterEntryPointInTheLibrarySurvivesTheEsFrontEnd() async throws {
+    try requireSpirvCross()
+    try skip(if: validator() == none, howToInstall)
+    let units = EsslBackend(.Essl300).generate(library(), DiagnosticBag())
+    // A floor, not a number: an empty sweep is the shape an instrument
+    // takes on the day it stops running.
+    require(units.count > 20, "Only \(units.count) entry points cross-compiled; the sweep is not running.")
+    var refused: String[>..] = []
+    for unit in units {
+        let verdict = await validate(unit.code, unit.stage)
+        if !verdict.accepted {
+            refused.append("--- \(unit.name) (\(unit.stage))\n\(verdict.log)")
+        }
+    }
+    expect(refused.isEmpty, "\(refused.count) of \(units.count) cross-compiled units were refused by GLSL ES 3.00:\n\(refused.joined(separator: "\n"))")
+}
+
+// The units GLSL ES 3.20 still refuses, each with the reason; the list only
+// shrinks. A read-write storage image whose format is not one of the r32
+// ones: GLSL ES lets an image be both read and written only as r32f, r32i
+// or r32ui, and these three genuinely do both, so no decoration helps (the
+// fix is a narrower format or two views, in the shader). `AutoExposure` came
+// off by being diagnosed: its `average` collided with a built-in function of
+// GL_EXT_shader_integer_functions2 that glslang has in ESSL 3.10 and above;
+// the binding is now `meanLuminance`. Held both ways: a new refusal fails,
+// and so does a listed one that passes.
+let owedAtEs320: [String: String] = [
+    "IrradianceFill.comp": "rgba32f image genuinely read AND written; ES needs one of the r32 formats for that",
+    "IrradianceRepair.comp": "rgba32f image genuinely read AND written; ES needs one of the r32 formats for that",
+    "ImpostorFinish.comp": "rgba8 image genuinely read AND written; ES needs one of the r32 formats for that",
+]
+
+// At ES 3.20 the only thing of the library that cannot be expressed is what
+// needs a feature GLSL ES has at no version (Int64: ClusterSoftwareRaster's
+// 64-bit atomic min; and the bindless texture array). No RVN4002 at any
+// dialect: SPIRV-Cross refuses a module with a texelFetch on an unsampled
+// image unless a dummy sampler is built first. And ES 3.00's refusals are
+// not none, or the gate has stopped being asked.
+@test
+fn atEs320OnlyAFeatureGlesLacksEntirelyKeepsALibraryShaderOut() async throws {
+    try requireSpirvCross()
+    try skip(if: validator() == none, howToInstall)
+    let irModule = library()
+    let atEs300 = DiagnosticBag()
+    let raster = EsslBackend(.Essl300).generate(irModule, atEs300)
+    expect(atEs300.toArray().contains(where: { $0.id == "RVN4001" }), "ES 3.00 refused nothing, which cannot be right: the library has compute shaders, storage buffers and a bindless texture array in it. The dialect gate is not running.")
+
+    let everything = DiagnosticBag()
+    let all = EsslBackend(.Essl320).generate(irModule, everything)
+    let failed = everything.toArray().filter({ $0.id == "RVN4002" })
+    expect(failed.isEmpty, "SPIRV-Cross could not take a module:\n\(failed.map({ "\($0)" }).joined(separator: "\n"))")
+    for refusal in everything.toArray().filter({ $0.id == "RVN4001" }) {
+        let text = "\(refusal)"
+        expect(text.contains("Int64") || text.contains("bindless"), "ES 3.20 refused something for a new reason, which is worth reading: \(text)")
+    }
+    expect(all.count > raster.count, "ES 3.20 emitted \(all.count) units and ES 3.00 emitted \(raster.count); the higher profile must reach at least the shaders the lower one refused.")
+
+    var unexpected: String[>..] = []
+    var nowPassing: String[>..] = []
+    for unit in all {
+        let verdict = await validate(unit.code, unit.stage)
+        let owed = owedAtEs320[unit.name] != none
+        if !verdict.accepted && !owed {
+            unexpected.append("--- \(unit.name) (\(unit.stage))\n\(verdict.log)")
+        }
+        if verdict.accepted && owed {
+            nowPassing.append(unit.name)
+        }
+    }
+    expect(unexpected.isEmpty && nowPassing.isEmpty, "\(unexpected.count) of \(all.count) units were refused by GLSL ES 3.20 and are not on the owed list:\n\(unexpected.joined(separator: "\n"))\n\nAnd these are on it but now pass, so delete their lines: \(nowPassing.joined(separator: ", "))")
+}
+
+// A compute entry point is refused by ES 3.00 with RVN4001, and emitted by
+// ES 3.10: SPIRV-Cross would emit it under `#version 300 es`, a file that
+// fails on a device.
+@test
+fn aComputeEntryPointIsRefusedByEs300AndEmittedByEs310() async throws {
+    try requireSpirvCross()
+    let refusals = DiagnosticBag()
+    let atEs300 = EsslBackend(.Essl300).generate(lower(compute), refusals)
+    expect(atEs300.isEmpty)
+    let refusal = singleDiagnostic(refusals, "RVN4001")
+    expect("\(refusal)".contains("Reduce"), "\(refusal)")
+    expect("\(refusal)".contains("ESSL 3.00"), "\(refusal)")
+
+    let accepted = DiagnosticBag()
+    let atEs310 = EsslBackend(.Essl310).generate(lower(compute), accepted)
+    expect(!accepted.hasErrors, accepted.toArray().map({ "\($0)" }).joined(separator: "\n"))
+    require(atEs310.count == 1, "expected one unit, got \(atEs310.count)")
+    expect(atEs310[0].code.hasPrefix("#version 310 es"), atEs310[0].code)
+
+    try skip(if: validator() == none, howToInstall)
+    let verdict = await validate(atEs310[0].code, .Compute)
+    expect(verdict.accepted, "The ES 3.10 compute shader was refused:\n\(verdict.log)\n\n\(atEs310[0].code)")
+}
+
+// A storage buffer is refused by ES 3.00 even in a vertex stage, and
+// emitted by ES 3.10: a storage buffer is no IrCapability (SPIR-V has no
+// feature bit for it), so the backend asks the bindings, and this holds that
+// arm up.
+@test
+fn aStorageBufferIsRefusedByEs300EvenInAVertexStage() async throws {
+    try requireSpirvCross()
+    let refusals = DiagnosticBag()
+    expect(EsslBackend(.Essl300).generate(lower(storageBufferVertex), refusals).isEmpty)
+    let refusal = singleDiagnostic(refusals, "RVN4001")
+    expect("\(refusal)".contains("storage buffer"), "\(refusal)")
+
+    let accepted = DiagnosticBag()
+    let units = EsslBackend(.Essl310).generate(lower(storageBufferVertex), accepted)
+    require(units.count == 1, "expected one unit, got \(units.count)")
+    expect(!accepted.hasErrors, accepted.toArray().map({ "\($0)" }).joined(separator: "\n"))
+
+    try skip(if: validator() == none, howToInstall)
+    let verdict = await validate(units[0].code, .Vertex)
+    expect(verdict.accepted, "The ES 3.10 vertex shader was refused:\n\(verdict.log)\n\n\(units[0].code)")
+}
+
+// A combined sampler carries the name of the texture it came from: without
+// the naming pass it is `_112`, a texture a GL host binding by name cannot
+// find, silently unit zero.
+@test
+fn aCombinedSamplerTakesTheNameOfItsTexture() throws {
+    try requireSpirvCross()
+    let fragment = single(generateUnits(lambert, EsslBackend.targetName), .Fragment)
+    expect(fragment.code.contains("sampler2D albedo;"), fragment.code)
+    expect(!(try! Regex(#"uniform\s+\w*\s*sampler2D\s+_\d+;"#)).isMatch(fragment.code), fragment.code)
+}
+
+// The target is reachable by the name the command line uses, once
+// registered: nothing in the compiler's modules names EsslBackend, so a
+// registration that stopped happening would leave every other test here
+// green.
+@test
+fn theTargetIsReachableByNameOnceRegistered() {
+    expect(!TargetBackends.names.contains(EsslBackend.targetName))
+    EsslBackend.register()
+    expect(TargetBackends.names.contains(EsslBackend.targetName))
+    guard let backend = TargetBackends.create(EsslBackend.targetName) else {
+        require(false, "essl is not reachable")
+        return
+    }
+    expect(backend.name == "essl" && backend.fileExtension == ".glsl")
+    EsslBackend.register()
+    expect(TargetBackends.names.filter({ $0 == "essl" }).count == 1)
+}
+
+// New: without the library a unit is refused with RVN4002 and the loader's
+// reason, where C#'s loader threw out of the backend (PORTING.md,
+// departures). Reached only where SPIRV-Cross does not load.
+@test
+fn withoutTheLibraryAUnitIsRefusedWithTheLoadersReason() throws {
+    try skip(if: SpirvCrossTranspiler.tryLoad().loaded, "SPIRV-Cross loads here, so the path without it is not reached")
+    let bag = DiagnosticBag()
+    let units = EsslBackend(.Essl300).generate(lower(lambert), bag)
+    expect(units.isEmpty)
+    let refused = bag.toArray().filter({ $0.id == "RVN4002" })
+    expect(refused.count == 2, bag.toArray().map({ "\($0)" }).joined(separator: "\n"))
+    for diagnostic in refused {
+        expect(diagnostic.message.contains("SPIRV-Cross's C library could not be loaded"), diagnostic.message)
+    }
+}
+
+// --- The shaders and the plumbing ---------------------------------------
+
+// A texture and a sampler, the pair GL cannot keep apart: the source of
+// tests/fixtures/lambert.rvn, inlined as C# did.
+let lambert = """
+    package Vixen.Shaders
+
+    shader Lambert {
+        const val Ambient = 0.1
+
+        var world: mat4
+        var baseColor: float4 = float4(1, 1, 1, 1)
+        var albedo: Texture2D
+        var albedoSampler: Sampler
+
+        func Diffuse(normal: float3, light: float3): float {
+            val ndotl = dot(normalize(normal), normalize(-light))
+            return max(ndotl, Ambient)
+        }
+
+        [VertexShader]
+        [Semantic("SV_Position")]
+        func Vertex(position: float3): float4 {
+            return world * float4(position, 1)
+        }
+
+        [FragmentShader]
+        [Semantic("SV_Target")]
+        func Fragment(normal: float3, uv: float2): float4 {
+            val sampled = albedo.Sample(albedoSampler, uv)
+            return float4(baseColor.rgb * sampled.rgb, sampled.a)
+        }
+    }
+    """
+
+// A real stage boundary, which Lambert has not (its vertex stage returns
+// only SV_Position): a stream written by one stage and read by the next.
+let streamed = """
+    package A
+
+    shader Lit {
+        stream var normalWS: float3
+        stream var uv: float2
+
+        var scale: float
+
+        [VertexShader]
+        func Vertex([Semantic("POSITION")] position: float3): float4 {
+            normalWS = float3(position.x, position.y, 1f) * scale
+            uv = float2(position.x, position.y)
+            return float4(position.x, position.y, position.z, 1f)
+        }
+
+        [FragmentShader]
+        func Shade(): float4 {
+            val n = normalize(normalWS)
+            return float4(n.x, n.y, uv.x, 1f)
+        }
+    }
+
+    """
+
+// A compute entry point, which GLSL ES has only from 3.10.
+let compute = """
+    package Vixen.Shaders
+
+    shader Reduce {
+        [Format("r32f")] var target: RWTexture2D<float4>
+
+        [ComputeShader(8, 8, 1)]
+        func Main([Semantic("SV_DispatchThreadID")] id: uint3) {
+            target.Store(int2(int(id.x), int(id.y)), float4(1f, 0f, 0f, 0f))
+        }
+    }
+    """
+
+// A raster shader that reads a storage buffer, so the storage-buffer
+// refusal is apart from the stage refusal.
+let storageBufferVertex = """
+    package Vixen.Shaders
+
+    shader Instanced {
+        var offsets: Buffer<float4>
+
+        [VertexShader]
+        [Semantic("SV_Position")]
+        func Vertex(position: float3, [Semantic("SV_InstanceID")] instance: int): float4 {
+            return float4(position, 1) + offsets[instance]
+        }
+    }
+    """
+
+// The one unit of a stage.
+fn single(_ units: GeneratedSource[:], _ stage: ShaderStage) -> GeneratedSource {
+    let found = units.filter({ $0.stage == stage })
+    require(found.count == 1, "expected one \(stage) unit, got \(found.count): \(units.map({ $0.name }).joined(separator: ", "))")
+    return found[0]
+}
+
+// The one diagnostic of a code.
+fn singleDiagnostic(_ bag: DiagnosticBag, _ id: String) -> Diagnostic {
+    let found = bag.toArray().filter({ $0.id == id })
+    require(found.count == 1, "expected one \(id), got:\n\(bag.toArray().map({ "\($0)" }).joined(separator: "\n"))")
+    return found[0]
+}
+
+// The shader a unit is of: its name to the last dot.
+fn shaderOf(_ unit: GeneratedSource) -> String {
+    guard let (shader, _) = unit.name.splitLastOnce(".") else {
+        return unit.name
+    }
+    return "\(shader)"
+}
+
+// What a backend generates of a source, at ES 3.00 for essl, with no error
+// and at least one unit: a test that asserts only inside a loop over the
+// units would pass on a backend that made nothing.
+fn generateUnits(_ source: String, _ target: String) -> GeneratedSource[>..] {
+    let bag = DiagnosticBag()
+    var units: GeneratedSource[>..] = []
+    if target == EsslBackend.targetName {
+        units = EsslBackend(.Essl300).generate(lower(source), bag)
+    } else {
+        guard let backend = TargetBackends.create(target) else {
+            require(false, "No '\(target)' backend.")
+            return []
+        }
+        units = backend.generate(lower(source), bag)
+    }
+    expect(!bag.hasErrors, bag.toArray().map({ "\($0)" }).joined(separator: "\n"))
+    require(!units.isEmpty, "The '\(target)' backend reported no errors and generated no units, so a loop over the result asserts nothing and the test reports a pass.")
+    return units
+}
+
+// A source parsed, bound and lowered, each with no diagnostic.
+fn lower(_ source: String) -> IrModule {
+    let tree = RavenSyntaxTree.parse(source, path: "Test.rvn")
+    require(tree.diagnostics.isEmpty, "syntax errors:\n\(tree.diagnostics.map({ "\($0)" }).joined(separator: "\n"))")
+    let compilation = Compilation.create("Test", [tree])
+    let diagnostics = compilation.getDiagnostics()
+    require(diagnostics.isEmpty, "The fixture does not bind cleanly:\n\(diagnostics.map({ "\($0)" }).joined(separator: "\n"))")
+    let bag = DiagnosticBag()
+    let irModule = Lowerer.lower(compilation, bag)
+    expect(!bag.hasErrors, bag.toArray().map({ "\($0)" }).joined(separator: "\n"))
+    return irModule
+}
+
+// The whole library lowered as one compilation, with the composition the
+// engine publishes (C#'s PublishedComposition over LibraryComposition.With).
+fn library() -> IrModule {
+    let trees = libraryTrees()
+    require(trees.count > 40, "Only \(trees.count) library sources were found.")
+    let compilation = Compilation.create("Library", PermutationValues.empty, composition("surface=CompositeSurface,CompositeSurface.first=MetalRoughnessSurface,shading=StandardShading"), trees)
+    let diagnostics = compilation.getDiagnostics()
+    require(diagnostics.isEmpty, "The library does not bind cleanly:\n\(diagnostics.map({ "\($0)" }).joined(separator: "\n"))")
+    let bag = DiagnosticBag()
+    let irModule = Lowerer.lower(compilation, bag)
+    expect(!bag.hasErrors, bag.toArray().map({ "\($0)" }).joined(separator: "\n"))
+    return irModule
+}
+
+// The names one side of a stage interface declares, which ES 3.00 links
+// by: a pattern over top-level declarations, narrow on purpose (a scalar,
+// vector or matrix, every varying Raven emits); a shape it misses is an
+// empty set, so every caller asserts the count first.
+fn stageInterface(_ source: String, _ direction: String) -> Set<String> {
+    let declaration = try! Regex(#"^\s*(?:layout\s*\([^)]*\)\s*)?(?:(?:flat|smooth|centroid|noperspective|invariant|highp|mediump|lowp)\s+)*"# + direction + #"\s+\w+\s+(\w+)\s*;"#, options: .Multiline)
+    var names = Set<String>()
+    for captures in declaration.allCaptures(in: source) {
+        if let name = captures[1] {
+            names.insert("\(name)")
+        }
+    }
+    return names
+}

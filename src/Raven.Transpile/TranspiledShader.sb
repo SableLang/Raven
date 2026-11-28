@@ -1,0 +1,56 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.Transpile
+
+/// A texture and a sampler that were separate in SPIR-V and are one uniform
+/// in GLSL: `name` is the emitted `sampler2D` (or cube, or array) uniform,
+/// `image` the Raven texture it came from, and `sampler` the Raven sampler,
+/// or "" where SPIR-V read a plain image with no sampler of its own (a
+/// fetch rather than a sample).
+///
+/// This is what a host cannot recover from the source text. Vulkan GLSL and
+/// SPIR-V keep a texture and a sampler apart; GL has only the combined
+/// object, so SPIRV-Cross makes one uniform per pair actually used. A shader
+/// that samples one texture through two samplers emits two uniforms, and a
+/// host that assumed one per texture leaves the other on texture unit zero.
+///
+/// ```sable
+/// let pair = CombinedSampler(name: "albedo", image: "albedo", sampler: "albedoSampler")
+/// assert(pair == CombinedSampler(name: "albedo", image: "albedo", sampler: "albedoSampler"))
+/// assert(!pair.isFetch && CombinedSampler(name: "depth", image: "depth", sampler: "").isFetch)
+/// ```
+@derive(Equatable, Hashable, Debug)
+public struct CombinedSampler {
+    public let name: String
+    public let image: String
+    public let sampler: String
+
+    public init(name: String, image: String, sampler: String) {
+        self.name = name
+        self.image = image
+        self.sampler = sampler
+    }
+
+    /// Whether the pair is a fetch: an image with no sampler of its own.
+    public var isFetch: Bool => sampler.isEmpty
+}
+
+/// One entry point after cross-compilation: the GLSL, with its `#version`
+/// line, and the texture/sampler pairs `SpirvCrossTranspiler` combined,
+/// named after the texture they sample.
+///
+/// ```sable
+/// let shader = TranspiledShader(source: "#version 300 es\nvoid main() { }\n", combinedSamplers: [])
+/// assert(shader.source.hasPrefix("#version 300 es") && shader.combinedSamplers.isEmpty)
+/// ```
+@derive(Equatable, Debug)
+public struct TranspiledShader {
+    public let source: String
+    public let combinedSamplers: CombinedSampler[>..]
+
+    public init(source: String, combinedSamplers: CombinedSampler[>..]) {
+        self.source = source
+        self.combinedSamplers = combinedSamplers
+    }
+}

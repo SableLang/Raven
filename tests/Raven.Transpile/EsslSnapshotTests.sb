@@ -1,0 +1,106 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module EsslSnapshotTests
+
+// The C# essl target is the oracle, as the C# backends are for
+// CodeGenSnapshotTests: tools/snapshots/ (--essl) wrote what it makes,
+// through the same SPIRV-Cross (Silk.NET.SPIRV.Cross.Native 2.23.0's
+// library, the one RAVEN_SPIRV_CROSS names here), of each corpus file whose
+// code it wrote (tests/snapshots/essl/<file>.essl) and of the whole library
+// in the first variant (Library.essl): each unit, "== <name> <stage>" and its
+// GLSL ES, then each backend diagnostic after a `!`. A unit to transpile
+// needs SPIRV-Cross, so without it the comparison is skipped (or fails, if
+// a runner promised it). The library's text that differs is written to
+// target/essl/.
+
+import CrossCompilerRequirement
+import IrSnapshotTests
+import Raven.Binding
+import Raven.CodeGen
+import Raven.Diagnostics
+import Raven.IR
+import Raven.Lowering
+import Raven.Parsing
+import Raven.Transpile
+import RavenTestSupport
+import Sable.IO
+import Sable.Testing
+import Sable.Text
+
+// What the essl target makes of a compilation, as the C# tool writes it;
+// none when lowering or the verifier reported an error.
+fn transpiled(_ compilation: Compilation) -> String? {
+    let bag = DiagnosticBag()
+    let irModule = Lowerer.lower(compilation, bag)
+    _ = IrVerifier.verify(irModule, bag)
+    if bag.hasErrors {
+        return none
+    }
+    let backendBag = DiagnosticBag()
+    let units = EsslBackend().generate(irModule, backendBag)
+    let builder = TextBuilder()
+    for unit in units {
+        builder.append("== \(unit.name) \(unit.stage)\n")
+        builder.append(unit.code)
+        if !unit.code.hasSuffix("\n") {
+            builder.append("\n")
+        }
+    }
+    for diagnostic in backendBag.toArray() {
+        builder.append("!\(diagnostic)\n")
+    }
+    return builder.build()
+}
+
+// Whether a snapshot has a unit, which only SPIRV-Cross makes.
+fn hasUnits(_ snapshot: String) -> Bool {
+    return snapshot.hasPrefix("== ") || snapshot.contains("\n== ")
+}
+
+@test(arguments: corpusOutsideTheLibrary())
+fn aFileThatLowersTranspilesAsTheCSharpCompilerTranspilesIt(_ path: String) throws {
+    let tree = RavenSyntaxTree.parse(readFile(path), path: path)
+    let compilation = Compilation.create("Test", [tree])
+    let snapshot = "tests/snapshots/essl/\(path).essl"
+    if !compilation.getDiagnostics().isEmpty {
+        expect(!File.exists(snapshot), "\(path) does not bind here, but the C# compiler transpiled it")
+        return
+    }
+    let bag = DiagnosticBag()
+    _ = IrVerifier.verify(Lowerer.lower(compilation, bag), bag)
+    if bag.hasErrors {
+        expect(!File.exists(snapshot), "\(path) does not lower cleanly here, but the C# compiler transpiled it")
+        return
+    }
+    require(File.exists(snapshot), "\(path) lowers here, but the C# compiler transpiled nothing: run tools/snapshots/make-snapshots.sh")
+    let expected = readFile(snapshot)
+    if hasUnits(expected) {
+        try requireSpirvCross()
+    }
+    guard let text = transpiled(compilation) else {
+        require(false, "\(path) does not lower cleanly")
+        return
+    }
+    assertEqualText(text, expected)
+}
+
+@test
+fn theLibraryTranspilesAsTheCSharpCompilerTranspilesIt() throws {
+    try requireSpirvCross()
+    let variant = variants()[0]
+    let compilation = Compilation.create("Library", PermutationValues.parse(variant.permutations), composition(variant.composition), libraryTrees())
+    let diagnostics = compilation.getDiagnostics()
+    require(diagnostics.isEmpty, "the library does not bind in \(variant.name):\n\(diagnostics.map({ "\($0)" }).joined(separator: "\n"))")
+    guard let text = transpiled(compilation) else {
+        require(false, "the library does not lower cleanly in \(variant.name)")
+        return
+    }
+    let expected = readFile("tests/snapshots/essl/Library.essl")
+    if text == expected {
+        return
+    }
+    _ = try? Directory.create("target/essl", recursive: true)
+    _ = try? File.write("target/essl/Library.essl", text)
+    expect(false, "the library transpiles otherwise: the Sable essl is target/essl/Library.essl\(firstDifference(text, expected))")
+}
