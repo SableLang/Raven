@@ -1,0 +1,5640 @@
+== Deferred.vert Vertex
+#version 300 es
+
+struct ShCoefficients_Std140
+{
+    vec3 l00;
+    vec3 l1m1;
+    vec3 l10;
+    vec3 l11;
+    vec3 l2m2;
+    vec3 l2m1;
+    vec3 l20;
+    vec3 l21;
+    vec3 l22;
+};
+
+layout(std140) uniform DeferredPerMaterialUniforms
+{
+    mat4 inverseViewProjection;
+    vec3 cameraPosition;
+    vec3 lightDirection;
+    vec3 lightColor;
+    float environmentMipCount;
+    float ambientIntensity;
+    ShCoefficients_Std140 environmentSh;
+} deferredPerMaterialUniforms;
+
+out vec2 vary_0;
+
+vec2 NdcToUv(vec3 ndc)
+{
+    vec3 ndc_1 = ndc;
+    return (vec2(ndc_1.x, -ndc_1.y) * vec2(0.5)) + vec2(0.5);
+}
+
+vec4 Vertex(int vertexIndex)
+{
+    int vertexIndex_1 = vertexIndex;
+    float x = (float(vertexIndex_1 - 2 * (vertexIndex_1 / 2)) * 4.0) - 1.0;
+    float y = (float(vertexIndex_1 / 2) * 4.0) - 1.0;
+    vary_0 = NdcToUv(vec3(x, y, 0.0));
+    return vec4(x, y, 0.0, 1.0);
+}
+
+void main()
+{
+    vec4 _87 = Vertex(gl_VertexID);
+    gl_Position = _87;
+}
+
+== Deferred.frag Fragment
+#version 300 es
+
+// Combined by SPIRV-Cross for 'Deferred.frag', which GL has no way to keep apart:
+//   target0 = target0 + gbufferSampler
+//   target1 = target1 + gbufferSampler
+//   target2 = target2 + gbufferSampler
+//   depthBuffer = depthBuffer + gbufferSampler
+//   environment = environment + environmentSampler
+precision highp float;
+precision highp int;
+
+struct ShCoefficients_Std140
+{
+    vec3 l00;
+    vec3 l1m1;
+    vec3 l10;
+    vec3 l11;
+    vec3 l2m2;
+    vec3 l2m1;
+    vec3 l20;
+    vec3 l21;
+    vec3 l22;
+};
+
+struct TangentFrame
+{
+    vec3 tangent;
+    vec3 bitangent;
+    vec3 normal;
+};
+
+struct MaterialData
+{
+    vec3 diffuseColor;
+    vec3 f0;
+    float perceptualRoughness;
+    vec3 normalWS;
+    float occlusion;
+    vec3 emissive;
+    float alpha;
+    float anisotropy;
+    float clearCoat;
+    float clearCoatRoughness;
+    vec3 clearCoatNormalWS;
+    vec3 sheenColor;
+    float sheenRoughness;
+    vec3 scatterColor;
+    float thickness;
+    TangentFrame tangentFrame;
+    vec3 viewTS;
+    vec2 uv;
+    vec2 uvDdx;
+    vec2 uvDdy;
+};
+
+struct GBufferTargets
+{
+    vec4 target0;
+    vec4 target1;
+    vec4 target2;
+};
+
+struct LightSample
+{
+    vec3 l;
+    vec3 radiance;
+    float alphaPrime;
+};
+
+struct ShadingAngles
+{
+    float NdotL;
+    float NdotV;
+    float NdotH;
+    float VdotH;
+};
+
+struct ShCoefficients
+{
+    vec3 l00;
+    vec3 l1m1;
+    vec3 l10;
+    vec3 l11;
+    vec3 l2m2;
+    vec3 l2m1;
+    vec3 l20;
+    vec3 l21;
+    vec3 l22;
+};
+
+layout(std140) uniform DeferredPerMaterialUniforms
+{
+    mat4 inverseViewProjection;
+    vec3 cameraPosition;
+    vec3 lightDirection;
+    vec3 lightColor;
+    float environmentMipCount;
+    float ambientIntensity;
+    ShCoefficients_Std140 environmentSh;
+} deferredPerMaterialUniforms;
+
+uniform highp sampler2D target0;
+uniform highp sampler2D target1;
+uniform highp sampler2D target2;
+uniform highp sampler2D depthBuffer;
+uniform highp samplerCube environment;
+
+in vec2 vary_0;
+layout(location = 0) out vec4 out_result;
+
+vec3 FromUnorm(vec3 v)
+{
+    vec3 v_1 = v;
+    return (v_1 * vec3(2.0)) - vec3(1.0);
+}
+
+vec3 SafeNormalize(vec3 v)
+{
+    vec3 v_1 = v;
+    float lengthSquared = dot(v_1, v_1);
+    float _85 = 9.9999997473787516355514526367188e-05 * 9.9999997473787516355514526367188e-05;
+    if (lengthSquared > _85)
+    {
+        return v_1 * vec3(inversesqrt(lengthSquared));
+    }
+    return vec3(0.0);
+}
+
+float SignedOne(float x)
+{
+    float x_1 = x;
+    float _102 = -1.0;
+    return (x_1 >= 0.0) ? 1.0 : _102;
+}
+
+vec3 DecodeOctahedral(vec2 encoded)
+{
+    vec2 encoded_1 = encoded;
+    float z = (1.0 - abs(encoded_1.x)) - abs(encoded_1.y);
+    if (z >= 0.0)
+    {
+        return SafeNormalize(vec3(encoded_1.x, encoded_1.y, z));
+    }
+    float x = SignedOne(encoded_1.x) * (1.0 - abs(encoded_1.y));
+    float y = SignedOne(encoded_1.y) * (1.0 - abs(encoded_1.x));
+    return SafeNormalize(vec3(x, y, z));
+}
+
+vec3 F0FromMetalness(vec3 baseColor, float metalness, float reflectance)
+{
+    vec3 baseColor_1 = baseColor;
+    float metalness_1 = metalness;
+    float reflectance_1 = reflectance;
+    return mix(vec3(reflectance_1), baseColor_1, vec3(metalness_1));
+}
+
+MaterialData Decode(GBufferTargets targets)
+{
+    GBufferTargets targets_1 = targets;
+    vec3 encodedNormal = FromUnorm(vec3(targets_1.target1.x, targets_1.target1.y, 0.0));
+    MaterialData d;
+    d.diffuseColor = targets_1.target0.xyz;
+    d.occlusion = targets_1.target0.w;
+    d.normalWS = DecodeOctahedral(vec2(encodedNormal.x, encodedNormal.y));
+    d.perceptualRoughness = targets_1.target1.z;
+    d.emissive = targets_1.target2.xyz;
+    d.alpha = 1.0;
+    d.f0 = F0FromMetalness(targets_1.target0.xyz, targets_1.target1.w, 0.039999999105930328369140625);
+    return d;
+}
+
+MaterialData Sample(vec2 uv, highp sampler2D SPIRV_Cross_Combinedt0s, highp sampler2D SPIRV_Cross_Combinedt1s, highp sampler2D SPIRV_Cross_Combinedt2s)
+{
+    vec2 uv_1 = uv;
+    GBufferTargets targets;
+    targets.target0 = texture(SPIRV_Cross_Combinedt0s, uv_1);
+    targets.target1 = texture(SPIRV_Cross_Combinedt1s, uv_1);
+    targets.target2 = texture(SPIRV_Cross_Combinedt2s, uv_1);
+    return Decode(targets);
+}
+
+vec2 UvToNdc(vec2 uv)
+{
+    vec2 uv_1 = uv;
+    return (vec2(uv_1.x, 1.0 - uv_1.y) * vec2(2.0)) - vec2(1.0);
+}
+
+vec3 UvDepthToWorld(mat4 inverseViewProjection, vec2 uv, float deviceDepth)
+{
+    mat4 inverseViewProjection_1 = inverseViewProjection;
+    vec2 uv_1 = uv;
+    float deviceDepth_1 = deviceDepth;
+    vec2 ndc = UvToNdc(uv_1);
+    vec4 clip = inverseViewProjection_1 * vec4(ndc.x, ndc.y, deviceDepth_1, 1.0);
+    return clip.xyz / vec3(max(clip.w, 9.9999997473787516355514526367188e-05));
+}
+
+float Pow2(float x)
+{
+    float x_1 = x;
+    return x_1 * x_1;
+}
+
+float Alpha(float perceptualRoughness)
+{
+    float perceptualRoughness_1 = perceptualRoughness;
+    return Pow2(perceptualRoughness_1);
+}
+
+LightSample Directional(vec3 direction, vec3 color)
+{
+    vec3 direction_1 = direction;
+    vec3 color_1 = color;
+    LightSample _sample;
+    _sample.l = SafeNormalize(-direction_1);
+    _sample.radiance = color_1;
+    _sample.alphaPrime = 0.0;
+    return _sample;
+}
+
+ShadingAngles Of(vec3 n, vec3 v, vec3 l)
+{
+    vec3 n_1 = n;
+    vec3 v_1 = v;
+    vec3 l_1 = l;
+    vec3 h = SafeNormalize(v_1 + l_1);
+    ShadingAngles angles;
+    angles.NdotL = clamp(dot(n_1, l_1), 0.0, 1.0);
+    angles.NdotV = clamp(dot(n_1, v_1), 0.0, 1.0);
+    angles.NdotH = clamp(dot(n_1, h), 0.0, 1.0);
+    angles.VdotH = clamp(dot(v_1, h), 0.0, 1.0);
+    return angles;
+}
+
+vec3 Lambert(vec3 albedo)
+{
+    vec3 albedo_1 = albedo;
+    return albedo_1 * vec3(0.3183098733425140380859375);
+}
+
+float Pow4(float x)
+{
+    float x_1 = x;
+    return Pow2(Pow2(x_1));
+}
+
+float Pow5(float x)
+{
+    float x_1 = x;
+    return Pow4(x_1) * x_1;
+}
+
+vec3 FresnelSchlick(vec3 f0, float VdotH)
+{
+    vec3 f0_1 = f0;
+    float VdotH_1 = VdotH;
+    return f0_1 + ((vec3(1.0) - f0_1) * vec3(Pow5(clamp(1.0 - VdotH_1, 0.0, 1.0))));
+}
+
+vec3 EnergyRemaining(vec3 f0, float NdotV)
+{
+    vec3 f0_1 = f0;
+    float NdotV_1 = NdotV;
+    return vec3(1.0) - FresnelSchlick(f0_1, NdotV_1);
+}
+
+float ClampAlpha(float alpha)
+{
+    float alpha_1 = alpha;
+    return max(alpha_1, 0.00200000009499490261077880859375);
+}
+
+float DistributionGgx(float NdotH, float alpha)
+{
+    float NdotH_1 = NdotH;
+    float alpha_1 = alpha;
+    float a = ClampAlpha(alpha_1);
+    float a2 = a * a;
+    float d = ((NdotH_1 * NdotH_1) * (a2 - 1.0)) + 1.0;
+    return a2 / max((3.1415927410125732421875 * d) * d, 9.9999997473787516355514526367188e-05);
+}
+
+float VisibilitySmithGgx(float NdotL, float NdotV, float alpha)
+{
+    float NdotL_1 = NdotL;
+    float NdotV_1 = NdotV;
+    float alpha_1 = alpha;
+    float a2 = Pow2(ClampAlpha(alpha_1));
+    float lambdaV = NdotL_1 * sqrt(((NdotV_1 * NdotV_1) * (1.0 - a2)) + a2);
+    float lambdaL = NdotV_1 * sqrt(((NdotL_1 * NdotL_1) * (1.0 - a2)) + a2);
+    return 0.5 / max(lambdaV + lambdaL, 9.9999997473787516355514526367188e-05);
+}
+
+vec3 Ggx(vec3 f0, ShadingAngles a, float alpha)
+{
+    vec3 f0_1 = f0;
+    ShadingAngles a_1 = a;
+    float alpha_1 = alpha;
+    float d = DistributionGgx(a_1.NdotH, alpha_1);
+    float v = VisibilitySmithGgx(a_1.NdotL, a_1.NdotV, alpha_1);
+    return FresnelSchlick(f0_1, a_1.VdotH) * vec3(d * v);
+}
+
+vec3 Direct(MaterialData d, vec3 n, vec3 v, float alpha)
+{
+    MaterialData d_1 = d;
+    vec3 n_1 = n;
+    vec3 v_1 = v;
+    float alpha_1 = alpha;
+    LightSample light = Directional(deferredPerMaterialUniforms.lightDirection, deferredPerMaterialUniforms.lightColor);
+    ShadingAngles angles = Of(n_1, v_1, light.l);
+    if (angles.NdotL <= 0.0)
+    {
+        return vec3(0.0);
+    }
+    vec3 diffuse = Lambert(d_1.diffuseColor) * EnergyRemaining(d_1.f0, angles.NdotV);
+    vec3 specular = Ggx(d_1.f0, angles, alpha_1);
+    return ((diffuse + specular) * light.radiance) * vec3(angles.NdotL);
+}
+
+vec2 EnvironmentDfg(float NdotV, float perceptualRoughness)
+{
+    float NdotV_1 = NdotV;
+    float perceptualRoughness_1 = perceptualRoughness;
+    float _572 = -1.0;
+    float _574 = -0.0274999998509883880615234375;
+    float _576 = -0.572000026702880859375;
+    vec4 c0 = vec4(_572, _574, _576, 0.02199999988079071044921875);
+    float _581 = -0.039999999105930328369140625;
+    vec4 c1 = vec4(1.0, 0.0425000004470348358154296875, 1.03999996185302734375, _581);
+    vec4 r = vec4(perceptualRoughness_1, perceptualRoughness_1, perceptualRoughness_1, perceptualRoughness_1);
+    vec4 v = (r * c0) + c1;
+    float _599 = -9.27999973297119140625;
+    float a004 = (min(v.x * v.x, exp2(_599 * clamp(NdotV_1, 0.0, 1.0))) * v.x) + v.y;
+    float _612 = -1.03999996185302734375;
+    return vec2((a004 * _612) + v.z, (a004 * 1.03999996185302734375) + v.w);
+}
+
+float SpecularLod(float perceptualRoughness, float mipCount)
+{
+    float perceptualRoughness_1 = perceptualRoughness;
+    float mipCount_1 = mipCount;
+    return clamp(perceptualRoughness_1, 0.0, 1.0) * max(mipCount_1 - 1.0, 0.0);
+}
+
+vec3 IrradianceSh9(vec3 n, ShCoefficients sh)
+{
+    vec3 n_1 = n;
+    ShCoefficients sh_1 = sh;
+    float c1 = 0.429042994976043701171875;
+    float c2 = 0.511663973331451416015625;
+    float c3 = 0.743125021457672119140625;
+    float c4 = 0.88622701168060302734375;
+    float c5 = 0.2477079927921295166015625;
+    vec3 result = (sh_1.l00 * vec3(c4)) - (sh_1.l20 * vec3(c5));
+    result += ((((sh_1.l1m1 * vec3(n_1.y)) + (sh_1.l10 * vec3(n_1.z))) + (sh_1.l11 * vec3(n_1.x))) * vec3(2.0 * c2));
+    result += ((((sh_1.l2m2 * vec3(n_1.x * n_1.y)) + (sh_1.l2m1 * vec3(n_1.y * n_1.z))) + (sh_1.l21 * vec3(n_1.x * n_1.z))) * vec3(2.0 * c1));
+    result += ((sh_1.l20 * vec3((c3 * n_1.z) * n_1.z)) + (sh_1.l22 * vec3(c1 * ((n_1.x * n_1.x) - (n_1.y * n_1.y)))));
+    return max(result, vec3(0.0));
+}
+
+vec3 MultiScatter(vec3 f0, vec2 dfg)
+{
+    vec3 f0_1 = f0;
+    vec2 dfg_1 = dfg;
+    float ess = dfg_1.x + dfg_1.y;
+    float ems = max(1.0 - ess, 0.0);
+    float _785 = 1.0 / 21.0;
+    vec3 favg = f0_1 + ((vec3(1.0) - f0_1) * vec3(_785));
+    vec3 fssEss = (f0_1 * vec3(dfg_1.x)) + vec3(dfg_1.y);
+    vec3 fms = (fssEss * favg) / max(vec3(1.0) - (vec3(ems) * favg), vec3(9.9999997473787516355514526367188e-05));
+    return max(fssEss + (fms * vec3(ems)), vec3(0.0));
+}
+
+vec3 Specular(vec3 prefiltered, vec3 f0, vec2 dfg, float specularOcclusion)
+{
+    vec3 prefiltered_1 = prefiltered;
+    vec3 f0_1 = f0;
+    vec2 dfg_1 = dfg;
+    float specularOcclusion_1 = specularOcclusion;
+    return (prefiltered_1 * MultiScatter(f0_1, dfg_1)) * vec3(clamp(specularOcclusion_1, 0.0, 1.0));
+}
+
+vec3 Diffuse(vec3 irradiance, vec3 diffuseColor, float occlusion)
+{
+    vec3 irradiance_1 = irradiance;
+    vec3 diffuseColor_1 = diffuseColor;
+    float occlusion_1 = occlusion;
+    return ((irradiance_1 * diffuseColor_1) * vec3(0.3183098733425140380859375)) * vec3(clamp(occlusion_1, 0.0, 1.0));
+}
+
+vec3 Ambient(MaterialData d, vec3 n, vec3 v)
+{
+    MaterialData d_1 = d;
+    vec3 n_1 = n;
+    vec3 v_1 = v;
+    float NdotV = clamp(dot(n_1, v_1), 0.0, 1.0);
+    vec3 reflected = reflect(-v_1, n_1);
+    vec2 dfg = EnvironmentDfg(NdotV, d_1.perceptualRoughness);
+    float lod = SpecularLod(d_1.perceptualRoughness, deferredPerMaterialUniforms.environmentMipCount);
+    vec3 prefiltered = textureLod(environment, reflected, lod).xyz;
+    vec3 irradiance = IrradianceSh9(n_1, ShCoefficients(deferredPerMaterialUniforms.environmentSh.l00, deferredPerMaterialUniforms.environmentSh.l1m1, deferredPerMaterialUniforms.environmentSh.l10, deferredPerMaterialUniforms.environmentSh.l11, deferredPerMaterialUniforms.environmentSh.l2m2, deferredPerMaterialUniforms.environmentSh.l2m1, deferredPerMaterialUniforms.environmentSh.l20, deferredPerMaterialUniforms.environmentSh.l21, deferredPerMaterialUniforms.environmentSh.l22));
+    vec3 specular = Specular(prefiltered, d_1.f0, dfg, d_1.occlusion);
+    vec3 diffuse = Diffuse(irradiance, d_1.diffuseColor, d_1.occlusion);
+    return (specular + diffuse) * vec3(deferredPerMaterialUniforms.ambientIntensity);
+}
+
+vec4 Fragment()
+{
+    MaterialData d = Sample(vary_0, target0, target1, target2);
+    float deviceDepth = texture(depthBuffer, vary_0).x;
+    vec3 positionWS = UvDepthToWorld(deferredPerMaterialUniforms.inverseViewProjection, vary_0, deviceDepth);
+    vec3 v = SafeNormalize(deferredPerMaterialUniforms.cameraPosition - positionWS);
+    vec3 n = SafeNormalize(d.normalWS);
+    float alpha = Alpha(d.perceptualRoughness);
+    vec3 color = Direct(d, n, v, alpha);
+    color += Ambient(d, n, v);
+    return vec4(color + d.emissive, 1.0);
+}
+
+void main()
+{
+    out_result = Fragment();
+}
+
+== DepthOnly.vert Vertex
+#version 300 es
+
+layout(std140) uniform DepthOnlyPerMaterialUniforms
+{
+    mat4 worldViewProjection;
+    float alphaCutoff;
+} depthOnlyPerMaterialUniforms;
+
+layout(location = 1) in vec3 in_position;
+layout(location = 2) in vec2 in_texcoord;
+vec2 out_uv;
+
+vec4 ObjectToClip(mat4 worldViewProjection, vec3 position)
+{
+    mat4 worldViewProjection_1 = worldViewProjection;
+    vec3 position_1 = position;
+    return worldViewProjection_1 * vec4(position_1, 1.0);
+}
+
+vec4 Vertex(vec3 position, vec2 texcoord)
+{
+    vec3 position_1 = position;
+    vec2 texcoord_1 = texcoord;
+    out_uv = texcoord_1;
+    return ObjectToClip(depthOnlyPerMaterialUniforms.worldViewProjection, position_1);
+}
+
+void main()
+{
+    vec4 _62 = Vertex(in_position, in_texcoord);
+    gl_Position = _62;
+}
+
+== DepthOnly.frag Fragment
+#version 300 es
+precision highp float;
+precision highp int;
+
+layout(std140) uniform DepthOnlyPerMaterialUniforms
+{
+    mat4 worldViewProjection;
+    float alphaCutoff;
+} depthOnlyPerMaterialUniforms;
+
+layout(location = 0) out vec4 out_result;
+
+vec4 Fragment()
+{
+    return vec4(1.0);
+}
+
+void main()
+{
+    out_result = Fragment();
+}
+
+== GBufferPass.vert Vertex
+#version 300 es
+
+layout(std140) uniform GBufferPassPerViewUniforms
+{
+    vec3 viewPosition;
+} gBufferPassPerViewUniforms;
+
+layout(std140) uniform GBufferPassPerMaterialUniforms
+{
+    mat4 world;
+    mat4 worldViewProjection;
+    float alphaCutoff;
+    mat4 bones[256];
+    vec3 MetalRoughnessSurface_baseColor;
+    float MetalRoughnessSurface_metalness;
+    float MetalRoughnessSurface_roughness;
+} gBufferPassPerMaterialUniforms;
+
+out vec3 vary_0;
+out vec3 vary_1;
+out vec4 vary_2;
+out vec2 vary_3;
+layout(location = 4) in vec3 in_position;
+layout(location = 5) in vec3 in_normal;
+layout(location = 6) in vec4 in_tangent;
+layout(location = 7) in vec2 in_texcoord;
+
+vec3 TransformPoint(mat4 m, vec3 position)
+{
+    mat4 m_1 = m;
+    vec3 position_1 = position;
+    return (m_1 * vec4(position_1, 1.0)).xyz;
+}
+
+vec3 TransformDirection(mat4 m, vec3 direction)
+{
+    mat4 m_1 = m;
+    vec3 direction_1 = direction;
+    return (m_1 * vec4(direction_1, 0.0)).xyz;
+}
+
+vec3 SafeNormalize(vec3 v)
+{
+    vec3 v_1 = v;
+    float lengthSquared = dot(v_1, v_1);
+    float _76 = 9.9999997473787516355514526367188e-05 * 9.9999997473787516355514526367188e-05;
+    if (lengthSquared > _76)
+    {
+        return v_1 * vec3(inversesqrt(lengthSquared));
+    }
+    return vec3(0.0);
+}
+
+vec3 TransformNormalRigid(mat4 m, vec3 normal)
+{
+    mat4 m_1 = m;
+    vec3 normal_1 = normal;
+    return SafeNormalize(TransformDirection(m_1, normal_1));
+}
+
+vec4 ObjectToClip(mat4 worldViewProjection, vec3 position)
+{
+    mat4 worldViewProjection_1 = worldViewProjection;
+    vec3 position_1 = position;
+    return worldViewProjection_1 * vec4(position_1, 1.0);
+}
+
+vec4 Vertex(vec3 position, vec3 normal, vec4 tangent, vec2 texcoord, vec4 bones0, vec4 weights0)
+{
+    vec3 position_1 = position;
+    vec3 normal_1 = normal;
+    vec4 tangent_1 = tangent;
+    vec2 texcoord_1 = texcoord;
+    vec4 bones0_1 = bones0;
+    vec4 weights0_1 = weights0;
+    vec3 local = position_1;
+    vec3 localNormal = normal_1;
+    vec3 localTangent = tangent_1.xyz;
+    vary_0 = TransformPoint(gBufferPassPerMaterialUniforms.world, local);
+    vary_1 = TransformNormalRigid(gBufferPassPerMaterialUniforms.world, localNormal);
+    vary_2 = vec4(TransformDirection(gBufferPassPerMaterialUniforms.world, localTangent), tangent_1.w);
+    vary_3 = texcoord_1;
+    return ObjectToClip(gBufferPassPerMaterialUniforms.worldViewProjection, local);
+}
+
+void main()
+{
+    vec4 _160 = Vertex(in_position, in_normal, in_tangent, in_texcoord, vec4(0.0), vec4(0.0));
+    gl_Position = _160;
+}
+
+== GBufferPass.frag Fragment
+#version 300 es
+precision highp float;
+precision highp int;
+
+struct TangentFrame
+{
+    vec3 tangent;
+    vec3 bitangent;
+    vec3 normal;
+};
+
+struct MaterialData
+{
+    vec3 diffuseColor;
+    vec3 f0;
+    float perceptualRoughness;
+    vec3 normalWS;
+    float occlusion;
+    vec3 emissive;
+    float alpha;
+    float anisotropy;
+    float clearCoat;
+    float clearCoatRoughness;
+    vec3 clearCoatNormalWS;
+    vec3 sheenColor;
+    float sheenRoughness;
+    vec3 scatterColor;
+    float thickness;
+    TangentFrame tangentFrame;
+    vec3 viewTS;
+    vec2 uv;
+    vec2 uvDdx;
+    vec2 uvDdy;
+};
+
+struct GBufferTargets
+{
+    vec4 target0;
+    vec4 target1;
+    vec4 target2;
+};
+
+layout(std140) uniform GBufferPassPerViewUniforms
+{
+    vec3 viewPosition;
+} gBufferPassPerViewUniforms;
+
+layout(std140) uniform GBufferPassPerMaterialUniforms
+{
+    mat4 world;
+    mat4 worldViewProjection;
+    float alphaCutoff;
+    mat4 bones[256];
+    vec3 MetalRoughnessSurface_baseColor;
+    float MetalRoughnessSurface_metalness;
+    float MetalRoughnessSurface_roughness;
+} gBufferPassPerMaterialUniforms;
+
+in vec3 vary_0;
+in vec3 vary_1;
+in vec4 vary_2;
+in vec2 vary_3;
+layout(location = 0) out vec4 out_target0;
+layout(location = 1) out vec4 out_target1;
+layout(location = 2) out vec4 out_target2;
+
+vec3 SafeNormalize(vec3 v)
+{
+    vec3 v_1 = v;
+    float lengthSquared = dot(v_1, v_1);
+    float _56 = 9.9999997473787516355514526367188e-05 * 9.9999997473787516355514526367188e-05;
+    if (lengthSquared > _56)
+    {
+        return v_1 * vec3(inversesqrt(lengthSquared));
+    }
+    return vec3(0.0);
+}
+
+void Reset(inout MaterialData d)
+{
+    d.diffuseColor = vec3(1.0);
+    d.f0 = vec3(0.039999999105930328369140625);
+    d.perceptualRoughness = 1.0;
+    d.normalWS = vec3(0.0, 0.0, 1.0);
+    d.occlusion = 1.0;
+    d.emissive = vec3(0.0);
+    d.alpha = 1.0;
+    d.anisotropy = 0.0;
+    d.clearCoat = 0.0;
+    d.clearCoatRoughness = 0.100000001490116119384765625;
+    d.clearCoatNormalWS = vec3(0.0, 0.0, 1.0);
+    d.sheenColor = vec3(0.0);
+    d.sheenRoughness = 0.300000011920928955078125;
+    d.scatterColor = vec3(0.0);
+    d.thickness = 0.0;
+    d.uv = vec2(0.0);
+    d.uvDdx = vec2(0.0);
+    d.uvDdy = vec2(0.0);
+    d.viewTS = vec3(0.0, 0.0, 1.0);
+    d.tangentFrame.tangent = vec3(1.0, 0.0, 0.0);
+    d.tangentFrame.bitangent = vec3(0.0, 1.0, 0.0);
+    d.tangentFrame.normal = vec3(0.0, 0.0, 1.0);
+}
+
+TangentFrame Frame(vec3 normal, vec3 tangent, float handedness)
+{
+    vec3 normal_1 = normal;
+    vec3 tangent_1 = tangent;
+    float handedness_1 = handedness;
+    vec3 n = SafeNormalize(normal_1);
+    vec3 t = SafeNormalize(tangent_1 - (n * vec3(dot(n, tangent_1))));
+    TangentFrame frame;
+    frame.normal = n;
+    frame.tangent = t;
+    frame.bitangent = cross(n, t) * vec3(handedness_1);
+    return frame;
+}
+
+vec3 ToTangent(TangentFrame frame, vec3 world)
+{
+    TangentFrame frame_1 = frame;
+    vec3 world_1 = world;
+    return vec3(dot(world_1, frame_1.tangent), dot(world_1, frame_1.bitangent), dot(world_1, frame_1.normal));
+}
+
+void Begin(inout MaterialData d, vec3 normalWS, vec4 tangentWS, vec2 uv, vec3 viewWS)
+{
+    vec3 normalWS_1 = normalWS;
+    vec4 tangentWS_1 = tangentWS;
+    vec2 uv_1 = uv;
+    vec3 viewWS_1 = viewWS;
+    MaterialData d_inout = d;
+    Reset(d_inout);
+    d = d_inout;
+    d.tangentFrame = Frame(normalWS_1, tangentWS_1.xyz, tangentWS_1.w);
+    d.normalWS = d.tangentFrame.normal;
+    d.uv = uv_1;
+    d.viewTS = ToTangent(d.tangentFrame, viewWS_1);
+    d.clearCoatNormalWS = d.tangentFrame.normal;
+}
+
+vec3 F0FromMetalness(vec3 baseColor, float metalness, float reflectance)
+{
+    vec3 baseColor_1 = baseColor;
+    float metalness_1 = metalness;
+    float reflectance_1 = reflectance;
+    return mix(vec3(reflectance_1), baseColor_1, vec3(metalness_1));
+}
+
+void Compute(inout MaterialData d)
+{
+    d.diffuseColor = gBufferPassPerMaterialUniforms.MetalRoughnessSurface_baseColor * vec3(1.0 - gBufferPassPerMaterialUniforms.MetalRoughnessSurface_metalness);
+    d.f0 = F0FromMetalness(gBufferPassPerMaterialUniforms.MetalRoughnessSurface_baseColor, gBufferPassPerMaterialUniforms.MetalRoughnessSurface_metalness, 0.039999999105930328369140625);
+    d.perceptualRoughness = clamp(gBufferPassPerMaterialUniforms.MetalRoughnessSurface_roughness, 0.0, 1.0);
+}
+
+float SignedOne(float x)
+{
+    float x_1 = x;
+    float _266 = -1.0;
+    return (x_1 >= 0.0) ? 1.0 : _266;
+}
+
+vec2 EncodeOctahedral(vec3 normal)
+{
+    vec3 normal_1 = normal;
+    vec3 n = normal_1 / vec3((abs(normal_1.x) + abs(normal_1.y)) + abs(normal_1.z));
+    if (n.z >= 0.0)
+    {
+        return vec2(n.x, n.y);
+    }
+    float x = SignedOne(n.x) * (1.0 - abs(n.y));
+    float y = SignedOne(n.y) * (1.0 - abs(n.x));
+    return vec2(x, y);
+}
+
+vec3 ToUnorm(vec3 v)
+{
+    vec3 v_1 = v;
+    return (v_1 * vec3(0.5)) + vec3(0.5);
+}
+
+float MaxComponent(vec3 v)
+{
+    vec3 v_1 = v;
+    return max(max(v_1.x, v_1.y), v_1.z);
+}
+
+float Metalness(MaterialData d)
+{
+    MaterialData d_1 = d;
+    float dielectric = 0.039999999105930328369140625;
+    float range = max(MaxComponent(d_1.diffuseColor) - dielectric, 9.9999997473787516355514526367188e-05);
+    return clamp((MaxComponent(d_1.f0) - dielectric) / range, 0.0, 1.0);
+}
+
+GBufferTargets Encode(MaterialData d)
+{
+    MaterialData d_1 = d;
+    vec2 normal = EncodeOctahedral(SafeNormalize(d_1.normalWS));
+    GBufferTargets targets;
+    targets.target0 = vec4(d_1.diffuseColor, clamp(d_1.occlusion, 0.0, 1.0));
+    targets.target1 = vec4(ToUnorm(vec3(normal.x, normal.y, 0.0)).xy, clamp(d_1.perceptualRoughness, 0.0, 1.0), Metalness(d_1));
+    targets.target2 = vec4(d_1.emissive, 0.0);
+    return targets;
+}
+
+GBufferTargets Fragment()
+{
+    MaterialData d;
+    MaterialData d_inout = d;
+    Begin(d_inout, vary_1, vary_2, vary_3, SafeNormalize(gBufferPassPerViewUniforms.viewPosition - vary_0));
+    d = d_inout;
+    MaterialData d_inout_1 = d;
+    Compute(d_inout_1);
+    d = d_inout_1;
+    return Encode(d);
+}
+
+void main()
+{
+    GBufferTargets _421 = Fragment();
+    out_target0 = _421.target0;
+    out_target1 = _421.target1;
+    out_target2 = _421.target2;
+}
+
+== Placeholder.vert Vertex
+#version 300 es
+
+layout(std140) uniform PlaceholderPerMaterialUniforms
+{
+    mat4 worldViewProjection;
+} placeholderPerMaterialUniforms;
+
+out vec2 vary_0;
+layout(location = 1) in vec3 in_position;
+
+vec4 Vertex(vec3 position)
+{
+    vec3 position_1 = position;
+    vec4 clip = placeholderPerMaterialUniforms.worldViewProjection * vec4(position_1, 1.0);
+    vary_0 = clip.xy / vec2(max(clip.w, 9.9999999747524270787835121154785e-07));
+    return clip;
+}
+
+void main()
+{
+    vec4 _51 = Vertex(in_position);
+    gl_Position = _51;
+}
+
+== Placeholder.frag Fragment
+#version 300 es
+precision highp float;
+precision highp int;
+
+layout(std140) uniform PlaceholderPerMaterialUniforms
+{
+    mat4 worldViewProjection;
+} placeholderPerMaterialUniforms;
+
+in vec2 vary_0;
+layout(location = 0) out vec4 out_result;
+
+vec4 Fragment()
+{
+    vec2 cell = floor(((vary_0 * vec2(0.5)) + vec2(0.5)) * vec2(24.0));
+    float checker = mod(cell.x + cell.y, 2.0);
+    return vec4(1.0, checker * 0.3499999940395355224609375, 1.0, 1.0);
+}
+
+void main()
+{
+    out_result = Fragment();
+}
+
+== AmbientCombine.vert Vertex
+#version 300 es
+
+struct ShCoefficients_Std140
+{
+    vec3 l00;
+    vec3 l1m1;
+    vec3 l10;
+    vec3 l11;
+    vec3 l2m2;
+    vec3 l2m1;
+    vec3 l20;
+    vec3 l21;
+    vec3 l22;
+};
+
+layout(std140) uniform AmbientCombinePerMaterialUniforms
+{
+    float useIrradiance;
+    float useOcclusion;
+    float useContactOcclusion;
+    float useBentNormal;
+    float useReflections;
+    float useSpecular;
+    float intensity;
+    ShCoefficients_Std140 environmentSh;
+    float useEnvironmentSh;
+    float ambientIntensity;
+    float useBilateral;
+    mat4 inverseViewProjection;
+    mat4 inverseView;
+    float useView;
+    vec2 occlusionTexel;
+    vec2 contactTexel;
+    float planeTolerance;
+} ambientCombinePerMaterialUniforms;
+
+out vec2 vary_0;
+
+vec4 Position(int vertexIndex)
+{
+    int vertexIndex_1 = vertexIndex;
+    float x = (float(vertexIndex_1 - 2 * (vertexIndex_1 / 2)) * 4.0) - 1.0;
+    float y = (float(vertexIndex_1 / 2) * 4.0) - 1.0;
+    return vec4(x, y, 0.0, 1.0);
+}
+
+vec2 NdcToUv(vec3 ndc)
+{
+    vec3 ndc_1 = ndc;
+    return (vec2(ndc_1.x, -ndc_1.y) * vec2(0.5)) + vec2(0.5);
+}
+
+vec2 Uv(int vertexIndex)
+{
+    int vertexIndex_1 = vertexIndex;
+    vec4 position = Position(vertexIndex_1);
+    return NdcToUv(position.xyz);
+}
+
+vec4 Vertex(int vertexIndex)
+{
+    int vertexIndex_1 = vertexIndex;
+    vary_0 = Uv(vertexIndex_1);
+    return Position(vertexIndex_1);
+}
+
+void main()
+{
+    vec4 _105 = Vertex(gl_VertexID);
+    gl_Position = _105;
+}
+
+== AmbientCombine.frag Fragment
+#version 300 es
+
+// Combined by SPIRV-Cross for 'AmbientCombine.frag', which GL has no way to keep apart:
+//   direct = direct + pointSampler
+//   normals = normals + pointSampler
+//   albedo = albedo + pointSampler
+//   depthBuffer = depthBuffer + pointSampler
+//   occlusion_pointSampler = occlusion + pointSampler
+//   occlusion_linearSampler = occlusion + linearSampler
+//   contactOcclusion_pointSampler = contactOcclusion + pointSampler
+//   contactOcclusion_linearSampler = contactOcclusion + linearSampler
+//   irradiance = irradiance + linearSampler
+//   reflections = reflections + linearSampler
+//   specular = specular + pointSampler
+precision highp float;
+precision highp int;
+
+struct ShCoefficients_Std140
+{
+    vec3 l00;
+    vec3 l1m1;
+    vec3 l10;
+    vec3 l11;
+    vec3 l2m2;
+    vec3 l2m1;
+    vec3 l20;
+    vec3 l21;
+    vec3 l22;
+};
+
+struct ShCoefficients
+{
+    vec3 l00;
+    vec3 l1m1;
+    vec3 l10;
+    vec3 l11;
+    vec3 l2m2;
+    vec3 l2m1;
+    vec3 l20;
+    vec3 l21;
+    vec3 l22;
+};
+
+layout(std140) uniform AmbientCombinePerMaterialUniforms
+{
+    float useIrradiance;
+    float useOcclusion;
+    float useContactOcclusion;
+    float useBentNormal;
+    float useReflections;
+    float useSpecular;
+    float intensity;
+    ShCoefficients_Std140 environmentSh;
+    float useEnvironmentSh;
+    float ambientIntensity;
+    float useBilateral;
+    mat4 inverseViewProjection;
+    mat4 inverseView;
+    float useView;
+    vec2 occlusionTexel;
+    vec2 contactTexel;
+    float planeTolerance;
+} ambientCombinePerMaterialUniforms;
+
+uniform highp sampler2D direct;
+uniform highp sampler2D normals;
+uniform highp sampler2D albedo;
+uniform highp sampler2D depthBuffer;
+uniform highp sampler2D occlusion_pointSampler;
+uniform highp sampler2D occlusion_linearSampler;
+uniform highp sampler2D contactOcclusion_pointSampler;
+uniform highp sampler2D contactOcclusion_linearSampler;
+uniform highp sampler2D irradiance;
+uniform highp sampler2D reflections;
+uniform highp sampler2D specular;
+
+in vec2 vary_0;
+layout(location = 0) out vec4 out_result;
+
+vec3 SafeNormalize(vec3 v)
+{
+    vec3 v_1 = v;
+    float lengthSquared = dot(v_1, v_1);
+    float _57 = 9.9999997473787516355514526367188e-05 * 9.9999997473787516355514526367188e-05;
+    if (lengthSquared > _57)
+    {
+        return v_1 * vec3(inversesqrt(lengthSquared));
+    }
+    return vec3(0.0);
+}
+
+vec2 UvToNdc(vec2 uv)
+{
+    vec2 uv_1 = uv;
+    return (vec2(uv_1.x, 1.0 - uv_1.y) * vec2(2.0)) - vec2(1.0);
+}
+
+vec3 UvDepthToWorld(mat4 inverseViewProjection, vec2 uv, float deviceDepth)
+{
+    mat4 inverseViewProjection_1 = inverseViewProjection;
+    vec2 uv_1 = uv;
+    float deviceDepth_1 = deviceDepth;
+    vec2 ndc = UvToNdc(uv_1);
+    vec4 clip = inverseViewProjection_1 * vec4(ndc.x, ndc.y, deviceDepth_1, 1.0);
+    return clip.xyz / vec3(max(clip.w, 9.9999997473787516355514526367188e-05));
+}
+
+bool InBounds(vec2 uv)
+{
+    vec2 uv_1 = uv;
+    return all(greaterThanEqual(uv_1, vec2(0.0))) && all(lessThanEqual(uv_1, vec2(1.0)));
+}
+
+vec4 Upsample(vec2 texel, vec3 world, vec3 n, highp sampler2D SPIRV_Cross_CombinedplanepointSampler, highp sampler2D SPIRV_Cross_CombinedplanelinearSampler)
+{
+    vec2 texel_1 = texel;
+    vec3 world_1 = world;
+    vec3 n_1 = n;
+    vec2 continuous = (vary_0 / texel_1) - vec2(0.5);
+    vec2 anchor = floor(continuous);
+    vec2 fraction = continuous - anchor;
+    vec4 kept = vec4(0.0);
+    float keptWeight = 0.0;
+    int corner_limit = 3;
+    for (int corner = 0; corner <= corner_limit; corner++)
+    {
+        float ox = float((corner == 1) || (corner == 3));
+        float oy = float(corner >= 2);
+        float coverage = ((ox > 0.0) ? fraction.x : (1.0 - fraction.x)) * ((oy > 0.0) ? fraction.y : (1.0 - fraction.y));
+        if (coverage > 0.0)
+        {
+            vec2 tapUv = ((anchor + vec2(ox, oy)) + vec2(0.5)) * texel_1;
+            if (InBounds(tapUv))
+            {
+                float tapDepth = texture(depthBuffer, tapUv).x;
+                if (tapDepth > 0.0)
+                {
+                    vec3 theirs = UvDepthToWorld(ambientCombinePerMaterialUniforms.inverseViewProjection, tapUv, tapDepth);
+                    if (abs(dot(world_1 - theirs, n_1)) <= ambientCombinePerMaterialUniforms.planeTolerance)
+                    {
+                        kept += (texture(SPIRV_Cross_CombinedplanepointSampler, tapUv) * vec4(coverage));
+                        keptWeight += coverage;
+                    }
+                }
+            }
+        }
+    }
+    if (keptWeight <= 0.0)
+    {
+        return texture(SPIRV_Cross_CombinedplanelinearSampler, vary_0);
+    }
+    return kept / vec4(keptWeight);
+}
+
+vec3 FromUnorm(vec3 v)
+{
+    vec3 v_1 = v;
+    return (v_1 * vec3(2.0)) - vec3(1.0);
+}
+
+vec3 IrradianceSh9(vec3 n, ShCoefficients sh)
+{
+    vec3 n_1 = n;
+    ShCoefficients sh_1 = sh;
+    float c1 = 0.429042994976043701171875;
+    float c2 = 0.511663973331451416015625;
+    float c3 = 0.743125021457672119140625;
+    float c4 = 0.88622701168060302734375;
+    float c5 = 0.2477079927921295166015625;
+    vec3 result = (sh_1.l00 * vec3(c4)) - (sh_1.l20 * vec3(c5));
+    result += ((((sh_1.l1m1 * vec3(n_1.y)) + (sh_1.l10 * vec3(n_1.z))) + (sh_1.l11 * vec3(n_1.x))) * vec3(2.0 * c2));
+    result += ((((sh_1.l2m2 * vec3(n_1.x * n_1.y)) + (sh_1.l2m1 * vec3(n_1.y * n_1.z))) + (sh_1.l21 * vec3(n_1.x * n_1.z))) * vec3(2.0 * c1));
+    result += ((sh_1.l20 * vec3((c3 * n_1.z) * n_1.z)) + (sh_1.l22 * vec3(c1 * ((n_1.x * n_1.x) - (n_1.y * n_1.y)))));
+    return max(result, vec3(0.0));
+}
+
+vec2 EnvironmentDfg(float NdotV, float perceptualRoughness)
+{
+    float NdotV_1 = NdotV;
+    float perceptualRoughness_1 = perceptualRoughness;
+    float _424 = -1.0;
+    float _426 = -0.0274999998509883880615234375;
+    float _428 = -0.572000026702880859375;
+    vec4 c0 = vec4(_424, _426, _428, 0.02199999988079071044921875);
+    float _434 = -0.039999999105930328369140625;
+    vec4 c1 = vec4(1.0, 0.0425000004470348358154296875, 1.03999996185302734375, _434);
+    vec4 r = vec4(perceptualRoughness_1, perceptualRoughness_1, perceptualRoughness_1, perceptualRoughness_1);
+    vec4 v = (r * c0) + c1;
+    float _452 = -9.27999973297119140625;
+    float a004 = (min(v.x * v.x, exp2(_452 * clamp(NdotV_1, 0.0, 1.0))) * v.x) + v.y;
+    float _465 = -1.03999996185302734375;
+    return vec2((a004 * _465) + v.z, (a004 * 1.03999996185302734375) + v.w);
+}
+
+vec3 MultiScatter(vec3 f0, vec2 dfg)
+{
+    vec3 f0_1 = f0;
+    vec2 dfg_1 = dfg;
+    float ess = dfg_1.x + dfg_1.y;
+    float ems = max(1.0 - ess, 0.0);
+    float _500 = 1.0 / 21.0;
+    vec3 favg = f0_1 + ((vec3(1.0) - f0_1) * vec3(_500));
+    vec3 fssEss = (f0_1 * vec3(dfg_1.x)) + vec3(dfg_1.y);
+    vec3 fms = (fssEss * favg) / max(vec3(1.0) - (vec3(ems) * favg), vec3(9.9999997473787516355514526367188e-05));
+    return max(fssEss + (fms * vec3(ems)), vec3(0.0));
+}
+
+vec3 Reflectance(vec3 f0, vec3 n, float perceptualRoughness)
+{
+    vec3 f0_1 = f0;
+    vec3 n_1 = n;
+    float perceptualRoughness_1 = perceptualRoughness;
+    float NdotV = 1.0;
+    if (ambientCombinePerMaterialUniforms.useView > 0.0)
+    {
+        vec3 near = UvDepthToWorld(ambientCombinePerMaterialUniforms.inverseViewProjection, vary_0, 1.0);
+        vec3 along = UvDepthToWorld(ambientCombinePerMaterialUniforms.inverseViewProjection, vary_0, 0.5);
+        NdotV = clamp(dot(n_1, SafeNormalize(near - along)), 0.0, 1.0);
+    }
+    vec2 dfg = EnvironmentDfg(NdotV, perceptualRoughness_1);
+    return clamp(MultiScatter(f0_1, dfg), vec3(0.0), vec3(1.0));
+}
+
+vec4 Fragment()
+{
+    vec4 lit = texture(direct, vary_0);
+    vec4 surface = texture(normals, vary_0);
+    if (dot(surface.xyz, surface.xyz) < 0.25)
+    {
+        return lit;
+    }
+    vec3 n = SafeNormalize(surface.xyz);
+    vec4 material = texture(albedo, vary_0);
+    vec2 field = vec2(1.0);
+    vec4 contactPlane = vec4(1.0);
+    if (ambientCombinePerMaterialUniforms.useBilateral > 0.0)
+    {
+        float deviceDepth = texture(depthBuffer, vary_0).x;
+        vec3 world = UvDepthToWorld(ambientCombinePerMaterialUniforms.inverseViewProjection, vary_0, deviceDepth);
+        field = Upsample(ambientCombinePerMaterialUniforms.occlusionTexel, world, n, occlusion_pointSampler, occlusion_linearSampler).xy;
+        contactPlane = Upsample(ambientCombinePerMaterialUniforms.contactTexel, world, n, contactOcclusion_pointSampler, contactOcclusion_linearSampler);
+    }
+    else
+    {
+        field = texture(occlusion_linearSampler, vary_0).xy;
+        contactPlane = texture(contactOcclusion_linearSampler, vary_0);
+    }
+    float contact = mix(contactPlane.x, contactPlane.w, ambientCombinePerMaterialUniforms.useBentNormal);
+    vec3 ambientNormal = n;
+    if (ambientCombinePerMaterialUniforms.useBentNormal > 0.0)
+    {
+        vec3 bent = (ambientCombinePerMaterialUniforms.inverseView * vec4(FromUnorm(contactPlane.xyz), 0.0)).xyz;
+        if (dot(bent, bent) > 9.9999997473787516355514526367188e-05)
+        {
+            ambientNormal = SafeNormalize(bent);
+        }
+    }
+    float skyScale = (0.3183098733425140380859375 * ambientCombinePerMaterialUniforms.ambientIntensity) * ambientCombinePerMaterialUniforms.useEnvironmentSh;
+    vec3 sky = IrradianceSh9(ambientNormal, ShCoefficients(ambientCombinePerMaterialUniforms.environmentSh.l00, ambientCombinePerMaterialUniforms.environmentSh.l1m1, ambientCombinePerMaterialUniforms.environmentSh.l10, ambientCombinePerMaterialUniforms.environmentSh.l11, ambientCombinePerMaterialUniforms.environmentSh.l2m2, ambientCombinePerMaterialUniforms.environmentSh.l2m1, ambientCombinePerMaterialUniforms.environmentSh.l20, ambientCombinePerMaterialUniforms.environmentSh.l21, ambientCombinePerMaterialUniforms.environmentSh.l22)) * vec3(skyScale);
+    vec3 incoming = mix(sky, texture(irradiance, vary_0).xyz, vec3(ambientCombinePerMaterialUniforms.useIrradiance));
+    float open = (material.w * mix(1.0, field.x, ambientCombinePerMaterialUniforms.useOcclusion)) * mix(1.0, contact, ambientCombinePerMaterialUniforms.useContactOcclusion);
+    float sun = mix(1.0, field.y, ambientCombinePerMaterialUniforms.useOcclusion);
+    vec3 color = (lit.xyz * vec3(sun)) + (((material.xyz * incoming) * vec3(open)) * vec3(ambientCombinePerMaterialUniforms.intensity));
+    vec4 mirror = texture(reflections, vary_0);
+    vec3 f0 = mix(vec3(0.039999999105930328369140625), texture(specular, vary_0).xyz, vec3(ambientCombinePerMaterialUniforms.useSpecular));
+    vec3 reflectance = Reflectance(f0, n, surface.w);
+    color += (((mirror.xyz * reflectance) * vec3(clamp(mirror.w, 0.0, 1.0))) * vec3(ambientCombinePerMaterialUniforms.useReflections));
+    return vec4(color, lit.w);
+}
+
+void main()
+{
+    out_result = Fragment();
+}
+
+== Bloom.vert Vertex
+#version 300 es
+
+layout(std140) uniform BloomPerMaterialUniforms
+{
+    vec2 texelSize;
+    float threshold;
+    float knee;
+    float filterRadius;
+    float intensity;
+} bloomPerMaterialUniforms;
+
+out vec2 vary_0;
+
+vec4 Position(int vertexIndex)
+{
+    int vertexIndex_1 = vertexIndex;
+    float x = (float(vertexIndex_1 - 2 * (vertexIndex_1 / 2)) * 4.0) - 1.0;
+    float y = (float(vertexIndex_1 / 2) * 4.0) - 1.0;
+    return vec4(x, y, 0.0, 1.0);
+}
+
+vec2 NdcToUv(vec3 ndc)
+{
+    vec3 ndc_1 = ndc;
+    return (vec2(ndc_1.x, -ndc_1.y) * vec2(0.5)) + vec2(0.5);
+}
+
+vec2 Uv(int vertexIndex)
+{
+    int vertexIndex_1 = vertexIndex;
+    vec4 position = Position(vertexIndex_1);
+    return NdcToUv(position.xyz);
+}
+
+vec4 Vertex(int vertexIndex)
+{
+    int vertexIndex_1 = vertexIndex;
+    vary_0 = Uv(vertexIndex_1);
+    return Position(vertexIndex_1);
+}
+
+void main()
+{
+    vec4 _95 = Vertex(gl_VertexID);
+    gl_Position = _95;
+}
+
+== Bloom.frag Fragment
+#version 300 es
+
+// Combined by SPIRV-Cross for 'Bloom.frag', which GL has no way to keep apart:
+//   source = source + sourceSampler
+//   previous = previous + sourceSampler
+precision highp float;
+precision highp int;
+
+layout(std140) uniform BloomPerMaterialUniforms
+{
+    vec2 texelSize;
+    float threshold;
+    float knee;
+    float filterRadius;
+    float intensity;
+} bloomPerMaterialUniforms;
+
+uniform highp sampler2D source;
+uniform highp sampler2D previous;
+
+in vec2 vary_0;
+layout(location = 0) out vec4 out_result;
+
+float Luminance(vec3 color)
+{
+    vec3 color_1 = color;
+    return dot(color_1, vec3(0.2125999927520751953125, 0.715200006961822509765625, 0.072200000286102294921875));
+}
+
+vec3 Prefilter()
+{
+    vec3 color = texture(source, vary_0).xyz;
+    float luma = Luminance(color);
+    float soft = clamp((luma - bloomPerMaterialUniforms.threshold) + bloomPerMaterialUniforms.knee, 0.0, 2.0 * bloomPerMaterialUniforms.knee);
+    float contribution = max((soft * soft) / max(4.0 * bloomPerMaterialUniforms.knee, 9.9999997473787516355514526367188e-05), luma - bloomPerMaterialUniforms.threshold);
+    return color * vec3(contribution / max(luma, 9.9999997473787516355514526367188e-05));
+}
+
+float KarisWeight(vec3 color)
+{
+    vec3 color_1 = color;
+    return 1.0 / (1.0 + Luminance(color_1));
+}
+
+vec3 Tap(float offsetX, float offsetY)
+{
+    float offsetX_1 = offsetX;
+    float offsetY_1 = offsetY;
+    vec3 color = texture(source, vary_0 + vec2(offsetX_1, offsetY_1)).xyz;
+    vec3 cond;
+    if (true && (1 == 1))
+    {
+        cond = color * vec3(KarisWeight(color));
+    }
+    else
+    {
+        cond = color;
+    }
+    return cond;
+}
+
+vec3 Upsample()
+{
+    vec2 d = bloomPerMaterialUniforms.texelSize * vec2(bloomPerMaterialUniforms.filterRadius);
+    vec3 total = ((Tap(-d.x, d.y) * vec3(1.0)) + (Tap(0.0, d.y) * vec3(2.0))) + (Tap(d.x, d.y) * vec3(1.0));
+    total += (((Tap(-d.x, 0.0) * vec3(2.0)) + (Tap(0.0, 0.0) * vec3(4.0))) + (Tap(d.x, 0.0) * vec3(2.0)));
+    total += (((Tap(-d.x, -d.y) * vec3(1.0)) + (Tap(0.0, -d.y) * vec3(2.0))) + (Tap(d.x, -d.y) * vec3(1.0)));
+    total /= vec3(16.0);
+    return texture(previous, vary_0).xyz + (total * vec3(bloomPerMaterialUniforms.intensity));
+}
+
+vec3 Downsample()
+{
+    vec2 d = bloomPerMaterialUniforms.texelSize;
+    vec3 a = Tap((-d.x) * 2.0, d.y * 2.0);
+    vec3 b = Tap(0.0, d.y * 2.0);
+    vec3 c = Tap(d.x * 2.0, d.y * 2.0);
+    vec3 e = Tap((-d.x) * 2.0, 0.0);
+    vec3 f = Tap(0.0, 0.0);
+    vec3 g = Tap(d.x * 2.0, 0.0);
+    vec3 h = Tap((-d.x) * 2.0, (-d.y) * 2.0);
+    vec3 i = Tap(0.0, (-d.y) * 2.0);
+    vec3 j = Tap(d.x * 2.0, (-d.y) * 2.0);
+    vec3 k = Tap(-d.x, d.y);
+    vec3 l = Tap(d.x, d.y);
+    vec3 m = Tap(-d.x, -d.y);
+    vec3 n = Tap(d.x, -d.y);
+    vec3 total = (((k + l) + m) + n) * vec3(0.125);
+    total += (f * vec3(0.125));
+    total += ((((a + c) + h) + j) * vec3(0.03125));
+    total += ((((b + e) + g) + i) * vec3(0.0625));
+    return total;
+}
+
+vec4 Fragment()
+{
+    if (1 == 0)
+    {
+        return vec4(Prefilter(), 1.0);
+    }
+    if (1 == 3)
+    {
+        return vec4(Upsample(), 1.0);
+    }
+    return vec4(Downsample(), 1.0);
+}
+
+void main()
+{
+    out_result = Fragment();
+}
+
+== DepthOfField.vert Vertex
+#version 300 es
+
+layout(std140) uniform DepthOfFieldPerMaterialUniforms
+{
+    vec2 texelSize;
+    float focusDistance;
+    float focalLength;
+    float aperture;
+    float sensorWidth;
+    float maxRadius;
+    float bladeCount;
+    float nearPlane;
+    float farPlane;
+} depthOfFieldPerMaterialUniforms;
+
+out vec2 vary_0;
+
+vec4 Position(int vertexIndex)
+{
+    int vertexIndex_1 = vertexIndex;
+    float x = (float(vertexIndex_1 - 2 * (vertexIndex_1 / 2)) * 4.0) - 1.0;
+    float y = (float(vertexIndex_1 / 2) * 4.0) - 1.0;
+    return vec4(x, y, 0.0, 1.0);
+}
+
+vec2 NdcToUv(vec3 ndc)
+{
+    vec3 ndc_1 = ndc;
+    return (vec2(ndc_1.x, -ndc_1.y) * vec2(0.5)) + vec2(0.5);
+}
+
+vec2 Uv(int vertexIndex)
+{
+    int vertexIndex_1 = vertexIndex;
+    vec4 position = Position(vertexIndex_1);
+    return NdcToUv(position.xyz);
+}
+
+vec4 Vertex(int vertexIndex)
+{
+    int vertexIndex_1 = vertexIndex;
+    vary_0 = Uv(vertexIndex_1);
+    return Position(vertexIndex_1);
+}
+
+void main()
+{
+    vec4 _96 = Vertex(gl_VertexID);
+    gl_Position = _96;
+}
+
+== DepthOfField.frag Fragment
+#version 300 es
+
+// Combined by SPIRV-Cross for 'DepthOfField.frag', which GL has no way to keep apart:
+//   source = source + sourceSampler
+//   depthBuffer = depthBuffer + pointSampler
+precision highp float;
+precision highp int;
+
+layout(std140) uniform DepthOfFieldPerMaterialUniforms
+{
+    vec2 texelSize;
+    float focusDistance;
+    float focalLength;
+    float aperture;
+    float sensorWidth;
+    float maxRadius;
+    float bladeCount;
+    float nearPlane;
+    float farPlane;
+} depthOfFieldPerMaterialUniforms;
+
+uniform highp sampler2D source;
+uniform highp sampler2D depthBuffer;
+
+in vec2 vary_0;
+layout(location = 0) out vec4 out_result;
+
+float LinearizeReverseZ(float deviceDepth, float near, float far)
+{
+    float deviceDepth_1 = deviceDepth;
+    float near_1 = near;
+    float far_1 = far;
+    return (near_1 * far_1) / max(near_1 + (deviceDepth_1 * (far_1 - near_1)), 9.9999997473787516355514526367188e-05);
+}
+
+float RadiusAt(vec2 at)
+{
+    vec2 at_1 = at;
+    if ((depthOfFieldPerMaterialUniforms.focusDistance <= 0.0) || (depthOfFieldPerMaterialUniforms.focusDistance <= depthOfFieldPerMaterialUniforms.focalLength))
+    {
+        return 0.0;
+    }
+    float _distance = LinearizeReverseZ(texture(depthBuffer, at_1).x, depthOfFieldPerMaterialUniforms.nearPlane, depthOfFieldPerMaterialUniforms.farPlane);
+    if (_distance <= 0.0)
+    {
+        return 0.0;
+    }
+    float diameter = depthOfFieldPerMaterialUniforms.focalLength / max(depthOfFieldPerMaterialUniforms.aperture, 0.00999999977648258209228515625);
+    float onSensor = (diameter * (abs(_distance - depthOfFieldPerMaterialUniforms.focusDistance) / _distance)) * (depthOfFieldPerMaterialUniforms.focalLength / (depthOfFieldPerMaterialUniforms.focusDistance - depthOfFieldPerMaterialUniforms.focalLength));
+    return min((onSensor / max(depthOfFieldPerMaterialUniforms.sensorWidth, 9.9999997473787516355514526367188e-05)) / max(depthOfFieldPerMaterialUniforms.texelSize.x, 9.9999997473787516355514526367188e-05), depthOfFieldPerMaterialUniforms.maxRadius);
+}
+
+float BladeRadius(float angle)
+{
+    float angle_1 = angle;
+    if (depthOfFieldPerMaterialUniforms.bladeCount < 3.0)
+    {
+        return 1.0;
+    }
+    float wedge = 6.283185482025146484375 / depthOfFieldPerMaterialUniforms.bladeCount;
+    float folded = (angle_1 - (wedge * floor(angle_1 / wedge))) - (wedge * 0.5);
+    return cos(wedge * 0.5) / max(cos(folded), 0.100000001490116119384765625);
+}
+
+vec4 Fragment()
+{
+    vec3 centre = texture(source, vary_0).xyz;
+    float radius = RadiusAt(vary_0);
+    if (radius < 1.0)
+    {
+        return vec4(centre, 1.0);
+    }
+    vec3 total = centre;
+    float weight = 1.0;
+    float turn = 2.3999631404876708984375;
+    int i_limit = 16;
+    for (int i = 1; i <= i_limit; i++)
+    {
+        float fraction = float(i) / 16.0;
+        float angle = float(i) * turn;
+        vec2 offset = vec2(cos(angle), sin(angle)) * vec2(sqrt(fraction));
+        offset *= vec2(BladeRadius(angle));
+        vec2 at = vary_0 + ((offset * vec2(radius)) * depthOfFieldPerMaterialUniforms.texelSize);
+        float sampleRadius = RadiusAt(at);
+        float reaches = clamp((sampleRadius - (radius * sqrt(fraction))) + 1.0, 0.0, 1.0);
+        total += (texture(source, at).xyz * vec3(reaches));
+        weight += reaches;
+    }
+    return vec4(total / vec3(max(weight, 9.9999997473787516355514526367188e-05)), 1.0);
+}
+
+void main()
+{
+    out_result = Fragment();
+}
+
+== Fog.vert Vertex
+#version 300 es
+
+layout(std140) uniform FogPerMaterialUniforms
+{
+    mat4 inverseViewProjection;
+    vec3 cameraPosition;
+    vec3 fogColor;
+    float density;
+    float fogStart;
+    float fogEnd;
+    float fogHeight;
+    float heightFalloffRate;
+    vec3 sunDirection;
+    vec3 sunColor;
+    float sunAnisotropy;
+    float volumeNear;
+    float volumeFar;
+    float volumeSlices;
+    float cameraNear;
+    float cameraFar;
+} fogPerMaterialUniforms;
+
+out vec2 vary_0;
+
+vec4 Position(int vertexIndex)
+{
+    int vertexIndex_1 = vertexIndex;
+    float x = (float(vertexIndex_1 - 2 * (vertexIndex_1 / 2)) * 4.0) - 1.0;
+    float y = (float(vertexIndex_1 / 2) * 4.0) - 1.0;
+    return vec4(x, y, 0.0, 1.0);
+}
+
+vec2 NdcToUv(vec3 ndc)
+{
+    vec3 ndc_1 = ndc;
+    return (vec2(ndc_1.x, -ndc_1.y) * vec2(0.5)) + vec2(0.5);
+}
+
+vec2 Uv(int vertexIndex)
+{
+    int vertexIndex_1 = vertexIndex;
+    vec4 position = Position(vertexIndex_1);
+    return NdcToUv(position.xyz);
+}
+
+vec4 Vertex(int vertexIndex)
+{
+    int vertexIndex_1 = vertexIndex;
+    vary_0 = Uv(vertexIndex_1);
+    return Position(vertexIndex_1);
+}
+
+void main()
+{
+    vec4 _99 = Vertex(gl_VertexID);
+    gl_Position = _99;
+}
+
+== Fog.frag Fragment
+#version 300 es
+
+// Combined by SPIRV-Cross for 'Fog.frag', which GL has no way to keep apart:
+//   source = source + linearSampler
+//   depthBuffer = depthBuffer + linearSampler
+precision highp float;
+precision highp int;
+
+layout(std140) uniform FogPerMaterialUniforms
+{
+    mat4 inverseViewProjection;
+    vec3 cameraPosition;
+    vec3 fogColor;
+    float density;
+    float fogStart;
+    float fogEnd;
+    float fogHeight;
+    float heightFalloffRate;
+    vec3 sunDirection;
+    vec3 sunColor;
+    float sunAnisotropy;
+    float volumeNear;
+    float volumeFar;
+    float volumeSlices;
+    float cameraNear;
+    float cameraFar;
+} fogPerMaterialUniforms;
+
+uniform highp sampler2D source;
+uniform highp sampler2D depthBuffer;
+
+in vec2 vary_0;
+layout(location = 0) out vec4 out_result;
+
+vec2 UvToNdc(vec2 uv)
+{
+    vec2 uv_1 = uv;
+    return (vec2(uv_1.x, 1.0 - uv_1.y) * vec2(2.0)) - vec2(1.0);
+}
+
+vec3 UvDepthToWorld(mat4 inverseViewProjection, vec2 uv, float deviceDepth)
+{
+    mat4 inverseViewProjection_1 = inverseViewProjection;
+    vec2 uv_1 = uv;
+    float deviceDepth_1 = deviceDepth;
+    vec2 ndc = UvToNdc(uv_1);
+    vec4 clip = inverseViewProjection_1 * vec4(ndc.x, ndc.y, deviceDepth_1, 1.0);
+    return clip.xyz / vec3(max(clip.w, 9.9999997473787516355514526367188e-05));
+}
+
+float InverseLerp(float a, float b, float value)
+{
+    float a_1 = a;
+    float b_1 = b;
+    float value_1 = value;
+    return (value_1 - a_1) / max(b_1 - a_1, 9.9999997473787516355514526367188e-05);
+}
+
+float Amount(float _distance)
+{
+    float _distance_1 = _distance;
+    if (2 == 0)
+    {
+        return clamp(InverseLerp(fogPerMaterialUniforms.fogStart, fogPerMaterialUniforms.fogEnd, _distance_1), 0.0, 1.0);
+    }
+    float d = _distance_1 * fogPerMaterialUniforms.density;
+    if (2 == 1)
+    {
+        return 1.0 - exp(-d);
+    }
+    return 1.0 - exp((-d) * d);
+}
+
+float HeightDensity(float height)
+{
+    float height_1 = height;
+    return exp((-max(height_1 - fogPerMaterialUniforms.fogHeight, 0.0)) * fogPerMaterialUniforms.heightFalloffRate);
+}
+
+vec3 SafeNormalize(vec3 v)
+{
+    vec3 v_1 = v;
+    float lengthSquared = dot(v_1, v_1);
+    float _165 = 9.9999997473787516355514526367188e-05 * 9.9999997473787516355514526367188e-05;
+    if (lengthSquared > _165)
+    {
+        return v_1 * vec3(inversesqrt(lengthSquared));
+    }
+    return vec3(0.0);
+}
+
+float HenyeyGreenstein(float cosine, float g)
+{
+    float cosine_1 = cosine;
+    float g_1 = g;
+    float g2 = g_1 * g_1;
+    float denominator = (1.0 + g2) - ((2.0 * g_1) * cosine_1);
+    float _197 = 4.0 * 3.1415927410125732421875;
+    return clamp((1.0 - g2) / max(_197 * pow(max(denominator, 9.9999997473787516355514526367188e-05), 1.5), 9.9999997473787516355514526367188e-05), 0.0, 1.0);
+}
+
+vec4 Fragment()
+{
+    vec3 color = texture(source, vary_0).xyz;
+    float deviceDepth = texture(depthBuffer, vary_0).x;
+    if (deviceDepth <= 0.0)
+    {
+        return vec4(color, 1.0);
+    }
+    vec3 world = UvDepthToWorld(fogPerMaterialUniforms.inverseViewProjection, vary_0, deviceDepth);
+    vec3 toPixel = world - fogPerMaterialUniforms.cameraPosition;
+    float _distance = length(toPixel);
+    float amount = Amount(_distance);
+    amount *= HeightDensity(world.y);
+    vec3 tint = fogPerMaterialUniforms.fogColor;
+    float cosine = dot(SafeNormalize(toPixel), SafeNormalize(-fogPerMaterialUniforms.sunDirection));
+    tint = mix(fogPerMaterialUniforms.fogColor, fogPerMaterialUniforms.sunColor, vec3(HenyeyGreenstein(cosine, fogPerMaterialUniforms.sunAnisotropy)));
+    return vec4(mix(color, tint, vec3(clamp(amount, 0.0, 1.0))), 1.0);
+}
+
+void main()
+{
+    out_result = Fragment();
+}
+
+== Fxaa.vert Vertex
+#version 300 es
+
+layout(std140) uniform FxaaPerMaterialUniforms
+{
+    vec2 texelSize;
+    float edgeThreshold;
+    float edgeThresholdMin;
+    float subpixelQuality;
+} fxaaPerMaterialUniforms;
+
+out vec2 vary_0;
+
+vec4 Position(int vertexIndex)
+{
+    int vertexIndex_1 = vertexIndex;
+    float x = (float(vertexIndex_1 - 2 * (vertexIndex_1 / 2)) * 4.0) - 1.0;
+    float y = (float(vertexIndex_1 / 2) * 4.0) - 1.0;
+    return vec4(x, y, 0.0, 1.0);
+}
+
+vec2 NdcToUv(vec3 ndc)
+{
+    vec3 ndc_1 = ndc;
+    return (vec2(ndc_1.x, -ndc_1.y) * vec2(0.5)) + vec2(0.5);
+}
+
+vec2 Uv(int vertexIndex)
+{
+    int vertexIndex_1 = vertexIndex;
+    vec4 position = Position(vertexIndex_1);
+    return NdcToUv(position.xyz);
+}
+
+vec4 Vertex(int vertexIndex)
+{
+    int vertexIndex_1 = vertexIndex;
+    vary_0 = Uv(vertexIndex_1);
+    return Position(vertexIndex_1);
+}
+
+void main()
+{
+    vec4 _94 = Vertex(gl_VertexID);
+    gl_Position = _94;
+}
+
+== Fxaa.frag Fragment
+#version 300 es
+
+// Combined by SPIRV-Cross for 'Fxaa.frag', which GL has no way to keep apart:
+//   source = source + sourceSampler
+precision highp float;
+precision highp int;
+
+layout(std140) uniform FxaaPerMaterialUniforms
+{
+    vec2 texelSize;
+    float edgeThreshold;
+    float edgeThresholdMin;
+    float subpixelQuality;
+} fxaaPerMaterialUniforms;
+
+uniform highp sampler2D source;
+
+in vec2 vary_0;
+layout(location = 0) out vec4 out_result;
+
+float Luminance(vec3 color)
+{
+    vec3 color_1 = color;
+    return dot(color_1, vec3(0.2125999927520751953125, 0.715200006961822509765625, 0.072200000286102294921875));
+}
+
+float Luma(float offsetX, float offsetY)
+{
+    float offsetX_1 = offsetX;
+    float offsetY_1 = offsetY;
+    return Luminance(texture(source, vary_0 + vec2(offsetX_1, offsetY_1)).xyz);
+}
+
+vec4 Fragment()
+{
+    vec3 centre = texture(source, vary_0).xyz;
+    float lumaCentre = Luminance(centre);
+    float lumaUp = Luma(0.0, -fxaaPerMaterialUniforms.texelSize.y);
+    float lumaDown = Luma(0.0, fxaaPerMaterialUniforms.texelSize.y);
+    float lumaLeft = Luma(-fxaaPerMaterialUniforms.texelSize.x, 0.0);
+    float lumaRight = Luma(fxaaPerMaterialUniforms.texelSize.x, 0.0);
+    float lumaMin = min(lumaCentre, min(min(lumaUp, lumaDown), min(lumaLeft, lumaRight)));
+    float lumaMax = max(lumaCentre, max(max(lumaUp, lumaDown), max(lumaLeft, lumaRight)));
+    float range = lumaMax - lumaMin;
+    if (range < max(fxaaPerMaterialUniforms.edgeThresholdMin, lumaMax * fxaaPerMaterialUniforms.edgeThreshold))
+    {
+        return vec4(centre, 1.0);
+    }
+    float horizontal = abs((lumaLeft + lumaRight) - (2.0 * lumaCentre));
+    float vertical = abs((lumaUp + lumaDown) - (2.0 * lumaCentre));
+    bool isHorizontal = horizontal >= vertical;
+    float gradient1 = isHorizontal ? (lumaLeft - lumaCentre) : (lumaUp - lumaCentre);
+    float gradient2 = isHorizontal ? (lumaRight - lumaCentre) : (lumaDown - lumaCentre);
+    float _step = isHorizontal ? (-fxaaPerMaterialUniforms.texelSize.x) : (-fxaaPerMaterialUniforms.texelSize.y);
+    if (abs(gradient2) >= abs(gradient1))
+    {
+        _step = -_step;
+    }
+    float blend = 0.5;
+    float average = (((lumaUp + lumaDown) + lumaLeft) + lumaRight) * 0.25;
+    float subpixel = clamp(abs(average - lumaCentre) / max(range, 9.9999997473787516355514526367188e-05), 0.0, 1.0);
+    blend = max(blend * fxaaPerMaterialUniforms.subpixelQuality, subpixel * fxaaPerMaterialUniforms.subpixelQuality);
+    vec2 _224 = vec2(_step, 0.0);
+    vec2 _226 = vec2(0.0, _step);
+    bvec2 _228 = bvec2(isHorizontal);
+    vec2 offset = vec2(_228.x ? _224.x : _226.x, _228.y ? _224.y : _226.y);
+    vec3 blended = texture(source, vary_0 + (offset * vec2(blend))).xyz;
+    return vec4(blended, 1.0);
+}
+
+void main()
+{
+    out_result = Fragment();
+}
+
+== IndirectDiffuse.vert Vertex
+#version 300 es
+
+struct IrradianceFieldVolume_Std140
+{
+    vec3 minimum;
+    vec3 maximum;
+    vec3 inverseCellSize;
+    vec3 resolution;
+    vec3 inversePoolSize;
+    float normalBias;
+    float viewBias;
+};
+
+layout(std140) uniform IndirectDiffusePerFrameUniforms
+{
+    IrradianceFieldVolume_Std140 IrradianceFieldProbes_irradianceField;
+} indirectDiffusePerFrameUniforms;
+
+layout(std140) uniform IndirectDiffusePerMaterialUniforms
+{
+    mat4 inverseViewProjection;
+    float intensity;
+} indirectDiffusePerMaterialUniforms;
+
+out vec2 vary_0;
+
+vec4 Position(int vertexIndex)
+{
+    int vertexIndex_1 = vertexIndex;
+    float x = (float(vertexIndex_1 - 2 * (vertexIndex_1 / 2)) * 4.0) - 1.0;
+    float y = (float(vertexIndex_1 / 2) * 4.0) - 1.0;
+    return vec4(x, y, 0.0, 1.0);
+}
+
+vec2 NdcToUv(vec3 ndc)
+{
+    vec3 ndc_1 = ndc;
+    return (vec2(ndc_1.x, -ndc_1.y) * vec2(0.5)) + vec2(0.5);
+}
+
+vec2 Uv(int vertexIndex)
+{
+    int vertexIndex_1 = vertexIndex;
+    vec4 position = Position(vertexIndex_1);
+    return NdcToUv(position.xyz);
+}
+
+vec4 Vertex(int vertexIndex)
+{
+    int vertexIndex_1 = vertexIndex;
+    vary_0 = Uv(vertexIndex_1);
+    return Position(vertexIndex_1);
+}
+
+void main()
+{
+    vec4 _109 = Vertex(gl_VertexID);
+    gl_Position = _109;
+}
+
+== IndirectDiffuse.frag Fragment
+#version 300 es
+
+// Combined by SPIRV-Cross for 'IndirectDiffuse.frag', which GL has no way to keep apart:
+//   depthBuffer = depthBuffer + pointSampler
+//   normalBuffer = normalBuffer + pointSampler
+//   IrradianceFieldProbes.irradianceIndirection = IrradianceFieldProbes.irradianceIndirection + IrradianceFieldProbes.irradiancePointSampler
+//   IrradianceFieldProbes.irradianceL0 = IrradianceFieldProbes.irradianceL0 + IrradianceFieldProbes.irradianceSampler
+//   IrradianceFieldProbes.irradianceL1R = IrradianceFieldProbes.irradianceL1R + IrradianceFieldProbes.irradianceSampler
+//   IrradianceFieldProbes.irradianceL1G = IrradianceFieldProbes.irradianceL1G + IrradianceFieldProbes.irradianceSampler
+//   IrradianceFieldProbes.irradianceL1B = IrradianceFieldProbes.irradianceL1B + IrradianceFieldProbes.irradianceSampler
+precision highp float;
+precision highp int;
+
+struct IrradianceFieldVolume_Std140
+{
+    vec3 minimum;
+    vec3 maximum;
+    vec3 inverseCellSize;
+    vec3 resolution;
+    vec3 inversePoolSize;
+    float normalBias;
+    float viewBias;
+};
+
+struct IrradianceFieldVolume
+{
+    vec3 minimum;
+    vec3 maximum;
+    vec3 inverseCellSize;
+    vec3 resolution;
+    vec3 inversePoolSize;
+    float normalBias;
+    float viewBias;
+};
+
+struct IrradianceProbe
+{
+    vec3 l00;
+    vec3 l1m1;
+    vec3 l10;
+    vec3 l11;
+    float validity;
+    float sunShadow;
+};
+
+struct IrradianceSample
+{
+    vec3 irradiance;
+    float sunShadow;
+    float coverage;
+};
+
+layout(std140) uniform IndirectDiffusePerFrameUniforms
+{
+    IrradianceFieldVolume_Std140 IrradianceFieldProbes_irradianceField;
+} indirectDiffusePerFrameUniforms;
+
+layout(std140) uniform IndirectDiffusePerMaterialUniforms
+{
+    mat4 inverseViewProjection;
+    float intensity;
+} indirectDiffusePerMaterialUniforms;
+
+uniform highp sampler2D depthBuffer;
+uniform highp sampler2D normalBuffer;
+uniform highp sampler3D IrradianceFieldProbes_irradianceIndirection;
+uniform highp sampler3D IrradianceFieldProbes_irradianceL0;
+uniform highp sampler3D IrradianceFieldProbes_irradianceL1R;
+uniform highp sampler3D IrradianceFieldProbes_irradianceL1G;
+uniform highp sampler3D IrradianceFieldProbes_irradianceL1B;
+
+in vec2 vary_0;
+layout(location = 0) out vec4 out_result;
+
+vec2 UvToNdc(vec2 uv)
+{
+    vec2 uv_1 = uv;
+    return (vec2(uv_1.x, 1.0 - uv_1.y) * vec2(2.0)) - vec2(1.0);
+}
+
+vec3 UvDepthToWorld(mat4 inverseViewProjection, vec2 uv, float deviceDepth)
+{
+    mat4 inverseViewProjection_1 = inverseViewProjection;
+    vec2 uv_1 = uv;
+    float deviceDepth_1 = deviceDepth;
+    vec2 ndc = UvToNdc(uv_1);
+    vec4 clip = inverseViewProjection_1 * vec4(ndc.x, ndc.y, deviceDepth_1, 1.0);
+    return clip.xyz / vec3(max(clip.w, 9.9999997473787516355514526367188e-05));
+}
+
+vec3 SafeNormalize(vec3 v)
+{
+    vec3 v_1 = v;
+    float lengthSquared = dot(v_1, v_1);
+    float _115 = 9.9999997473787516355514526367188e-05 * 9.9999997473787516355514526367188e-05;
+    if (lengthSquared > _115)
+    {
+        return v_1 * vec3(inversesqrt(lengthSquared));
+    }
+    return vec3(0.0);
+}
+
+bool Contains(IrradianceFieldVolume volume, vec3 world)
+{
+    IrradianceFieldVolume volume_1 = volume;
+    vec3 world_1 = world;
+    bool above = ((world_1.x >= volume_1.minimum.x) && (world_1.y >= volume_1.minimum.y)) && (world_1.z >= volume_1.minimum.z);
+    bool below = ((world_1.x <= volume_1.maximum.x) && (world_1.y <= volume_1.maximum.y)) && (world_1.z <= volume_1.maximum.z);
+    return above && below;
+}
+
+vec3 Voxel(IrradianceFieldVolume volume, vec3 world)
+{
+    IrradianceFieldVolume volume_1 = volume;
+    vec3 world_1 = world;
+    return (world_1 - volume_1.minimum) * volume_1.inverseCellSize;
+}
+
+vec3 Cell(IrradianceFieldVolume volume, vec3 world)
+{
+    IrradianceFieldVolume volume_1 = volume;
+    vec3 world_1 = world;
+    vec3 voxel = Voxel(volume_1, world_1);
+    vec3 limit = volume_1.resolution - vec3(1.0);
+    return clamp(floor(voxel), vec3(0.0), limit);
+}
+
+vec3 IndirectionUvw(IrradianceFieldVolume volume, vec3 cell)
+{
+    IrradianceFieldVolume volume_1 = volume;
+    vec3 cell_1 = cell;
+    return (cell_1 + vec3(0.5)) / volume_1.resolution;
+}
+
+vec4 Fetch(IrradianceFieldVolume volume, vec3 world, highp sampler3D SPIRV_Cross_Combinedindirectionpoint)
+{
+    IrradianceFieldVolume volume_1 = volume;
+    vec3 world_1 = world;
+    vec3 uvw = IndirectionUvw(volume_1, Cell(volume_1, world_1));
+    return textureLod(SPIRV_Cross_Combinedindirectionpoint, uvw, 0.0);
+}
+
+vec3 Bias(IrradianceFieldVolume volume, vec4 entry, vec3 normal, vec3 view)
+{
+    IrradianceFieldVolume volume_1 = volume;
+    vec4 entry_1 = entry;
+    vec3 normal_1 = normal;
+    vec3 view_1 = view;
+    vec3 cellSize = vec3(1.0) / volume_1.inverseCellSize;
+    vec3 spacing = cellSize * vec3(entry_1.w / 4.0);
+    return ((normal_1 * vec3(volume_1.normalBias)) + (view_1 * vec3(volume_1.viewBias))) * spacing;
+}
+
+vec3 Local(IrradianceFieldVolume volume, vec4 entry, vec3 world)
+{
+    IrradianceFieldVolume volume_1 = volume;
+    vec4 entry_1 = entry;
+    vec3 world_1 = world;
+    float size = entry_1.w;
+    vec3 voxel = Voxel(volume_1, world_1);
+    vec3 origin = floor(Cell(volume_1, world_1) / vec3(size)) * vec3(size);
+    vec3 local = (voxel - origin) / vec3(size);
+    return clamp(local, vec3(0.0), vec3(1.0));
+}
+
+vec3 Uvw(IrradianceFieldVolume volume, vec4 entry, vec3 world)
+{
+    IrradianceFieldVolume volume_1 = volume;
+    vec4 entry_1 = entry;
+    vec3 world_1 = world;
+    vec3 local = Local(volume_1, entry_1, world_1);
+    vec3 texel = (entry_1.xyz + vec3(0.5)) + (local * vec3(4.0));
+    return texel * volume_1.inversePoolSize;
+}
+
+IrradianceProbe Read(vec3 uvw, highp sampler3D SPIRV_Cross_Combinedl0s, highp sampler3D SPIRV_Cross_Combinedl1rs, highp sampler3D SPIRV_Cross_Combinedl1gs, highp sampler3D SPIRV_Cross_Combinedl1bs)
+{
+    vec3 uvw_1 = uvw;
+    vec4 a = textureLod(SPIRV_Cross_Combinedl0s, uvw_1, 0.0);
+    vec4 r = textureLod(SPIRV_Cross_Combinedl1rs, uvw_1, 0.0);
+    vec4 g = textureLod(SPIRV_Cross_Combinedl1gs, uvw_1, 0.0);
+    vec4 b = textureLod(SPIRV_Cross_Combinedl1bs, uvw_1, 0.0);
+    vec3 l1m1 = vec3(r.x, g.x, b.x);
+    vec3 l10 = vec3(r.y, g.y, b.y);
+    vec3 l11 = vec3(r.z, g.z, b.z);
+    return IrradianceProbe(a.xyz, l1m1, l10, l11, a.w, r.w);
+}
+
+IrradianceProbe Probe(vec3 world, vec3 normal, vec3 view)
+{
+    vec3 world_1 = world;
+    vec3 normal_1 = normal;
+    vec3 view_1 = view;
+    vec3 nothing = vec3(0.0);
+    IrradianceProbe empty = IrradianceProbe(nothing, nothing, nothing, nothing, 0.0, 1.0);
+    if (!Contains(IrradianceFieldVolume(indirectDiffusePerFrameUniforms.IrradianceFieldProbes_irradianceField.minimum, indirectDiffusePerFrameUniforms.IrradianceFieldProbes_irradianceField.maximum, indirectDiffusePerFrameUniforms.IrradianceFieldProbes_irradianceField.inverseCellSize, indirectDiffusePerFrameUniforms.IrradianceFieldProbes_irradianceField.resolution, indirectDiffusePerFrameUniforms.IrradianceFieldProbes_irradianceField.inversePoolSize, indirectDiffusePerFrameUniforms.IrradianceFieldProbes_irradianceField.normalBias, indirectDiffusePerFrameUniforms.IrradianceFieldProbes_irradianceField.viewBias), world_1))
+    {
+        return empty;
+    }
+    vec4 under = Fetch(IrradianceFieldVolume(indirectDiffusePerFrameUniforms.IrradianceFieldProbes_irradianceField.minimum, indirectDiffusePerFrameUniforms.IrradianceFieldProbes_irradianceField.maximum, indirectDiffusePerFrameUniforms.IrradianceFieldProbes_irradianceField.inverseCellSize, indirectDiffusePerFrameUniforms.IrradianceFieldProbes_irradianceField.resolution, indirectDiffusePerFrameUniforms.IrradianceFieldProbes_irradianceField.inversePoolSize, indirectDiffusePerFrameUniforms.IrradianceFieldProbes_irradianceField.normalBias, indirectDiffusePerFrameUniforms.IrradianceFieldProbes_irradianceField.viewBias), world_1, IrradianceFieldProbes_irradianceIndirection);
+    if (under.w <= 0.0)
+    {
+        return empty;
+    }
+    vec3 biased = world_1 + Bias(IrradianceFieldVolume(indirectDiffusePerFrameUniforms.IrradianceFieldProbes_irradianceField.minimum, indirectDiffusePerFrameUniforms.IrradianceFieldProbes_irradianceField.maximum, indirectDiffusePerFrameUniforms.IrradianceFieldProbes_irradianceField.inverseCellSize, indirectDiffusePerFrameUniforms.IrradianceFieldProbes_irradianceField.resolution, indirectDiffusePerFrameUniforms.IrradianceFieldProbes_irradianceField.inversePoolSize, indirectDiffusePerFrameUniforms.IrradianceFieldProbes_irradianceField.normalBias, indirectDiffusePerFrameUniforms.IrradianceFieldProbes_irradianceField.viewBias), under, normal_1, view_1);
+    if (!Contains(IrradianceFieldVolume(indirectDiffusePerFrameUniforms.IrradianceFieldProbes_irradianceField.minimum, indirectDiffusePerFrameUniforms.IrradianceFieldProbes_irradianceField.maximum, indirectDiffusePerFrameUniforms.IrradianceFieldProbes_irradianceField.inverseCellSize, indirectDiffusePerFrameUniforms.IrradianceFieldProbes_irradianceField.resolution, indirectDiffusePerFrameUniforms.IrradianceFieldProbes_irradianceField.inversePoolSize, indirectDiffusePerFrameUniforms.IrradianceFieldProbes_irradianceField.normalBias, indirectDiffusePerFrameUniforms.IrradianceFieldProbes_irradianceField.viewBias), biased))
+    {
+        return empty;
+    }
+    vec4 entry = Fetch(IrradianceFieldVolume(indirectDiffusePerFrameUniforms.IrradianceFieldProbes_irradianceField.minimum, indirectDiffusePerFrameUniforms.IrradianceFieldProbes_irradianceField.maximum, indirectDiffusePerFrameUniforms.IrradianceFieldProbes_irradianceField.inverseCellSize, indirectDiffusePerFrameUniforms.IrradianceFieldProbes_irradianceField.resolution, indirectDiffusePerFrameUniforms.IrradianceFieldProbes_irradianceField.inversePoolSize, indirectDiffusePerFrameUniforms.IrradianceFieldProbes_irradianceField.normalBias, indirectDiffusePerFrameUniforms.IrradianceFieldProbes_irradianceField.viewBias), biased, IrradianceFieldProbes_irradianceIndirection);
+    if (entry.w <= 0.0)
+    {
+        return empty;
+    }
+    vec3 uvw = Uvw(IrradianceFieldVolume(indirectDiffusePerFrameUniforms.IrradianceFieldProbes_irradianceField.minimum, indirectDiffusePerFrameUniforms.IrradianceFieldProbes_irradianceField.maximum, indirectDiffusePerFrameUniforms.IrradianceFieldProbes_irradianceField.inverseCellSize, indirectDiffusePerFrameUniforms.IrradianceFieldProbes_irradianceField.resolution, indirectDiffusePerFrameUniforms.IrradianceFieldProbes_irradianceField.inversePoolSize, indirectDiffusePerFrameUniforms.IrradianceFieldProbes_irradianceField.normalBias, indirectDiffusePerFrameUniforms.IrradianceFieldProbes_irradianceField.viewBias), entry, biased);
+    return Read(uvw, IrradianceFieldProbes_irradianceL0, IrradianceFieldProbes_irradianceL1R, IrradianceFieldProbes_irradianceL1G, IrradianceFieldProbes_irradianceL1B);
+}
+
+vec3 Irradiance(IrradianceProbe probe, vec3 normal)
+{
+    IrradianceProbe probe_1 = probe;
+    vec3 normal_1 = normal;
+    vec3 constant_ = probe_1.l00 * vec3(0.2820949852466583251953125);
+    vec3 linear = ((probe_1.l1m1 * vec3(normal_1.y)) + (probe_1.l10 * vec3(normal_1.z))) + (probe_1.l11 * vec3(normal_1.x));
+    return constant_ + (linear * vec3(0.3257350027561187744140625));
+}
+
+IrradianceSample Sample(vec3 world, vec3 normal, vec3 view)
+{
+    vec3 world_1 = world;
+    vec3 normal_1 = normal;
+    vec3 view_1 = view;
+    IrradianceProbe probe = Probe(world_1, normal_1, view_1);
+    vec3 lit = max(Irradiance(probe, normal_1), vec3(0.0));
+    return IrradianceSample(lit, probe.sunShadow, clamp(probe.validity, 0.0, 1.0));
+}
+
+vec4 Fragment()
+{
+    float deviceDepth = texture(depthBuffer, vary_0).x;
+    if (deviceDepth <= 0.0)
+    {
+        return vec4(0.0, 0.0, 0.0, 1.0);
+    }
+    vec3 world = UvDepthToWorld(indirectDiffusePerMaterialUniforms.inverseViewProjection, vary_0, deviceDepth);
+    vec3 normal = SafeNormalize(texture(normalBuffer, vary_0).xyz);
+    vec3 near = UvDepthToWorld(indirectDiffusePerMaterialUniforms.inverseViewProjection, vary_0, 1.0);
+    vec3 view = SafeNormalize(near - world);
+    IrradianceSample _sample = Sample(world, normal, view);
+    return vec4(_sample.irradiance * vec3(indirectDiffusePerMaterialUniforms.intensity), _sample.sunShadow);
+}
+
+void main()
+{
+    out_result = Fragment();
+}
+
+== LensFlare.vert Vertex
+#version 300 es
+
+layout(std140) uniform LensFlarePerMaterialUniforms
+{
+    float threshold;
+    float ghostSpacing;
+    float ghostIntensity;
+    float haloRadius;
+    float haloThickness;
+    float haloIntensity;
+    float chromaticOffset;
+    float starburstBlades;
+    float starburstIntensity;
+    float starburstAngle;
+    vec3 tint;
+} lensFlarePerMaterialUniforms;
+
+out vec2 vary_0;
+
+vec4 Position(int vertexIndex)
+{
+    int vertexIndex_1 = vertexIndex;
+    float x = (float(vertexIndex_1 - 2 * (vertexIndex_1 / 2)) * 4.0) - 1.0;
+    float y = (float(vertexIndex_1 / 2) * 4.0) - 1.0;
+    return vec4(x, y, 0.0, 1.0);
+}
+
+vec2 NdcToUv(vec3 ndc)
+{
+    vec3 ndc_1 = ndc;
+    return (vec2(ndc_1.x, -ndc_1.y) * vec2(0.5)) + vec2(0.5);
+}
+
+vec2 Uv(int vertexIndex)
+{
+    int vertexIndex_1 = vertexIndex;
+    vec4 position = Position(vertexIndex_1);
+    return NdcToUv(position.xyz);
+}
+
+vec4 Vertex(int vertexIndex)
+{
+    int vertexIndex_1 = vertexIndex;
+    vary_0 = Uv(vertexIndex_1);
+    return Position(vertexIndex_1);
+}
+
+void main()
+{
+    vec4 _96 = Vertex(gl_VertexID);
+    gl_Position = _96;
+}
+
+== LensFlare.frag Fragment
+#version 300 es
+
+// Combined by SPIRV-Cross for 'LensFlare.frag', which GL has no way to keep apart:
+//   source = source + sourceSampler
+//   bright = bright + brightSampler
+precision highp float;
+precision highp int;
+
+layout(std140) uniform LensFlarePerMaterialUniforms
+{
+    float threshold;
+    float ghostSpacing;
+    float ghostIntensity;
+    float haloRadius;
+    float haloThickness;
+    float haloIntensity;
+    float chromaticOffset;
+    float starburstBlades;
+    float starburstIntensity;
+    float starburstAngle;
+    vec3 tint;
+} lensFlarePerMaterialUniforms;
+
+uniform highp sampler2D source;
+uniform highp sampler2D bright;
+
+in vec2 vary_0;
+layout(location = 0) out vec4 out_result;
+
+float Luminance(vec3 linear)
+{
+    vec3 linear_1 = linear;
+    return dot(linear_1, vec3(0.2125999927520751953125, 0.715200006961822509765625, 0.072200000286102294921875));
+}
+
+vec4 Threshold()
+{
+    vec3 colour = texture(source, vary_0).xyz;
+    float luminance = Luminance(colour);
+    if (luminance <= lensFlarePerMaterialUniforms.threshold)
+    {
+        return vec4(0.0, 0.0, 0.0, 1.0);
+    }
+    return vec4(colour * vec3((luminance - lensFlarePerMaterialUniforms.threshold) / max(luminance, 9.9999997473787516355514526367188e-05)), 1.0);
+}
+
+bool InBounds(vec2 uv)
+{
+    vec2 uv_1 = uv;
+    return all(greaterThanEqual(uv_1, vec2(0.0))) && all(lessThanEqual(uv_1, vec2(1.0)));
+}
+
+vec2 SafeNormalize2(vec2 v)
+{
+    vec2 v_1 = v;
+    float lengthSquared = dot(v_1, v_1);
+    float _104 = 9.9999997473787516355514526367188e-05 * 9.9999997473787516355514526367188e-05;
+    if (lengthSquared > _104)
+    {
+        return v_1 * vec2(inversesqrt(lengthSquared));
+    }
+    return vec2(0.0);
+}
+
+vec3 Fringed(vec2 at)
+{
+    vec2 at_1 = at;
+    if (!InBounds(at_1))
+    {
+        return vec3(0.0);
+    }
+    if (lensFlarePerMaterialUniforms.chromaticOffset <= 0.0)
+    {
+        return texture(bright, at_1).xyz;
+    }
+    vec2 direction = SafeNormalize2(vec2(0.5) - at_1) * vec2(lensFlarePerMaterialUniforms.chromaticOffset);
+    return vec3(texture(bright, at_1 + direction).x, texture(bright, at_1).y, texture(bright, at_1 - direction).z);
+}
+
+vec4 Gather()
+{
+    vec4 scene = texture(source, vary_0);
+    vec2 flipped = vec2(1.0) - vary_0;
+    vec2 toCentre = vec2(0.5) - flipped;
+    vec3 flare = vec3(0.0);
+    int i_limit = 15;
+    for (int i = 0; i <= i_limit; i++)
+    {
+        if (i < 5)
+        {
+            vec2 at = flipped + (toCentre * vec2(lensFlarePerMaterialUniforms.ghostSpacing * float(i + 1)));
+            float fade = 1.0 - clamp(length(at - vec2(0.5)) * 2.0, 0.0, 1.0);
+            flare += (Fringed(at) * vec3((fade * fade) * lensFlarePerMaterialUniforms.ghostIntensity));
+        }
+    }
+    vec2 direction = SafeNormalize2(toCentre);
+    vec2 at_1 = flipped + (direction * vec2(lensFlarePerMaterialUniforms.haloRadius));
+    float _distance = abs(length(flipped - vec2(0.5)) - lensFlarePerMaterialUniforms.haloRadius);
+    float ring = clamp(1.0 - (_distance / max(lensFlarePerMaterialUniforms.haloThickness, 9.9999997473787516355514526367188e-05)), 0.0, 1.0);
+    flare += (Fringed(at_1) * vec3((ring * ring) * lensFlarePerMaterialUniforms.haloIntensity));
+    return vec4(scene.xyz + (flare * lensFlarePerMaterialUniforms.tint), scene.w);
+}
+
+vec4 Fragment()
+{
+    if (0 == 0)
+    {
+        return Threshold();
+    }
+    return Gather();
+}
+
+void main()
+{
+    out_result = Fragment();
+}
+
+== LightStreak.vert Vertex
+#version 300 es
+
+layout(std140) uniform LightStreakPerMaterialUniforms
+{
+    vec2 texelSize;
+    vec2 direction;
+    float stride;
+    float attenuation;
+    float threshold;
+    float intensity;
+    vec3 tint;
+} lightStreakPerMaterialUniforms;
+
+out vec2 vary_0;
+
+vec4 Position(int vertexIndex)
+{
+    int vertexIndex_1 = vertexIndex;
+    float x = (float(vertexIndex_1 - 2 * (vertexIndex_1 / 2)) * 4.0) - 1.0;
+    float y = (float(vertexIndex_1 / 2) * 4.0) - 1.0;
+    return vec4(x, y, 0.0, 1.0);
+}
+
+vec2 NdcToUv(vec3 ndc)
+{
+    vec3 ndc_1 = ndc;
+    return (vec2(ndc_1.x, -ndc_1.y) * vec2(0.5)) + vec2(0.5);
+}
+
+vec2 Uv(int vertexIndex)
+{
+    int vertexIndex_1 = vertexIndex;
+    vec4 position = Position(vertexIndex_1);
+    return NdcToUv(position.xyz);
+}
+
+vec4 Vertex(int vertexIndex)
+{
+    int vertexIndex_1 = vertexIndex;
+    vary_0 = Uv(vertexIndex_1);
+    return Position(vertexIndex_1);
+}
+
+void main()
+{
+    vec4 _96 = Vertex(gl_VertexID);
+    gl_Position = _96;
+}
+
+== LightStreak.frag Fragment
+#version 300 es
+
+// Combined by SPIRV-Cross for 'LightStreak.frag', which GL has no way to keep apart:
+//   source = source + sourceSampler
+//   streak = streak + streakSampler
+precision highp float;
+precision highp int;
+
+layout(std140) uniform LightStreakPerMaterialUniforms
+{
+    vec2 texelSize;
+    vec2 direction;
+    float stride;
+    float attenuation;
+    float threshold;
+    float intensity;
+    vec3 tint;
+} lightStreakPerMaterialUniforms;
+
+uniform highp sampler2D source;
+uniform highp sampler2D streak;
+
+in vec2 vary_0;
+layout(location = 0) out vec4 out_result;
+
+float Luminance(vec3 linear)
+{
+    vec3 linear_1 = linear;
+    return dot(linear_1, vec3(0.2125999927520751953125, 0.715200006961822509765625, 0.072200000286102294921875));
+}
+
+vec4 Threshold()
+{
+    vec3 colour = texture(source, vary_0).xyz;
+    float luminance = Luminance(colour);
+    if (luminance <= lightStreakPerMaterialUniforms.threshold)
+    {
+        return vec4(0.0, 0.0, 0.0, 1.0);
+    }
+    return vec4(colour * vec3((luminance - lightStreakPerMaterialUniforms.threshold) / max(luminance, 9.9999997473787516355514526367188e-05)), 1.0);
+}
+
+vec4 Composite()
+{
+    vec4 scene = texture(source, vary_0);
+    vec3 smear = texture(streak, vary_0).xyz;
+    return vec4(scene.xyz + ((smear * vec3(lightStreakPerMaterialUniforms.intensity)) * lightStreakPerMaterialUniforms.tint), scene.w);
+}
+
+bool InBounds(vec2 uv)
+{
+    vec2 uv_1 = uv;
+    return all(greaterThanEqual(uv_1, vec2(0.0))) && all(lessThanEqual(uv_1, vec2(1.0)));
+}
+
+vec4 Blur()
+{
+    vec3 sum = vec3(0.0);
+    float total = 0.0;
+    vec2 _step = (lightStreakPerMaterialUniforms.direction * lightStreakPerMaterialUniforms.texelSize) * vec2(lightStreakPerMaterialUniforms.stride);
+    int i_limit = 16;
+    for (int i = 0; i <= i_limit; i++)
+    {
+        int _161 = 4 * 2;
+        if (i <= _161)
+        {
+            float offset = float(i - 4);
+            vec2 at = vary_0 + (_step * vec2(offset));
+            if (InBounds(at))
+            {
+                float weight = pow(lightStreakPerMaterialUniforms.attenuation, abs(offset) * lightStreakPerMaterialUniforms.stride);
+                sum += (texture(streak, at).xyz * vec3(weight));
+                total += weight;
+            }
+        }
+    }
+    return vec4(sum / vec3(max(total, 9.9999997473787516355514526367188e-05)), 1.0);
+}
+
+vec4 Fragment()
+{
+    if (1 == 0)
+    {
+        return Threshold();
+    }
+    if (1 == 2)
+    {
+        return Composite();
+    }
+    return Blur();
+}
+
+void main()
+{
+    out_result = Fragment();
+}
+
+== MotionBlur.vert Vertex
+#version 300 es
+
+layout(std140) uniform MotionBlurPerMaterialUniforms
+{
+    vec2 texelSize;
+    float shutterFraction;
+    float maxRadius;
+    float minRadius;
+} motionBlurPerMaterialUniforms;
+
+out vec2 vary_0;
+
+vec4 Position(int vertexIndex)
+{
+    int vertexIndex_1 = vertexIndex;
+    float x = (float(vertexIndex_1 - 2 * (vertexIndex_1 / 2)) * 4.0) - 1.0;
+    float y = (float(vertexIndex_1 / 2) * 4.0) - 1.0;
+    return vec4(x, y, 0.0, 1.0);
+}
+
+vec2 NdcToUv(vec3 ndc)
+{
+    vec3 ndc_1 = ndc;
+    return (vec2(ndc_1.x, -ndc_1.y) * vec2(0.5)) + vec2(0.5);
+}
+
+vec2 Uv(int vertexIndex)
+{
+    int vertexIndex_1 = vertexIndex;
+    vec4 position = Position(vertexIndex_1);
+    return NdcToUv(position.xyz);
+}
+
+vec4 Vertex(int vertexIndex)
+{
+    int vertexIndex_1 = vertexIndex;
+    vary_0 = Uv(vertexIndex_1);
+    return Position(vertexIndex_1);
+}
+
+void main()
+{
+    vec4 _96 = Vertex(gl_VertexID);
+    gl_Position = _96;
+}
+
+== MotionBlur.frag Fragment
+#version 300 es
+
+// Combined by SPIRV-Cross for 'MotionBlur.frag', which GL has no way to keep apart:
+//   source = source + sourceSampler
+//   motionVectors = motionVectors + pointSampler
+precision highp float;
+precision highp int;
+
+layout(std140) uniform MotionBlurPerMaterialUniforms
+{
+    vec2 texelSize;
+    float shutterFraction;
+    float maxRadius;
+    float minRadius;
+} motionBlurPerMaterialUniforms;
+
+uniform highp sampler2D source;
+uniform highp sampler2D motionVectors;
+
+in vec2 vary_0;
+layout(location = 0) out vec4 out_result;
+
+vec2 Longest(vec2 here)
+{
+    vec2 here_1 = here;
+    vec2 best = here_1;
+    float longest = dot(here_1, here_1);
+    vec2 reach = motionBlurPerMaterialUniforms.texelSize * vec2(clamp(motionBlurPerMaterialUniforms.maxRadius * 0.5, 1.0, 3.0));
+    int _67 = -1;
+    int y_limit = 1;
+    for (int y = _67; y <= y_limit; y++)
+    {
+        int _76 = -1;
+        int x_limit = 1;
+        for (int x = _76; x <= x_limit; x++)
+        {
+            vec2 at = vary_0 + (vec2(float(x), float(y)) * reach);
+            vec2 there = texture(motionVectors, at).xy;
+            float magnitude = dot(there, there);
+            if (magnitude > longest)
+            {
+                longest = magnitude;
+                best = there;
+            }
+        }
+    }
+    float mine = length(here_1);
+    float theirs = length(best);
+    return mix(here_1, best, vec2(clamp((theirs - mine) / max(theirs, 9.9999997473787516355514526367188e-05), 0.0, 1.0)));
+}
+
+bool InBounds(vec2 uv)
+{
+    vec2 uv_1 = uv;
+    return all(greaterThanEqual(uv_1, vec2(0.0))) && all(lessThanEqual(uv_1, vec2(1.0)));
+}
+
+vec3 Tap(vec2 at)
+{
+    vec2 at_1 = at;
+    if (!InBounds(at_1))
+    {
+        return vec3(0.0);
+    }
+    return texture(source, at_1).xyz;
+}
+
+vec4 Fragment()
+{
+    vec4 centre = texture(source, vary_0);
+    vec2 motion = texture(motionVectors, vary_0).xy;
+    motion = Longest(motion);
+    motion *= vec2(motionBlurPerMaterialUniforms.shutterFraction);
+    float pixels = length(motion / max(motionBlurPerMaterialUniforms.texelSize, vec2(9.9999997473787516355514526367188e-05)));
+    if (pixels < motionBlurPerMaterialUniforms.minRadius)
+    {
+        return centre;
+    }
+    if (pixels > motionBlurPerMaterialUniforms.maxRadius)
+    {
+        motion *= vec2(motionBlurPerMaterialUniforms.maxRadius / pixels);
+    }
+    vec3 total = centre.xyz;
+    float weight = 1.0;
+    int i_limit = 8;
+    for (int i = 1; i <= i_limit; i++)
+    {
+        float _step = (float(i) / 8.0) * 0.5;
+        total += Tap(vary_0 - (motion * vec2(_step)));
+        total += Tap(vary_0 + (motion * vec2(_step)));
+        weight += 2.0;
+    }
+    return vec4(total / vec3(weight), centre.w);
+}
+
+void main()
+{
+    out_result = Fragment();
+}
+
+== Outline.vert Vertex
+#version 300 es
+
+layout(std140) uniform OutlinePerMaterialUniforms
+{
+    vec2 texelSize;
+    vec4 outlineColor;
+    float thickness;
+    float nearPlane;
+    float farPlane;
+    float depthThreshold;
+    float normalThreshold;
+} outlinePerMaterialUniforms;
+
+out vec2 vary_0;
+
+vec4 Position(int vertexIndex)
+{
+    int vertexIndex_1 = vertexIndex;
+    float x = (float(vertexIndex_1 - 2 * (vertexIndex_1 / 2)) * 4.0) - 1.0;
+    float y = (float(vertexIndex_1 / 2) * 4.0) - 1.0;
+    return vec4(x, y, 0.0, 1.0);
+}
+
+vec2 NdcToUv(vec3 ndc)
+{
+    vec3 ndc_1 = ndc;
+    return (vec2(ndc_1.x, -ndc_1.y) * vec2(0.5)) + vec2(0.5);
+}
+
+vec2 Uv(int vertexIndex)
+{
+    int vertexIndex_1 = vertexIndex;
+    vec4 position = Position(vertexIndex_1);
+    return NdcToUv(position.xyz);
+}
+
+vec4 Vertex(int vertexIndex)
+{
+    int vertexIndex_1 = vertexIndex;
+    vary_0 = Uv(vertexIndex_1);
+    return Position(vertexIndex_1);
+}
+
+void main()
+{
+    vec4 _97 = Vertex(gl_VertexID);
+    gl_Position = _97;
+}
+
+== Outline.frag Fragment
+#version 300 es
+
+// Combined by SPIRV-Cross for 'Outline.frag', which GL has no way to keep apart:
+//   source = source + pointSampler
+//   depthBuffer = depthBuffer + pointSampler
+//   normalBuffer = normalBuffer + pointSampler
+precision highp float;
+precision highp int;
+
+layout(std140) uniform OutlinePerMaterialUniforms
+{
+    vec2 texelSize;
+    vec4 outlineColor;
+    float thickness;
+    float nearPlane;
+    float farPlane;
+    float depthThreshold;
+    float normalThreshold;
+} outlinePerMaterialUniforms;
+
+uniform highp sampler2D source;
+uniform highp sampler2D depthBuffer;
+uniform highp sampler2D normalBuffer;
+
+in vec2 vary_0;
+layout(location = 0) out vec4 out_result;
+
+float LinearizeReverseZ(float deviceDepth, float near, float far)
+{
+    float deviceDepth_1 = deviceDepth;
+    float near_1 = near;
+    float far_1 = far;
+    return (near_1 * far_1) / max(near_1 + (deviceDepth_1 * (far_1 - near_1)), 9.9999997473787516355514526367188e-05);
+}
+
+float LinearDepth(vec2 at)
+{
+    vec2 at_1 = at;
+    return LinearizeReverseZ(texture(depthBuffer, at_1).x, outlinePerMaterialUniforms.nearPlane, outlinePerMaterialUniforms.farPlane);
+}
+
+float Pow2(float x)
+{
+    float x_1 = x;
+    return x_1 * x_1;
+}
+
+float DepthEdge(vec2 offset)
+{
+    vec2 offset_1 = offset;
+    float tl = LinearDepth(vary_0 + vec2(-offset_1.x, -offset_1.y));
+    float tr = LinearDepth(vary_0 + vec2(offset_1.x, -offset_1.y));
+    float bl = LinearDepth(vary_0 + vec2(-offset_1.x, offset_1.y));
+    float br = LinearDepth(vary_0 + vec2(offset_1.x, offset_1.y));
+    float difference = sqrt(Pow2(tl - br) + Pow2(tr - bl));
+    return step(outlinePerMaterialUniforms.depthThreshold, difference);
+}
+
+vec3 SafeNormalize(vec3 v)
+{
+    vec3 v_1 = v;
+    float lengthSquared = dot(v_1, v_1);
+    float _154 = 9.9999997473787516355514526367188e-05 * 9.9999997473787516355514526367188e-05;
+    if (lengthSquared > _154)
+    {
+        return v_1 * vec3(inversesqrt(lengthSquared));
+    }
+    return vec3(0.0);
+}
+
+vec3 SampleNormal(vec2 at)
+{
+    vec2 at_1 = at;
+    return SafeNormalize(texture(normalBuffer, at_1).xyz);
+}
+
+float NormalEdge(vec2 offset)
+{
+    vec2 offset_1 = offset;
+    vec3 tl = SampleNormal(vary_0 + vec2(-offset_1.x, -offset_1.y));
+    vec3 tr = SampleNormal(vary_0 + vec2(offset_1.x, -offset_1.y));
+    vec3 bl = SampleNormal(vary_0 + vec2(-offset_1.x, offset_1.y));
+    vec3 br = SampleNormal(vary_0 + vec2(offset_1.x, offset_1.y));
+    float difference = (1.0 - dot(tl, br)) + (1.0 - dot(tr, bl));
+    return step(outlinePerMaterialUniforms.normalThreshold, difference);
+}
+
+vec4 Fragment()
+{
+    vec3 color = texture(source, vary_0).xyz;
+    vec2 offset = outlinePerMaterialUniforms.texelSize * vec2(outlinePerMaterialUniforms.thickness);
+    float edge = DepthEdge(offset);
+    edge = max(edge, NormalEdge(offset));
+    return vec4(mix(color, outlinePerMaterialUniforms.outlineColor.xyz, vec3(clamp(edge, 0.0, 1.0) * outlinePerMaterialUniforms.outlineColor.w)), 1.0);
+}
+
+void main()
+{
+    out_result = Fragment();
+}
+
+== ScreenProbeUpsample.vert Vertex
+#version 300 es
+
+layout(std140) uniform ScreenProbeUpsamplePerMaterialUniforms
+{
+    mat4 inverseViewProjection;
+    float planeTolerance;
+    float tileSize;
+    float latticeOrigin;
+    vec2 gridSize;
+    vec2 viewport;
+    float intensity;
+} screenProbeUpsamplePerMaterialUniforms;
+
+out vec2 vary_0;
+
+vec4 Position(int vertexIndex)
+{
+    int vertexIndex_1 = vertexIndex;
+    float x = (float(vertexIndex_1 - 2 * (vertexIndex_1 / 2)) * 4.0) - 1.0;
+    float y = (float(vertexIndex_1 / 2) * 4.0) - 1.0;
+    return vec4(x, y, 0.0, 1.0);
+}
+
+vec2 NdcToUv(vec3 ndc)
+{
+    vec3 ndc_1 = ndc;
+    return (vec2(ndc_1.x, -ndc_1.y) * vec2(0.5)) + vec2(0.5);
+}
+
+vec2 Uv(int vertexIndex)
+{
+    int vertexIndex_1 = vertexIndex;
+    vec4 position = Position(vertexIndex_1);
+    return NdcToUv(position.xyz);
+}
+
+vec4 Vertex(int vertexIndex)
+{
+    int vertexIndex_1 = vertexIndex;
+    vary_0 = Uv(vertexIndex_1);
+    return Position(vertexIndex_1);
+}
+
+void main()
+{
+    vec4 _102 = Vertex(gl_VertexID);
+    gl_Position = _102;
+}
+
+== ScreenProbeUpsample.frag Fragment
+#version 300 es
+
+// Combined by SPIRV-Cross for 'ScreenProbeUpsample.frag', which GL has no way to keep apart:
+//   depthBuffer = depthBuffer + pointSampler
+//   normalBuffer = normalBuffer + pointSampler
+//   probeL0 = probeL0 + SPIRV_Cross_DummySampler
+//   probeL1R = probeL1R + SPIRV_Cross_DummySampler
+//   probeL1G = probeL1G + SPIRV_Cross_DummySampler
+//   probeL1B = probeL1B + SPIRV_Cross_DummySampler
+//   probeSurface = probeSurface + SPIRV_Cross_DummySampler
+//   probeNormal = probeNormal + SPIRV_Cross_DummySampler
+precision highp float;
+precision highp int;
+
+struct IrradianceProbe
+{
+    vec3 l00;
+    vec3 l1m1;
+    vec3 l10;
+    vec3 l11;
+    float validity;
+    float sunShadow;
+};
+
+layout(std140) uniform ScreenProbeUpsamplePerMaterialUniforms
+{
+    mat4 inverseViewProjection;
+    float planeTolerance;
+    float tileSize;
+    float latticeOrigin;
+    vec2 gridSize;
+    vec2 viewport;
+    float intensity;
+} screenProbeUpsamplePerMaterialUniforms;
+
+uniform highp sampler2D depthBuffer;
+uniform highp sampler2D normalBuffer;
+uniform highp sampler2D probeL0;
+uniform highp sampler2D probeL1R;
+uniform highp sampler2D probeL1G;
+uniform highp sampler2D probeL1B;
+uniform highp sampler2D probeSurface;
+uniform highp sampler2D probeNormal;
+
+in vec2 vary_0;
+layout(location = 0) out vec4 out_result;
+
+vec3 SafeNormalize(vec3 v)
+{
+    vec3 v_1 = v;
+    float lengthSquared = dot(v_1, v_1);
+    float _50 = 9.9999997473787516355514526367188e-05 * 9.9999997473787516355514526367188e-05;
+    if (lengthSquared > _50)
+    {
+        return v_1 * vec3(inversesqrt(lengthSquared));
+    }
+    return vec3(0.0);
+}
+
+vec2 UvToNdc(vec2 uv)
+{
+    vec2 uv_1 = uv;
+    return (vec2(uv_1.x, 1.0 - uv_1.y) * vec2(2.0)) - vec2(1.0);
+}
+
+vec3 UvDepthToWorld(mat4 inverseViewProjection, vec2 uv, float deviceDepth)
+{
+    mat4 inverseViewProjection_1 = inverseViewProjection;
+    vec2 uv_1 = uv;
+    float deviceDepth_1 = deviceDepth;
+    vec2 ndc = UvToNdc(uv_1);
+    vec4 clip = inverseViewProjection_1 * vec4(ndc.x, ndc.y, deviceDepth_1, 1.0);
+    return clip.xyz / vec3(max(clip.w, 9.9999997473787516355514526367188e-05));
+}
+
+vec3 Along(float pixelCentre, float probes)
+{
+    float pixelCentre_1 = pixelCentre;
+    float probes_1 = probes;
+    float continuous = (pixelCentre_1 - screenProbeUpsamplePerMaterialUniforms.latticeOrigin) / screenProbeUpsamplePerMaterialUniforms.tileSize;
+    float low = floor(continuous);
+    if (low < 0.0)
+    {
+        return vec3(0.0);
+    }
+    if (low >= (probes_1 - 1.0))
+    {
+        return vec3(probes_1 - 1.0, probes_1 - 1.0, 0.0);
+    }
+    return vec3(low, low + 1.0, continuous - low);
+}
+
+IrradianceProbe Fetch(ivec2 probe)
+{
+    ivec2 probe_1 = probe;
+    ivec3 _173 = ivec3(probe_1.x, probe_1.y, 0);
+    vec4 a = texelFetch(probeL0, _173.xy, _173.z);
+    ivec3 _182 = ivec3(probe_1.x, probe_1.y, 0);
+    vec4 r = texelFetch(probeL1R, _182.xy, _182.z);
+    ivec3 _191 = ivec3(probe_1.x, probe_1.y, 0);
+    vec4 g = texelFetch(probeL1G, _191.xy, _191.z);
+    ivec3 _200 = ivec3(probe_1.x, probe_1.y, 0);
+    vec4 b = texelFetch(probeL1B, _200.xy, _200.z);
+    vec3 l1m1 = vec3(r.x, g.x, b.x);
+    vec3 l10 = vec3(r.y, g.y, b.y);
+    vec3 l11 = vec3(r.z, g.z, b.z);
+    return IrradianceProbe(a.xyz, l1m1, l10, l11, a.w, r.w);
+}
+
+vec3 Irradiance(IrradianceProbe probe, vec3 normal)
+{
+    IrradianceProbe probe_1 = probe;
+    vec3 normal_1 = normal;
+    vec3 constant_ = probe_1.l00 * vec3(0.2820949852466583251953125);
+    vec3 linear = ((probe_1.l1m1 * vec3(normal_1.y)) + (probe_1.l10 * vec3(normal_1.z))) + (probe_1.l11 * vec3(normal_1.x));
+    return constant_ + (linear * vec3(0.3257350027561187744140625));
+}
+
+vec4 Fragment()
+{
+    float deviceDepth = texture(depthBuffer, vary_0).x;
+    if (deviceDepth <= 0.0)
+    {
+        return vec4(0.0, 0.0, 0.0, 1.0);
+    }
+    vec3 normal = SafeNormalize(texture(normalBuffer, vary_0).xyz);
+    vec2 pixelCentre = vary_0 * screenProbeUpsamplePerMaterialUniforms.viewport;
+    vec3 world = UvDepthToWorld(screenProbeUpsamplePerMaterialUniforms.inverseViewProjection, vary_0, deviceDepth);
+    vec3 x = Along(pixelCentre.x, screenProbeUpsamplePerMaterialUniforms.gridSize.x);
+    vec3 y = Along(pixelCentre.y, screenProbeUpsamplePerMaterialUniforms.gridSize.y);
+    vec3 l00 = vec3(0.0);
+    vec3 l1m1 = vec3(0.0);
+    vec3 l10 = vec3(0.0);
+    vec3 l11 = vec3(0.0);
+    float weight = 0.0;
+    vec3 u00 = vec3(0.0);
+    vec3 u1m1 = vec3(0.0);
+    vec3 u10 = vec3(0.0);
+    vec3 u11 = vec3(0.0);
+    float unfiltered = 0.0;
+    int corner_limit = 3;
+    for (int corner = 0; corner <= corner_limit; corner++)
+    {
+        float px = ((corner == 1) || (corner == 3)) ? x.y : x.x;
+        float py = (corner >= 2) ? y.y : y.x;
+        float wx = ((corner == 1) || (corner == 3)) ? x.z : (1.0 - x.z);
+        float wy = (corner >= 2) ? y.z : (1.0 - y.z);
+        float w = wx * wy;
+        if (w > 0.0)
+        {
+            ivec2 cell = ivec2(int(px), int(py));
+            IrradianceProbe probe = Fetch(cell);
+            if (probe.validity > 0.0)
+            {
+                u00 += (probe.l00 * vec3(w));
+                u1m1 += (probe.l1m1 * vec3(w));
+                u10 += (probe.l10 * vec3(w));
+                u11 += (probe.l11 * vec3(w));
+                unfiltered += w;
+                bool keep = true;
+                if (screenProbeUpsamplePerMaterialUniforms.planeTolerance > 0.0)
+                {
+                    ivec3 _463 = ivec3(cell.x, cell.y, 0);
+                    vec3 theirs = texelFetch(probeSurface, _463.xy, _463.z).xyz;
+                    ivec3 _473 = ivec3(cell.x, cell.y, 0);
+                    vec3 plane = texelFetch(probeNormal, _473.xy, _473.z).xyz;
+                    if (abs(dot(world - theirs, plane)) > screenProbeUpsamplePerMaterialUniforms.planeTolerance)
+                    {
+                        keep = false;
+                    }
+                }
+                if (keep)
+                {
+                    l00 += (probe.l00 * vec3(w));
+                    l1m1 += (probe.l1m1 * vec3(w));
+                    l10 += (probe.l10 * vec3(w));
+                    l11 += (probe.l11 * vec3(w));
+                    weight += w;
+                }
+            }
+        }
+    }
+    if (weight <= 0.0)
+    {
+        l00 = u00;
+        l1m1 = u1m1;
+        l10 = u10;
+        l11 = u11;
+        weight = unfiltered;
+    }
+    if (weight <= 0.0)
+    {
+        return vec4(0.0, 0.0, 0.0, 1.0);
+    }
+    IrradianceProbe blended = IrradianceProbe(l00 / vec3(weight), l1m1 / vec3(weight), l10 / vec3(weight), l11 / vec3(weight), 1.0, 1.0);
+    vec3 lit = max(Irradiance(blended, normal), vec3(0.0));
+    return vec4(lit * vec3(screenProbeUpsamplePerMaterialUniforms.intensity), 1.0);
+}
+
+void main()
+{
+    out_result = Fragment();
+}
+
+== Sharpen.vert Vertex
+#version 300 es
+
+layout(std140) uniform SharpenPerMaterialUniforms
+{
+    vec2 texelSize;
+    float sharpness;
+} sharpenPerMaterialUniforms;
+
+out vec2 vary_0;
+
+vec4 Position(int vertexIndex)
+{
+    int vertexIndex_1 = vertexIndex;
+    float x = (float(vertexIndex_1 - 2 * (vertexIndex_1 / 2)) * 4.0) - 1.0;
+    float y = (float(vertexIndex_1 / 2) * 4.0) - 1.0;
+    return vec4(x, y, 0.0, 1.0);
+}
+
+vec2 NdcToUv(vec3 ndc)
+{
+    vec3 ndc_1 = ndc;
+    return (vec2(ndc_1.x, -ndc_1.y) * vec2(0.5)) + vec2(0.5);
+}
+
+vec2 Uv(int vertexIndex)
+{
+    int vertexIndex_1 = vertexIndex;
+    vec4 position = Position(vertexIndex_1);
+    return NdcToUv(position.xyz);
+}
+
+vec4 Vertex(int vertexIndex)
+{
+    int vertexIndex_1 = vertexIndex;
+    vary_0 = Uv(vertexIndex_1);
+    return Position(vertexIndex_1);
+}
+
+void main()
+{
+    vec4 _94 = Vertex(gl_VertexID);
+    gl_Position = _94;
+}
+
+== Sharpen.frag Fragment
+#version 300 es
+
+// Combined by SPIRV-Cross for 'Sharpen.frag', which GL has no way to keep apart:
+//   source = source + pointSampler
+precision highp float;
+precision highp int;
+
+layout(std140) uniform SharpenPerMaterialUniforms
+{
+    vec2 texelSize;
+    float sharpness;
+} sharpenPerMaterialUniforms;
+
+uniform highp sampler2D source;
+
+in vec2 vary_0;
+layout(location = 0) out vec4 out_result;
+
+vec3 Tap(float offsetX, float offsetY)
+{
+    float offsetX_1 = offsetX;
+    float offsetY_1 = offsetY;
+    return texture(source, vary_0 + vec2(offsetX_1, offsetY_1)).xyz;
+}
+
+vec4 Fragment()
+{
+    vec3 centre = Tap(0.0, 0.0);
+    vec3 up = Tap(0.0, -sharpenPerMaterialUniforms.texelSize.y);
+    vec3 down = Tap(0.0, sharpenPerMaterialUniforms.texelSize.y);
+    vec3 left = Tap(-sharpenPerMaterialUniforms.texelSize.x, 0.0);
+    vec3 right = Tap(sharpenPerMaterialUniforms.texelSize.x, 0.0);
+    vec3 minimum = min(centre, min(min(up, down), min(left, right)));
+    vec3 maximum = max(centre, max(max(up, down), max(left, right)));
+    vec3 headroom = min(minimum, vec3(1.0) - maximum) / max(maximum, vec3(9.9999997473787516355514526367188e-05));
+    float _112 = -0.125;
+    vec3 amount = sqrt(clamp(headroom, vec3(0.0), vec3(1.0))) * vec3(_112 - (sharpenPerMaterialUniforms.sharpness * 0.07500000298023223876953125));
+    vec3 weightSum = (amount * vec3(4.0)) + vec3(1.0);
+    vec3 sharpened = ((((up + down) + left) + right) * amount) + centre;
+    vec3 result = sharpened / max(weightSum, vec3(9.9999997473787516355514526367188e-05));
+    return vec4(max(result, vec3(0.0)), 1.0);
+}
+
+void main()
+{
+    out_result = Fragment();
+}
+
+== Sky.vert Vertex
+#version 300 es
+
+layout(std140) uniform SkyPerMaterialUniforms
+{
+    float environmentMipCount;
+    float softness;
+    mat4 inverseViewProjection;
+    float intensity;
+} skyPerMaterialUniforms;
+
+out vec2 vary_0;
+
+vec4 Position(int vertexIndex)
+{
+    int vertexIndex_1 = vertexIndex;
+    float x = (float(vertexIndex_1 - 2 * (vertexIndex_1 / 2)) * 4.0) - 1.0;
+    float y = (float(vertexIndex_1 / 2) * 4.0) - 1.0;
+    return vec4(x, y, 0.0, 1.0);
+}
+
+vec2 NdcToUv(vec3 ndc)
+{
+    vec3 ndc_1 = ndc;
+    return (vec2(ndc_1.x, -ndc_1.y) * vec2(0.5)) + vec2(0.5);
+}
+
+vec2 Uv(int vertexIndex)
+{
+    int vertexIndex_1 = vertexIndex;
+    vec4 position = Position(vertexIndex_1);
+    return NdcToUv(position.xyz);
+}
+
+vec4 Vertex(int vertexIndex)
+{
+    int vertexIndex_1 = vertexIndex;
+    vary_0 = Uv(vertexIndex_1);
+    return Position(vertexIndex_1);
+}
+
+void main()
+{
+    vec4 _95 = Vertex(gl_VertexID);
+    gl_Position = _95;
+}
+
+== Sky.frag Fragment
+#version 300 es
+
+// Combined by SPIRV-Cross for 'Sky.frag', which GL has no way to keep apart:
+//   environment = environment + environmentSampler
+precision highp float;
+precision highp int;
+
+layout(std140) uniform SkyPerMaterialUniforms
+{
+    float environmentMipCount;
+    float softness;
+    mat4 inverseViewProjection;
+    float intensity;
+} skyPerMaterialUniforms;
+
+uniform highp samplerCube environment;
+
+in vec2 vary_0;
+layout(location = 0) out vec4 out_result;
+
+vec2 UvToNdc(vec2 uv)
+{
+    vec2 uv_1 = uv;
+    return (vec2(uv_1.x, 1.0 - uv_1.y) * vec2(2.0)) - vec2(1.0);
+}
+
+vec3 SafeNormalize(vec3 v)
+{
+    vec3 v_1 = v;
+    float lengthSquared = dot(v_1, v_1);
+    float _60 = 9.9999997473787516355514526367188e-05 * 9.9999997473787516355514526367188e-05;
+    if (lengthSquared > _60)
+    {
+        return v_1 * vec3(inversesqrt(lengthSquared));
+    }
+    return vec3(0.0);
+}
+
+vec3 Ray()
+{
+    vec2 ndc = UvToNdc(vary_0);
+    vec4 near = skyPerMaterialUniforms.inverseViewProjection * vec4(ndc, 1.0, 1.0);
+    vec4 far = skyPerMaterialUniforms.inverseViewProjection * vec4(ndc, 9.9999997473787516355514526367188e-05, 1.0);
+    vec3 a = near.xyz / vec3(max(near.w, 9.9999997473787516355514526367188e-05));
+    vec3 b = far.xyz / vec3(max(far.w, 9.9999997473787516355514526367188e-05));
+    return SafeNormalize(b - a);
+}
+
+vec3 Radiance(vec3 direction)
+{
+    vec3 direction_1 = direction;
+    float level = 0.0;
+    return textureLod(environment, direction_1, level).xyz * vec3(skyPerMaterialUniforms.intensity);
+}
+
+vec4 Fragment()
+{
+    return vec4(Radiance(Ray()), 1.0);
+}
+
+void main()
+{
+    out_result = Fragment();
+}
+
+== Smaa.vert Vertex
+#version 300 es
+
+layout(std140) uniform SmaaPerMaterialUniforms
+{
+    vec2 texelSize;
+    vec2 areaTexelSize;
+    float areaMaxDistance;
+    float edgeThreshold;
+    float contrastAdaptation;
+    float lumaFloor;
+} smaaPerMaterialUniforms;
+
+out vec2 vary_0;
+
+vec4 Position(int vertexIndex)
+{
+    int vertexIndex_1 = vertexIndex;
+    float x = (float(vertexIndex_1 - 2 * (vertexIndex_1 / 2)) * 4.0) - 1.0;
+    float y = (float(vertexIndex_1 / 2) * 4.0) - 1.0;
+    return vec4(x, y, 0.0, 1.0);
+}
+
+vec2 NdcToUv(vec3 ndc)
+{
+    vec3 ndc_1 = ndc;
+    return (vec2(ndc_1.x, -ndc_1.y) * vec2(0.5)) + vec2(0.5);
+}
+
+vec2 Uv(int vertexIndex)
+{
+    int vertexIndex_1 = vertexIndex;
+    vec4 position = Position(vertexIndex_1);
+    return NdcToUv(position.xyz);
+}
+
+vec4 Vertex(int vertexIndex)
+{
+    int vertexIndex_1 = vertexIndex;
+    vary_0 = Uv(vertexIndex_1);
+    return Position(vertexIndex_1);
+}
+
+void main()
+{
+    vec4 _98 = Vertex(gl_VertexID);
+    gl_Position = _98;
+}
+
+== Smaa.frag Fragment
+#version 300 es
+
+// Combined by SPIRV-Cross for 'Smaa.frag', which GL has no way to keep apart:
+//   source_pointSampler = source + pointSampler
+//   edges = edges + pointSampler
+//   area = area + linearSampler
+//   weights = weights + pointSampler
+//   source_linearSampler = source + linearSampler
+precision highp float;
+precision highp int;
+
+layout(std140) uniform SmaaPerMaterialUniforms
+{
+    vec2 texelSize;
+    vec2 areaTexelSize;
+    float areaMaxDistance;
+    float edgeThreshold;
+    float contrastAdaptation;
+    float lumaFloor;
+} smaaPerMaterialUniforms;
+
+uniform highp sampler2D source_pointSampler;
+uniform highp sampler2D edges;
+uniform highp sampler2D area;
+uniform highp sampler2D weights;
+uniform highp sampler2D source_linearSampler;
+
+in vec2 vary_0;
+layout(location = 0) out vec4 out_result;
+
+float Luminance(vec3 color)
+{
+    vec3 color_1 = color;
+    return dot(color_1, vec3(0.2125999927520751953125, 0.715200006961822509765625, 0.072200000286102294921875));
+}
+
+float Luma(int offsetX, int offsetY)
+{
+    int offsetX_1 = offsetX;
+    int offsetY_1 = offsetY;
+    vec3 tap = texture(source_pointSampler, vary_0 + (vec2(float(offsetX_1), float(offsetY_1)) * smaaPerMaterialUniforms.texelSize)).xyz;
+    return Luminance(tap);
+}
+
+vec2 Detect()
+{
+    float centre = Luma(0, 0);
+    int _98 = -1;
+    float left = Luma(_98, 0);
+    int _100 = -1;
+    float top = Luma(0, _100);
+    float right = Luma(1, 0);
+    float bottom = Luma(0, 1);
+    int _105 = -2;
+    float leftLeft = Luma(_105, 0);
+    int _107 = -2;
+    float topTop = Luma(0, _107);
+    float scale = max(max(max(centre, left), max(top, right)), max(max(bottom, leftLeft), max(topTop, smaaPerMaterialUniforms.lumaFloor)));
+    float _inverse = 1.0 / scale;
+    float deltaLeft = abs(centre - left) * _inverse;
+    float deltaTop = abs(centre - top) * _inverse;
+    vec2 e = vec2(float(deltaLeft >= smaaPerMaterialUniforms.edgeThreshold), float(deltaTop >= smaaPerMaterialUniforms.edgeThreshold));
+    if ((e.x + e.y) == 0.0)
+    {
+        return vec2(0.0);
+    }
+    float deltaRight = abs(centre - right) * _inverse;
+    float deltaBottom = abs(centre - bottom) * _inverse;
+    float deltaLeftLeft = abs(left - leftLeft) * _inverse;
+    float deltaTopTop = abs(top - topTop) * _inverse;
+    float steepest = max(max(max(deltaLeft, deltaRight), max(deltaTop, deltaBottom)), max(deltaLeftLeft, deltaTopTop));
+    if (steepest > (smaaPerMaterialUniforms.contrastAdaptation * deltaLeft))
+    {
+        e.x = 0.0;
+    }
+    if (steepest > (smaaPerMaterialUniforms.contrastAdaptation * deltaTop))
+    {
+        e.y = 0.0;
+    }
+    return e;
+}
+
+vec2 Edge(int offsetX, int offsetY)
+{
+    int offsetX_1 = offsetX;
+    int offsetY_1 = offsetY;
+    return texture(edges, vary_0 + (vec2(float(offsetX_1), float(offsetY_1)) * smaaPerMaterialUniforms.texelSize)).xy;
+}
+
+vec2 Coverage(int left, int right, float belowLeft, float aboveLeft, float belowRight, float aboveRight)
+{
+    int left_1 = left;
+    int right_1 = right;
+    float belowLeft_1 = belowLeft;
+    float aboveLeft_1 = aboveLeft;
+    float belowRight_1 = belowRight;
+    float aboveRight_1 = aboveRight;
+    float blockX = (3.0 * float(belowLeft_1 > 0.5)) + float(aboveLeft_1 > 0.5);
+    float blockY = (3.0 * float(belowRight_1 > 0.5)) + float(aboveRight_1 > 0.5);
+    vec2 texel = vec2((smaaPerMaterialUniforms.areaMaxDistance * blockX) + sqrt(float(left_1)), (smaaPerMaterialUniforms.areaMaxDistance * blockY) + sqrt(float(right_1)));
+    return texture(area, (texel + vec2(0.5)) * smaaPerMaterialUniforms.areaTexelSize).xy;
+}
+
+vec4 Weigh()
+{
+    vec2 e = Edge(0, 0);
+    vec4 result = vec4(0.0);
+    if (e.y > 0.5)
+    {
+        int left = 0;
+        if (e.x < 0.5)
+        {
+            int i_limit = 16;
+            for (int i = 1; i <= i_limit; i++)
+            {
+                vec2 _step = Edge(-i, 0);
+                if (_step.y < 0.5)
+                {
+                    break;
+                }
+                left = i;
+                if (_step.x > 0.5)
+                {
+                    break;
+                }
+            }
+        }
+        int right = 0;
+        int i_1_limit = 16;
+        for (int i_1 = 1; i_1 <= i_1_limit; i_1++)
+        {
+            vec2 step_1 = Edge(i_1, 0);
+            if ((step_1.y < 0.5) || (step_1.x > 0.5))
+            {
+                break;
+            }
+            right = i_1;
+        }
+        int _393 = -1;
+        int _402 = -1;
+        vec2 coverage = Coverage(left, right, Edge(-left, 0).x, Edge(-left, _393).x, Edge(right + 1, 0).x, Edge(right + 1, _402).x);
+        result.x = coverage.x;
+        result.y = coverage.y;
+    }
+    if (e.x > 0.5)
+    {
+        int up = 0;
+        if (e.y < 0.5)
+        {
+            int i_2_limit = 16;
+            for (int i_2 = 1; i_2 <= i_2_limit; i_2++)
+            {
+                vec2 step_2 = Edge(0, -i_2);
+                if (step_2.x < 0.5)
+                {
+                    break;
+                }
+                up = i_2;
+                if (step_2.y > 0.5)
+                {
+                    break;
+                }
+            }
+        }
+        int down = 0;
+        int i_3_limit = 16;
+        for (int i_3 = 1; i_3 <= i_3_limit; i_3++)
+        {
+            vec2 step_3 = Edge(0, i_3);
+            if ((step_3.x < 0.5) || (step_3.y > 0.5))
+            {
+                break;
+            }
+            down = i_3;
+        }
+        int _474 = -1;
+        int _483 = -1;
+        vec2 coverage_1 = Coverage(up, down, Edge(0, -up).y, Edge(_474, -up).y, Edge(0, down + 1).y, Edge(_483, down + 1).y);
+        result.z = coverage_1.x;
+        result.w = coverage_1.y;
+    }
+    return result;
+}
+
+vec4 Weight(int offsetX, int offsetY)
+{
+    int offsetX_1 = offsetX;
+    int offsetY_1 = offsetY;
+    return texture(weights, vary_0 + (vec2(float(offsetX_1), float(offsetY_1)) * smaaPerMaterialUniforms.texelSize));
+}
+
+vec4 Blend()
+{
+    vec4 here = Weight(0, 0);
+    float toTop = here.x;
+    float toLeft = here.z;
+    float toBottom = Weight(0, 1).y;
+    float toRight = Weight(1, 0).w;
+    if ((((toTop + toLeft) + toBottom) + toRight) <= 9.9999997473787516355514526367188e-06)
+    {
+        return texture(source_linearSampler, vary_0);
+    }
+    bool horizontal = max(toRight, toLeft) > max(toBottom, toTop);
+    vec2 pair = vec2(toBottom, toTop);
+    vec2 first = vary_0 + vec2(0.0, toBottom * smaaPerMaterialUniforms.texelSize.y);
+    vec2 second = vary_0 - vec2(0.0, toTop * smaaPerMaterialUniforms.texelSize.y);
+    if (horizontal)
+    {
+        pair = vec2(toRight, toLeft);
+        first = vary_0 + vec2(toRight * smaaPerMaterialUniforms.texelSize.x, 0.0);
+        second = vary_0 - vec2(toLeft * smaaPerMaterialUniforms.texelSize.x, 0.0);
+    }
+    pair /= vec2(max(pair.x + pair.y, 9.9999997473787516355514526367188e-05));
+    return (vec4(pair.x) * texture(source_linearSampler, first)) + (vec4(pair.y) * texture(source_linearSampler, second));
+}
+
+vec4 Fragment()
+{
+    if (0 == 0)
+    {
+        vec2 e = Detect();
+        return vec4(e.x, e.y, 0.0, 1.0);
+    }
+    if (0 == 1)
+    {
+        return Weigh();
+    }
+    return Blend();
+}
+
+void main()
+{
+    out_result = Fragment();
+}
+
+== Ssao.vert Vertex
+#version 300 es
+
+layout(std140) uniform SsaoPerMaterialUniforms
+{
+    mat4 inverseProjection;
+    mat4 view;
+    vec2 projectionScale;
+    vec2 texelSize;
+    float radius;
+    float intensity;
+    float falloff;
+    float bias;
+    float thickness;
+} ssaoPerMaterialUniforms;
+
+out vec2 vary_0;
+
+vec4 Position(int vertexIndex)
+{
+    int vertexIndex_1 = vertexIndex;
+    float x = (float(vertexIndex_1 - 2 * (vertexIndex_1 / 2)) * 4.0) - 1.0;
+    float y = (float(vertexIndex_1 / 2) * 4.0) - 1.0;
+    return vec4(x, y, 0.0, 1.0);
+}
+
+vec2 NdcToUv(vec3 ndc)
+{
+    vec3 ndc_1 = ndc;
+    return (vec2(ndc_1.x, -ndc_1.y) * vec2(0.5)) + vec2(0.5);
+}
+
+vec2 Uv(int vertexIndex)
+{
+    int vertexIndex_1 = vertexIndex;
+    vec4 position = Position(vertexIndex_1);
+    return NdcToUv(position.xyz);
+}
+
+vec4 Vertex(int vertexIndex)
+{
+    int vertexIndex_1 = vertexIndex;
+    vary_0 = Uv(vertexIndex_1);
+    return Position(vertexIndex_1);
+}
+
+void main()
+{
+    vec4 _96 = Vertex(gl_VertexID);
+    gl_Position = _96;
+}
+
+== Ssao.frag Fragment
+#version 300 es
+
+// Combined by SPIRV-Cross for 'Ssao.frag', which GL has no way to keep apart:
+//   depthBuffer = depthBuffer + pointSampler
+//   normalBuffer = normalBuffer + pointSampler
+precision highp float;
+precision highp int;
+
+layout(std140) uniform SsaoPerMaterialUniforms
+{
+    mat4 inverseProjection;
+    mat4 view;
+    vec2 projectionScale;
+    vec2 texelSize;
+    float radius;
+    float intensity;
+    float falloff;
+    float bias;
+    float thickness;
+} ssaoPerMaterialUniforms;
+
+uniform highp sampler2D depthBuffer;
+uniform highp sampler2D normalBuffer;
+
+in vec2 vary_0;
+layout(location = 0) out vec4 out_result;
+
+vec2 UvToNdc(vec2 uv)
+{
+    vec2 uv_1 = uv;
+    return (vec2(uv_1.x, 1.0 - uv_1.y) * vec2(2.0)) - vec2(1.0);
+}
+
+vec3 UvDepthToView(mat4 inverseProjection, vec2 uv, float deviceDepth)
+{
+    mat4 inverseProjection_1 = inverseProjection;
+    vec2 uv_1 = uv;
+    float deviceDepth_1 = deviceDepth;
+    vec2 ndc = UvToNdc(uv_1);
+    vec4 clip = inverseProjection_1 * vec4(ndc.x, ndc.y, deviceDepth_1, 1.0);
+    return clip.xyz / vec3(max(clip.w, 9.9999997473787516355514526367188e-05));
+}
+
+vec3 SafeNormalize(vec3 v)
+{
+    vec3 v_1 = v;
+    float lengthSquared = dot(v_1, v_1);
+    float _99 = 9.9999997473787516355514526367188e-05 * 9.9999997473787516355514526367188e-05;
+    if (lengthSquared > _99)
+    {
+        return v_1 * vec3(inversesqrt(lengthSquared));
+    }
+    return vec3(0.0);
+}
+
+uint Hash(uint seed)
+{
+    uint seed_1 = seed;
+    uint state = seed_1;
+    state ^= (state >> uint(16));
+    state *= 747796405u;
+    state ^= (state >> uint(16));
+    return state;
+}
+
+uint Combine(uint a, uint b)
+{
+    uint a_1 = a;
+    uint b_1 = b;
+    return Hash(a_1 ^ (b_1 * 2654435769u));
+}
+
+uint Hash2(uint x, uint y)
+{
+    uint x_1 = x;
+    uint y_1 = y;
+    return Combine(x_1, y_1);
+}
+
+float ToFloat01(uint hash)
+{
+    uint hash_1 = hash;
+    return float(hash_1 >> uint(8)) * 5.9604644775390625e-08;
+}
+
+float Float01(uint seed)
+{
+    uint seed_1 = seed;
+    return ToFloat01(Hash(seed_1));
+}
+
+float SignedOne(float x)
+{
+    float x_1 = x;
+    float _172 = -1.0;
+    return (x_1 >= 0.0) ? 1.0 : _172;
+}
+
+bool InBounds(vec2 uv)
+{
+    vec2 uv_1 = uv;
+    return all(greaterThanEqual(uv_1, vec2(0.0))) && all(lessThanEqual(uv_1, vec2(1.0)));
+}
+
+float SearchHorizon(vec3 centre, vec3 toCamera, vec3 n, vec2 direction, vec2 screenRadius)
+{
+    vec3 centre_1 = centre;
+    vec3 toCamera_1 = toCamera;
+    vec3 n_1 = n;
+    vec2 direction_1 = direction;
+    vec2 screenRadius_1 = screenRadius;
+    float _216 = -1.0;
+    float maxCosine = _216;
+    int _218 = max(6, 1);
+    int stepCount = _218;
+    vec2 stride = (direction_1 * screenRadius_1) / ssaoPerMaterialUniforms.texelSize;
+    float first = min(1.0 / float(stepCount), 1.0 / max(length(stride), 1.0));
+    int s_limit = stepCount;
+    for (int s = 1; s <= s_limit; s++)
+    {
+        float t = first + (((1.0 - first) * float(s - 1)) / float(max((stepCount - 1), 1)));
+        vec2 sampleUv = vary_0 + ((direction_1 * screenRadius_1) * vec2(t));
+        if (!InBounds(sampleUv))
+        {
+            break;
+        }
+        float sampleDepth = texture(depthBuffer, sampleUv).x;
+        vec3 samplePosition = UvDepthToView(ssaoPerMaterialUniforms.inverseProjection, sampleUv, sampleDepth);
+        vec3 toSample = samplePosition - centre_1;
+        float _distance = length(toSample);
+        vec3 towards = SafeNormalize(toSample);
+        float attenuation = clamp(1.0 - (_distance / max(ssaoPerMaterialUniforms.radius * ssaoPerMaterialUniforms.falloff, 9.9999997473787516355514526367188e-05)), 0.0, 1.0);
+        float _301 = -1.0;
+        float cosine = _301;
+        if (dot(towards, n_1) > ssaoPerMaterialUniforms.bias)
+        {
+            float _311 = -1.0;
+            cosine = mix(_311, dot(towards, toCamera_1), attenuation);
+        }
+        if (cosine > maxCosine)
+        {
+            maxCosine = cosine;
+        }
+        else
+        {
+            maxCosine = mix(maxCosine, cosine, ssaoPerMaterialUniforms.thickness);
+        }
+    }
+    float _332 = -1.0;
+    return clamp(maxCosine, _332, 1.0);
+}
+
+float Arc(float h, float gamma)
+{
+    float h_1 = h;
+    float gamma_1 = gamma;
+    return 0.25 * (((-cos((2.0 * h_1) - gamma_1)) + cos(gamma_1)) + ((2.0 * h_1) * sin(gamma_1)));
+}
+
+vec4 Fragment()
+{
+    float centreDepth = texture(depthBuffer, vary_0).x;
+    vec3 centre = UvDepthToView(ssaoPerMaterialUniforms.inverseProjection, vary_0, centreDepth);
+    vec3 world = SafeNormalize(texture(normalBuffer, vary_0).xyz);
+    vec3 n = SafeNormalize((ssaoPerMaterialUniforms.view * vec4(world, 0.0)).xyz);
+    vec2 screenRadius = ssaoPerMaterialUniforms.projectionScale * vec2((ssaoPerMaterialUniforms.radius * 0.5) / max(abs(centre.z), 9.9999997473787516355514526367188e-05));
+    float jitter = Float01(Hash2(uint(int(vary_0.x / ssaoPerMaterialUniforms.texelSize.x)), uint(int(vary_0.y / ssaoPerMaterialUniforms.texelSize.y))));
+    vec3 toCamera = SafeNormalize(-centre);
+    float visibility = 0.0;
+    vec3 bent = vec3(0.0);
+    int _445 = max(8, 1);
+    int directionCount = _445;
+    int d_limit = directionCount - 1;
+    for (int d = 0; d <= d_limit; d++)
+    {
+        float angle = ((float(d) + jitter) * 3.1415927410125732421875) / float(directionCount);
+        vec2 direction = vec2(cos(angle), sin(angle));
+        vec3 lifted = vec3(direction.x, -direction.y, 0.0);
+        vec3 slice = SafeNormalize(lifted - (toCamera * vec3(dot(lifted, toCamera))));
+        vec3 axis = SafeNormalize(cross(slice, toCamera));
+        vec3 projected = n - (axis * vec3(dot(n, axis)));
+        float projectedLength = length(projected);
+        if (projectedLength > 9.9999997473787516355514526367188e-05)
+        {
+            float _508 = -1.0;
+            float cosGamma = clamp(dot(projected, toCamera) / projectedLength, _508, 1.0);
+            float gamma = SignedOne(dot(projected, slice)) * acos(cosGamma);
+            float forward = SearchHorizon(centre, toCamera, n, direction, screenRadius);
+            float backward = SearchHorizon(centre, toCamera, n, -direction, screenRadius);
+            float h2 = acos(forward);
+            float h1 = -acos(backward);
+            float _539 = -3.1415927410125732421875;
+            h1 = gamma + max(h1 - gamma, _539 * 0.5);
+            float _547 = 3.1415927410125732421875 * 0.5;
+            h2 = gamma + min(h2 - gamma, _547);
+            visibility += (projectedLength * (Arc(h1, gamma) + Arc(h2, gamma)));
+        }
+    }
+    float occlusion = clamp(visibility / float(directionCount), 0.0, 1.0);
+    occlusion = pow(occlusion, max(ssaoPerMaterialUniforms.intensity, 9.9999997473787516355514526367188e-05));
+    return vec4(occlusion, occlusion, occlusion, 1.0);
+}
+
+void main()
+{
+    out_result = Fragment();
+}
+
+== Taa.vert Vertex
+#version 300 es
+
+layout(std140) uniform TaaPerMaterialUniforms
+{
+    vec2 texelSize;
+    float feedback;
+    float varianceGamma;
+} taaPerMaterialUniforms;
+
+out vec2 vary_0;
+
+vec4 Position(int vertexIndex)
+{
+    int vertexIndex_1 = vertexIndex;
+    float x = (float(vertexIndex_1 - 2 * (vertexIndex_1 / 2)) * 4.0) - 1.0;
+    float y = (float(vertexIndex_1 / 2) * 4.0) - 1.0;
+    return vec4(x, y, 0.0, 1.0);
+}
+
+vec2 NdcToUv(vec3 ndc)
+{
+    vec3 ndc_1 = ndc;
+    return (vec2(ndc_1.x, -ndc_1.y) * vec2(0.5)) + vec2(0.5);
+}
+
+vec2 Uv(int vertexIndex)
+{
+    int vertexIndex_1 = vertexIndex;
+    vec4 position = Position(vertexIndex_1);
+    return NdcToUv(position.xyz);
+}
+
+vec4 Vertex(int vertexIndex)
+{
+    int vertexIndex_1 = vertexIndex;
+    vary_0 = Uv(vertexIndex_1);
+    return Position(vertexIndex_1);
+}
+
+void main()
+{
+    vec4 _98 = Vertex(gl_VertexID);
+    gl_Position = _98;
+}
+
+== Taa.frag Fragment
+#version 300 es
+
+// Combined by SPIRV-Cross for 'Taa.frag', which GL has no way to keep apart:
+//   current_linearSampler = current + linearSampler
+//   motionVectors = motionVectors + pointSampler
+//   history = history + linearSampler
+//   current_pointSampler = current + pointSampler
+precision highp float;
+precision highp int;
+
+layout(std140) uniform TaaPerMaterialUniforms
+{
+    vec2 texelSize;
+    float feedback;
+    float varianceGamma;
+} taaPerMaterialUniforms;
+
+uniform highp sampler2D current_linearSampler;
+uniform highp sampler2D motionVectors;
+uniform highp sampler2D history;
+uniform highp sampler2D current_pointSampler;
+
+in vec2 vary_0;
+layout(location = 0) out vec4 out_result;
+
+vec3 RgbToYCoCg(vec3 rgb)
+{
+    vec3 rgb_1 = rgb;
+    float y = dot(rgb_1, vec3(0.25, 0.5, 0.25));
+    float _48 = -0.5;
+    float co = dot(rgb_1, vec3(0.5, 0.0, _48));
+    float _52 = -0.25;
+    float _53 = -0.25;
+    float cg = dot(rgb_1, vec3(_52, 0.5, _53));
+    return vec3(y, co, cg);
+}
+
+bool InBounds(vec2 uv)
+{
+    vec2 uv_1 = uv;
+    return all(greaterThanEqual(uv_1, vec2(0.0))) && all(lessThanEqual(uv_1, vec2(1.0)));
+}
+
+vec3 YCoCgToRgb(vec3 ycocg)
+{
+    vec3 ycocg_1 = ycocg;
+    float t = ycocg_1.x - ycocg_1.z;
+    return vec3(t + ycocg_1.y, ycocg_1.x + ycocg_1.z, t - ycocg_1.y);
+}
+
+vec3 Constrain(vec3 historyColor, vec3 currentColor)
+{
+    vec3 historyColor_1 = historyColor;
+    vec3 currentColor_1 = currentColor;
+    vec3 moment1 = vec3(0.0);
+    vec3 moment2 = vec3(0.0);
+    vec3 minimum = vec3(1000.0);
+    float _126 = -1000.0;
+    vec3 maximum = vec3(_126);
+    int _128 = -1;
+    int y_limit = 1;
+    for (int y = _128; y <= y_limit; y++)
+    {
+        int _137 = -1;
+        int x_limit = 1;
+        for (int x = _137; x <= x_limit; x++)
+        {
+            vec2 offset = vec2(float(x), float(y)) * taaPerMaterialUniforms.texelSize;
+            vec3 tap = RgbToYCoCg(texture(current_pointSampler, vary_0 + offset).xyz);
+            moment1 += tap;
+            moment2 += (tap * tap);
+            minimum = min(minimum, tap);
+            maximum = max(maximum, tap);
+        }
+    }
+    if (!true)
+    {
+        return clamp(historyColor_1, minimum, maximum);
+    }
+    vec3 mean = moment1 / vec3(9.0);
+    vec3 variance = max((moment2 / vec3(9.0)) - (mean * mean), vec3(0.0));
+    vec3 deviation = sqrt(variance) * vec3(taaPerMaterialUniforms.varianceGamma);
+    return clamp(historyColor_1, mean - deviation, mean + deviation);
+}
+
+vec4 Fragment()
+{
+    vec3 currentColor = RgbToYCoCg(texture(current_linearSampler, vary_0).xyz);
+    vec2 motion = texture(motionVectors, vary_0).xy;
+    vec2 historyUv = vary_0 + motion;
+    if (!InBounds(historyUv))
+    {
+        return vec4(YCoCgToRgb(currentColor), 1.0);
+    }
+    vec3 historyColor = RgbToYCoCg(texture(history, historyUv).xyz);
+    historyColor = Constrain(historyColor, currentColor);
+    vec3 blended = mix(currentColor, historyColor, vec3(clamp(taaPerMaterialUniforms.feedback, 0.0, 1.0)));
+    return vec4(YCoCgToRgb(blended), 1.0);
+}
+
+void main()
+{
+    out_result = Fragment();
+}
+
+== Vignette.vert Vertex
+#version 300 es
+
+layout(std140) uniform VignettePerMaterialUniforms
+{
+    float vignetteIntensity;
+    float vignetteSmoothness;
+    vec3 vignetteColor;
+    vec2 vignetteCenter;
+    float vignetteRoundness;
+    float aspectRatio;
+    float distortionIntensity;
+    vec2 distortionScale;
+    vec2 distortionCenter;
+    float distortionZoom;
+    float aberrationStrength;
+    float grainIntensity;
+    float grainScale;
+    float frameIndex;
+    vec2 screenSize;
+    float ditherLevels;
+    float ditherIntensity;
+} vignettePerMaterialUniforms;
+
+out vec2 vary_0;
+
+vec4 Position(int vertexIndex)
+{
+    int vertexIndex_1 = vertexIndex;
+    float x = (float(vertexIndex_1 - 2 * (vertexIndex_1 / 2)) * 4.0) - 1.0;
+    float y = (float(vertexIndex_1 / 2) * 4.0) - 1.0;
+    return vec4(x, y, 0.0, 1.0);
+}
+
+vec2 NdcToUv(vec3 ndc)
+{
+    vec3 ndc_1 = ndc;
+    return (vec2(ndc_1.x, -ndc_1.y) * vec2(0.5)) + vec2(0.5);
+}
+
+vec2 Uv(int vertexIndex)
+{
+    int vertexIndex_1 = vertexIndex;
+    vec4 position = Position(vertexIndex_1);
+    return NdcToUv(position.xyz);
+}
+
+vec4 Vertex(int vertexIndex)
+{
+    int vertexIndex_1 = vertexIndex;
+    vary_0 = Uv(vertexIndex_1);
+    return Position(vertexIndex_1);
+}
+
+void main()
+{
+    vec4 _94 = Vertex(gl_VertexID);
+    gl_Position = _94;
+}
+
+== Vignette.frag Fragment
+#version 300 es
+
+// Combined by SPIRV-Cross for 'Vignette.frag', which GL has no way to keep apart:
+//   source = source + linearSampler
+precision highp float;
+precision highp int;
+
+layout(std140) uniform VignettePerMaterialUniforms
+{
+    float vignetteIntensity;
+    float vignetteSmoothness;
+    vec3 vignetteColor;
+    vec2 vignetteCenter;
+    float vignetteRoundness;
+    float aspectRatio;
+    float distortionIntensity;
+    vec2 distortionScale;
+    vec2 distortionCenter;
+    float distortionZoom;
+    float aberrationStrength;
+    float grainIntensity;
+    float grainScale;
+    float frameIndex;
+    vec2 screenSize;
+    float ditherLevels;
+    float ditherIntensity;
+} vignettePerMaterialUniforms;
+
+uniform highp sampler2D source;
+
+in vec2 vary_0;
+layout(location = 0) out vec4 out_result;
+
+vec3 Aberrated(vec2 at, vec2 centred)
+{
+    vec2 at_1 = at;
+    vec2 centred_1 = centred;
+    float amount = dot(centred_1, centred_1) * vignettePerMaterialUniforms.aberrationStrength;
+    float r = texture(source, at_1 - (centred_1 * vec2(amount))).x;
+    float g = texture(source, at_1).y;
+    float b = texture(source, at_1 + (centred_1 * vec2(amount))).z;
+    return vec3(r, g, b);
+}
+
+float VignetteAmount(vec2 at)
+{
+    vec2 at_1 = at;
+    float stretch = mix(vignettePerMaterialUniforms.aspectRatio, 1.0, clamp(vignettePerMaterialUniforms.vignetteRoundness, 0.0, 1.0));
+    vec2 offset = at_1 - vignettePerMaterialUniforms.vignetteCenter;
+    offset.x *= stretch;
+    float corner = 0.5 * sqrt((stretch * stretch) + 1.0);
+    float _distance = length(offset) / max(corner, 9.9999997473787516355514526367188e-05);
+    float inner = 1.0 - clamp(vignettePerMaterialUniforms.vignetteIntensity, 0.0, 1.0);
+    return smoothstep(1.0, inner + ((1.0 - vignettePerMaterialUniforms.vignetteSmoothness) * 0.5), _distance);
+}
+
+uint Hash(uint seed)
+{
+    uint seed_1 = seed;
+    uint state = seed_1;
+    state ^= (state >> uint(16));
+    state *= 747796405u;
+    state ^= (state >> uint(16));
+    return state;
+}
+
+uint Combine(uint a, uint b)
+{
+    uint a_1 = a;
+    uint b_1 = b;
+    return Hash(a_1 ^ (b_1 * 2654435769u));
+}
+
+uint Hash3(uint x, uint y, uint z)
+{
+    uint x_1 = x;
+    uint y_1 = y;
+    uint z_1 = z;
+    return Combine(Combine(x_1, y_1), z_1);
+}
+
+float ToFloat01(uint hash)
+{
+    uint hash_1 = hash;
+    return float(hash_1 >> uint(8)) * 5.9604644775390625e-08;
+}
+
+float Float01(uint seed)
+{
+    uint seed_1 = seed;
+    return ToFloat01(Hash(seed_1));
+}
+
+float Signed(uint seed)
+{
+    uint seed_1 = seed;
+    return (Float01(seed_1) * 2.0) - 1.0;
+}
+
+float Luminance(vec3 color)
+{
+    vec3 color_1 = color;
+    return dot(color_1, vec3(0.2125999927520751953125, 0.715200006961822509765625, 0.072200000286102294921875));
+}
+
+vec3 Grained(vec3 color)
+{
+    vec3 color_1 = color;
+    vec2 pixel = (vary_0 * vignettePerMaterialUniforms.screenSize) / vec2(max(vignettePerMaterialUniforms.grainScale, 9.9999997473787516355514526367188e-05));
+    uint seed = Hash3(uint(int(pixel.x)), uint(int(pixel.y)), uint(int(vignettePerMaterialUniforms.frameIndex)));
+    float _noise = Signed(seed);
+    float weight = vignettePerMaterialUniforms.grainIntensity;
+    weight *= (1.0 - (Luminance(color_1) * 0.699999988079071044921875));
+    return max(color_1 + vec3(_noise * weight), vec3(0.0));
+}
+
+vec4 Fragment()
+{
+    vec2 sampleUv = vary_0;
+    vec2 centred = sampleUv - vec2(0.5);
+    vec3 cond;
+    if (true)
+    {
+        cond = Aberrated(sampleUv, centred);
+    }
+    else
+    {
+        cond = texture(source, sampleUv).xyz;
+    }
+    vec3 color = cond;
+    color = mix(vignettePerMaterialUniforms.vignetteColor, color, vec3(VignetteAmount(sampleUv)));
+    color = Grained(color);
+    return vec4(color, 1.0);
+}
+
+void main()
+{
+    out_result = Fragment();
+}
+
+== SurfaceCardRaster.vert Vertex
+#version 300 es
+
+struct SurfaceCardRasterPushConstants
+{
+    mat4 captureViewProjection;
+};
+
+uniform SurfaceCardRasterPushConstants surfaceCardRasterPushConstants;
+
+out vec3 vary_0;
+out vec4 vary_1;
+out vec4 vary_2;
+layout(location = 3) in vec3 in_position;
+layout(location = 4) in vec3 in_normal;
+layout(location = 5) in vec4 in_albedo;
+layout(location = 6) in vec4 in_emissive;
+
+vec4 Vertex(vec3 position, vec3 normal, vec4 albedo, vec4 emissive)
+{
+    vec3 position_1 = position;
+    vec3 normal_1 = normal;
+    vec4 albedo_1 = albedo;
+    vec4 emissive_1 = emissive;
+    vary_0 = normal_1;
+    vary_1 = albedo_1;
+    vary_2 = emissive_1;
+    return surfaceCardRasterPushConstants.captureViewProjection * vec4(position_1, 1.0);
+}
+
+void main()
+{
+    vec4 _56 = Vertex(in_position, in_normal, in_albedo, in_emissive);
+    gl_Position = _56;
+}
+
+== SurfaceCardRaster.frag Fragment
+#version 300 es
+precision highp float;
+precision highp int;
+
+struct SurfaceCaptureTargets
+{
+    vec4 albedo;
+    vec4 normal;
+    vec4 emissive;
+};
+
+struct SurfaceCardRasterPushConstants
+{
+    mat4 captureViewProjection;
+};
+
+uniform SurfaceCardRasterPushConstants surfaceCardRasterPushConstants;
+
+in vec3 vary_0;
+in vec4 vary_1;
+in vec4 vary_2;
+layout(location = 0) out vec4 out_albedo;
+layout(location = 1) out vec4 out_normal;
+layout(location = 2) out vec4 out_emissive;
+
+vec3 SafeNormalize(vec3 v)
+{
+    vec3 v_1 = v;
+    float lengthSquared = dot(v_1, v_1);
+    float _36 = 9.9999997473787516355514526367188e-05 * 9.9999997473787516355514526367188e-05;
+    if (lengthSquared > _36)
+    {
+        return v_1 * vec3(inversesqrt(lengthSquared));
+    }
+    return vec3(0.0);
+}
+
+SurfaceCaptureTargets Fragment()
+{
+    SurfaceCaptureTargets targets;
+    targets.albedo = vary_1;
+    targets.normal = vec4(SafeNormalize(vary_0), 1.0);
+    targets.emissive = vary_2;
+    return targets;
+}
+
+void main()
+{
+    SurfaceCaptureTargets _69 = Fragment();
+    out_albedo = _69.albedo;
+    out_normal = _69.normal;
+    out_emissive = _69.emissive;
+}
+
+== ImpostorCapture.vert Vertex
+#version 300 es
+
+struct ImpostorCaptureView_Std140
+{
+    mat4 viewProjection;
+    mat4 model;
+};
+
+layout(std140) uniform ImpostorCapturePerMaterialUniforms
+{
+    ImpostorCaptureView_Std140 view;
+    vec4 baseColour;
+} impostorCapturePerMaterialUniforms;
+
+out vec3 vary_0;
+layout(location = 1) in vec3 in_position;
+layout(location = 2) in vec3 in_normal;
+
+vec4 Vertex(vec3 position, vec3 normal)
+{
+    vec3 position_1 = position;
+    vec3 normal_1 = normal;
+    vec4 world = impostorCapturePerMaterialUniforms.view.model * vec4(position_1, 1.0);
+    vary_0 = normalize((impostorCapturePerMaterialUniforms.view.model * vec4(normal_1, 0.0)).xyz);
+    return impostorCapturePerMaterialUniforms.view.viewProjection * world;
+}
+
+void main()
+{
+    vec4 _57 = Vertex(in_position, in_normal);
+    gl_Position = _57;
+}
+
+== ImpostorCapture.frag Fragment
+#version 300 es
+precision highp float;
+precision highp int;
+
+struct ImpostorCaptureView_Std140
+{
+    mat4 viewProjection;
+    mat4 model;
+};
+
+struct Captured
+{
+    vec4 albedo;
+    vec4 normal;
+};
+
+layout(std140) uniform ImpostorCapturePerMaterialUniforms
+{
+    ImpostorCaptureView_Std140 view;
+    vec4 baseColour;
+} impostorCapturePerMaterialUniforms;
+
+in vec3 vary_0;
+layout(location = 0) out vec4 out_albedo;
+layout(location = 1) out vec4 out_normal;
+
+Captured Fragment()
+{
+    Captured captured;
+    captured.albedo = impostorCapturePerMaterialUniforms.baseColour;
+    captured.normal = vec4((normalize(vary_0) * vec3(0.5)) + vec3(0.5), 1.0);
+    return captured;
+}
+
+void main()
+{
+    Captured _46 = Fragment();
+    out_albedo = _46.albedo;
+    out_normal = _46.normal;
+}
+
+== Blur.vert Vertex
+#version 300 es
+
+layout(std140) uniform BlurPerMaterialUniforms
+{
+    mat4 projection;
+    vec2 texelSize;
+    vec2 direction;
+    float radiusScale;
+} blurPerMaterialUniforms;
+
+out vec2 vary_0;
+layout(location = 1) in vec2 in_position;
+layout(location = 2) in vec2 in_texcoord;
+
+vec4 Vertex(vec2 position, vec2 texcoord)
+{
+    vec2 position_1 = position;
+    vec2 texcoord_1 = texcoord;
+    vary_0 = texcoord_1;
+    return blurPerMaterialUniforms.projection * vec4(position_1.x, position_1.y, 0.0, 1.0);
+}
+
+void main()
+{
+    vec4 _54 = Vertex(in_position, in_texcoord);
+    gl_Position = _54;
+}
+
+== Blur.frag Fragment
+#version 300 es
+
+// Combined by SPIRV-Cross for 'Blur.frag', which GL has no way to keep apart:
+//   source = source + sourceSampler
+precision highp float;
+precision highp int;
+
+layout(std140) uniform BlurPerMaterialUniforms
+{
+    mat4 projection;
+    vec2 texelSize;
+    vec2 direction;
+    float radiusScale;
+} blurPerMaterialUniforms;
+
+uniform highp sampler2D source;
+
+in vec2 vary_0;
+layout(location = 0) out vec4 out_result;
+
+vec4 Tap(vec2 offset, float weight)
+{
+    vec2 offset_1 = offset;
+    float weight_1 = weight;
+    vec4 forward = texture(source, vary_0 + offset_1);
+    vec4 backward = texture(source, vary_0 - offset_1);
+    return (forward + backward) * vec4(weight_1);
+}
+
+vec4 Fragment()
+{
+    vec2 _step = (blurPerMaterialUniforms.texelSize * blurPerMaterialUniforms.direction) * vec2(blurPerMaterialUniforms.radiusScale);
+    vec4 total = texture(source, vary_0) * vec4(0.2270270287990570068359375);
+    total += Tap(_step * vec2(1.384615421295166015625), 0.3162162303924560546875);
+    total += Tap(_step * vec2(3.23076915740966796875), 0.0702702701091766357421875);
+    if (2 >= 3)
+    {
+        total += Tap(_step * vec2(5.17647075653076171875), 0.010294117964804172515869140625);
+        total /= vec4(1.02058827877044677734375);
+    }
+    return total;
+}
+
+void main()
+{
+    out_result = Fragment();
+}
+
+== Gradient.vert Vertex
+#version 300 es
+
+layout(std140) uniform GradientPerMaterialUniforms
+{
+    mat4 projection;
+    vec4 startColor;
+    vec4 endColor;
+    vec2 axis;
+    float radius;
+} gradientPerMaterialUniforms;
+
+out vec2 vary_0;
+out vec2 vary_1;
+layout(location = 2) in vec2 in_position;
+layout(location = 3) in vec2 in_texcoord;
+
+vec4 Vertex(vec2 position, vec2 texcoord)
+{
+    vec2 position_1 = position;
+    vec2 texcoord_1 = texcoord;
+    vary_0 = texcoord_1;
+    vary_1 = position_1;
+    return gradientPerMaterialUniforms.projection * vec4(position_1.x, position_1.y, 0.0, 1.0);
+}
+
+void main()
+{
+    vec4 _50 = Vertex(in_position, in_texcoord);
+    gl_Position = _50;
+}
+
+== Gradient.frag Fragment
+#version 300 es
+precision highp float;
+precision highp int;
+
+layout(std140) uniform GradientPerMaterialUniforms
+{
+    mat4 projection;
+    vec4 startColor;
+    vec4 endColor;
+    vec2 axis;
+    float radius;
+} gradientPerMaterialUniforms;
+
+in vec2 vary_0;
+in vec2 vary_1;
+layout(location = 0) out vec4 out_result;
+
+float Parameter()
+{
+    if (0 == 1)
+    {
+        return length(vary_0 - gradientPerMaterialUniforms.axis) / max(gradientPerMaterialUniforms.radius, 9.9999997473787516355514526367188e-05);
+    }
+    if (0 == 2)
+    {
+        vec2 d = vary_0 - gradientPerMaterialUniforms.axis;
+        return (atan(d.y, d.x) * 0.15915493667125701904296875) + 0.5;
+    }
+    return dot(vary_0, gradientPerMaterialUniforms.axis);
+}
+
+uint Hash(uint seed)
+{
+    uint seed_1 = seed;
+    uint state = seed_1;
+    state ^= (state >> uint(16));
+    state *= 747796405u;
+    state ^= (state >> uint(16));
+    return state;
+}
+
+uint Combine(uint a, uint b)
+{
+    uint a_1 = a;
+    uint b_1 = b;
+    return Hash(a_1 ^ (b_1 * 2654435769u));
+}
+
+uint Hash2(uint x, uint y)
+{
+    uint x_1 = x;
+    uint y_1 = y;
+    return Combine(x_1, y_1);
+}
+
+float ToFloat01(uint hash)
+{
+    uint hash_1 = hash;
+    return float(hash_1 >> uint(8)) * 5.9604644775390625e-08;
+}
+
+float Float01(uint seed)
+{
+    uint seed_1 = seed;
+    return ToFloat01(Hash(seed_1));
+}
+
+vec4 PerceptualMix(float t)
+{
+    float t_1 = t;
+    float _146 = 1.0 / 3.0;
+    vec3 a = pow(max(gradientPerMaterialUniforms.startColor.xyz, vec3(0.0)), vec3(_146));
+    float _154 = 1.0 / 3.0;
+    vec3 b = pow(max(gradientPerMaterialUniforms.endColor.xyz, vec3(0.0)), vec3(_154));
+    vec3 mixed = mix(a, b, vec3(t_1));
+    return vec4((mixed * mixed) * mixed, mix(gradientPerMaterialUniforms.startColor.w, gradientPerMaterialUniforms.endColor.w, t_1));
+}
+
+vec4 Premultiply(vec4 color)
+{
+    vec4 color_1 = color;
+    return vec4(color_1.xyz * vec3(color_1.w), color_1.w);
+}
+
+vec4 Fragment()
+{
+    float t = Parameter();
+    t += ((Float01(Hash2(uint(int(vary_1.x)), uint(int(vary_1.y)))) - 0.5) / 255.0);
+    float clamped = clamp(t, 0.0, 1.0);
+    vec4 cond;
+    if (false)
+    {
+        cond = PerceptualMix(clamped);
+    }
+    else
+    {
+        cond = mix(gradientPerMaterialUniforms.startColor, gradientPerMaterialUniforms.endColor, vec4(clamped));
+    }
+    vec4 color = cond;
+    return Premultiply(color);
+}
+
+void main()
+{
+    out_result = Fragment();
+}
+
+== Msdf.vert Vertex
+#version 300 es
+
+layout(std140) uniform MsdfPerMaterialUniforms
+{
+    mat4 projection;
+    float distanceRange;
+    vec4 tint;
+    vec4 outlineColor;
+    float outlineWidth;
+    float weight;
+} msdfPerMaterialUniforms;
+
+out vec2 vary_0;
+out vec4 vary_1;
+layout(location = 2) in vec2 in_position;
+layout(location = 3) in vec2 in_texcoord;
+layout(location = 4) in vec4 in_vertexColor;
+
+vec4 Vertex(vec2 position, vec2 texcoord, vec4 vertexColor)
+{
+    vec2 position_1 = position;
+    vec2 texcoord_1 = texcoord;
+    vec4 vertexColor_1 = vertexColor;
+    vary_0 = texcoord_1;
+    vary_1 = vertexColor_1;
+    return msdfPerMaterialUniforms.projection * vec4(position_1.x, position_1.y, 0.0, 1.0);
+}
+
+void main()
+{
+    vec4 _62 = Vertex(in_position, in_texcoord, in_vertexColor);
+    gl_Position = _62;
+}
+
+== Msdf.frag Fragment
+#version 300 es
+
+// Combined by SPIRV-Cross for 'Msdf.frag', which GL has no way to keep apart:
+//   atlas_atlasSampler = atlas + atlasSampler
+//   atlas_SPIRV_Cross_DummySampler = atlas + SPIRV_Cross_DummySampler
+precision highp float;
+precision highp int;
+
+layout(std140) uniform MsdfPerMaterialUniforms
+{
+    mat4 projection;
+    float distanceRange;
+    vec4 tint;
+    vec4 outlineColor;
+    float outlineWidth;
+    float weight;
+} msdfPerMaterialUniforms;
+
+uniform highp sampler2D atlas_atlasSampler;
+uniform highp sampler2D atlas_SPIRV_Cross_DummySampler;
+
+in vec2 vary_0;
+in vec4 vary_1;
+layout(location = 0) out vec4 out_result;
+
+float Median(float a, float b, float c)
+{
+    float a_1 = a;
+    float b_1 = b;
+    float c_1 = c;
+    return max(min(a_1, b_1), min(max(a_1, b_1), c_1));
+}
+
+float PixelWidth(float value)
+{
+    float value_1 = value;
+    return abs(dFdx(value_1)) + abs(dFdy(value_1));
+}
+
+float TextureWidth()
+{
+    return float(textureSize(atlas_SPIRV_Cross_DummySampler, 0).x);
+}
+
+vec4 Premultiply(vec4 color)
+{
+    vec4 color_1 = color;
+    return vec4(color_1.xyz * vec3(color_1.w), color_1.w);
+}
+
+vec4 Fragment()
+{
+    vec3 sampled = texture(atlas_atlasSampler, vary_0).xyz;
+    float _distance = (Median(sampled.x, sampled.y, sampled.z) - 0.5) + msdfPerMaterialUniforms.weight;
+    float scale = msdfPerMaterialUniforms.distanceRange / max(PixelWidth(vary_0.x) * TextureWidth(), 9.9999997473787516355514526367188e-05);
+    float pixelDistance = _distance * scale;
+    float glyph = clamp(pixelDistance + 0.5, 0.0, 1.0);
+    vec4 result = vary_1 * msdfPerMaterialUniforms.tint;
+    result = vec4(result.xyz, result.w * glyph);
+    return Premultiply(result);
+}
+
+void main()
+{
+    out_result = Fragment();
+}
+
+== RoundedRect.vert Vertex
+#version 300 es
+
+layout(std140) uniform RoundedRectPerMaterialUniforms
+{
+    mat4 projection;
+    vec4 fillColor;
+    vec4 fillColorEnd;
+    vec4 borderColor;
+    float borderWidth;
+    vec4 radii;
+    vec2 size;
+} roundedRectPerMaterialUniforms;
+
+out vec2 vary_0;
+layout(location = 1) in vec2 in_position;
+layout(location = 2) in vec2 in_texcoord;
+
+vec4 Vertex(vec2 position, vec2 texcoord)
+{
+    vec2 position_1 = position;
+    vec2 texcoord_1 = texcoord;
+    vary_0 = texcoord_1 * roundedRectPerMaterialUniforms.size;
+    return roundedRectPerMaterialUniforms.projection * vec4(position_1.x, position_1.y, 0.0, 1.0);
+}
+
+void main()
+{
+    vec4 _53 = Vertex(in_position, in_texcoord);
+    gl_Position = _53;
+}
+
+== RoundedRect.frag Fragment
+#version 300 es
+precision highp float;
+precision highp int;
+
+layout(std140) uniform RoundedRectPerMaterialUniforms
+{
+    mat4 projection;
+    vec4 fillColor;
+    vec4 fillColorEnd;
+    vec4 borderColor;
+    float borderWidth;
+    vec4 radii;
+    vec2 size;
+} roundedRectPerMaterialUniforms;
+
+in vec2 vary_0;
+layout(location = 0) out vec4 out_result;
+
+float CornerRadius()
+{
+    vec2 _half = roundedRectPerMaterialUniforms.size * vec2(0.5);
+    vec2 centred = vary_0 - _half;
+    bool top = centred.y < 0.0;
+    float leftRadius = top ? roundedRectPerMaterialUniforms.radii.x : roundedRectPerMaterialUniforms.radii.w;
+    float rightRadius = top ? roundedRectPerMaterialUniforms.radii.y : roundedRectPerMaterialUniforms.radii.z;
+    return (centred.x < 0.0) ? leftRadius : rightRadius;
+}
+
+float BoxDistance(vec2 point, vec2 halfSize, float radius)
+{
+    vec2 point_1 = point;
+    vec2 halfSize_1 = halfSize;
+    float radius_1 = radius;
+    float r = min(radius_1, min(halfSize_1.x, halfSize_1.y));
+    vec2 q = (abs(point_1) - halfSize_1) + vec2(r);
+    return (length(max(q, vec2(0.0))) + min(max(q.x, q.y), 0.0)) - r;
+}
+
+float PixelWidth(float value)
+{
+    float value_1 = value;
+    return abs(dFdx(value_1)) + abs(dFdy(value_1));
+}
+
+float Coverage(float signedDistance)
+{
+    float signedDistance_1 = signedDistance;
+    float width = max(PixelWidth(signedDistance_1), 9.9999997473787516355514526367188e-05);
+    return clamp(0.5 - (signedDistance_1 / width), 0.0, 1.0);
+}
+
+vec4 Premultiply(vec4 color)
+{
+    vec4 color_1 = color;
+    return vec4(color_1.xyz * vec3(color_1.w), color_1.w);
+}
+
+vec4 Fragment()
+{
+    float _distance = BoxDistance(vary_0 - (roundedRectPerMaterialUniforms.size * vec2(0.5)), roundedRectPerMaterialUniforms.size * vec2(0.5), CornerRadius());
+    float coverage = Coverage(_distance);
+    vec4 _182 = mix(roundedRectPerMaterialUniforms.fillColor, roundedRectPerMaterialUniforms.fillColorEnd, vec4(clamp(vary_0.y / max(roundedRectPerMaterialUniforms.size.y, 1.0), 0.0, 1.0)));
+    bvec4 _186 = bvec4(false);
+    vec4 result = vec4(_186.x ? _182.x : roundedRectPerMaterialUniforms.fillColor.x, _186.y ? _182.y : roundedRectPerMaterialUniforms.fillColor.y, _186.z ? _182.z : roundedRectPerMaterialUniforms.fillColor.z, _186.w ? _182.w : roundedRectPerMaterialUniforms.fillColor.w);
+    return Premultiply(vec4(result.xyz, result.w * coverage));
+}
+
+void main()
+{
+    out_result = Fragment();
+}
+
+== UiQuad.vert Vertex
+#version 300 es
+
+layout(std140) uniform UiQuadPerMaterialUniforms
+{
+    mat4 projection;
+    vec4 tint;
+    vec4 clipRect;
+} uiQuadPerMaterialUniforms;
+
+out vec2 vary_0;
+out vec4 vary_1;
+layout(location = 3) in vec2 in_position;
+layout(location = 4) in vec2 in_texcoord;
+layout(location = 5) in vec4 in_vertexColor;
+vec2 out_positionPx;
+
+vec4 Vertex(vec2 position, vec2 texcoord, vec4 vertexColor)
+{
+    vec2 position_1 = position;
+    vec2 texcoord_1 = texcoord;
+    vec4 vertexColor_1 = vertexColor;
+    vary_0 = texcoord_1;
+    vary_1 = vertexColor_1;
+    out_positionPx = position_1;
+    return uiQuadPerMaterialUniforms.projection * vec4(position_1.x, position_1.y, 0.0, 1.0);
+}
+
+void main()
+{
+    vec4 _65 = Vertex(in_position, in_texcoord, in_vertexColor);
+    gl_Position = _65;
+}
+
+== UiQuad.frag Fragment
+#version 300 es
+
+// Combined by SPIRV-Cross for 'UiQuad.frag', which GL has no way to keep apart:
+//   atlas = atlas + atlasSampler
+precision highp float;
+precision highp int;
+
+layout(std140) uniform UiQuadPerMaterialUniforms
+{
+    mat4 projection;
+    vec4 tint;
+    vec4 clipRect;
+} uiQuadPerMaterialUniforms;
+
+uniform highp sampler2D atlas;
+
+in vec2 vary_0;
+in vec4 vary_1;
+layout(location = 0) out vec4 out_result;
+
+vec4 Premultiply(vec4 color)
+{
+    vec4 color_1 = color;
+    return vec4(color_1.xyz * vec3(color_1.w), color_1.w);
+}
+
+vec4 Fragment()
+{
+    vec4 result = vary_1 * uiQuadPerMaterialUniforms.tint;
+    result *= texture(atlas, vary_0);
+    return Premultiply(result);
+}
+
+void main()
+{
+    out_result = Fragment();
+}
+
+== ParticleBillboard.vert Vertex
+#version 300 es
+
+struct ParticleBasis
+{
+    vec3 right;
+    vec3 up;
+    vec3 normal;
+};
+
+layout(std140) uniform ParticleBillboardPerMaterialUniforms
+{
+    mat4 viewProjection;
+    vec3 cameraRight;
+    vec3 cameraUp;
+    vec3 cameraForward;
+    vec3 lockedAxis;
+    vec2 flipbookGrid;
+    vec3 lightDirection;
+    vec3 lightColor;
+    float softness;
+} particleBillboardPerMaterialUniforms;
+
+out vec2 vary_0;
+out vec2 vary_1;
+out float vary_2;
+out vec4 vary_3;
+layout(location = 5) in vec2 in_corner;
+layout(location = 6) in vec3 in_center;
+layout(location = 7) in vec3 in_velocity;
+layout(location = 8) in vec3 in_sizeRotation;
+layout(location = 9) in vec4 in_particleColor;
+layout(location = 10) in float in_age;
+vec3 out_normalWS;
+
+vec3 SafeNormalize(vec3 v)
+{
+    vec3 v_1 = v;
+    float lengthSquared = dot(v_1, v_1);
+    float _58 = 9.9999997473787516355514526367188e-05 * 9.9999997473787516355514526367188e-05;
+    if (lengthSquared > _58)
+    {
+        return v_1 * vec3(inversesqrt(lengthSquared));
+    }
+    return vec3(0.0);
+}
+
+ParticleBasis Basis(vec3 velocity)
+{
+    vec3 velocity_1 = velocity;
+    ParticleBasis basis;
+    if (0 == 1)
+    {
+        vec3 axis = SafeNormalize(particleBillboardPerMaterialUniforms.lockedAxis);
+        basis.right = SafeNormalize(cross(axis, particleBillboardPerMaterialUniforms.cameraForward));
+        basis.up = axis;
+        basis.normal = cross(basis.right, basis.up);
+        return basis;
+    }
+    if (0 == 2)
+    {
+        vec3 along = SafeNormalize(velocity_1);
+        basis.up = along;
+        basis.right = SafeNormalize(cross(along, particleBillboardPerMaterialUniforms.cameraForward));
+        basis.normal = cross(basis.right, basis.up);
+        return basis;
+    }
+    basis.right = particleBillboardPerMaterialUniforms.cameraRight;
+    basis.up = particleBillboardPerMaterialUniforms.cameraUp;
+    basis.normal = -particleBillboardPerMaterialUniforms.cameraForward;
+    return basis;
+}
+
+vec2 Rotate(vec2 offset, float _radians)
+{
+    vec2 offset_1 = offset;
+    float _radians_1 = _radians;
+    float c = cos(_radians_1);
+    float s = sin(_radians_1);
+    return vec2((offset_1.x * c) - (offset_1.y * s), (offset_1.x * s) + (offset_1.y * c));
+}
+
+vec2 Cell(vec2 cellUv, float frame)
+{
+    vec2 cellUv_1 = cellUv;
+    float frame_1 = frame;
+    float column = mod(frame_1, particleBillboardPerMaterialUniforms.flipbookGrid.x);
+    float row = floor(frame_1 / max(particleBillboardPerMaterialUniforms.flipbookGrid.x, 1.0));
+    vec2 size = vec2(1.0) / max(particleBillboardPerMaterialUniforms.flipbookGrid, vec2(1.0));
+    return (cellUv_1 + vec2(column, row)) * size;
+}
+
+void SetFlipbook(vec2 corner, float age)
+{
+    vec2 corner_1 = corner;
+    float age_1 = age;
+    vec2 cellUv = corner_1 + vec2(0.5);
+    float frames = max(particleBillboardPerMaterialUniforms.flipbookGrid.x * particleBillboardPerMaterialUniforms.flipbookGrid.y, 1.0);
+    float position = clamp(age_1, 0.0, 1.0) * (frames - 1.0);
+    vary_0 = Cell(cellUv, floor(position));
+    vary_1 = Cell(cellUv, min(floor(position) + 1.0, frames - 1.0));
+    vary_2 = fract(position);
+}
+
+vec4 Vertex(vec2 corner, vec3 center, vec3 velocity, vec3 sizeRotation, vec4 particleColor, float age)
+{
+    vec2 corner_1 = corner;
+    vec3 center_1 = center;
+    vec3 velocity_1 = velocity;
+    vec3 sizeRotation_1 = sizeRotation;
+    vec4 particleColor_1 = particleColor;
+    float age_1 = age;
+    vary_3 = particleColor_1;
+    vec2 size = sizeRotation_1.xy;
+    float rotation = sizeRotation_1.z;
+    ParticleBasis basis = Basis(velocity_1);
+    vec2 rotated = Rotate(corner_1 * size, rotation);
+    vec3 worldPosition = (center_1 + (basis.right * vec3(rotated.x))) + (basis.up * vec3(rotated.y));
+    out_normalWS = basis.normal;
+    SetFlipbook(corner_1, age_1);
+    return particleBillboardPerMaterialUniforms.viewProjection * vec4(worldPosition, 1.0);
+}
+
+void main()
+{
+    vec4 _308 = Vertex(in_corner, in_center, in_velocity, in_sizeRotation, in_particleColor, in_age);
+    gl_Position = _308;
+}
+
+== ParticleBillboard.frag Fragment
+#version 300 es
+
+// Combined by SPIRV-Cross for 'ParticleBillboard.frag', which GL has no way to keep apart:
+//   atlas = atlas + atlasSampler
+precision highp float;
+precision highp int;
+
+layout(std140) uniform ParticleBillboardPerMaterialUniforms
+{
+    mat4 viewProjection;
+    vec3 cameraRight;
+    vec3 cameraUp;
+    vec3 cameraForward;
+    vec3 lockedAxis;
+    vec2 flipbookGrid;
+    vec3 lightDirection;
+    vec3 lightColor;
+    float softness;
+} particleBillboardPerMaterialUniforms;
+
+uniform highp sampler2D atlas;
+
+in vec2 vary_0;
+in vec2 vary_1;
+in float vary_2;
+in vec4 vary_3;
+layout(location = 0) out vec4 out_result;
+
+vec4 Fragment()
+{
+    vec4 sampled = texture(atlas, vary_0);
+    sampled = mix(sampled, texture(atlas, vary_1), vec4(vary_2));
+    vec4 result = sampled * vary_3;
+    return vec4(result.xyz * vec3(result.w), result.w);
+}
+
+void main()
+{
+    out_result = Fragment();
+}
+
+== ParticleMesh.vert Vertex
+#version 300 es
+
+layout(std140) uniform ParticleMeshPerViewUniforms
+{
+    mat4 viewProjection;
+} particleMeshPerViewUniforms;
+
+layout(std140) uniform ParticleMeshPerMaterialUniforms
+{
+    vec4 tint;
+    float emissive;
+} particleMeshPerMaterialUniforms;
+
+out vec4 vary_0;
+layout(location = 1) in vec3 in_position;
+layout(location = 2) in vec4 in_instanceRow0;
+layout(location = 3) in vec4 in_instanceRow1;
+layout(location = 4) in vec4 in_instanceRow2;
+layout(location = 5) in vec4 in_instanceColor;
+
+vec4 Vertex(vec3 position, vec4 instanceRow0, vec4 instanceRow1, vec4 instanceRow2, vec4 instanceColor)
+{
+    vec3 position_1 = position;
+    vec4 instanceRow0_1 = instanceRow0;
+    vec4 instanceRow1_1 = instanceRow1;
+    vec4 instanceRow2_1 = instanceRow2;
+    vec4 instanceColor_1 = instanceColor;
+    vary_0 = instanceColor_1;
+    vec4 local = vec4(position_1, 1.0);
+    vec3 world = vec3(dot(instanceRow0_1, local), dot(instanceRow1_1, local), dot(instanceRow2_1, local));
+    return particleMeshPerViewUniforms.viewProjection * vec4(world, 1.0);
+}
+
+void main()
+{
+    vec4 _72 = Vertex(in_position, in_instanceRow0, in_instanceRow1, in_instanceRow2, in_instanceColor);
+    gl_Position = _72;
+}
+
+== ParticleMesh.frag Fragment
+#version 300 es
+precision highp float;
+precision highp int;
+
+layout(std140) uniform ParticleMeshPerViewUniforms
+{
+    mat4 viewProjection;
+} particleMeshPerViewUniforms;
+
+layout(std140) uniform ParticleMeshPerMaterialUniforms
+{
+    vec4 tint;
+    float emissive;
+} particleMeshPerMaterialUniforms;
+
+in vec4 vary_0;
+layout(location = 0) out vec4 out_result;
+
+vec4 Fragment()
+{
+    return vec4((vary_0.xyz * particleMeshPerMaterialUniforms.tint.xyz) * vec3(particleMeshPerMaterialUniforms.emissive), vary_0.w * particleMeshPerMaterialUniforms.tint.w);
+}
+
+void main()
+{
+    out_result = Fragment();
+}
+
+== ParticleRibbon.vert Vertex
+#version 300 es
+
+layout(std140) uniform ParticleRibbonPerMaterialUniforms
+{
+    mat4 viewProjection;
+    vec3 cameraPosition;
+    vec4 startColor;
+    vec4 endColor;
+    float tiling;
+} particleRibbonPerMaterialUniforms;
+
+out vec2 vary_0;
+out vec4 vary_1;
+layout(location = 2) in vec3 in_point;
+layout(location = 3) in vec3 in_nextPoint;
+layout(location = 4) in float in_side;
+layout(location = 5) in float in_distance;
+layout(location = 6) in float in_width;
+
+vec3 SafeNormalize(vec3 v)
+{
+    vec3 v_1 = v;
+    float lengthSquared = dot(v_1, v_1);
+    float _46 = 9.9999997473787516355514526367188e-05 * 9.9999997473787516355514526367188e-05;
+    if (lengthSquared > _46)
+    {
+        return v_1 * vec3(inversesqrt(lengthSquared));
+    }
+    return vec3(0.0);
+}
+
+vec4 Vertex(vec3 point, vec3 nextPoint, float side, float _distance, float width)
+{
+    vec3 point_1 = point;
+    vec3 nextPoint_1 = nextPoint;
+    float side_1 = side;
+    float _distance_1 = _distance;
+    float width_1 = width;
+    vec3 along = SafeNormalize(nextPoint_1 - point_1);
+    vec3 toCamera = SafeNormalize(particleRibbonPerMaterialUniforms.cameraPosition - point_1);
+    vec3 across = SafeNormalize(cross(along, toCamera));
+    float halfWidth = width_1;
+    halfWidth *= (1.0 - clamp(_distance_1, 0.0, 1.0));
+    vec3 worldPosition = point_1 + (across * vec3(side_1 * halfWidth));
+    float v = (side_1 * 0.5) + 0.5;
+    vec2 _113 = vec2(clamp(_distance_1, 0.0, 1.0), v);
+    vec2 _122 = vec2(clamp(_distance_1, 0.0, 1.0) * particleRibbonPerMaterialUniforms.tiling, v);
+    bvec2 _124 = bvec2(true);
+    vary_0 = vec2(_124.x ? _113.x : _122.x, _124.y ? _113.y : _122.y);
+    vary_1 = mix(particleRibbonPerMaterialUniforms.startColor, particleRibbonPerMaterialUniforms.endColor, vec4(clamp(_distance_1, 0.0, 1.0)));
+    return particleRibbonPerMaterialUniforms.viewProjection * vec4(worldPosition, 1.0);
+}
+
+void main()
+{
+    vec4 _152 = Vertex(in_point, in_nextPoint, in_side, in_distance, in_width);
+    gl_Position = _152;
+}
+
+== ParticleRibbon.frag Fragment
+#version 300 es
+
+// Combined by SPIRV-Cross for 'ParticleRibbon.frag', which GL has no way to keep apart:
+//   trailTexture = trailTexture + trailSampler
+precision highp float;
+precision highp int;
+
+layout(std140) uniform ParticleRibbonPerMaterialUniforms
+{
+    mat4 viewProjection;
+    vec3 cameraPosition;
+    vec4 startColor;
+    vec4 endColor;
+    float tiling;
+} particleRibbonPerMaterialUniforms;
+
+uniform highp sampler2D trailTexture;
+
+in vec2 vary_0;
+in vec4 vary_1;
+layout(location = 0) out vec4 out_result;
+
+vec4 Fragment()
+{
+    vec4 sampled = texture(trailTexture, vary_0) * vary_1;
+    return vec4(sampled.xyz * vec3(sampled.w), sampled.w);
+}
+
+void main()
+{
+    out_result = Fragment();
+}
+
+== ParticleSprite.vert Vertex
+#version 300 es
+
+layout(std140) uniform ParticleSpritePerViewUniforms
+{
+    mat4 viewProjection;
+} particleSpritePerViewUniforms;
+
+layout(std140) uniform ParticleSpritePerMaterialUniforms
+{
+    vec4 tint;
+    float emissive;
+    float edgeSharpness;
+} particleSpritePerMaterialUniforms;
+
+out vec4 vary_0;
+out vec2 vary_1;
+layout(location = 2) in vec3 in_position;
+layout(location = 3) in vec2 in_texcoord;
+layout(location = 4) in vec4 in_color;
+
+vec4 Vertex(vec3 position, vec2 texcoord, vec4 color)
+{
+    vec3 position_1 = position;
+    vec2 texcoord_1 = texcoord;
+    vec4 color_1 = color;
+    vary_0 = color_1;
+    vary_1 = texcoord_1;
+    return particleSpritePerViewUniforms.viewProjection * vec4(position_1, 1.0);
+}
+
+void main()
+{
+    vec4 _56 = Vertex(in_position, in_texcoord, in_color);
+    gl_Position = _56;
+}
+
+== ParticleSprite.frag Fragment
+#version 300 es
+precision highp float;
+precision highp int;
+
+layout(std140) uniform ParticleSpritePerViewUniforms
+{
+    mat4 viewProjection;
+} particleSpritePerViewUniforms;
+
+layout(std140) uniform ParticleSpritePerMaterialUniforms
+{
+    vec4 tint;
+    float emissive;
+    float edgeSharpness;
+} particleSpritePerMaterialUniforms;
+
+in vec4 vary_0;
+in vec2 vary_1;
+layout(location = 0) out vec4 out_result;
+
+vec4 Fragment()
+{
+    float alpha = vary_0.w;
+    vec2 offset = (vary_1 * vec2(2.0)) - vec2(1.0);
+    float falloff = clamp(1.0 - dot(offset, offset), 0.0, 1.0);
+    alpha *= pow(falloff, particleSpritePerMaterialUniforms.edgeSharpness);
+    return vec4((vary_0.xyz * particleSpritePerMaterialUniforms.tint.xyz) * vec3(particleSpritePerMaterialUniforms.emissive), alpha * particleSpritePerMaterialUniforms.tint.w);
+}
+
+void main()
+{
+    out_result = Fragment();
+}
+
+== Underwater.vert Vertex
+#version 300 es
+
+layout(std140) uniform UnderwaterPerMaterialUniforms
+{
+    mat4 inverseViewProjection;
+    vec3 cameraPosition;
+    vec3 surfacePoint;
+    vec3 surfaceNormal;
+    float waterlineFeather;
+    float submersion;
+    vec3 scattering;
+    vec3 absorption;
+    float phaseG;
+    vec3 skyColour;
+    vec3 behindScale;
+    float distortionAmount;
+    float distortionScale;
+    float distortionSpeed;
+    float causticAmount;
+    float causticScale;
+    float causticSpeed;
+    float causticDepth;
+    float waterTime;
+} underwaterPerMaterialUniforms;
+
+out vec2 vary_0;
+
+vec4 Position(int vertexIndex)
+{
+    int vertexIndex_1 = vertexIndex;
+    float x = (float(vertexIndex_1 - 2 * (vertexIndex_1 / 2)) * 4.0) - 1.0;
+    float y = (float(vertexIndex_1 / 2) * 4.0) - 1.0;
+    return vec4(x, y, 0.0, 1.0);
+}
+
+vec2 NdcToUv(vec3 ndc)
+{
+    vec3 ndc_1 = ndc;
+    return (vec2(ndc_1.x, -ndc_1.y) * vec2(0.5)) + vec2(0.5);
+}
+
+vec2 Uv(int vertexIndex)
+{
+    int vertexIndex_1 = vertexIndex;
+    vec4 position = Position(vertexIndex_1);
+    return NdcToUv(position.xyz);
+}
+
+vec4 Vertex(int vertexIndex)
+{
+    int vertexIndex_1 = vertexIndex;
+    vary_0 = Uv(vertexIndex_1);
+    return Position(vertexIndex_1);
+}
+
+void main()
+{
+    vec4 _98 = Vertex(gl_VertexID);
+    gl_Position = _98;
+}
+
+== Underwater.frag Fragment
+#version 300 es
+
+// Combined by SPIRV-Cross for 'Underwater.frag', which GL has no way to keep apart:
+//   sceneColourCopy_pointSampler = sceneColourCopy + pointSampler
+//   sceneColourCopy_linearSampler = sceneColourCopy + linearSampler
+//   waterSurface = waterSurface + pointSampler
+//   sceneDepth = sceneDepth + pointSampler
+precision highp float;
+precision highp int;
+
+struct WaterMedium
+{
+    vec3 scattering;
+    vec3 absorption;
+    float phaseG;
+};
+
+layout(std140) uniform UnderwaterPerMaterialUniforms
+{
+    mat4 inverseViewProjection;
+    vec3 cameraPosition;
+    vec3 surfacePoint;
+    vec3 surfaceNormal;
+    float waterlineFeather;
+    float submersion;
+    vec3 scattering;
+    vec3 absorption;
+    float phaseG;
+    vec3 skyColour;
+    vec3 behindScale;
+    float distortionAmount;
+    float distortionScale;
+    float distortionSpeed;
+    float causticAmount;
+    float causticScale;
+    float causticSpeed;
+    float causticDepth;
+    float waterTime;
+} underwaterPerMaterialUniforms;
+
+uniform highp sampler2D sceneColourCopy_pointSampler;
+uniform highp sampler2D sceneColourCopy_linearSampler;
+uniform highp sampler2D waterSurface;
+uniform highp sampler2D sceneDepth;
+
+in vec2 vary_0;
+layout(location = 0) out vec4 out_result;
+
+vec2 UvToNdc(vec2 uv)
+{
+    vec2 uv_1 = uv;
+    return (vec2(uv_1.x, 1.0 - uv_1.y) * vec2(2.0)) - vec2(1.0);
+}
+
+vec3 UvDepthToWorld(mat4 inverseViewProjection, vec2 uv, float deviceDepth)
+{
+    mat4 inverseViewProjection_1 = inverseViewProjection;
+    vec2 uv_1 = uv;
+    float deviceDepth_1 = deviceDepth;
+    vec2 ndc = UvToNdc(uv_1);
+    vec4 clip = inverseViewProjection_1 * vec4(ndc.x, ndc.y, deviceDepth_1, 1.0);
+    return clip.xyz / vec3(max(clip.w, 9.9999997473787516355514526367188e-05));
+}
+
+vec3 SafeNormalize(vec3 v)
+{
+    vec3 v_1 = v;
+    float lengthSquared = dot(v_1, v_1);
+    float _98 = 9.9999997473787516355514526367188e-05 * 9.9999997473787516355514526367188e-05;
+    if (lengthSquared > _98)
+    {
+        return v_1 * vec3(inversesqrt(lengthSquared));
+    }
+    return vec3(0.0);
+}
+
+float Waterline(vec2 at)
+{
+    vec2 at_1 = at;
+    vec3 nearWorld = UvDepthToWorld(underwaterPerMaterialUniforms.inverseViewProjection, at_1, 1.0);
+    vec3 normal = SafeNormalize(underwaterPerMaterialUniforms.surfaceNormal);
+    float above = dot(nearWorld - underwaterPerMaterialUniforms.surfacePoint, normal);
+    return clamp(0.5 - (above / max(underwaterPerMaterialUniforms.waterlineFeather, 9.9999997473787516355514526367188e-05)), 0.0, 1.0);
+}
+
+vec2 Refract(vec2 at, float weight)
+{
+    vec2 at_1 = at;
+    float weight_1 = weight;
+    float phase = underwaterPerMaterialUniforms.waterTime * underwaterPerMaterialUniforms.distortionSpeed;
+    vec2 wobble = vec2(sin((at_1.y * underwaterPerMaterialUniforms.distortionScale) + phase), cos(((at_1.x * underwaterPerMaterialUniforms.distortionScale) * 0.87000000476837158203125) + (phase * 1.2999999523162841796875)));
+    float depth = clamp(1.0 - (max(underwaterPerMaterialUniforms.submersion, 0.0) / max(underwaterPerMaterialUniforms.causticDepth, 9.9999997473787516355514526367188e-05)), 0.0, 1.0);
+    return clamp(at_1 + (((wobble * vec2(underwaterPerMaterialUniforms.distortionAmount)) * vec2(weight_1)) * vec2(depth)), vec2(0.0), vec2(1.0));
+}
+
+float PathThroughWater(vec2 at)
+{
+    vec2 at_1 = at;
+    vec4 surface = texture(waterSurface, at_1);
+    float scene = texture(sceneDepth, at_1).x;
+    float _distance = 0.0;
+    bool hit = false;
+    if (scene > 0.0)
+    {
+        vec3 world = UvDepthToWorld(underwaterPerMaterialUniforms.inverseViewProjection, at_1, scene);
+        _distance = length(world - underwaterPerMaterialUniforms.cameraPosition);
+        hit = true;
+    }
+    if (clamp(surface.y, 0.0, 1.0) > 0.0)
+    {
+        vec3 exitWorld = UvDepthToWorld(underwaterPerMaterialUniforms.inverseViewProjection, at_1, surface.x);
+        float exit = length(exitWorld - underwaterPerMaterialUniforms.cameraPosition);
+        if ((!hit) || (exit < _distance))
+        {
+            _distance = exit;
+            hit = true;
+        }
+    }
+    if (!hit)
+    {
+        return 40.0;
+    }
+    return max(_distance, 0.0);
+}
+
+vec3 Transmittance(WaterMedium medium, float _distance)
+{
+    WaterMedium medium_1 = medium;
+    float _distance_1 = _distance;
+    vec3 extinction = medium_1.absorption + medium_1.scattering;
+    return exp((-extinction) * vec3(max(_distance_1, 0.0)));
+}
+
+vec3 AmbientInScatter(WaterMedium medium, float _distance, vec3 ambient)
+{
+    WaterMedium medium_1 = medium;
+    float _distance_1 = _distance;
+    vec3 ambient_1 = ambient;
+    vec3 extinction = medium_1.absorption + medium_1.scattering;
+    vec3 safe = max(extinction, vec3(9.9999997473787516355514526367188e-05));
+    vec3 albedo = medium_1.scattering / safe;
+    vec3 reached = vec3(1.0) - exp((-safe) * vec3(max(_distance_1, 0.0)));
+    return (albedo * reached) * ambient_1;
+}
+
+vec3 Caustic(vec2 at)
+{
+    vec2 at_1 = at;
+    float phase = underwaterPerMaterialUniforms.waterTime * underwaterPerMaterialUniforms.causticSpeed;
+    vec2 scaled = (at_1 * vec2(underwaterPerMaterialUniforms.causticScale)) * vec2(8.0);
+    float a = sin(scaled.x + phase) * sin(scaled.y + (phase * 1.16999995708465576171875));
+    float b = sin(((scaled.x + scaled.y) * 0.709999978542327880859375) - (phase * 0.829999983310699462890625));
+    float bands = clamp((a * b) + 0.3499999940395355224609375, 0.0, 1.0);
+    float fade = clamp(1.0 - (max(underwaterPerMaterialUniforms.submersion, 0.0) / max(underwaterPerMaterialUniforms.causticDepth, 9.9999997473787516355514526367188e-05)), 0.0, 1.0);
+    return vec3(((bands * bands) * underwaterPerMaterialUniforms.causticAmount) * fade);
+}
+
+vec4 Fragment()
+{
+    float underwater = Waterline(vary_0);
+    if (underwater <= 0.0)
+    {
+        return vec4(texture(sceneColourCopy_pointSampler, vary_0).xyz, 0.0);
+    }
+    vec2 sampled = vary_0;
+    sampled = Refract(vary_0, underwater);
+    vec3 behind = texture(sceneColourCopy_linearSampler, sampled).xyz;
+    float path = PathThroughWater(sampled);
+    WaterMedium medium;
+    medium.scattering = underwaterPerMaterialUniforms.scattering;
+    medium.absorption = underwaterPerMaterialUniforms.absorption;
+    medium.phaseG = underwaterPerMaterialUniforms.phaseG;
+    vec3 through = (behind * underwaterPerMaterialUniforms.behindScale) * Transmittance(medium, path);
+    vec3 colour = through + AmbientInScatter(medium, path, underwaterPerMaterialUniforms.skyColour);
+    colour += Caustic(sampled);
+    return vec4(mix(texture(sceneColourCopy_pointSampler, vary_0).xyz, colour, vec3(underwater)), underwater);
+}
+
+void main()
+{
+    out_result = Fragment();
+}
+
+!info RVN4003: Binding defaults in shader 'IrradianceFill' stay host-side data: a SPIR-V uniform cannot carry an initializer
+!info RVN4003: Binding defaults in shader 'AnisotropySurface' stay host-side data: a SPIR-V uniform cannot carry an initializer
+!info RVN4003: Binding defaults in shader 'ClearCoatSurface' stay host-side data: a SPIR-V uniform cannot carry an initializer
+!info RVN4003: Binding defaults in shader 'ClearCoatNormalMapSurface' stay host-side data: a SPIR-V uniform cannot carry an initializer
+!info RVN4003: Binding defaults in shader 'SheenSurface' stay host-side data: a SPIR-V uniform cannot carry an initializer
+!info RVN4003: Binding defaults in shader 'SubsurfaceSurface' stay host-side data: a SPIR-V uniform cannot carry an initializer
+!info RVN4003: Binding defaults in shader 'TexturedMaterialLayersSurface' stay host-side data: a SPIR-V uniform cannot carry an initializer
+!info RVN4003: Binding defaults in shader 'ParallaxSurface' stay host-side data: a SPIR-V uniform cannot carry an initializer
+!info RVN4003: Binding defaults in shader 'BlendSurface' stay host-side data: a SPIR-V uniform cannot carry an initializer
+!info RVN4003: Binding defaults in shader 'MetalRoughnessSurface' stay host-side data: a SPIR-V uniform cannot carry an initializer
+!info RVN4003: Binding defaults in shader 'TexturedMetalRoughnessSurface' stay host-side data: a SPIR-V uniform cannot carry an initializer
+!info RVN4003: Binding defaults in shader 'SpecularGlossinessSurface' stay host-side data: a SPIR-V uniform cannot carry an initializer
+!info RVN4003: Binding defaults in shader 'NormalMapSurface' stay host-side data: a SPIR-V uniform cannot carry an initializer
+!info RVN4003: Binding defaults in shader 'TexturedNormalMapSurface' stay host-side data: a SPIR-V uniform cannot carry an initializer
+!info RVN4003: Binding defaults in shader 'TexturedOrmSurface' stay host-side data: a SPIR-V uniform cannot carry an initializer
+!info RVN4003: Binding defaults in shader 'EmissiveSurface' stay host-side data: a SPIR-V uniform cannot carry an initializer
+!info RVN4003: Binding defaults in shader 'TexturedEmissiveSurface' stay host-side data: a SPIR-V uniform cannot carry an initializer
+!info RVN4003: Binding defaults in shader 'TexturedOpacitySurface' stay host-side data: a SPIR-V uniform cannot carry an initializer
+!info RVN4003: Binding defaults in shader 'TexturedOcclusionSurface' stay host-side data: a SPIR-V uniform cannot carry an initializer
+!info RVN4003: Binding defaults in shader 'OcclusionSurface' stay host-side data: a SPIR-V uniform cannot carry an initializer
+!info RVN4003: Binding defaults in shader 'SubsurfaceShading' stay host-side data: a SPIR-V uniform cannot carry an initializer
+!info RVN4003: Binding defaults in shader 'CelShading' stay host-side data: a SPIR-V uniform cannot carry an initializer
+!info RVN4003: Binding defaults in shader 'ClusterCulling' stay host-side data: a SPIR-V uniform cannot carry an initializer
+!info RVN4003: Binding defaults in shader 'ClusteredShading' stay host-side data: a SPIR-V uniform cannot carry an initializer
+!info RVN4003: Binding defaults in shader 'Deferred' stay host-side data: a SPIR-V uniform cannot carry an initializer
+!info RVN4003: Binding defaults in shader 'DepthOnly' stay host-side data: a SPIR-V uniform cannot carry an initializer
+!info RVN4003: Binding defaults in shader 'ForwardPlus' stay host-side data: a SPIR-V uniform cannot carry an initializer
+!info RVN4003: Binding defaults in shader 'GBufferPass' stay host-side data: a SPIR-V uniform cannot carry an initializer
+!info RVN4003: Binding defaults in shader 'MotionVectors' stay host-side data: a SPIR-V uniform cannot carry an initializer
+!info RVN4003: Binding defaults in shader 'ShadowCaster' stay host-side data: a SPIR-V uniform cannot carry an initializer
+!info RVN4003: Binding defaults in shader 'AmbientCombine' stay host-side data: a SPIR-V uniform cannot carry an initializer
+!info RVN4003: Binding defaults in shader 'AutoExposure' stay host-side data: a SPIR-V uniform cannot carry an initializer
+!info RVN4003: Binding defaults in shader 'Bloom' stay host-side data: a SPIR-V uniform cannot carry an initializer
+!info RVN4003: Binding defaults in shader 'DepthOfField' stay host-side data: a SPIR-V uniform cannot carry an initializer
+!info RVN4003: Binding defaults in shader 'DistanceFieldAo' stay host-side data: a SPIR-V uniform cannot carry an initializer
+!info RVN4003: Binding defaults in shader 'Fog' stay host-side data: a SPIR-V uniform cannot carry an initializer
+!info RVN4003: Binding defaults in shader 'Fxaa' stay host-side data: a SPIR-V uniform cannot carry an initializer
+!info RVN4003: Binding defaults in shader 'IndirectDiffuse' stay host-side data: a SPIR-V uniform cannot carry an initializer
+!info RVN4003: Binding defaults in shader 'LensFlare' stay host-side data: a SPIR-V uniform cannot carry an initializer
+!info RVN4003: Binding defaults in shader 'LightStreak' stay host-side data: a SPIR-V uniform cannot carry an initializer
+!info RVN4003: Binding defaults in shader 'LocalExposure' stay host-side data: a SPIR-V uniform cannot carry an initializer
+!info RVN4003: Binding defaults in shader 'MotionBlur' stay host-side data: a SPIR-V uniform cannot carry an initializer
+!info RVN4003: Binding defaults in shader 'Outline' stay host-side data: a SPIR-V uniform cannot carry an initializer
+!info RVN4003: Binding defaults in shader 'ScreenProbeUpsample' stay host-side data: a SPIR-V uniform cannot carry an initializer
+!info RVN4003: Binding defaults in shader 'Sharpen' stay host-side data: a SPIR-V uniform cannot carry an initializer
+!info RVN4003: Binding defaults in shader 'Sky' stay host-side data: a SPIR-V uniform cannot carry an initializer
+!info RVN4003: Binding defaults in shader 'Smaa' stay host-side data: a SPIR-V uniform cannot carry an initializer
+!info RVN4003: Binding defaults in shader 'Ssao' stay host-side data: a SPIR-V uniform cannot carry an initializer
+!info RVN4003: Binding defaults in shader 'Taa' stay host-side data: a SPIR-V uniform cannot carry an initializer
+!info RVN4003: Binding defaults in shader 'Tonemap' stay host-side data: a SPIR-V uniform cannot carry an initializer
+!info RVN4003: Binding defaults in shader 'Vignette' stay host-side data: a SPIR-V uniform cannot carry an initializer
+!info RVN4003: Binding defaults in shader 'VolumetricFogInject' stay host-side data: a SPIR-V uniform cannot carry an initializer
+!info RVN4003: Binding defaults in shader 'VolumetricFog' stay host-side data: a SPIR-V uniform cannot carry an initializer
+!info RVN4003: Binding defaults in shader 'PunctualShadowAtlas' stay host-side data: a SPIR-V uniform cannot carry an initializer
+!info RVN4003: Binding defaults in shader 'SkyMissSource' stay host-side data: a SPIR-V uniform cannot carry an initializer
+!info RVN4003: Binding defaults in shader 'ReflectionProbeMissSource' stay host-side data: a SPIR-V uniform cannot carry an initializer
+!info RVN4003: Binding defaults in shader 'ReflectionTrace' stay host-side data: a SPIR-V uniform cannot carry an initializer
+!info RVN4003: Binding defaults in shader 'ScreenProbeAccumulate' stay host-side data: a SPIR-V uniform cannot carry an initializer
+!info RVN4003: Binding defaults in shader 'ScreenProbeFilter' stay host-side data: a SPIR-V uniform cannot carry an initializer
+!info RVN4003: Binding defaults in shader 'ScreenProbeTrace' stay host-side data: a SPIR-V uniform cannot carry an initializer
+!info RVN4003: Binding defaults in shader 'SurfaceCacheSource' stay host-side data: a SPIR-V uniform cannot carry an initializer
+!info RVN4003: Binding defaults in shader 'SurfaceCacheGather' stay host-side data: a SPIR-V uniform cannot carry an initializer
+!info RVN4003: Binding defaults in shader 'SurfaceCacheLight' stay host-side data: a SPIR-V uniform cannot carry an initializer
+!info RVN4003: Binding defaults in shader 'FoliageBase' stay host-side data: a SPIR-V uniform cannot carry an initializer
+!info RVN4003: Binding defaults in shader 'GrassBlade' stay host-side data: a SPIR-V uniform cannot carry an initializer
+!info RVN4003: Binding defaults in shader 'Blur' stay host-side data: a SPIR-V uniform cannot carry an initializer
+!info RVN4003: Binding defaults in shader 'Gradient' stay host-side data: a SPIR-V uniform cannot carry an initializer
+!info RVN4003: Binding defaults in shader 'Msdf' stay host-side data: a SPIR-V uniform cannot carry an initializer
+!info RVN4003: Binding defaults in shader 'RoundedRect' stay host-side data: a SPIR-V uniform cannot carry an initializer
+!info RVN4003: Binding defaults in shader 'UiQuad' stay host-side data: a SPIR-V uniform cannot carry an initializer
+!info RVN4003: Binding defaults in shader 'ParticleBillboard' stay host-side data: a SPIR-V uniform cannot carry an initializer
+!info RVN4003: Binding defaults in shader 'ParticleMesh' stay host-side data: a SPIR-V uniform cannot carry an initializer
+!info RVN4003: Binding defaults in shader 'ParticleRibbon' stay host-side data: a SPIR-V uniform cannot carry an initializer
+!info RVN4003: Binding defaults in shader 'ParticleSprite' stay host-side data: a SPIR-V uniform cannot carry an initializer
+!info RVN4003: Binding defaults in shader 'ParticleUpdate' stay host-side data: a SPIR-V uniform cannot carry an initializer
+!info RVN4003: Binding defaults in shader 'VirtualShadowLookup' stay host-side data: a SPIR-V uniform cannot carry an initializer
+!info RVN4003: Binding defaults in shader 'Ripples' stay host-side data: a SPIR-V uniform cannot carry an initializer
+!info RVN4003: Binding defaults in shader 'Underwater' stay host-side data: a SPIR-V uniform cannot carry an initializer
+!info RVN4003: Binding defaults in shader 'Water' stay host-side data: a SPIR-V uniform cannot carry an initializer
+!info RVN4003: Binding defaults in shader 'WaterMesh' stay host-side data: a SPIR-V uniform cannot carry an initializer
+!error RVN4001: The compute entry point 'IrradianceFill.comp' cannot be expressed in ESSL 3.00
+!error RVN4001: The compute entry point 'IrradianceRepair.comp' cannot be expressed in ESSL 3.00
+!error RVN4001: The compute entry point 'ClusterCulling.comp' cannot be expressed in ESSL 3.00
+!error RVN4001: 'ClusterRaster.vert', which reads a storage buffer, cannot be expressed in ESSL 3.00
+!error RVN4001: 'ClusterRaster.frag', which reads a storage buffer, cannot be expressed in ESSL 3.00
+!error RVN4001: The compute entry point 'ClusterSoftwareRaster.comp' cannot be expressed in ESSL 3.00
+!error RVN4001: The compute entry point 'Culling.comp' cannot be expressed in ESSL 3.00
+!error RVN4001: The compute entry point 'DrawArguments.comp' cannot be expressed in ESSL 3.00
+!error RVN4001: 'ForwardPlus.vert', which reads a storage buffer, cannot be expressed in ESSL 3.00
+!error RVN4001: 'ForwardPlus.frag', which reads a storage buffer, cannot be expressed in ESSL 3.00
+!error RVN4001: The compute entry point 'HiZReduce.comp' cannot be expressed in ESSL 3.00
+!error RVN4001: The compute entry point 'MorphScatter.comp' cannot be expressed in ESSL 3.00
+!error RVN4001: 'MotionVectors.vert', which reads a storage buffer, cannot be expressed in ESSL 3.00
+!error RVN4001: 'MotionVectors.frag', which reads a storage buffer, cannot be expressed in ESSL 3.00
+!error RVN4001: The compute entry point 'NearestReduce.comp' cannot be expressed in ESSL 3.00
+!error RVN4001: 'ShadowCaster.vert', which reads a storage buffer, cannot be expressed in ESSL 3.00
+!error RVN4001: 'ShadowCaster.frag', which reads a storage buffer, cannot be expressed in ESSL 3.00
+!error RVN4001: The compute entry point 'VirtualShadowMark.comp' cannot be expressed in ESSL 3.00
+!error RVN4001: The compute entry point 'VisibilityResolve.comp' cannot be expressed in ESSL 3.00
+!error RVN4001: The compute entry point 'VisibilityTiles.comp' cannot be expressed in ESSL 3.00
+!error RVN4001: The compute entry point 'AutoExposure.comp' cannot be expressed in ESSL 3.00
+!error RVN4001: 'DistanceFieldAo.vert', which indexes an array of textures, cannot be expressed in ESSL 3.00
+!error RVN4001: 'DistanceFieldAo.frag', which indexes an array of textures, cannot be expressed in ESSL 3.00
+!error RVN4001: 'LocalExposure.vert', which reads a storage buffer, cannot be expressed in ESSL 3.00
+!error RVN4001: 'LocalExposure.frag', which reads a storage buffer, cannot be expressed in ESSL 3.00
+!error RVN4001: 'Tonemap.vert', which reads a storage buffer, cannot be expressed in ESSL 3.00
+!error RVN4001: 'Tonemap.frag', which reads a storage buffer, cannot be expressed in ESSL 3.00
+!error RVN4001: The compute entry point 'VolumetricFogInject.comp' cannot be expressed in ESSL 3.00
+!error RVN4001: The compute entry point 'VolumetricFog.comp' cannot be expressed in ESSL 3.00
+!error RVN4001: The compute entry point 'ReflectionTrace.comp' cannot be expressed in ESSL 3.00
+!error RVN4001: The compute entry point 'ScreenProbeAccumulate.comp' cannot be expressed in ESSL 3.00
+!error RVN4001: The compute entry point 'ScreenProbeFilter.comp' cannot be expressed in ESSL 3.00
+!error RVN4001: The compute entry point 'ScreenProbeResolve.comp' cannot be expressed in ESSL 3.00
+!error RVN4001: The compute entry point 'ScreenProbeTrace.comp' cannot be expressed in ESSL 3.00
+!error RVN4001: The compute entry point 'SurfaceCacheGather.comp' cannot be expressed in ESSL 3.00
+!error RVN4001: The compute entry point 'SurfaceCacheLight.comp' cannot be expressed in ESSL 3.00
+!error RVN4001: 'Foliage.vert', which reads a storage buffer, cannot be expressed in ESSL 3.00
+!error RVN4001: 'Foliage.frag', which reads a storage buffer, cannot be expressed in ESSL 3.00
+!error RVN4001: 'FoliageVelocity.vert', which reads a storage buffer, cannot be expressed in ESSL 3.00
+!error RVN4001: 'FoliageVelocity.frag', which reads a storage buffer, cannot be expressed in ESSL 3.00
+!error RVN4001: 'FoliageLit.vert', which reads a storage buffer, cannot be expressed in ESSL 3.00
+!error RVN4001: 'FoliageLit.frag', which reads a storage buffer, cannot be expressed in ESSL 3.00
+!error RVN4001: The compute entry point 'FoliageCull.comp' cannot be expressed in ESSL 3.00
+!error RVN4001: 'Grass.vert', which reads a storage buffer, cannot be expressed in ESSL 3.00
+!error RVN4001: 'Grass.frag', which reads a storage buffer, cannot be expressed in ESSL 3.00
+!error RVN4001: 'GrassVelocity.vert', which reads a storage buffer, cannot be expressed in ESSL 3.00
+!error RVN4001: 'GrassVelocity.frag', which reads a storage buffer, cannot be expressed in ESSL 3.00
+!error RVN4001: 'GrassLit.vert', which reads a storage buffer, cannot be expressed in ESSL 3.00
+!error RVN4001: 'GrassLit.frag', which reads a storage buffer, cannot be expressed in ESSL 3.00
+!error RVN4001: The compute entry point 'GrassScatter.comp' cannot be expressed in ESSL 3.00
+!error RVN4001: 'Impostor.vert', which reads a storage buffer, cannot be expressed in ESSL 3.00
+!error RVN4001: 'Impostor.frag', which reads a storage buffer, cannot be expressed in ESSL 3.00
+!error RVN4001: The compute entry point 'ImpostorFinish.comp' cannot be expressed in ESSL 3.00
+!error RVN4001: 'Terrain.vert', which reads a storage buffer, cannot be expressed in ESSL 3.00
+!error RVN4001: 'Terrain.frag', which reads a storage buffer, cannot be expressed in ESSL 3.00
+!error RVN4001: 'TerrainCaster.vert', which reads a storage buffer, cannot be expressed in ESSL 3.00
+!error RVN4001: 'TerrainCaster.frag', which reads a storage buffer, cannot be expressed in ESSL 3.00
+!error RVN4001: 'TerrainVelocity.vert', which reads a storage buffer, cannot be expressed in ESSL 3.00
+!error RVN4001: 'TerrainVelocity.frag', which reads a storage buffer, cannot be expressed in ESSL 3.00
+!error RVN4001: 'TerrainLit.vert', which reads a storage buffer, cannot be expressed in ESSL 3.00
+!error RVN4001: 'TerrainLit.frag', which reads a storage buffer, cannot be expressed in ESSL 3.00
+!error RVN4001: The compute entry point 'ParticleSortSeed.comp' cannot be expressed in ESSL 3.00
+!error RVN4001: The compute entry point 'ParticleSortStep.comp' cannot be expressed in ESSL 3.00
+!error RVN4001: The compute entry point 'ParticleUpdate.comp' cannot be expressed in ESSL 3.00
+!error RVN4001: 'Ripples.vert', which needs Compute, cannot be expressed in ESSL 3.00
+!error RVN4001: 'Ripples.frag', which needs Compute, cannot be expressed in ESSL 3.00
+!error RVN4001: The compute entry point 'Ripples.comp' cannot be expressed in ESSL 3.00
+!error RVN4001: 'Water.vert', which reads a storage buffer, cannot be expressed in ESSL 3.00
+!error RVN4001: 'Water.frag', which reads a storage buffer, cannot be expressed in ESSL 3.00
+!error RVN4001: 'WaterMesh.vert', which reads a storage buffer, cannot be expressed in ESSL 3.00
+!error RVN4001: 'WaterMesh.frag', which reads a storage buffer, cannot be expressed in ESSL 3.00
+!error RVN4001: The compute entry point 'WaterTiles.comp' cannot be expressed in ESSL 3.00

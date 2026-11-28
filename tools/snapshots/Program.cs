@@ -73,10 +73,18 @@
 //                      as <file>.ir is
 //   Consumer.glsl, Consumer.spirv  what the backends make of that module, as <file>.glsl is
 //
+// With --essl (and --ir), it also writes what the C# essl target (Vixen.Raven.Transpile: the SPIR-V
+// backend's modules through SPIRV-Cross to GLSL ES 3.00) makes of the same modules
+// (tests/Raven.Transpile's EsslSnapshotTests compares the Sable target's with), in <output dir>/essl/:
+//
+//   <file>.essl        for each corpus file whose code it wrote: each unit, "== <name> <stage>" and
+//                      its GLSL ES, then each backend diagnostic, as <file>.glsl is
+//   Library.essl       the same of the library in the first variant
+//
 // A variant is a line "<name> <key=value,...|-> <slot=shader,...|-|minimal>": the permutation
 // values, and the compose bindings over LibraryComposition.With's defaults (or Minimal's).
 //
-// Usage: Snapshots <root> <output dir> [--mutants=<file>,...] [--ir=<file>] [--artefacts] <file or directory relative to root>...
+// Usage: Snapshots <root> <output dir> [--mutants=<file>,...] [--ir=<file>] [--artefacts] [--essl] <file or directory relative to root>...
 
 using System.Security.Cryptography;
 using System.Text;
@@ -102,10 +110,16 @@ var files = new List<string>();
 var mutated = new List<string>();
 string? variantsFile = null;
 var artefacts = false;
+var essl = false;
 
 foreach (var input in args.Skip(2)) {
     if (input.StartsWith("--mutants=", StringComparison.Ordinal)) {
         mutated.AddRange(input["--mutants=".Length..].Split(',', StringSplitOptions.RemoveEmptyEntries));
+        continue;
+    }
+
+    if (input == "--essl") {
+        essl = true;
         continue;
     }
 
@@ -165,6 +179,15 @@ foreach (var relative in mutated) {
 var lowered = 0;
 var generated = 0;
 var artefactCount = 0;
+var esslCount = 0;
+if (essl) {
+    // The essl backend is internal to Vixen.Raven.Transpile, which registers it from the CLI's entry
+    // point; the tool does the same by reflection rather than by a friend assembly.
+    var backend = Type.GetType("Vixen.Raven.Transpile.EsslBackend, Vixen.Raven.Transpile", throwOnError: true)!;
+    backend.GetMethod("Register", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static)!
+        .Invoke(null, null);
+}
+
 if (variantsFile is not null) {
     foreach (var file in files) {
         var relative = Path.GetRelativePath(root, file).Replace('\\', '/');
@@ -190,6 +213,15 @@ if (variantsFile is not null) {
             File.WriteAllText(generatedTarget, code, new UTF8Encoding(false));
             generated++;
             wroteCode = true;
+        }
+
+        if (essl && wroteCode) {
+            foreach (var (_, code) in Generated(compilation, "essl")) {
+                var esslTarget = Path.Combine(output, "essl", relative + ".essl");
+                Directory.CreateDirectory(Path.GetDirectoryName(esslTarget)!);
+                File.WriteAllText(esslTarget, code, new UTF8Encoding(false));
+                esslCount++;
+            }
         }
 
         if (artefacts) {
@@ -259,6 +291,14 @@ if (variantsFile is not null) {
             generated++;
         }
 
+        if (essl && firstGenerated) {
+            Directory.CreateDirectory(Path.Combine(output, "essl"));
+            foreach (var (_, code) in Generated(compilation, "essl")) {
+                File.WriteAllText(Path.Combine(output, "essl", "Library.essl"), code, new UTF8Encoding(false));
+                esslCount++;
+            }
+        }
+
         if (artefacts) {
             Directory.CreateDirectory(Path.Combine(output, "artefacts"));
             var reflection = Reflected(compilation);
@@ -300,7 +340,7 @@ if (variantsFile is not null) {
 }
 
 Console.WriteLine(
-    $"wrote {files.Count} snapshots, {mutated.Count} sets of mutants, {lowered} lowerings, {generated} generations and {artefactCount} artefact files to {Path.GetRelativePath(root, output)}"
+    $"wrote {files.Count} snapshots, {mutated.Count} sets of mutants, {lowered} lowerings, {generated} generations, {artefactCount} artefact files and {esslCount} essl files to {Path.GetRelativePath(root, output)}"
 );
 return 0;
 
@@ -320,7 +360,7 @@ static string Lowered(Compilation compilation) {
 // What each backend generates from a compilation's lowered module, when lowering and the verifier
 // reported no error: the target's name and its text. Each unit is "== <name> <stage>" (and the
 // SHA-256 of a binary unit's bytes) and then its code; then what the backend reported.
-static IEnumerable<(string Target, string Code)> Generated(Compilation compilation) {
+static IEnumerable<(string Target, string Code)> Generated(Compilation compilation, params string[] targets) {
     var bag = new DiagnosticBag();
     var module = Lowerer.Lower(compilation, bag);
     IrVerifier.Verify(module, bag);
@@ -328,7 +368,7 @@ static IEnumerable<(string Target, string Code)> Generated(Compilation compilati
         yield break;
     }
 
-    foreach (var target in new[] { "glsl", "spirv" }) {
+    foreach (var target in targets.Length == 0 ? ["glsl", "spirv"] : targets) {
         var backendBag = new DiagnosticBag();
         var units = TargetBackends.Create(target)!.Generate(module, backendBag);
         var builder = new StringBuilder();
