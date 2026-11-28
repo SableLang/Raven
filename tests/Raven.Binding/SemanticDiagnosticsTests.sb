@@ -1,0 +1,1135 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module SemanticDiagnosticsTests
+
+import Raven.Binding
+import Raven.Diagnostics
+import SemanticTestSupport
+import Sable.Testing
+
+@test
+fn undefinedNameIsReported() {
+    let diagnostic = single(assertDiagnostics(inMethod("        var x = missing"), ["RVN2010"]))
+    expectContains("missing", diagnostic.message)
+    assertEqualCs(DiagnosticSeverity.Error, diagnostic.severity)
+}
+
+@test
+fn unknownTypeIsReportedOnce() {
+    let diagnostic = single(
+        assertDiagnostics(
+            """
+        package A
+
+        shader S {
+            val value: Missing
+        }
+
+        """, ["RVN2002"])
+    )
+
+    expectContains("Missing", diagnostic.message)
+}
+
+@test
+fn unknownMemberNamesTheReceiverType() {
+    let diagnostic = single(
+        assertDiagnostics(inMethod("        var x = v.missing", "    val v: float3\n"), ["RVN2011"])
+    )
+
+    expectContains("float3", diagnostic.message)
+    expectContains("missing", diagnostic.message)
+}
+
+@test
+fn implicitNarrowingIsRejected() {
+    let diagnostic = single(assertDiagnostics(inMethod("        val narrow: int = 1.5"), ["RVN2020"]))
+    expectContains("'double' to 'int'", diagnostic.message)
+}
+
+@test
+fn undefinedOperatorNamesBothOperandTypes() {
+    let diagnostic = single(assertDiagnostics(inMethod("        var x = true - 1"), ["RVN2022"]))
+
+    expectContains("'-'", diagnostic.message)
+    expectContains("bool", diagnostic.message)
+}
+
+@test
+fn nonBoolConditionIsRejected() {
+    _ = assertDiagnostics(
+        inMethod(
+            """
+                if (1) {
+                }
+        """
+        ), ["RVN2024"])
+}
+
+@test
+fn callingANonMethodIsRejected() {
+    _ = assertDiagnostics(inMethod("        v()", "    val v: float3\n"), ["RVN2030"])
+}
+
+@test
+fn noApplicableOverloadListsTheArgumentTypes() {
+    let diagnostic = single(assertDiagnostics(inMethod("        var x = dot(1, true)"), ["RVN2031"]))
+
+    expectContains("dot", diagnostic.message)
+}
+
+@test
+fn wrongArgumentCountIsReported() {
+    _ = assertDiagnostics(
+        """
+        package A
+
+        shader S {
+            func Take(value: int) { }
+
+            func Use() {
+                Take()
+            }
+        }
+
+        """, ["RVN2033"])
+}
+
+@test
+fn assigningToAValIsRejected() {
+    _ = assertDiagnostics(
+        inMethod(
+            """
+                val fixed = 1
+                fixed = 2
+        """
+        ), ["RVN2040"])
+}
+
+@test
+fn assigningToAGetterOnlyPropertyIsRejected() {
+    _ = assertDiagnostics(
+        """
+        package A
+
+        shader S {
+            var backing: int
+
+            var readable: int {
+                get => backing
+            }
+
+            func Use() {
+                readable = 1
+            }
+        }
+
+        """, ["RVN2040"])
+}
+
+@test
+fn returningAValueFromAVoidMethodIsRejected() {
+    _ = assertDiagnostics(inMethod("        return 1"), ["RVN2042"])
+}
+
+@test
+fn returningNothingFromATypedMethodIsRejected() {
+    _ = assertDiagnostics(
+        """
+        package A
+
+        shader S {
+            func Get(): int {
+                return
+            }
+        }
+
+        """, ["RVN2043"])
+}
+
+@test
+fn indexingANonIndexableValueIsRejected() {
+    // groupshared, because a plain `val flag: bool` is a binding and a binding cannot hold a
+    // boolean (RVN2137) — which would be a second diagnostic this test is not about.
+    assertDiagnostics(inMethod("        var x = flag[0]", "    groupshared var flag: bool\n"), ["RVN2044"])
+}
+
+@test
+fn iteratingANonSequenceIsRejected() {
+    _ = assertDiagnostics(
+        inMethod(
+            """
+                for (i in 42) {
+                }
+        """
+        ), ["RVN2045"])
+}
+
+@test
+fn duplicateMembersAreReportedOnTheSecondDeclaration() {
+    _ = assertDiagnostics(
+        """
+        package A
+
+        shader S {
+            val value: int
+            val value: float
+        }
+
+        """, ["RVN2001"])
+}
+
+@test
+fn duplicateMethodSignaturesAreReportedButOverloadsAreNot() {
+    assertNoDiagnostics(
+        """
+        package A
+
+        shader S {
+            func Take(value: int) { }
+            func Take(value: float) { }
+        }
+
+        """
+    )
+
+    assertDiagnostics(
+        """
+        package A
+
+        shader S {
+            func Take(value: int) { }
+            func Take(value: int) { }
+        }
+
+        """, ["RVN2001"])
+}
+
+@test
+fn duplicateLocalsAreReported() {
+    _ = assertDiagnostics(
+        inMethod(
+            """
+                val x = 1
+                val x = 2
+        """
+        ), ["RVN2001"])
+}
+
+@test
+fn aFieldWithNeitherTypeNorInitializerIsReported() {
+    _ = assertDiagnostics(
+        """
+        package A
+
+        shader S {
+            val lonely
+        }
+
+        """, ["RVN2006"])
+}
+
+@test
+fn cyclicInheritanceIsReportedRatherThanLooping() {
+    _ = assertDiagnostics(
+        """
+        package A
+
+        struct First : Second { }
+
+        struct Second : First { }
+
+        """, ["RVN2007"])
+}
+
+@test
+fn wrongTypeArgumentCountIsReported() {
+    _ = assertDiagnostics(
+        """
+        package A
+
+        struct Box<T> {
+            val value: T
+        }
+
+        shader S {
+            val bad: Box<int, float>
+        }
+
+        """, ["RVN2004"])
+}
+
+@test
+fn aTypeUsedAsAValueIsReported() {
+    _ = assertDiagnostics(inMethod("        var x = float3 + 1"), ["RVN2013"])
+}
+
+@test
+fn selfOutsideATypeWouldBeReported() {
+    // `base` in a type with no base type is the reachable form of this check.
+    assertDiagnostics(
+        """
+        package A
+
+        shader S {
+            func Use() {
+                var x = base
+            }
+        }
+
+        """, ["RVN2015"])
+}
+
+@test
+fn oneMistakeProducesOneDiagnostic() {
+    // The error type absorbs downstream uses instead of cascading.
+    let diagnostics = diagnose(
+        inMethod(
+            """
+                var x = missing
+                var y = x + 1
+                var z = y * 2f
+        """
+        )
+    )
+
+    single(diagnostics)
+}
+
+/// <summary>
+///     A boolean binding is refused — <c>RVN2137</c>.
+/// </summary>
+/// <remarks>
+///     The corpus input is <c>[D] val UseSoftKnee: bool = true</c>: an unrecognised attribute
+///     where <c>[Permutation]</c> was written, so the key stopped being folded and became a
+///     uniform. SPIR-V allows <c>OpTypeBool</c> only in storage classes that are not externally
+///     visible, and the emitted module said
+///     <c>%…PerMaterialUniforms = OpVariable %… Uniform</c> over a block containing one.
+/// </remarks>
+@test
+fn aBooleanBindingIsRefused() {
+    let diagnostic = single(
+        assertDiagnostics(inMethod("        var x = flag", "    var flag: bool\n"), ["RVN2137"])
+    )
+
+    expectContains("flag", diagnostic.message)
+    expectContains("[Permutation]", diagnostic.message)
+    assertEqualCs(DiagnosticSeverity.Error, diagnostic.severity)
+}
+
+/// <summary>
+///     A boolean reached through a struct or an array is refused too.
+/// </summary>
+/// <remarks>
+///     The validator's complaint is about the block, and a <c>bool</c> reaches the block as a
+///     member just as easily as by being the field's own type. Checking only the field's type
+///     would have left the same invalid module one <c>struct</c> away.
+/// </remarks>
+@test(arguments: ["    var flags: Flags\n", "    var flags: Flags[4]\n"])
+fn aBooleanInsideABindingsTypeIsRefused(_ members: String) {
+    _ = assertDiagnostics(
+        """
+        package A
+
+        struct Flags {
+            var enabled: bool
+        }
+
+        shader S {
+        \(members)
+            func Probe() {
+            }
+        }
+
+        """, ["RVN2137"])
+}
+
+/// <summary>
+///     The two places a boolean is still legal: a <c>[Permutation]</c> key and
+///     <c>groupshared</c>.
+/// </summary>
+/// <remarks>
+///     Worth asserting rather than assuming, because the shipped library holds some thirty
+///     boolean permutation keys and a rule written one predicate too wide would have refused
+///     every one of them. A key is folded at every use and never reaches a storage class;
+///     workgroup storage is one of the classes SPIR-V names as allowed.
+/// </remarks>
+@test(arguments: ["    [Permutation] val Flag: bool = true\n", "    groupshared var flag: bool\n"])
+fn aBooleanThatIsNotABindingIsAllowed(_ members: String) {
+    assertNoDiagnostics(
+        """
+        package A
+
+        shader S {
+        \(members)
+            func Probe() {
+            }
+        }
+
+        """
+    )
+}
+
+/// <summary>
+///     Reading a property whose <em>setter</em> closes the ring is not a cycle, and a check that
+///     added an edge to both accessors would say it was.
+/// </summary>
+/// <remarks>
+///     ⚠ The one over-approximation this check had to avoid. An edge per accessor is cheaper and
+///     turns a legal shader into a hard error, which is a worse failure than the one being fixed:
+///     an author cannot suppress it and cannot see why it is wrong.
+/// </remarks>
+@test
+fn aReferenceIsAnEdgeToTheAccessorItRuns() {
+    assertNoDiagnostics(
+        """
+        package A
+
+        struct S {
+            var backing: float
+
+            var P: float {
+                get => backing
+                set => backing = F(value)
+            }
+
+            func F(x: float): float => P * x
+        }
+
+        """
+    )
+}
+
+/// <summary>Two functions calling one shared helper is a diamond and not a cycle.</summary>
+@test
+fn aCallGraphThatMerelyReconvergesIsNotACycle() {
+    assertNoDiagnostics(
+        """
+        package A
+
+        shader S {
+            func Shared(x: float): float => x * 2f
+            func Left(x: float): float => Shared(x)
+            func Right(x: float): float => Shared(x) + Left(x)
+
+            [ComputeShader(1, 1, 1)]
+            func Main() {
+                var total = Right(1f)
+            }
+        }
+
+        """
+    )
+}
+
+/// <summary>
+///     An attribute the compiler does not read is named rather than dropped — <c>RVN2138</c>.
+/// </summary>
+/// <remarks>
+///     A warning, and the reason it is worth one is the corpus input above: dropping an
+///     attribute in silence does not merely fail to add something, it changes what the
+///     declaration <em>is</em>. <c>[D]</c> where <c>[Permutation]</c> was meant turns a
+///     compile-time key into a uniform, and every variant of the shader collapses into one.
+/// </remarks>
+@test
+fn anUnrecognisedAttributeIsReported() {
+    let diagnostic = single(
+        assertDiagnostics(
+            """
+        package A
+
+        shader S {
+            [Permuation] val Flag: uint = 1u
+
+            func Probe() {
+            }
+        }
+
+        """, ["RVN2138"])
+    )
+
+    expectContains("Permuation", diagnostic.message)
+    assertEqualCs(DiagnosticSeverity.Warning, diagnostic.severity)
+}
+
+/// <summary>An attribute on a parameter is swept too, which is where a [Semantic] is written.</summary>
+@test
+fn anUnrecognisedAttributeOnAParameterIsReported() {
+    _ = assertDiagnostics(
+        """
+        package A
+
+        shader S {
+            func Probe([Semantics("POSITION")] position: float4) {
+            }
+        }
+
+        """, ["RVN2138"])
+}
+
+/// <summary>Every name the compiler does read stays quiet.</summary>
+@test
+fn theRecognisedAttributesAreNotReported() {
+    assertNoDiagnostics(
+        """
+        package A
+
+        shader S {
+            [Permutation] val Flag: bool = true
+            [PerFrame] var time: float
+            [PushConstant] var offset: float4
+
+            [ComputeShader(8, 8, 1)]
+            func Main([Semantic("SV_DispatchThreadID")] id: uint3) {
+            }
+        }
+
+        """
+    )
+}
+
+/// <summary>
+///     Calling a namespace is reported — <c>RVN2030</c>.
+/// </summary>
+/// <remarks>
+///     <para>
+///         The second corpus input, <c>val over = Vixen(1, 1, 1, 1)</c>. It bound with nothing
+///         reported because a namespace answers <c>ErrorTypeSymbol</c> when asked for its type —
+///         it has no type, and there is nothing else to answer — so <c>BindInvocation</c>'s
+///         guard against reporting a callee something has <em>already</em> complained about read
+///         it as one.
+///     </para>
+///     <para>
+///         What came out the far end was a <c>val</c> bound to a void-typed value and
+///         <c>OpConstantNull %void</c>, which is invalid however it is reached — <c>void</c> is
+///         the one type with no null value.
+///     </para>
+/// </remarks>
+@test
+fn callingANamespaceIsReported() {
+    let diagnostic = single(
+        assertDiagnostics(
+            """
+        package Vixen.Test
+
+        shader S {
+            func Probe() {
+                val over = Vixen(1, 1, 1, 1)
+            }
+        }
+
+        """, ["RVN2030"])
+    )
+
+    expectContains("Vixen", diagnostic.message)
+    assertEqualCs(DiagnosticSeverity.Error, diagnostic.severity)
+}
+
+/// <summary>
+///     A signature that reaches its own type through an array size is <c>RVN2005</c>, not a
+///     stack overflow.
+/// </summary>
+/// <remarks>
+///     <para>
+///         ⚠ **These bind and nothing more.** <see cref="SemanticTestBase.Diagnose" /> stops at
+///         the semantic model, which is where the cycle lives; taking them through codegen would
+///         add nothing and the pre-fix behaviour was not a failing assertion but the CLR ending
+///         the process at the guard page, with no thread left to report anything. That is also
+///         why the fuzz harness found this and could not write it down.
+///     </para>
+///     <para>
+///         Four routes rather than one, because the guard is keyed by the symbol and so closes
+///         the family: a return type, a parameter type, two signatures sizing arrays by each
+///         other, and a <c>val</c> parameter sizing its own type. All four went to the guard
+///         page before, and all four now name the symbol they are circular through.
+///     </para>
+/// </remarks>
+@test
+fn aReturnTypeSizedByItsOwnCallIsCircular() {
+    let diagnostics = diagnose(
+        """
+        package P
+
+        shader S {
+            func F(): float[F()] {
+                return 1f
+            }
+        }
+
+        """
+    )
+
+    let circular = single(diagnostics, { $0.id == "RVN2005" })
+    expectContains("F", circular.message)
+    assertEqualCs(DiagnosticSeverity.Error, circular.severity)
+}
+
+@test
+fn aParameterTypeSizedByItsOwnCallIsCircular() {
+    let diagnostics = diagnose(
+        """
+        package P
+
+        shader S {
+            func F(x: float[F(1f)]): float {
+                return 1f
+            }
+        }
+
+        """
+    )
+
+    let circular = single(diagnostics, { $0.id == "RVN2005" })
+    expectContains("x", circular.message)
+}
+
+@test
+fn twoReturnTypesSizedByEachOtherAreCircular() {
+    let diagnostics = diagnose(
+        """
+        package P
+
+        shader S {
+            func A(): float[B()] {
+                return 1f
+            }
+
+            func B(): float[A()] {
+                return 1f
+            }
+        }
+
+        """
+    )
+
+    expectContains(diagnostics, { $0.id == "RVN2005" })
+}
+
+@test
+fn aValueParameterSizedByItselfIsCircular() {
+    let diagnostics = diagnose(
+        """
+        package P
+
+        shader S<val N: int[N]> {
+            [FragmentShader]
+            func Main(): float4 {
+                return float4(0f, 0f, 0f, 1f)
+            }
+        }
+
+        """
+    )
+
+    let circular = single(diagnostics, { $0.id == "RVN2005" })
+    expectContains("N", circular.message)
+}
+
+/// <summary>
+///     A struct whose storage reaches itself is <c>RVN2008</c>, and the message carries the
+///     route rather than the name.
+/// </summary>
+/// <remarks>
+///     <para>
+///         ⚠ <b>The pre-fix behaviour was not a wrong diagnostic but no diagnostic at all</b>,
+///         and then, for anything that actually used the type, a stack overflow in
+///         <c>SpirvTypes.Type</c> — the CLR ending the process at the guard page with nothing
+///         left to report it. <c>RVN2005</c> could not catch it because resolution terminates:
+///         <c>var f: T</c> resolves to <c>T</c> in one step and is perfectly well-defined. It is
+///         the <em>size</em> that does not exist, which is a question nothing asked until the
+///         backend asked it.
+///     </para>
+///     <para>
+///         These bind and nothing more, for the reason the <c>RVN2005</c> group above gives:
+///         the error is in the semantic model, and taking them through codegen is what used to
+///         kill the test host.
+///     </para>
+/// </remarks>
+@test
+fn aStructContainingItselfCannotBeLaidOut() {
+    let diagnostics = diagnose(
+        """
+        package P
+
+        struct T {
+            var f: T
+        }
+
+        """
+    )
+
+    let recursive = single(diagnostics, { $0.id == "RVN2008" })
+    assertEqualCs(DiagnosticSeverity.Error, recursive.severity)
+    expectContains("P.T", recursive.message)
+    expectContains("T.f: P.T", recursive.message)
+}
+
+/// <summary>
+///     The case the message exists for: neither declaration is wrong by itself, so naming only
+///     one of them would send the author to a file where nothing looks amiss.
+/// </summary>
+@test
+fn aCycleThroughASecondStructNamesTheWholeRoute() {
+    let diagnostics = diagnose(
+        """
+        package P
+
+        struct A {
+            var b: B
+        }
+
+        struct B {
+            var a: A
+        }
+
+        """
+    )
+
+    let fromA = single(diagnostics, { $0.id == "RVN2008" && $0.message.contains("'P.A'") })
+    expectContains("A.b: P.B → B.a: P.A", fromA.message)
+
+    // Both declarations are reported, because either one is a place the cycle can be broken.
+    expectContains(diagnostics, { $0.id == "RVN2008" && $0.message.contains("'P.B'") })
+}
+
+/// <summary>
+///     An array of the type is the same infinity by a different route — <c>T[4]</c> is four
+///     <c>T</c>s laid out end to end — so the walk goes through the element type.
+/// </summary>
+@test(arguments: [("var f: T[4]", "T.f: P.T[4]"), ("var f: T[2][3]", "T.f: P.T[3][2]")])
+fn aFixedSizeArrayOfTheTypeIsTheSameInfinity(_ field: String, _ route: String) {
+    let diagnostics = diagnose(
+        """
+        package P
+
+        struct T {
+            \(field)
+        }
+
+        """
+    )
+
+    let recursive = single(diagnostics, { $0.id == "RVN2008" })
+    expectContains(route, recursive.message)
+}
+
+/// <summary>An array of a struct that contains one is caught for the same reason.</summary>
+@test
+fn anArrayOfAStructThatContainsTheTypeIsCaught() {
+    let diagnostics = diagnose(
+        """
+        package P
+
+        struct A {
+            var b: B[2]
+        }
+
+        struct B {
+            var a: A
+        }
+
+        """
+    )
+
+    let fromA = single(diagnostics, { $0.id == "RVN2008" && $0.message.contains("'P.A'") })
+    expectContains("A.b: P.B[2] → B.a: P.A", fromA.message)
+}
+
+/// <summary>
+///     A generic that holds itself has no fixed point to stop monomorphisation at, whether the
+///     argument repeats or grows — so the comparison is on the definition rather than on the
+///     constructed type.
+/// </summary>
+@test(arguments: ["var next: Node<T>", "var next: Node<Node<T>>"])
+fn aGenericStructThatHoldsItselfIsCaught(_ field: String) {
+    let diagnostics = diagnose(
+        """
+        package P
+
+        struct Node<T> {
+            \(field)
+        }
+
+        """
+    )
+
+    single(diagnostics, { $0.id == "RVN2008" })
+}
+
+/// <summary>
+///     Reaching yourself through somebody else's type argument. Only the <em>substituted</em>
+///     member closes this — <c>B</c>'s field reads <c>T</c> in its own declaration — which is
+///     why the walk reads the constructed type's members rather than the definition's.
+/// </summary>
+@test
+fn aCycleThroughATypeArgumentIsCaught() {
+    let diagnostics = diagnose(
+        """
+        package P
+
+        struct A {
+            var b: B<A>
+        }
+
+        struct B<T> {
+            var t: T
+        }
+
+        """
+    )
+
+    let recursive = single(diagnostics, { $0.id == "RVN2008" })
+    expectContains("A.b: P.B<P.A> → B.t: P.A", recursive.message)
+}
+
+/// <summary>
+///     A value's storage is its bases' fields then its own, so a base whose field is of the
+///     derived type is the same cycle — and it is not <c>RVN2007</c>, because nothing here
+///     inherits from itself.
+/// </summary>
+@test
+fn aCycleClosedThroughAnInheritedFieldIsCaught() {
+    let diagnostics = diagnose(
+        """
+        package P
+
+        struct A: B {
+        }
+
+        struct B {
+            var a: A
+        }
+
+        """
+    )
+
+    let recursive = single(diagnostics, { $0.id == "RVN2008" })
+    expectContains("'P.A'", recursive.message)
+    expectDoesNotContain(diagnostics, { $0.id == "RVN2007" })
+}
+
+/// <summary>
+///     ⚠ <b>What must not be caught.</b> Nesting one struct inside two others, and instantiating
+///     a generic with an instantiation of itself, are both finite — the check has to distinguish
+///     "reaches the same definition twice on one path" from "reaches it twice in the module".
+/// </summary>
+/// <remarks>
+///     Raven has no pointer and no reference, so there is no legal self-reference to admit here.
+///     The nearest shape is <c>Buffer&lt;T&gt;</c>, which is an indirection — but it is a
+///     descriptor, and a descriptor may only be a shader field (<c>RVN2053</c>), so a struct can
+///     never hold one in the first place.
+/// </remarks>
+@test
+fn aTypeReachedTwiceByDifferentRoutesIsNotACycle() {
+    assertNoDiagnostics(
+        """
+        package P
+
+        struct Leaf {
+            var x: float
+        }
+
+        struct Box<T> {
+            var value: T
+        }
+
+        struct Top {
+            var direct: Leaf
+            var boxed: Box<Leaf>
+            var twice: Box<Box<Leaf>>
+            var many: Leaf[4]
+        }
+
+        """
+    )
+}
+
+/// <summary>
+///     A member taken of a method group is reported rather than swallowed — <c>RVN2011</c>.
+/// </summary>
+/// <remarks>
+///     <para>
+///         ⚠
+///         <b>
+///             A method group is the one receiver typed as an error without an error having
+///             been reported
+///         </b>
+///         , so the guard that suppresses a cascade from an already-reported
+///         receiver used to swallow it — the same shape as <c>RVN2030</c> and a namespace, and
+///         found the same way. <c>min.y</c> is one token away from <c>scale.y</c>, and it
+///         compiled with nothing reported at all: the <c>val</c> took a void type, the multiply
+///         around it took a void result, and the SPIR-V emitter wrote <c>OpFMul %void</c>.
+///     </para>
+///     <para>
+///         <c>Corpus/raven/431a0d0b2f2420d6.bin</c>, <c>dc5d446954c9cf71.bin</c> and
+///         <c>f6f5082753f2dd15.bin</c> are the three nightly findings this one line closes, and
+///         the first two are the pair that named the fault: <c>OpFMul</c> with a non-float
+///         result and <c>OpIMul</c> with a non-int one, from the same expression, which is what
+///         says the opcode came from the operands and the result type from nothing.
+///     </para>
+/// </remarks>
+@test
+fn aMemberOfAMethodGroupIsReported() {
+    let diagnostic = single(assertDiagnostics(inMethod("        var x = min.y"), ["RVN2011"]))
+
+    expectContains("min", diagnostic.message)
+    expectContains("'y'", diagnostic.message)
+}
+
+/// <summary>An empty collection literal has no element type to infer — <c>RVN2140</c>.</summary>
+/// <remarks>
+///     ⚠ Every position that asks what <c>[]</c> is already rejected it, which is why this took
+///     a fuzzer to find: the survivor was <c>[]</c> as an expression statement, where nothing
+///     asks. It bound to <c>?[0]</c>, and the emitter wrote <c>OpCompositeConstruct %void</c> —
+///     <c>Corpus/raven/9352e56acef97227.bin</c>.
+/// </remarks>
+@test
+fn anEmptyCollectionLiteralIsReported() {
+    let diagnostic = single(assertDiagnostics(inMethod("        []"), ["RVN2140"]))
+
+    expectContains("[]", diagnostic.message)
+}
+
+/// <summary>
+///     The fold <c>((v % n) + n) % n</c> and a negated dividend, which are written for a number below nought,
+///     whose signed remainder Vulkan leaves undefined.
+/// </summary>
+/// <remarks>
+///     ⚠ The first is <c>Math.Address</c> and five texture kernels before Patina #248: an NVIDIA driver
+///     answered <c>-1 % 6</c> as 3, so a Worley lattice of six cells hashed the wrong cell left of the origin,
+///     and nothing baking at a power of two could see it.
+/// </remarks>
+@test(arguments: ["        val r = ((v % n) + n) % n", "        val r = (n + v % n) % n", "        val r = (v % n - n) % n", "        val r = -v % n", "        val r = (int2(v, v) % int2(n, n) + int2(n, n)) % int2(n, n)"])
+fn aSignedRemainderOfADividendWrittenToBeNegativeIsReported(_ body: String) {
+    let diagnostic = single(
+        assertDiagnostics(inMethod(body, "    val v: int\n    val n: int\n"), ["RVN2146"])
+    )
+
+    expectContains("Math.Wrap", diagnostic.message)
+}
+
+/// <summary>
+///     The same fold written as statements, which ends in <c>%=</c> on a plain name: the binary rule looks at the
+///     dividend's form, and a compound's dividend is the target (Patina #267).
+/// </summary>
+@test(arguments: ["        var r = v % n\n        r += n\n        r %= n", "        var r = v % n + n\n        r %= n", "        var r = v\n        r = -r\n        r %= n", "        var r = 0\n        r = v % n\n        r -= n\n        r %= n"])
+fn aCompoundRemainderOfALocalWrittenToBeNegativeIsReported(_ body: String) {
+    let diagnostic = single(
+        assertDiagnostics(inMethod(body, "    val v: int\n    val n: int\n"), ["RVN2146"])
+    )
+
+    expectContains("Math.Wrap", diagnostic.message)
+}
+
+/// <summary>
+///     Each form that stands alone as a statement, evaluates, and leaves nothing behind.
+/// </summary>
+/// <remarks>
+///     ⚠ The <c>Probe</c> body is one statement, so this is the whole method: an expression
+///     statement is the only position in the language where nothing asks what a value is for,
+///     which is the same hole <c>RVN2140</c> came out of.
+/// </remarks>
+@test(arguments: ["        v", "        v + 1f", "        v == 1f", "        -v", "        float3(v, v, v)", "        v > 0f ? 1f : 2f"])
+fn anExpressionStatementThatDoesNothingIsReported(_ body: String) {
+    _ = single(assertDiagnostics(inMethod(body, "    val v: float\n"), ["RVN2141"]))
+}
+
+/// <summary>
+///     The layout that made this a miscompile rather than a curiosity: a sum broken over two
+///     lines with the operator leading the second.
+/// </summary>
+/// <remarks>
+///     <para>
+///         ⚠
+///         <b>
+///             This is <c>Raven/Library/Pipeline/ClusterRaster.rvn</c> before <c>852bcca0</c>,
+///             and <c>Terrain/GrassScatter.rvn</c> and <c>Terrain/Impostor.rvn</c> before this
+///             commit.
+///         </b>
+///         A newline ends a statement (README § Line breaks), so the two lines are
+///         <c>total = total</c> — a legal assignment that stores what it just loaded — and a
+///         unary <c>+</c> nobody reads. Every one of the three compiled clean, dispatched, and
+///         produced geometry that did not move: the shipped <c>GrassScatter.comp.spv</c> holds
+///         the jitter term as an <c>OpFMul</c> with no consumer.
+///     </para>
+///     <para>
+///         ⚠ <b>The mirror layout was already an error, which is what hid this one.</b>
+///         Trailing the operator is <c>RVN1001</c>, "expected an expression, found end of
+///         line" — so the arrangement an author reaches for once that is refused is the one
+///         that said nothing.
+///     </para>
+/// </remarks>
+@test
+fn aSumContinuedOntoTheNextLineIsReported() {
+    let diagnostic = single(
+        assertDiagnostics(
+            inMethod(
+                """
+                var total = 0f
+                total = total
+                    + v
+        """,
+                "    val v: float\n"
+            ), ["RVN2141"])
+    )
+
+    expectContains("newline ends a statement", diagnostic.message)
+}
+
+/// <summary>
+///     A range whose ends share no type is reported rather than defaulted to <c>int</c>.
+/// </summary>
+/// <remarks>
+///     The companion to <c>SpirvValidationTests</c>'s converted-endpoints row: where a common
+///     type exists both ends are converted to it, and where none does the range is not quietly
+///     given an element type neither end could produce.
+/// </remarks>
+@test
+fn aRangeWhoseEndsHaveNoCommonTypeIsReported() {
+    single(assertDiagnostics(inMethod("        for (i in true .. 4) {\n        }"), ["RVN2020"]))
+}
+
+/// <summary>
+///     A <c>func</c>, a <c>const val</c>, a <c>var</c>, an <c>init</c> and an <c>operator</c>,
+///     each written at package level, each named for what it is.
+/// </summary>
+/// <remarks>
+///     <para>
+///         ⚠ Every one of these parsed clean and reported nothing at all before <c>RVN2054</c>.
+///         The compilation unit and a type body share one <c>ParseMemberDeclaration</c>, so the
+///         syntax is real; <c>Compilation.EnsureDeclarations</c> kept the members
+///         <c>TypeDeclarationInfo.From</c> yields a type for and dropped these without a word.
+///         The body was never bound, so an undefined name inside it was silent too — see
+///         <see cref="A_body_at_package_level_is_reported_at_the_declaration_not_inside_it" />.
+///     </para>
+///     <para>
+///         An error rather than a warning: a namespace in this language holds namespaces and
+///         types and nothing else, so a declaration here is not merely unusual, it is
+///         unreachable — a call to it is <c>RVN2010</c> at the call site, which points at the
+///         one line that was right.
+///     </para>
+/// </remarks>
+// ⚠ Every arm of the naming switch is exercised, this one included: they are reachable
+// because the parser reaches them, not because a grammar for files was ever written.
+@test(arguments: [("func Luminance(c: float3): float {\n    return c.x\n}", "Luminance", "function"), ("const val Bias = 0.5f", "Bias", "value"), ("var counter: int", "counter", "variable"), ("init() {\n}", "init", "constructor"), ("var exposure: float {\n    get => 1f\n}", "exposure", "property"), ("float operator +(a: float, b: float) {\n    return a\n}", "+", "operator")])
+fn aMemberAtPackageLevelIsReported(_ member: String, _ name: String, _ kind: String) {
+    let diagnostic = single(assertDiagnostics("package A\n\n\(member)\n\nshader S {\n}\n", ["RVN2054"]))
+
+    expect(diagnostic.isError)
+    expectContains(name, diagnostic.message)
+    expectContains(kind, diagnostic.message)
+}
+
+/// <summary>
+///     The report lands on the declaration, and the body it would have had is not bound.
+/// </summary>
+/// <remarks>
+///     This is the half that was the bug rather than the half that is the rule. The undefined
+///     name below is what the author would have been told about had the function been anywhere
+///     the language can hold one; here they are told the function itself has nowhere to be,
+///     which is the thing to fix first and the only thing worth saying twice.
+/// </remarks>
+@test
+fn aBodyAtPackageLevelIsReportedAtTheDeclarationNotInsideIt() {
+    let diagnostic = single(
+        assertDiagnostics(
+            """
+        package A
+
+        func Luminance(c: float3): float {
+            return nrmalize(c).x
+        }
+
+        shader S {
+        }
+
+        """, ["RVN2054"])
+    )
+
+    expectContains("Luminance", diagnostic.message)
+}
+
+/// <summary>
+///     A shader, a struct, a protocol and an enum are what a file <em>does</em> hold, and a
+///     member inside any of them is where a member goes.
+/// </summary>
+@test
+fn theFourTypeDeclarationsAreNotReported() {
+    _ = compileClean(
+        """
+        package A
+
+        enum Mode {
+            Flat,
+            Lit
+        }
+
+        protocol IFeature {
+            func F(): float
+        }
+
+        struct Vertex {
+            var uv: float2
+        }
+
+        shader S: IFeature {
+            const val Bias = 0.5f
+
+            func F(): float {
+                return Bias
+            }
+        }
+
+        """
+    )
+}
+
+/// <summary>
+///     A resource binding, a groupshared variable, a function and a type named after a GLSL
+///     built-in are refused — the four shapes that reach GLSL's file scope.
+/// </summary>
+/// <remarks>
+///     <para>
+///         ⚠ <b>The names are real and the rule is a GLSL <em>ES</em> one.</b> Every case here
+///         compiles at <c>#version 450 core</c> and is a redefinition at
+///         <c>#version 320 es</c> — which is why nothing saw it until the library met an ES
+///         front end, and why the check cannot live in a backend that emits desktop GLSL.
+///     </para>
+///     <para>
+///         <c>average</c> is the one that was shipped: <c>AutoExposure.rvn</c> declared
+///         <c>var average: RWTexture2D&lt;float4&gt;</c> and its cross-compiled GLSL ES was
+///         <c>'average' : redefinition</c> with exactly one <c>average</c> in the file. It is in
+///         <c>GL_EXT_shader_integer_functions2</c>, which glslang puts in the ESSL 3.10 table
+///         whether the extension is enabled or not, and which desktop GLSL 4.5 does not have at
+///         all — so the table this rule reads has to be the union over dialects.
+///     </para>
+/// </remarks>
+@test(arguments: ["shader S {\n    [Format(\"r32f\")] var average: RWTexture2D<float4>\n}", "shader S {\n    var dot: Texture2D\n}", "shader S {\n    var mix: RWBuffer<float>\n}", "shader S {\n    groupshared var step: float[4]\n}", "shader S {\n    func length(): float => 1f\n}", "struct texture {\n    var v: float\n}"])
+fn aGlobalNamedAfterAGlslBuiltInIsReported(_ declaration: String) {
+    _ = single(assertDiagnostics("package A\n\n\(declaration)\n", ["RVN2142"]))
+}
+
+/// <summary>The message names the identifier and says where a name of it would be legal.</summary>
+@test
+fn theBuiltInNameMessageNamesItAndTheScopeThatWouldBeLegal() {
+    let diagnostic = single(
+        assertDiagnostics(
+            """
+        package A
+
+        shader S {
+            [Format("r32f")] var average: RWTexture2D<float4>
+        }
+
+        """, ["RVN2142"])
+    )
+
+    expectContains("'average'", diagnostic.message)
+    expectContains("struct member", diagnostic.message)
+}
+
+// A method body wrapped in a shader, so the error cases stay readable.
+fn inMethod(_ body: String, _ members: String = "") -> String {
+    return "package A\n\nshader S {\n\(members)\n    func Probe() {\n\(body)\n    }\n}\n"
+}

@@ -1,0 +1,137 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module SemanticModelTests
+
+// Vixen's SemanticModelTests: what a tree means, asked of its semantic
+// model.
+
+import Raven.Binding
+import Raven.Parsing
+import Raven.Syntax
+import SemanticTestSupport
+import Sable.Syntax
+import Sable.Testing
+
+let source = """
+    package Vixen.Test
+
+    shader Lit {
+        var tint: float4
+
+        func Shade(factor: float): float4 {
+            val scaled = tint * factor
+            return scaled
+        }
+    }
+
+    """
+
+@test
+fn getDeclaredSymbolAnswersForEveryDeclarationKind() {
+    let compiled = compile(source)
+    expect(compiled.compilation.getDiagnostics().isEmpty)
+    let model = compiled.model
+    let tree = compiled.tree
+    assertEqual(require(model.getDeclaredSymbol(findNode(tree, .ShaderDeclaration)) as? NamedTypeSymbol).name, "Lit")
+    assertEqual(require(model.getDeclaredSymbol(findNode(tree, .MethodDeclaration)) as? MethodSymbol).name, "Shade")
+    assertEqual(require(model.getDeclaredSymbol(findNode(tree, .Parameter)) as? ParameterSymbol).name, "factor")
+    assertEqual(require(model.getDeclaredSymbol(findNode(tree, .FieldDeclaration)) as? FieldSymbol).name, "tint")
+    let declaration = variableDeclaration(tree, "scaled")
+    let local = require(model.getDeclaredSymbol(declaration) as? LocalSymbol)
+    assertEqual(local.type.toDisplayString(), "float4")
+}
+
+@test
+fn getSymbolInfoResolvesANameToTheMemberItRefersTo() {
+    let compiled = compile(source)
+    expect(compiled.compilation.getDiagnostics().isEmpty)
+    let name = identifier(compiled.tree, "tint", parent: .BinaryExpression)
+    let field = require(compiled.model.getSymbolInfo(name).symbol as? FieldSymbol)
+    assertEqual(field.toDisplayString(), "Vixen.Test.Lit.tint")
+}
+
+@test
+fn getSymbolInfoOnACallResolvesTheChosenOverload() {
+    let compiled = compile("""
+        package A
+
+        shader S {
+            func Use(v: float3) {
+                var d = dot(v, v)
+            }
+        }
+
+        """)
+    expect(compiled.compilation.getDiagnostics().isEmpty)
+    let call = findNode(compiled.tree, .InvocationExpression)
+    let method = require(compiled.model.getSymbolInfo(call).symbol as? MethodSymbol)
+    assertEqual(method.name, "dot")
+    assertEqual(method.methodKind, MethodKind.Intrinsic)
+    assertEqual(method.parameters()[0].type().toDisplayString(), "float3")
+}
+
+@test
+fn getTypeInfoReportsTheExpressionType() {
+    let compiled = compile(source)
+    expect(compiled.compilation.getDiagnostics().isEmpty)
+    let binary = findNode(compiled.tree, .BinaryExpression)
+    assertEqual(compiled.model.getTypeInfo(binary).type?.toDisplayString(), "float4")
+}
+
+@test
+fn queriesAboutUnboundNodesComeBackEmpty() {
+    let compiled = compile(source)
+    let shader = require(ShaderDeclarationSyntax.cast(findNode(compiled.tree, .ShaderDeclaration)))
+    let keyword = shader.keyword
+    assertEqual(keyword.text, "shader")
+    expect(compiled.model.getSymbolInfo(keyword).isEmpty)
+    expect(compiled.model.getDeclaredSymbol(keyword) == none)
+    // And a node nothing was bound for.
+    expect(compiled.model.getSymbolInfo(shader.node).isEmpty)
+}
+
+@test
+fn theSameModelInstanceIsReturnedPerTree() {
+    let compiled = compile(source)
+    expect(compiled.model === compiled.compilation.getSemanticModel(compiled.tree))
+}
+
+@test
+fn compilationDiagnosticsGatherSyntaxDeclarationAndBindingErrors() {
+    // An unresolved type and an undefined name in one file.
+    let tree = RavenSyntaxTree.parse("""
+        package A
+
+        shader S {
+            val value: Missing
+
+            func Use() {
+                var x = alsoMissing
+            }
+        }
+
+        """, path: "Test.rvn")
+    let compilation = Compilation.create("Test", [tree])
+    assertEqual(ids(compilation.getDiagnostics()), ["RVN2002", "RVN2010"])
+}
+
+@test
+fn diagnosticsAreOrderedByPosition() {
+    let diagnostics = diagnose("""
+        package A
+
+        shader S {
+            func Use() {
+                var second = laterMissing
+            }
+
+            func Earlier() {
+                var first = earlierMissing
+            }
+        }
+
+        """)
+    assertEqual(diagnostics.count, 2)
+    expect(diagnostics[0].location.sourceSpan.start < diagnostics[1].location.sourceSpan.start)
+}

@@ -1,0 +1,233 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module ShaderSemanticsTests
+
+// Vixen's ShaderSemanticsTests: entry points, bindings, semantics and the
+// intrinsics a shader is bound with.
+
+import Raven.Binding
+import SemanticTestSupport
+import Sable.Testing
+
+fn method(_ type: TypeSymbol, _ name: String) -> MethodSymbol {
+    return require(member(type, name) as? MethodSymbol)
+}
+
+fn field(_ type: TypeSymbol, _ name: String) -> FieldSymbol {
+    return require(member(type, name) as? FieldSymbol)
+}
+
+@test
+fn stageAttributesMarkEntryPoints() {
+    let compilation = compileClean("""
+        package A
+
+        shader Lit {
+            [VertexShader]
+            func Vertex(position: float3): float4 {
+                return float4(position, 1)
+            }
+
+            [FragmentShader]
+            func Fragment(): float4 {
+                return float4(1, 1, 1, 1)
+            }
+
+            func Helper(): float {
+                return 1
+            }
+        }
+
+        """)
+    let shader = findType(compilation, "Lit")
+    assertEqual(method(shader, "Vertex").stage(), ShaderStage.Vertex)
+    assertEqual(method(shader, "Fragment").stage(), ShaderStage.Fragment)
+    assertEqual(method(shader, "Helper").stage(), ShaderStage.None)
+    let entryPoints = compilation.getEntryPoints()
+    assertEqual(entryPoints.count, 2)
+    expect(entryPoints.contains(where: { $0.stage() == .Vertex }))
+}
+
+@test
+fn twoEntryPointsForOneStageAreRejected() {
+    _ = assertDiagnostics("""
+        package A
+
+        shader Lit {
+            [VertexShader]
+            func First(): float4 {
+                return float4(0, 0, 0, 1)
+            }
+
+            [VertexShader]
+            func Second(): float4 {
+                return float4(0, 0, 0, 1)
+            }
+        }
+
+        """, ["RVN2050"])
+}
+
+@test
+fn aGenericEntryPointIsRejected() {
+    _ = assertDiagnostics("""
+        package A
+
+        shader Lit {
+            [VertexShader]
+            func Vertex<T>(value: T): float4 {
+                return float4(0, 0, 0, 1)
+            }
+        }
+
+        """, ["RVN2051"])
+}
+
+@test
+fn aStageAttributeOutsideAShaderIsRejected() {
+    _ = assertDiagnostics("""
+        package A
+
+        struct Helpers {
+            [VertexShader]
+            func Vertex(): float4 {
+                return float4(0, 0, 0, 1)
+            }
+        }
+
+        """, ["RVN2052"])
+}
+
+@test
+fn shaderFieldsAreClassifiedAsBindings() {
+    let compilation = compileClean("""
+        package A
+
+        shader Lit {
+            const val Bias = 0.001
+            var tint: float4
+            var albedo: Texture2D
+            var linearSampler: Sampler
+        }
+
+        """)
+    let shader = findType(compilation, "Lit")
+    assertEqual(field(shader, "tint").resourceKind(), ResourceKind.Uniform)
+    assertEqual(field(shader, "albedo").resourceKind(), ResourceKind.Texture)
+    assertEqual(field(shader, "linearSampler").resourceKind(), ResourceKind.Sampler)
+    // A compile-time constant is folded, not bound.
+    assertEqual(field(shader, "Bias").resourceKind(), ResourceKind.None)
+}
+
+@test
+fn aResourceOutsideAShaderIsRejected() {
+    _ = assertDiagnostics("""
+        package A
+
+        struct Material {
+            var albedo: Texture2D
+        }
+
+        """, ["RVN2053"])
+}
+
+@test
+fn textureSamplingBindsToTheBuiltInMethod() {
+    assertNoDiagnostics("""
+        package A
+
+        shader Lit {
+            var albedo: Texture2D
+            var linearSampler: Sampler
+
+            [FragmentShader]
+            func Fragment(uv: float2): float4 {
+                return albedo.Sample(linearSampler, uv)
+            }
+        }
+
+        """)
+}
+
+@test
+fn stageIoSemanticsAreReadOffDeclarations() {
+    let compilation = compileClean("""
+        package A
+
+        shader Lit {
+            [Semantic("WORLD")]
+            var world: mat4
+
+            [FragmentShader]
+            [Semantic("SV_Target")]
+            func Fragment([Semantic("TEXCOORD0")] uv: float2): float4 {
+                return float4(uv, 0, 1)
+            }
+        }
+
+        """)
+    let shader = findType(compilation, "Lit")
+    assertEqual(field(shader, "world").semanticName(), "WORLD")
+    let fragment = method(shader, "Fragment")
+    assertEqual(fragment.semanticName(), "SV_Target")
+    // A parameter carries its semantic inline.
+    require(fragment.parameters().count == 1)
+    assertEqual(fragment.parameters()[0].semanticName(), "TEXCOORD0")
+}
+
+@test
+fn intrinsicsAreInScopeWithoutAnImport() {
+    expect(!Intrinsics.lookup("dot").isEmpty)
+    expect(!Intrinsics.lookup("normalize").isEmpty)
+    expect(!Intrinsics.lookup("mul").isEmpty)
+    expect(Intrinsics.lookup("definitelyNotAnIntrinsic").isEmpty)
+    assertNoDiagnostics("""
+        package A
+
+        shader Lit {
+            func Shade(normal: float3, light: float3): float {
+                return saturate(dot(normalize(normal), normalize(light)))
+            }
+        }
+
+        """)
+}
+
+@test
+fn aRealisticShaderBindsWithNoDiagnostics() {
+    let compilation = compileClean("""
+        package Vixen.Shaders
+
+        shader Lambert {
+            const val Ambient = 0.1
+
+            var world: mat4
+            var lightDirection: float3
+            var baseColor: float4
+            var albedo: Texture2D
+            var albedoSampler: Sampler
+
+            func Diffuse(normal: float3): float {
+                val ndotl = dot(normalize(normal), normalize(-lightDirection))
+                return max(ndotl, Ambient)
+            }
+
+            [VertexShader]
+            func Vertex(position: float3): float4 {
+                return world * float4(position, 1)
+            }
+
+            [FragmentShader]
+            func Fragment(normal: float3, uv: float2): float4 {
+                val sampled = albedo.Sample(albedoSampler, uv)
+                return float4(sampled.rgb * baseColor.rgb * Diffuse(normal), sampled.a)
+            }
+        }
+
+        """)
+    let shader = findType(compilation, "Lambert")
+    assertEqual(shader.typeKind, TypeKind.Shader)
+    assertEqual(compilation.getEntryPoints().count, 2)
+    assertEqual(method(shader, "Fragment").returnType().toDisplayString(), "float4")
+}

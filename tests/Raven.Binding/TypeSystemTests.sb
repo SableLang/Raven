@@ -1,0 +1,206 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module TypeSystemTests
+
+// Vixen's TypeSystemTests and EnumValueTests: the built-in types, their
+// conversions and identity, and an enum's and a const's values.
+
+import Raven.Binding
+import SemanticTestSupport
+import Sable.Testing
+
+@test(arguments: [("int", TypeKind.Scalar), ("float", .Scalar), ("float3", .Vector), ("mat3x4", .Matrix), ("Texture2D", .Resource)])
+fn builtInTypesAreResolvableByName(_ name: String, _ expected: TypeKind) {
+    let type = require(BuiltInTypes.lookup(name))
+    assertEqual(type.typeKind, expected)
+}
+
+@test(arguments: ["mat2x2", "mat3x3", "mat4x4"])
+fn squareMatricesHaveNoNxNSpelling(_ name: String) {
+    expect(BuiltInTypes.lookup(name) == none)
+}
+
+@test
+fn mat4x4IsNotAType() {
+    let diagnostics = assertDiagnostics("""
+        package A
+
+        shader S {
+            var m: mat4x4
+        }
+
+        """, ["RVN2002"])
+    require(diagnostics.count == 1)
+    expect(diagnostics[0].message.contains("mat4x4"))
+}
+
+@test
+fn vectorsAndMatricesReportTheirShape() {
+    assertEqual(BuiltInTypes.float3.componentCount, 3)
+    expect(BuiltInTypes.float3.componentType === BuiltInTypes.float)
+    assertEqual(BuiltInTypes.mat3x4.rows, 3)
+    assertEqual(BuiltInTypes.mat3x4.columns, 4)
+    assertEqual(BuiltInTypes.mat3x4.componentCount, 12)
+    expect(BuiltInTypes.mat3x4.componentType === BuiltInTypes.float)
+    expect(BuiltInTypes.vector(.Int, 4)! === BuiltInTypes.int4)
+    expect(BuiltInTypes.vector(.Bool2, 2) == none)
+}
+
+@test(arguments: [
+    ("int", "float", ConversionKind.ImplicitNumeric), ("int", "double", .ImplicitNumeric), ("float", "double", .ImplicitNumeric),
+    ("int2", "float2", .ImplicitNumeric), ("float", "float3", .ImplicitSplat), ("int", "int", .Identity),
+    ("double", "int", .ExplicitNumeric), ("float3", "int3", .ExplicitNumeric), ("float2", "float3", .None),
+    ("bool", "int", .None), ("mat3", "float3", .None),
+])
+fn conversionsAreClassified(_ from: String, _ to: String, _ expected: ConversionKind) {
+    let source = BuiltInTypes.lookup(from)!
+    let target = BuiltInTypes.lookup(to)!
+    assertEqual(Conversions.classify(source, target).kind, expected)
+}
+
+@test
+fn theErrorTypeConvertsAnywhereSoOneMistakeReportsOnce() {
+    expect(Conversions.classify(ErrorTypeSymbol.instance, BuiltInTypes.int).isImplicit)
+    expect(Conversions.classify(BuiltInTypes.int, ErrorTypeSymbol.instance).isImplicit)
+}
+
+@test
+fn aCommonTypeWidensBothOperands() {
+    expect(Conversions.findCommonType(BuiltInTypes.int, BuiltInTypes.float)! === BuiltInTypes.float)
+    expect(Conversions.findCommonType(BuiltInTypes.float, BuiltInTypes.float3)! === BuiltInTypes.float3)
+    expect(Conversions.findCommonType(BuiltInTypes.int2, BuiltInTypes.float2)! === BuiltInTypes.float2)
+    expect(Conversions.findCommonType(BuiltInTypes.float2, BuiltInTypes.float3) == none)
+}
+
+@test
+fn structuralTypesCompareByShapeNotIdentity() {
+    expect(ArrayTypeSymbol(BuiltInTypes.int).equals(ArrayTypeSymbol(BuiltInTypes.int)))
+    expect(!ArrayTypeSymbol(BuiltInTypes.int).equals(ArrayTypeSymbol(BuiltInTypes.float)))
+    expect(!ArrayTypeSymbol(BuiltInTypes.int).equals(ArrayTypeSymbol(BuiltInTypes.int, rank: 2)))
+    // Element names are not part of a tuple's identity, as in C#.
+    let types: TypeSymbol[>..] = [BuiltInTypes.int, BuiltInTypes.float]
+    expect(TupleTypeSymbol(types, ["code", "value"]).equals(TupleTypeSymbol(types, [none, none])))
+}
+
+@test
+fn displayStringsReadLikeSource() {
+    assertEqual(ArrayTypeSymbol(BuiltInTypes.int).toDisplayString(), "int[]")
+    assertEqual(ArrayTypeSymbol(BuiltInTypes.int, rank: 2).toDisplayString(), "int[,]")
+    let types: TypeSymbol[>..] = [BuiltInTypes.int, BuiltInTypes.float]
+    assertEqual(TupleTypeSymbol(types, ["code", none]).toDisplayString(), "(code: int, float)")
+    assertEqual(SequenceTypeSymbol(BuiltInTypes.int).toDisplayString(), "int..")
+}
+
+@test
+fn swizzleMembersAreWritableOnlyWhenTheComponentsAreDistinct() {
+    let repeated = require(member(BuiltInTypes.float4, "xx") as? SynthesizedFieldSymbol)
+    let distinct = require(member(BuiltInTypes.float4, "xy") as? SynthesizedFieldSymbol)
+    expect(repeated.isReadOnly())
+    expect(!distinct.isReadOnly())
+    // Out of the vector's width, and mixed component sets.
+    expect(BuiltInTypes.float2.getMembers("z").isEmpty)
+    expect(BuiltInTypes.float4.getMembers("xg").isEmpty)
+    expect(BuiltInTypes.float4.getMembers("nope").isEmpty)
+}
+
+// ---- Enum values (EnumValueTests) ---------------------------------------------
+
+fn constant(_ type: TypeSymbol, _ name: String) -> ConstantValue? {
+    return require(member(type, name) as? FieldSymbol).constantValue()
+}
+
+@test
+fn aMemberMayReferenceAnEarlierMember() {
+    let mode = findType(compileClean("""
+        package A
+
+        enum Mode {
+            A,
+            B = 5,
+            C = B
+        }
+
+        """), "Mode")
+    assertEqual(constant(mode, "C"), ConstantValue.Int(5))
+}
+
+@test
+fn aMemberMayBeAConstantExpression() {
+    let mode = findType(compileClean("""
+        package A
+
+        enum Mode {
+            A = 2 + 3,
+            B = 1 << 4,
+            C = -1,
+            D = 8 | 4
+        }
+
+        """), "Mode")
+    assertEqual(constant(mode, "A"), ConstantValue.Int(5))
+    assertEqual(constant(mode, "B"), ConstantValue.Int(16))
+    assertEqual(constant(mode, "C"), ConstantValue.Int(-1))
+    assertEqual(constant(mode, "D"), ConstantValue.Int(12))
+}
+
+@test
+fn anImplicitValueContinuesFromThePreviousMember() {
+    let mode = findType(compileClean("""
+        package A
+
+        enum Mode {
+            A,
+            B,
+            C = 10,
+            D,
+            E
+        }
+
+        """), "Mode")
+    assertEqual(constant(mode, "A"), ConstantValue.Int(0))
+    assertEqual(constant(mode, "B"), ConstantValue.Int(1))
+    assertEqual(constant(mode, "C"), ConstantValue.Int(10))
+    assertEqual(constant(mode, "D"), ConstantValue.Int(11))
+    assertEqual(constant(mode, "E"), ConstantValue.Int(12))
+}
+
+@test
+fn aNonConstantInitializerIsReported() {
+    _ = assertDiagnostics("""
+        package A
+
+        enum Mode {
+            A = 1.5
+        }
+
+        """, ["RVN2094"])
+}
+
+@test
+fn aCircularDefinitionIsReported() {
+    let diagnostics = diagnose("""
+        package A
+
+        enum Mode {
+            A = B,
+            B = A
+        }
+
+        """)
+    expect(ids(diagnostics).contains("RVN2005"), listing(diagnostics))
+}
+
+@test
+fn aConstFieldMayBeAConstantExpression() {
+    let shader = findType(compileClean("""
+        package A
+
+        shader S {
+            const val Taps = 4
+            const val Radius = Taps * 2 + 1
+        }
+
+        """), "S")
+    assertEqual(constant(shader, "Radius"), ConstantValue.Int(9))
+}

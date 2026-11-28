@@ -1,0 +1,146 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module FlowAnalysisTests
+
+// Vixen's FlowAnalysisTests: definite assignment (RVN2127), reachability
+// (RVN2128) and falling off the end (RVN2129), on a fragment stage's body.
+
+import Raven.Binding
+import Raven.Diagnostics
+import SemanticTestSupport
+import Sable.Testing
+
+fn body(_ body: String, _ members: String = "") -> Diagnostic[>..] {
+    return diagnose("package A\n\nshader S {\n    var tint: float4\n    var mode: int\n\(members)\n    [FragmentShader]\n    [Semantic(\"SV_Target\")]\n    func Fragment(): float4 {\n\(body)\n    }\n}\n")
+}
+
+fn clean(_ text: String, _ members: String = "") {
+    let found = body(text, members)
+    expect(found.isEmpty, listing(found))
+}
+
+fn reports(_ id: String, _ text: String, _ members: String = "") {
+    let found = body(text, members)
+    expect(found.contains(where: { $0.id == id }), "no \(id) in:\n\(listing(found))")
+}
+
+// ---- Definite assignment ----------------------------------------------------
+
+@test
+fn aLocalReadBeforeAnyAssignmentIsRefused() {
+    reports("RVN2127", "        var x: float\n        return float4(x, 0, 0, 1)")
+}
+
+@test
+fn itIsSaidOncePerLocal() {
+    let reported = body("        var x: float\n        var y: float\n        return float4(x, x, y, 1)")
+    assertEqual(reported.filter({ $0.id == "RVN2127" }).count, 2)
+}
+
+@test(arguments: [
+    // Assigned before the read, whole or by field.
+    "        var x: float\n        x = 1f\n        return float4(x, 0, 0, 1)",
+    "        var x = 1f\n        return float4(x, 0, 0, 1)",
+    // Filling a struct field by field is how a value is initialised here, so
+    // writing through a local assigns it rather than reading it.
+    "        var v: float4\n        v.x = 1f\n        return v",
+    // Both arms assign, so it is assigned after.
+    "        var x: float\n        if (mode > 0) {\n            x = 1f\n        } else {\n            x = 2f\n        }\n        return float4(x, 0, 0, 1)",
+    // The arm that does not fall through takes nothing away.
+    "        var x: float\n        if (mode > 0) {\n            return tint\n        }\n        x = 1f\n        return float4(x, 0, 0, 1)",
+    // A `repeat` body runs before the first test.
+    "        var x: float\n        repeat {\n            x = 1f\n        } while (mode > 0)\n        return float4(x, 0, 0, 1)",
+    // Every section returns and there is a default, so the switch never falls
+    // through.
+    "        switch (mode) {\n            case 0:\n                return tint\n            default:\n                return tint * 2f\n        }",
+])
+fn whatTheAnalysisAccepts(_ text: String) {
+    clean(text)
+}
+
+@test
+fn aLocalAssignedInOnlyOneArmIsNotAssignedAfter() {
+    reports("RVN2127", "        var x: float\n        if (mode > 0) {\n            x = 1f\n        }\n\n        return float4(x, 0, 0, 1)")
+}
+
+@test(arguments: [
+    "        var x: float\n        while (mode > 0) {\n            x = 1f\n        }\n        return float4(x, 0, 0, 1)",
+    "        var x: float\n        for (i in 0 .. mode) {\n            x = 1f\n        }\n        return float4(x, 0, 0, 1)",
+])
+fn aLoopBodyDoesNotAssignAfterTheLoop(_ text: String) {
+    reports("RVN2127", text)
+}
+
+@test
+fn aSwitchWithNoDefaultIsOneMorePath() {
+    reports("RVN2127", "        var x: float\n        switch (mode) {\n            case 0:\n                x = 1f\n                break\n        }\n\n        return float4(x, 0, 0, 1)")
+}
+
+@test
+fn anInoutArgumentIsTreatedAsWritten() {
+    clean("        var x: float\n        Fill(x)\n        return float4(x, 0, 0, 1)", "    func Fill(inout v: float) {\n        v = 1f\n    }\n")
+}
+
+@test
+fn anIndexInAWriteTargetIsStillARead() {
+    reports("RVN2127", "        var i: int\n        var data: float[4]\n        data[i] = 1f\n        return float4(data[0], 0, 0, 1)")
+}
+
+// ---- Reachability -----------------------------------------------------------
+
+@test(arguments: [("return tint", "a 'return'")])
+fn aStatementAfterAJumpIsReported(_ jump: String, _ reason: String) {
+    let warnings = body("        \(jump)\n        var x = 1f\n").filter({ $0.id == "RVN2128" })
+    require(warnings.count == 1)
+    expect(!warnings[0].isError)
+    expect(warnings[0].message.contains(reason))
+}
+
+@test
+fn aRunOfUnreachableStatementsIsOneDiagnostic() {
+    let found = body("        return tint\n        var x = 1f\n        var y = 2f\n        var z = 3f").filter({ $0.id == "RVN2128" })
+    assertEqual(found.count, 1)
+}
+
+@test
+fn unreachableCodeInsideALoopAfterABreakIsReported() {
+    reports("RVN2128", "        for (i in 0 .. 4) {\n            break\n            tint = tint\n        }\n\n        return tint")
+}
+
+// ---- Falling off the end ----------------------------------------------------
+
+@test
+fn aValueReturningFunctionThatCanReachItsEndIsRefused() {
+    let errors = body("        if (mode > 0) {\n            return tint\n        }").filter({ $0.id == "RVN2129" })
+    require(errors.count == 1)
+    expect(errors[0].isError)
+}
+
+@test
+fn aVoidFunctionMayReachItsEnd() {
+    clean("        Noop()\n        return tint", "    func Noop() {\n    }\n")
+}
+
+@test
+fn aConstructorNeedNotReturn() {
+    let found = diagnose("""
+        package A
+
+        struct Ray {
+            var origin: float3
+
+            init(o: float3) {
+                origin = o
+            }
+        }
+
+        shader S {
+            [FragmentShader]
+            [Semantic("SV_Target")]
+            func Fragment(): float4 => float4(Ray(float3(0, 0, 0)).origin, 1)
+        }
+
+        """)
+    expect(found.isEmpty, listing(found))
+}

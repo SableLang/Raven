@@ -1,0 +1,346 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module SymbolTests
+
+// Vixen's SymbolTests: declarations become symbols with their kinds,
+// signatures, bases and members.
+
+import Raven.Binding
+import Raven.Parsing
+import Raven.Syntax
+import SemanticTestSupport
+import Sable.Syntax
+import Sable.Testing
+
+@test
+fn packageDirectiveCreatesANamespaceChain() {
+    let compilation = compileClean("""
+        package Vixen.Test.Deep
+
+        shader Empty { }
+
+        """)
+    let vixen = require(compilation.globalNamespace.getNamespace("Vixen"))
+    let test = require(vixen.getNamespace("Test"))
+    let deep = require(test.getNamespace("Deep"))
+    assertEqual(deep.qualifiedName, "Vixen.Test.Deep")
+    expect(deep.getTypeMember("Empty") != none)
+}
+
+@test
+fn typeDeclarationsGetTheirDeclaredKind() {
+    let compilation = compileClean("""
+        package A
+
+        shader S { }
+
+        struct T { }
+
+        protocol P { }
+
+        enum E {
+            One,
+            Two
+        }
+
+        """)
+    assertEqual(findType(compilation, "S").typeKind, TypeKind.Shader)
+    assertEqual(findType(compilation, "T").typeKind, TypeKind.Struct)
+    assertEqual(findType(compilation, "P").typeKind, TypeKind.Protocol)
+    assertEqual(findType(compilation, "E").typeKind, TypeKind.Enum)
+}
+
+@test
+fn baseListSeparatesTheBaseTypeFromProtocols() {
+    let compilation = compileClean("""
+        package A
+
+        protocol Drawable { }
+
+        struct Base { }
+
+        struct Derived : Base, Drawable { }
+
+        """)
+    let derived = findType(compilation, "Derived")
+    assertEqual(derived.baseType()?.name, "Base")
+    let protocols = derived.interfaces()
+    require(protocols.count == 1)
+    assertEqual(protocols[0].name, "Drawable")
+}
+
+@test
+fn protocolMembersDeclareASignatureWithoutABody() {
+    let compiled = compile("""
+        package A
+
+        protocol Vehicle {
+            var Tint: float4
+
+            func Start()
+            func Describe(): float3
+        }
+
+        """)
+    expect(compiled.compilation.getDiagnostics().isEmpty)
+    // Nothing in the syntax stands in for the missing body.
+    let start = require(MethodDeclarationSyntax.cast(findNode(compiled.tree, .MethodDeclaration, where: { MethodDeclarationSyntax.cast($0)!.identifier.text == "Start" })))
+    expect(start.body == none && start.expressionBody == none)
+    let vehicle = findType(compiled.compilation, "Vehicle")
+    assertEqual(vehicle.typeKind, TypeKind.Protocol)
+    assertEqual(require(member(vehicle, "Tint") as? FieldSymbol).type().toDisplayString(), "float4")
+    expect(require(member(vehicle, "Start") as? MethodSymbol).returnType().isVoid)
+    assertEqual(require(member(vehicle, "Describe") as? MethodSymbol).returnType().toDisplayString(), "float3")
+}
+
+@test
+fn inheritedMembersAreReachableThroughTheBaseChain() {
+    let compilation = compileClean("""
+        package A
+
+        struct Base {
+            val count: int
+        }
+
+        struct Derived : Base { }
+
+        """)
+    let derived = findType(compilation, "Derived")
+    expect(derived.getMembers("count").isEmpty)
+    let found = Binder.lookupMembers(derived, "count")
+    require(found.count == 1)
+    let inherited = require(found[0] as? FieldSymbol)
+    assertEqual(inherited.type().toDisplayString(), "int")
+    assertEqual(inherited.containingType?.name, "Base")
+}
+
+@test
+fn fieldsCarryTheirTypeMutabilityAndConstantValue() {
+    let compilation = compileClean("""
+        package A
+
+        shader S {
+            const val Multiplier = 42
+            val fixed: float3
+            var mutable: int
+        }
+
+        """)
+    let shader = findType(compilation, "S")
+    let multiplier = require(member(shader, "Multiplier") as? FieldSymbol)
+    expect(multiplier.isConst() && multiplier.isReadOnly())
+    assertEqual(multiplier.constantValue(), ConstantValue.Int(42))
+    assertEqual(multiplier.type().toDisplayString(), "int")
+    expect(require(member(shader, "fixed") as? FieldSymbol).isReadOnly())
+    expect(!require(member(shader, "mutable") as? FieldSymbol).isReadOnly())
+    assertEqual(require(member(shader, "fixed") as? FieldSymbol).type().toDisplayString(), "float3")
+}
+
+@test
+fn methodSignaturesResolveParametersAndReturnType() {
+    let compilation = compileClean("""
+        package A
+
+        shader S {
+            func Blend(a: float4, b: float4, t: float = 0.5): float4 {
+                return a
+            }
+        }
+
+        """)
+    let method = require(member(findType(compilation, "S"), "Blend") as? MethodSymbol)
+    assertEqual(method.returnType().toDisplayString(), "float4")
+    assertEqual(method.parameters().count, 3)
+    assertEqual(method.parameters()[0].type().toDisplayString(), "float4")
+    expect(method.parameters()[2].hasDefaultValue())
+    assertEqual(method.minimumArgumentCount, 2)
+    assertEqual(method.toDisplayString(), "A.S.Blend(a: float4, b: float4, t: float): float4")
+}
+
+@test
+fn expressionBodiedMethodInfersItsReturnType() {
+    let compilation = compileClean("""
+        package A
+
+        shader S {
+            func Answer() => 42
+        }
+
+        """)
+    assertEqual(require(member(findType(compilation, "S"), "Answer") as? MethodSymbol).returnType().toDisplayString(), "int")
+}
+
+@test
+fn constructorsAreMethodsNamedCtor() {
+    let compilation = compileClean("""
+        package A
+
+        struct R {
+            init(value: int) { }
+        }
+
+        """)
+    let constructors = findType(compilation, "R").constructors
+    require(constructors.count == 1)
+    let constructor = constructors[0]
+    assertEqual(constructor.methodKind, MethodKind.Constructor)
+    expect(constructor.returnType().isVoid)
+    require(constructor.parameters().count == 1)
+    assertEqual(constructor.parameters()[0].type().toDisplayString(), "int")
+}
+
+@test
+fn propertiesReportTheirAccessors() {
+    let compilation = compileClean("""
+        package A
+
+        struct S {
+            var backing: int
+
+            var readable: int {
+                get => backing
+            }
+
+            var writable: int {
+                get => backing
+                set => backing = value
+            }
+        }
+
+        """)
+    let shader = findType(compilation, "S")
+    let readable = require(member(shader, "readable") as? PropertySymbol)
+    expect(readable.hasGetter() && !readable.hasSetter() && readable.isReadOnly)
+    let writable = require(member(shader, "writable") as? PropertySymbol)
+    expect(writable.hasSetter())
+}
+
+@test
+fn enumMembersAreConstantsOfTheEnumType() {
+    let compilation = compileClean("""
+        package A
+
+        enum Mode {
+            Off,
+            On = 5,
+            Auto
+        }
+
+        """)
+    let mode = findType(compilation, "Mode")
+    assertEqual(require(member(mode, "Off") as? FieldSymbol).constantValue(), ConstantValue.Int(0))
+    assertEqual(require(member(mode, "On") as? FieldSymbol).constantValue(), ConstantValue.Int(5))
+    // An implicit value continues from the previous member, C-style: not the
+    // ordinal.
+    assertEqual(require(member(mode, "Auto") as? FieldSymbol).constantValue(), ConstantValue.Int(6))
+    expect(require(member(mode, "Off") as? FieldSymbol).type() === mode)
+}
+
+@test
+fn nestedTypesBelongToTheirContainer() {
+    let compilation = compileClean("""
+        package A
+
+        shader Outer {
+            struct Inner {
+                val x: int
+            }
+        }
+
+        """)
+    let inner = findType(compilation, "Inner")
+    assertEqual(inner.containingType?.name, "Outer")
+    assertEqual(inner.toDisplayString(), "A.Outer.Inner")
+}
+
+@test
+fn genericTypesExposeParametersAndSubstituteOnConstruction() {
+    let compilation = compileClean("""
+        package A
+
+        struct Box<T> {
+            val value: T
+
+            func Get(): T {
+                return value
+            }
+        }
+
+        struct Holder {
+            val boxed: Box<int>
+        }
+
+        """)
+    let box = findType(compilation, "Box")
+    assertEqual(box.arity, 1)
+    assertEqual(box.typeParameters()[0].name, "T")
+    let boxed = require(member(findType(compilation, "Holder"), "boxed") as? FieldSymbol).type()
+    assertEqual(boxed.toDisplayString(), "A.Box<int>")
+    let constructed = require(boxed as? ConstructedNamedTypeSymbol)
+    assertEqual(require(member(constructed, "value") as? FieldSymbol).type().toDisplayString(), "int")
+    assertEqual(require(member(constructed, "Get") as? MethodSymbol).returnType().toDisplayString(), "int")
+}
+
+@test
+fn typeParameterConstraintsAreResolved() {
+    let compilation = compileClean("""
+        package A
+
+        protocol Drawable {
+            func Draw() { }
+        }
+
+        struct Renderer<T> where T : Drawable {
+            val item: T
+        }
+
+        """)
+    let parameters = findType(compilation, "Renderer").typeParameters()
+    require(parameters.count == 1)
+    let constraints = parameters[0].constraintTypes
+    require(constraints.count == 1)
+    expect(constraints[0].toDisplayString().hasSuffix("Drawable"))
+}
+
+@test
+fn theStaticModifierMapsToStaticness() {
+    let compilation = compileClean("""
+        package A
+
+        shader S {
+            static func Shared() { }
+            func Instance() { }
+        }
+
+        """)
+    let shader = findType(compilation, "S")
+    expect(require(member(shader, "Shared") as? MethodSymbol).isStatic())
+    expect(!require(member(shader, "Instance") as? MethodSymbol).isStatic())
+}
+
+@test
+fn importsBringAnotherPackageIntoScope() {
+    let libraryTree = RavenSyntaxTree.parse("""
+        package Vixen.Core
+
+        struct Ray {
+            val origin: float3
+        }
+
+        """, path: "Library.rvn")
+    let shaderTree = RavenSyntaxTree.parse("""
+        package Vixen.App
+
+        import Vixen.Core
+
+        shader S {
+            val ray: Ray
+        }
+
+        """, path: "Shader.rvn")
+    let compilation = Compilation.create("Test", [libraryTree, shaderTree])
+    expect(compilation.getDiagnostics().isEmpty)
+    let field = require(member(findType(compilation, "S"), "ray") as? FieldSymbol)
+    assertEqual(field.type().toDisplayString(), "Vixen.Core.Ray")
+}
