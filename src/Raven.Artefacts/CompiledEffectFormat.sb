@@ -1,0 +1,212 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.Artefacts
+
+import Raven.Binding
+import Raven.Json
+import Raven.Reflection
+import Sable.Collections
+import Sable.IO
+import Sable.Serialize
+import Sable.Text
+
+/// The `.rvnfx` container: a magic number, a version, a JSON header and the
+/// modules' bytes appended raw. Every integer is little-endian, as SPIR-V's
+/// own are.
+///
+/// The header is JSON as it is read by tools, diffed by people and will grow
+/// fields; the modules sit after it verbatim, as SPIR-V is compact already
+/// and base64 in the JSON would cost a third of its size for nothing.
+///
+/// ```sable
+/// assert(CompiledEffectFormat.magic == [0x52, 0x56, 0x4E, 0x46, 0x58, 0x1A])
+/// assert(CompiledEffectFormat.version == 1)
+/// ```
+public enum CompiledEffectFormat {
+    /// `RVNFX` and then 0x1A, the DOS end-of-file character, the guard PNG
+    /// uses: a tool that treats the file as text stops there.
+    public static var magic: U8[>..] => [0x52, 0x56, 0x4E, 0x46, 0x58, 0x1A]
+
+    /// The format's version. Bumped on any change a previous reader would
+    /// misread; the reader refuses one it does not know.
+    public static let version: Int = 1
+
+    // A 32-bit little-endian integer at an offset.
+    static fn int32(_ bytes: U8[:], _ offset: Int) -> Int {
+        let unsigned = Int(bytes[offset]) | (Int(bytes[offset + 1]) << 8) | (Int(bytes[offset + 2]) << 16) | (Int(bytes[offset + 3]) << 24)
+        return unsigned >= 0x8000_0000 ? unsigned - 0x1_0000_0000 : unsigned
+    }
+
+    static fn appendInt32(_ bytes: inout U8[>..], _ value: Int) {
+        bytes.append(((value) & 0xFF) unchecked as U8)
+        bytes.append(((value >> 8) & 0xFF) unchecked as U8)
+        bytes.append(((value >> 16) & 0xFF) unchecked as U8)
+        bytes.append(((value >> 24) & 0xFF) unchecked as U8)
+    }
+}
+
+/// Writes a `CompiledEffect` as `.rvnfx`.
+///
+/// ```sable
+/// let compiled = CompiledEffect(name: "Lit", target: "glsl", reflection: RavenReflection(), modules: [EffectModule(.Fragment, "Lit.frag", [0x41], false)])
+/// let bytes = CompiledEffectWriter.write(compiled)
+/// assert(bytes.count > 14 && bytes[bytes.count - 1] == 0x41)
+/// assert(String.fromUtf8Lossy(bytes).contains("\"Modules\":[{\"Stage\":\"Fragment\",\"Name\":\"Lit.frag\",\"IsBinary\":false,\"Offset\":0,\"Length\":1}]"))
+/// ```
+public enum CompiledEffectWriter {
+    /// The effect's bytes.
+    public static fn write(_ compiled: CompiledEffect) -> U8[>..] {
+        var payload: U8[>..] = []
+        var json = DotNetJson()
+        json.beginObject()
+        json.key("Name")
+        json.string(compiled.name)
+        json.key("Target")
+        json.string(compiled.target)
+        json.key("SourceHash")
+        json.string(compiled.sourceHash)
+        json.key("PermutationKey")
+        json.beginObject()
+        for entry in compiled.permutationKey {
+            json.key(entry.key)
+            json.string(entry.value)
+        }
+        json.endObject()
+        json.key("Reflection")
+        ReflectionJson.write(compiled.reflection, &json)
+        json.key("Modules")
+        json.beginArray()
+        for effectModule in compiled.modules {
+            json.beginObject()
+            json.key("Stage")
+            json.string("\(effectModule.stage)")
+            json.key("Name")
+            json.string(effectModule.name)
+            json.key("IsBinary")
+            json.bool(effectModule.isBinary)
+            json.key("Offset")
+            json.int(payload.count)
+            json.key("Length")
+            json.int(effectModule.bytes.count)
+            json.endObject()
+            payload.append(contentsOf: effectModule.bytes)
+        }
+        json.endArray()
+        json.endObject()
+        let header = json.bytes()
+
+        var output = CompiledEffectFormat.magic
+        CompiledEffectFormat.appendInt32(&output, CompiledEffectFormat.version)
+        CompiledEffectFormat.appendInt32(&output, header.count)
+        output.append(contentsOf: header)
+        output.append(contentsOf: payload)
+        return output
+    }
+
+    /// Writes the effect's bytes to a file.
+    public static fn writeFile(_ path: String, _ compiled: CompiledEffect) throws(ArtefactError) {
+        do {
+            try File.writeBytes(path, CompiledEffectWriter.write(compiled))
+        } catch {
+            throw ArtefactError("Could not write '\(path)': \(error)")
+        }
+    }
+}
+
+/// Reads a `.rvnfx` back.
+///
+/// ```sable
+/// let compiled = CompiledEffect(name: "Lit", target: "spirv", reflection: RavenReflection(), modules: [EffectModule(.Vertex, "Lit.vert", [3, 2, 35, 7], true)], sourceHash: "ab")
+/// let read = try! CompiledEffectReader.read(CompiledEffectWriter.write(compiled))
+/// assert(read == compiled)
+/// assert((try? CompiledEffectReader.read([1, 2, 3])) == none)
+/// ```
+public enum CompiledEffectReader {
+    /// The effect the bytes hold. Bytes that are not a `.rvnfx`, are of a
+    /// version this reader does not know, or are truncated are refused
+    /// rather than half read: a partly loaded effect would fail later
+    /// somewhere far less obvious.
+    public static fn read(_ bytes: U8[:]) throws(ArtefactError) -> CompiledEffect {
+        let magic = CompiledEffectFormat.magic
+        if bytes.count < magic.count + 8 {
+            throw ArtefactError("Not a Raven compiled effect: the magic number does not match.")
+        }
+        for i in 0..<magic.count {
+            if bytes[i] != magic[i] {
+                throw ArtefactError("Not a Raven compiled effect: the magic number does not match.")
+            }
+        }
+        let version = CompiledEffectFormat.int32(bytes, magic.count)
+        if version != CompiledEffectFormat.version {
+            throw ArtefactError("Compiled effect is version \(version); this reader understands \(CompiledEffectFormat.version).")
+        }
+        let headerLength = CompiledEffectFormat.int32(bytes, magic.count + 4)
+        let headerStart = magic.count + 8
+        if headerLength < 0 || headerStart + headerLength > bytes.count {
+            throw ArtefactError("Compiled effect is truncated: the header runs past the end.")
+        }
+        let header = bytes[headerStart..<(headerStart + headerLength)]
+        var value: JsonValue = JsonValue.Null
+        do {
+            value = try parse(bytes: header)
+        } catch {
+            // C# let System.Text.Json's JsonException through; here it is
+            // the reader's error, as any other unreadable header.
+            throw ArtefactError("Compiled effect has an unreadable header.")
+        }
+        if isNull(value) {
+            throw ArtefactError("Compiled effect has an unreadable header.")
+        }
+        guard case .Object(_) = value else {
+            throw JsonFields.wrong("header", "an object")
+        }
+
+        let payloadStart = headerStart + headerLength
+        let payloadLength = bytes.count - payloadStart
+        var modules: EffectModule[>..] = []
+        let moduleHeaders = try JsonFields.list(value, "Modules", { $0 })
+        for entry in moduleHeaders {
+            let name = try JsonFields.string(entry, "Name") ?? ""
+            let offset = try JsonFields.int(entry, "Offset")
+            let length = try JsonFields.int(entry, "Length")
+            if offset < 0 || length < 0 || offset + length > payloadLength {
+                throw ArtefactError("Compiled effect is truncated: module '\(name)' claims bytes past the end.")
+            }
+            let stageName = try JsonFields.string(entry, "Stage") ?? "None"
+            guard let stage = JsonFields.shaderStage(stageName) else {
+                throw JsonFields.unknown(stageName, "ShaderStage")
+            }
+            let start = payloadStart + offset
+            modules.append(EffectModule(stage, name, bytes[start..<(start + length)], try JsonFields.bool(entry, "IsBinary")))
+        }
+
+        var permutationKey = SortedDictionary<String, String>()
+        if let key = field(value, "PermutationKey") {
+            for entry in membersOf(key) {
+                guard let text = asText(entry.value) else {
+                    throw JsonFields.wrong(entry.key, "a string")
+                }
+                permutationKey[entry.key] = text
+            }
+        }
+        var reflection = RavenReflection()
+        if let described = field(value, "Reflection") {
+            if !isNull(described) {
+                reflection = try ReflectionJson.read(described)
+            }
+        }
+        return CompiledEffect(name: try JsonFields.string(value, "Name") ?? "", target: try JsonFields.string(value, "Target") ?? "", reflection: reflection, modules: modules, permutationKey: permutationKey, sourceHash: try JsonFields.string(value, "SourceHash") ?? "")
+    }
+
+    /// The effect a file holds.
+    public static fn readFile(_ path: String) throws(ArtefactError) -> CompiledEffect {
+        var bytes: U8[>..] = []
+        do {
+            bytes = try File.readBytes(path)
+        } catch {
+            throw ArtefactError("Could not read '\(path)': \(error)")
+        }
+        return try CompiledEffectReader.read(bytes)
+    }
+}

@@ -1,0 +1,534 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.Reflection
+
+import Raven.Binding
+import Raven.IR
+
+/// What a descriptor binding holds, in the RHI's terms.
+///
+/// ```sable
+/// assert("\(DescriptorType.UniformBuffer)" == "UniformBuffer")
+/// assert(DescriptorType.named("DepthTexture") == .DepthTexture && DescriptorType.named("Image") == none)
+/// ```
+@derive(Equatable, Hashable, Debug)
+public enum DescriptorType {
+    /// A constant buffer, laid out std140.
+    UniformBuffer
+    /// A read-write buffer, laid out std430.
+    StorageBuffer
+    /// A sampled texture.
+    SampledTexture
+    /// A standalone sampler.
+    Sampler
+    /// A storage image: a texture the shader stores into, addressed by
+    /// texel. Its own type rather than a flag on `SampledTexture`, as in
+    /// Vulkan: the two need different image usage on the host's view.
+    StorageImage
+    /// An acceleration structure a ray query opens against: its own
+    /// descriptor-write structure, and hardware a host must gate on.
+    AccelerationStructure
+    /// A depth texture, read by comparison. Its own value rather than a
+    /// flag, so a host that does not know it reaches its fallback rather
+    /// than binding a shadow map as an ordinary texture.
+    DepthTexture
+    /// The comparison sampler a `DepthTexture` is read through.
+    ComparisonSampler
+}
+
+extension DescriptorType {
+    /// Every case, in declaration order.
+    public static var all: DescriptorType[>..] => [.UniformBuffer, .StorageBuffer, .SampledTexture, .Sampler, .StorageImage, .AccelerationStructure, .DepthTexture, .ComparisonSampler]
+
+    /// The case of that name (C#'s), or none.
+    public static fn named(_ name: String) -> DescriptorType? {
+        for type in DescriptorType.all {
+            if "\(type)" == name {
+                return type
+            }
+        }
+        return none
+    }
+}
+
+/// Which stages reference a binding: flags, because one binding often
+/// serves several.
+///
+/// ```sable
+/// let stages: ShaderStages = [.Vertex, .Fragment]
+/// assert(stages.contains(.Fragment) && !stages.contains(.Compute))
+/// assert(stages.name == "Vertex, Fragment" && ShaderStages.None.name == "None")
+/// assert(ShaderStages.named("Vertex, Fragment") == stages)
+/// assert(ShaderStages.of(.Compute) == .Compute)
+/// ```
+@flags
+public enum ShaderStages {
+    /// No stage.
+    None = 0
+    /// The vertex stage.
+    Vertex = 1
+    /// The fragment stage.
+    Fragment = 2
+    /// The geometry stage.
+    Geometry = 4
+    /// The compute stage.
+    Compute = 8
+}
+
+extension ShaderStages {
+    /// The flags as .NET's `Enum.ToString` writes them, and the JSON header
+    /// carries them: `None`, or each flag set, lowest first, joined by
+    /// `", "`.
+    public var name: String {
+        get {
+            var names: String[>..] = []
+            for (flag, flagName) in ShaderStages.flags {
+                if self.contains(flag) {
+                    names.append(flagName)
+                }
+            }
+            return names.isEmpty ? "None" : names.joined(separator: ", ")
+        }
+    }
+
+    /// The flags of a name `name` writes, or none for a name that is not.
+    public static fn named(_ name: String) -> ShaderStages? {
+        if name == "None" {
+            return ShaderStages.None
+        }
+        var stages = ShaderStages.None
+        for part in name.split(separator: ',') {
+            let trimmed = part.trimmed()
+            var found = false
+            for (flag, flagName) in ShaderStages.flags {
+                if flagName == trimmed {
+                    stages = stages | flag
+                    found = true
+                }
+            }
+            if !found {
+                return none
+            }
+        }
+        return stages
+    }
+
+    /// The flag of one stage.
+    public static fn of(_ stage: ShaderStage) -> ShaderStages {
+        return match stage {
+            case .Vertex   => ShaderStages.Vertex
+            case .Fragment => ShaderStages.Fragment
+            case .Geometry => ShaderStages.Geometry
+            case .Compute  => ShaderStages.Compute
+            case .None     => ShaderStages.None
+        }
+    }
+
+    static var flags: (ShaderStages, String)[>..] => [(.Vertex, "Vertex"), (.Fragment, "Fragment"), (.Geometry, "Geometry"), (.Compute, "Compute")]
+}
+
+// GAP: flags-enum-conformance (a @flags enum is not Equatable, Hashable or
+// Debug, so a struct holding one cannot derive them; written by hand).
+extension ShaderStages: Equatable, Hashable, Debug {
+    public operator == (lhs: ShaderStages, rhs: ShaderStages) -> Bool {
+        return lhs.contains(rhs) && rhs.contains(lhs)
+    }
+
+    public fn hash(into hasher: inout Hasher) {
+        for (flag, _) in ShaderStages.flags {
+            hasher.combine(self.contains(flag))
+        }
+    }
+
+    public fn debugDescription() -> String {
+        return name
+    }
+}
+
+/// The shape of a value, flat enough for a generator or an RHI to switch on.
+///
+/// ```sable
+/// let vector = ShaderDataType.from(IrType.Vector(.Float, 3))
+/// assert(vector.scalar == .Float && vector.rows == 3 && vector.columns == 1 && !vector.isArray)
+/// let matrix = ShaderDataType.from(IrType.Array(IrType.Matrix(.Float, 4, 4), none))
+/// assert(matrix.isMatrix && matrix.arrayLength == 0)
+/// assert(ShaderDataType.from(IrType.Sampler) == ShaderDataType(.Void))
+/// ```
+@derive(Equatable, Hashable, Debug)
+public struct ShaderDataType {
+    /// The component type; `Void` for an opaque resource.
+    public var scalar: IrTypeKind
+    /// Vector lanes, or matrix rows; 1 for a scalar. A matrix is stored
+    /// column-major, so this is the length of one column.
+    public var rows: Int
+    /// Matrix columns; 1 for a scalar or vector.
+    public var columns: Int
+    /// The array length: 0 for a runtime-sized array, none when not an
+    /// array.
+    public var arrayLength: Int?
+    /// The name of the struct this describes, when it is one.
+    public var structName: String?
+
+    public init(_ scalar: IrTypeKind, rows: Int = 1, columns: Int = 1, arrayLength: Int? = none, structName: String? = none) {
+        self.scalar = scalar
+        self.rows = rows
+        self.columns = columns
+        self.arrayLength = arrayLength
+        self.structName = structName
+    }
+
+    /// Whether this describes a matrix rather than a scalar or vector.
+    public var isMatrix: Bool => columns > 1
+
+    /// Whether this describes an array.
+    public var isArray: Bool => arrayLength != none
+
+    /// Whether this describes a struct.
+    public var isStruct: Bool => structName != none
+
+    /// An IR type in the engine-facing shape.
+    public static fn from(_ type: IrType) -> ShaderDataType {
+        return match type {
+            case .Scalar(let scalar)                  => ShaderDataType(scalar.kind)
+            case .Vector(let component, let size)     => ShaderDataType(component.kind, rows: size)
+            case .Matrix(let component, let r, let c) => ShaderDataType(component.kind, rows: r, columns: c)
+            case .Array(let element, let length)      => ShaderDataType.from(element).withArrayLength(length ?? 0)
+            case .Struct(let structType)              => ShaderDataType(.Struct, structName: structType.name)
+            case _                                    => ShaderDataType(.Void)
+        }
+    }
+
+    fn withArrayLength(_ length: Int) -> ShaderDataType {
+        var copy = self
+        copy.arrayLength = length
+        return copy
+    }
+}
+
+/// One member of a uniform or storage block, with everything the host needs
+/// to write it without asking the driver.
+///
+/// ```sable
+/// let member = MemberInfo("tint", ShaderDataType(.Float, rows: 4), 0, 16, 0, 0)
+/// assert(member.defaultValue == "" && member.withDefault("1, 1, 1, 1").defaultValue == "1, 1, 1, 1")
+/// ```
+@derive(Equatable, Hashable, Debug)
+public struct MemberInfo {
+    /// The dotted path from the block's root, so a nested member is
+    /// unambiguous.
+    public let name: String
+    public let type: ShaderDataType
+    /// The byte offset from the start of the block.
+    public let offset: Int
+    /// The bytes it occupies: a `float3` is 12 though it aligns to 16.
+    public let size: Int
+    /// The bytes between array elements, or 0 when not an array.
+    public let arrayStride: Int
+    /// The bytes between matrix columns, or 0 when not a matrix.
+    public let matrixStride: Int
+    /// The initialiser the author wrote, as text, or empty. Only a top-level
+    /// block member has one: a nested field's default is its struct's.
+    public let defaultValue: String
+
+    public init(_ name: String, _ type: ShaderDataType, _ offset: Int, _ size: Int, _ arrayStride: Int, _ matrixStride: Int, defaultValue: String = "") {
+        self.name = name
+        self.type = type
+        self.offset = offset
+        self.size = size
+        self.arrayStride = arrayStride
+        self.matrixStride = matrixStride
+        self.defaultValue = defaultValue
+    }
+
+    /// The same member with another default: C#'s `with { DefaultValue }`.
+    public fn withDefault(_ defaultValue: String) -> MemberInfo {
+        return MemberInfo(name, type, offset, size, arrayStride, matrixStride, defaultValue: defaultValue)
+    }
+}
+
+/// One binding within a descriptor set.
+///
+/// ```sable
+/// let binding = BindingInfo(1, "albedo", .SampledTexture, 1, .Fragment, [])
+/// assert(binding.size == 0 && !binding.isWritable && !binding.isDynamicOffset)
+/// ```
+@derive(Equatable, Hashable, Debug)
+public struct BindingInfo {
+    /// The binding index within the set.
+    public let binding: Int
+    /// The declared name.
+    public let name: String
+    /// What the binding holds.
+    public let type: DescriptorType
+    /// The array length: 1 for a single resource, 0 for a runtime-sized
+    /// array (and for a storage buffer, whose count the host decides).
+    public let count: Int
+    /// Which stages reference it.
+    public let stages: ShaderStages
+    /// The block's members, in declaration order; empty for an opaque
+    /// resource.
+    public let members: MemberInfo[>..]
+    /// The block's total size, or 0 for an opaque resource; one element's
+    /// stride for a storage buffer.
+    public var size: Int = 0
+    /// Whether the shader stores into it: a read-only and a read-write
+    /// storage buffer are the same descriptor type, and the difference
+    /// decides the barriers a frame graph inserts.
+    public var isWritable: Bool = false
+    /// Whether the block is bound at an offset the host moves per draw
+    /// (`[DynamicOffset]` on any of its uniforms: a set's loose uniforms are
+    /// one block, bound once, so where its bytes are is the block's).
+    public var isDynamicOffset: Bool = false
+
+    public init(_ binding: Int, _ name: String, _ type: DescriptorType, _ count: Int, _ stages: ShaderStages, _ members: MemberInfo[:], size: Int = 0, isWritable: Bool = false, isDynamicOffset: Bool = false) {
+        self.binding = binding
+        self.name = name
+        self.type = type
+        self.count = count
+        self.stages = stages
+        self.members = members.toArray()
+        self.size = size
+        self.isWritable = isWritable
+        self.isDynamicOffset = isDynamicOffset
+    }
+}
+
+/// The bindings of one descriptor set.
+///
+/// ```sable
+/// let described = DescriptorSetInfo(2, [BindingInfo(0, "albedo", .SampledTexture, 1, .Fragment, [])])
+/// assert(described.resourceSet == 2 && described.bindings.count == 1)
+/// ```
+@derive(Equatable, Hashable, Debug)
+public struct DescriptorSetInfo {
+    /// The set index (C#'s `Set`).
+    public let resourceSet: Int
+    /// Its bindings, by index.
+    public let bindings: BindingInfo[>..]
+
+    public init(_ resourceSet: Int, _ bindings: BindingInfo[:]) {
+        self.resourceSet = resourceSet
+        self.bindings = bindings.toArray()
+    }
+}
+
+/// One vertex-stage input.
+///
+/// ```sable
+/// let input = VertexInputInfo(0, "position", ShaderDataType(.Float, rows: 3), "POSITION")
+/// assert(input.location == 0 && input.semantic == "POSITION")
+/// ```
+@derive(Equatable, Hashable, Debug)
+public struct VertexInputInfo {
+    /// The attribute location.
+    public let location: Int
+    public let name: String
+    public let type: ShaderDataType
+    /// The `[Semantic("…")]` name, if any.
+    public let semantic: String?
+
+    public init(_ location: Int, _ name: String, _ type: ShaderDataType, _ semantic: String?) {
+        self.location = location
+        self.name = name
+        self.type = type
+        self.semantic = semantic
+    }
+}
+
+/// One fragment-stage output.
+///
+/// ```sable
+/// let output = FragmentOutputInfo(0, "Fragment", ShaderDataType(.Float, rows: 4), none)
+/// assert(output.location == 0 && output.semantic == none)
+/// ```
+@derive(Equatable, Hashable, Debug)
+public struct FragmentOutputInfo {
+    /// The render-target index.
+    public let location: Int
+    public let name: String
+    public let type: ShaderDataType
+    /// The `[Semantic("…")]` name, if any.
+    public let semantic: String?
+
+    public init(_ location: Int, _ name: String, _ type: ShaderDataType, _ semantic: String?) {
+        self.location = location
+        self.name = name
+        self.type = type
+        self.semantic = semantic
+    }
+}
+
+/// One push-constant range.
+///
+/// ```sable
+/// let range = PushConstantInfo("SPushConstants", 0, 16, .Vertex, [])
+/// assert(range.offset == 0 && range.size == 16)
+/// ```
+@derive(Equatable, Hashable, Debug)
+public struct PushConstantInfo {
+    public let name: String
+    /// The byte offset within the push-constant block.
+    public let offset: Int
+    /// The bytes it occupies.
+    public let size: Int
+    /// Which stages reference it.
+    public let stages: ShaderStages
+    public let members: MemberInfo[>..]
+
+    public init(_ name: String, _ offset: Int, _ size: Int, _ stages: ShaderStages, _ members: MemberInfo[:]) {
+        self.name = name
+        self.offset = offset
+        self.size = size
+        self.stages = stages
+        self.members = members.toArray()
+    }
+}
+
+/// One specialisation constant. Raven has none (its permutation keys are
+/// resolved when the shader is compiled); the schema keeps the field.
+///
+/// ```sable
+/// let constant = SpecConstantInfo(0, "count", ShaderDataType(.Int), "4")
+/// assert(constant.defaultValue == "4")
+/// ```
+@derive(Equatable, Hashable, Debug)
+public struct SpecConstantInfo {
+    public let id: Int
+    public let name: String
+    public let type: ShaderDataType
+    /// The value compiled in, as text.
+    public let defaultValue: String?
+
+    public init(_ id: Int, _ name: String, _ type: ShaderDataType, _ defaultValue: String?) {
+        self.id = id
+        self.name = name
+        self.type = type
+        self.defaultValue = defaultValue
+    }
+}
+
+/// One `[Permutation]` key the shader declares: what a host may vary to get
+/// another variant. The same for every variant, unlike
+/// `RavenReflection.usedPermutationKeys` (what this variant read, the cache
+/// key).
+///
+/// ```sable
+/// let key = PermutationInfo("UseDetail", ShaderDataType(.Bool), "false")
+/// assert(key.defaultValue == "false")
+/// ```
+@derive(Equatable, Hashable, Debug)
+public struct PermutationInfo {
+    /// The declared name, as a host supplies it.
+    public let name: String
+    /// Its shape: `bool`, `int` or `uint`.
+    public let type: ShaderDataType
+    /// The declared default, as text, so it crosses the JSON header
+    /// unchanged; `type` says how to read it.
+    public let defaultValue: String
+
+    public init(_ name: String, _ type: ShaderDataType, _ defaultValue: String) {
+        self.name = name
+        self.type = type
+        self.defaultValue = defaultValue
+    }
+}
+
+/// One `val` type parameter the shader declares (`shader Blur<val TapCount:
+/// int>`). It has no default: a host must supply one (RVN2082).
+///
+/// ```sable
+/// let parameter = ValueParameterInfo("TapCount", ShaderDataType(.Int))
+/// assert(parameter.type.scalar == .Int)
+/// ```
+@derive(Equatable, Hashable, Debug)
+public struct ValueParameterInfo {
+    public let name: String
+    public let type: ShaderDataType
+
+    public init(_ name: String, _ type: ShaderDataType) {
+        self.name = name
+        self.type = type
+    }
+}
+
+/// One writable value, flattened out of the descriptor sets: a material sets
+/// `Material.tint` without knowing which set or block holds it, writing at
+/// `offset` into the buffer bound at (`resourceSet`, `binding`).
+///
+/// ```sable
+/// let parameter = ParameterInfo("tint", ShaderDataType(.Float, rows: 4), 2, 0, 0, 16, 0, 0)
+/// assert(parameter.resourceSet == 2 && parameter.defaultValue == "")
+/// ```
+@derive(Equatable, Hashable, Debug)
+public struct ParameterInfo {
+    /// The dotted path, unique across the interface.
+    public let name: String
+    public let type: ShaderDataType
+    /// The descriptor set holding it (C#'s `Set`).
+    public let resourceSet: Int
+    /// The binding within that set.
+    public let binding: Int
+    /// The byte offset within the block.
+    public let offset: Int
+    public let size: Int
+    public let arrayStride: Int
+    public let matrixStride: Int
+    /// What the author initialised it to, as text, or empty. The host's
+    /// default, not the shader's: a uniform block arrives filled, so an
+    /// initialiser never runs, and a writer that filled only what somebody
+    /// set would give `var exposure: float = 1f` the value zero.
+    public let defaultValue: String
+
+    public init(_ name: String, _ type: ShaderDataType, _ resourceSet: Int, _ binding: Int, _ offset: Int, _ size: Int, _ arrayStride: Int, _ matrixStride: Int, defaultValue: String = "") {
+        self.name = name
+        self.type = type
+        self.resourceSet = resourceSet
+        self.binding = binding
+        self.offset = offset
+        self.size = size
+        self.arrayStride = arrayStride
+        self.matrixStride = matrixStride
+        self.defaultValue = defaultValue
+    }
+}
+
+/// Everything the engine needs to bind and drive one compiled shader,
+/// without asking a driver anything at run time.
+///
+/// It comes from the IR, never from parsing emitted GLSL or SPIR-V back, so
+/// it is the same on every backend by construction; offsets and strides are
+/// explicit on every member, as the engine writes constant buffers by them.
+///
+/// ```sable
+/// let reflection = RavenReflection()
+/// assert(reflection.sets.isEmpty && reflection.stages.isEmpty)
+/// ```
+@derive(Equatable, Hashable, Debug)
+public struct RavenReflection {
+    /// The descriptor sets, by set index.
+    public var sets: DescriptorSetInfo[>..] = []
+    /// The vertex inputs, by location; empty without a vertex stage.
+    public var vertexInputs: VertexInputInfo[>..] = []
+    /// The fragment outputs, by location.
+    public var outputs: FragmentOutputInfo[>..] = []
+    /// The push-constant range, if the shader has one.
+    public var pushConstants: PushConstantInfo[>..] = []
+    /// Always empty while permutation keys are resolved when compiling.
+    public var specConstants: SpecConstantInfo[>..] = []
+    /// The `[Permutation]` keys the shader declares, with their defaults.
+    public var permutations: PermutationInfo[>..] = []
+    /// The `val` type parameters the shader declares.
+    public var valueParameters: ValueParameterInfo[>..] = []
+    /// Every writable value, flattened out of `sets`.
+    public var parameters: ParameterInfo[>..] = []
+    /// The target features the shader needs (`IrCapability`).
+    public var requiredCapabilities: String[>..] = []
+    /// The permutation keys that affected this output, sorted: what the
+    /// effect cache key hashes.
+    public var usedPermutationKeys: String[>..] = []
+    /// The stages the shader provides.
+    public var stages: ShaderStage[>..] = []
+
+    public init() { }
+}

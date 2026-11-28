@@ -1,0 +1,477 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.Artefacts
+
+import Raven.Binding
+import Raven.IR
+import Raven.Json
+import Raven.Reflection
+import Sable.Serialize
+
+/// A `RavenReflection` as JSON, as C#'s `System.Text.Json` wrote it with the
+/// artefacts' options (`JsonStringEnumConverter`): the properties in their
+/// declaration order under their C# names, the computed ones too
+/// (`ShaderDataType`'s `IsMatrix`, `IsArray`, `IsStruct`, ignored when
+/// read), enums as their case names, `ShaderStages` as .NET's flags name
+/// (`"Vertex, Fragment"`), and null as `null`, or left out when
+/// `writingNulls` is false (C#'s `JsonIgnoreCondition.WhenWritingNull`, the
+/// form of the library's `.reflect.json`).
+///
+/// ```sable
+/// var reflection = RavenReflection()
+/// reflection.stages = [.Fragment]
+/// let text = ReflectionJson.text(reflection)
+/// assert(text.hasPrefix("{\"Sets\":[],\"VertexInputs\":[]"))
+/// assert(text.hasSuffix("\"UsedPermutationKeys\":[],\"Stages\":[\"Fragment\"]}"))
+/// assert(try! ReflectionJson.read(try! parse(text)) == reflection)
+/// ```
+public enum ReflectionJson {
+    /// The reflection's JSON: compact with nulls (the `.rvnfx` header's
+    /// form), or as asked.
+    public static fn text(_ reflection: RavenReflection, indented: Bool = false, writingNulls: Bool = true) -> String {
+        var writer = ReflectionWriter(DotNetJson(indented: indented), writingNulls)
+        writer.reflection(reflection)
+        return writer.json.text()
+    }
+
+    /// Writes the reflection's JSON into a writer, compact or not as the
+    /// writer is, nulls written.
+    public static fn write(_ reflection: RavenReflection, _ json: inout DotNetJson) {
+        var writer = ReflectionWriter(json, true)
+        writer.reflection(reflection)
+        json = writer.json
+    }
+
+    /// The reflection a JSON value describes. A property missing is its
+    /// default, as `System.Text.Json` read it; one of the wrong shape, or an
+    /// enum's name it does not know, is an error with that message.
+    public static fn read(_ value: JsonValue) throws(ArtefactError) -> RavenReflection {
+        var reflection = RavenReflection()
+        reflection.sets = try JsonFields.list(value, "Sets", { try ReflectionJson.readSet($0) })
+        reflection.vertexInputs = try JsonFields.list(value, "VertexInputs", { try ReflectionJson.readVertexInput($0) })
+        reflection.outputs = try JsonFields.list(value, "Outputs", { try ReflectionJson.readOutput($0) })
+        reflection.pushConstants = try JsonFields.list(value, "PushConstants", { try ReflectionJson.readPushConstant($0) })
+        reflection.specConstants = try JsonFields.list(value, "SpecConstants", { try ReflectionJson.readSpecConstant($0) })
+        reflection.permutations = try JsonFields.list(value, "Permutations", { try ReflectionJson.readPermutation($0) })
+        reflection.valueParameters = try JsonFields.list(value, "ValueParameters", { try ReflectionJson.readValueParameter($0) })
+        reflection.parameters = try JsonFields.list(value, "Parameters", { try ReflectionJson.readParameter($0) })
+        reflection.requiredCapabilities = try JsonFields.list(value, "RequiredCapabilities", { try JsonFields.string($0) })
+        reflection.usedPermutationKeys = try JsonFields.list(value, "UsedPermutationKeys", { try JsonFields.string($0) })
+        reflection.stages = try JsonFields.list(value, "Stages", { try JsonFields.stage($0) })
+        return reflection
+    }
+
+    static fn readSet(_ value: JsonValue) throws(ArtefactError) -> DescriptorSetInfo {
+        return DescriptorSetInfo(try JsonFields.int(value, "Set"), try JsonFields.list(value, "Bindings", { try ReflectionJson.readBinding($0) }))
+    }
+
+    static fn readBinding(_ value: JsonValue) throws(ArtefactError) -> BindingInfo {
+        let typeName = try JsonFields.string(value, "Type") ?? "UniformBuffer"
+        guard let type = DescriptorType.named(typeName) else {
+            throw JsonFields.unknown(typeName, "DescriptorType")
+        }
+        return BindingInfo(try JsonFields.int(value, "Binding"), try JsonFields.string(value, "Name") ?? "", type, try JsonFields.int(value, "Count"), try JsonFields.stages(value, "Stages"), try JsonFields.list(value, "Members", { try ReflectionJson.readMember($0) }), size: try JsonFields.int(value, "Size"), isWritable: try JsonFields.bool(value, "IsWritable"), isDynamicOffset: try JsonFields.bool(value, "IsDynamicOffset"))
+    }
+
+    static fn readMember(_ value: JsonValue) throws(ArtefactError) -> MemberInfo {
+        return MemberInfo(try JsonFields.string(value, "Name") ?? "", try ReflectionJson.readType(value, "Type"), try JsonFields.int(value, "Offset"), try JsonFields.int(value, "Size"), try JsonFields.int(value, "ArrayStride"), try JsonFields.int(value, "MatrixStride"), defaultValue: try JsonFields.string(value, "DefaultValue") ?? "")
+    }
+
+    static fn readVertexInput(_ value: JsonValue) throws(ArtefactError) -> VertexInputInfo {
+        return VertexInputInfo(try JsonFields.int(value, "Location"), try JsonFields.string(value, "Name") ?? "", try ReflectionJson.readType(value, "Type"), try JsonFields.string(value, "Semantic"))
+    }
+
+    static fn readOutput(_ value: JsonValue) throws(ArtefactError) -> FragmentOutputInfo {
+        return FragmentOutputInfo(try JsonFields.int(value, "Location"), try JsonFields.string(value, "Name") ?? "", try ReflectionJson.readType(value, "Type"), try JsonFields.string(value, "Semantic"))
+    }
+
+    static fn readPushConstant(_ value: JsonValue) throws(ArtefactError) -> PushConstantInfo {
+        return PushConstantInfo(try JsonFields.string(value, "Name") ?? "", try JsonFields.int(value, "Offset"), try JsonFields.int(value, "Size"), try JsonFields.stages(value, "Stages"), try JsonFields.list(value, "Members", { try ReflectionJson.readMember($0) }))
+    }
+
+    static fn readSpecConstant(_ value: JsonValue) throws(ArtefactError) -> SpecConstantInfo {
+        return SpecConstantInfo(try JsonFields.int(value, "Id"), try JsonFields.string(value, "Name") ?? "", try ReflectionJson.readType(value, "Type"), try JsonFields.string(value, "DefaultValue"))
+    }
+
+    static fn readPermutation(_ value: JsonValue) throws(ArtefactError) -> PermutationInfo {
+        return PermutationInfo(try JsonFields.string(value, "Name") ?? "", try ReflectionJson.readType(value, "Type"), try JsonFields.string(value, "DefaultValue") ?? "")
+    }
+
+    static fn readValueParameter(_ value: JsonValue) throws(ArtefactError) -> ValueParameterInfo {
+        return ValueParameterInfo(try JsonFields.string(value, "Name") ?? "", try ReflectionJson.readType(value, "Type"))
+    }
+
+    static fn readParameter(_ value: JsonValue) throws(ArtefactError) -> ParameterInfo {
+        return ParameterInfo(try JsonFields.string(value, "Name") ?? "", try ReflectionJson.readType(value, "Type"), try JsonFields.int(value, "Set"), try JsonFields.int(value, "Binding"), try JsonFields.int(value, "Offset"), try JsonFields.int(value, "Size"), try JsonFields.int(value, "ArrayStride"), try JsonFields.int(value, "MatrixStride"), defaultValue: try JsonFields.string(value, "DefaultValue") ?? "")
+    }
+
+    // A ShaderDataType; one missing is C#'s null, which no reflection the
+    // writer made holds, read as `Void`.
+    static fn readType(_ owner: JsonValue, _ key: String) throws(ArtefactError) -> ShaderDataType {
+        guard let value = field(owner, key) else {
+            return ShaderDataType(.Void)
+        }
+        if isNull(value) {
+            return ShaderDataType(.Void)
+        }
+        let scalarName = try JsonFields.string(value, "Scalar") ?? "Void"
+        guard let scalar = JsonFields.typeKind(scalarName) else {
+            throw JsonFields.unknown(scalarName, "IrTypeKind")
+        }
+        let rows = try JsonFields.int(value, "Rows", 1)
+        let columns = try JsonFields.int(value, "Columns", 1)
+        return ShaderDataType(scalar, rows: rows, columns: columns, arrayLength: try JsonFields.optionalInt(value, "ArrayLength"), structName: try JsonFields.string(value, "StructName"))
+    }
+}
+
+// The writer of a reflection's JSON: a property each in C#'s order.
+struct ReflectionWriter {
+    var json: DotNetJson
+    let writingNulls: Bool
+
+    init(_ json: DotNetJson, _ writingNulls: Bool) {
+        self.json = json
+        self.writingNulls = writingNulls
+    }
+
+    mutating fn reflection(_ reflection: RavenReflection) {
+        json.beginObject()
+        json.key("Sets")
+        json.beginArray()
+        for described in reflection.sets {
+            json.beginObject()
+            json.key("Set")
+            json.int(described.resourceSet)
+            json.key("Bindings")
+            json.beginArray()
+            for binding in described.bindings {
+                self.binding(binding)
+            }
+            json.endArray()
+            json.endObject()
+        }
+        json.endArray()
+        json.key("VertexInputs")
+        json.beginArray()
+        for input in reflection.vertexInputs {
+            json.beginObject()
+            json.key("Location")
+            json.int(input.location)
+            json.key("Name")
+            json.string(input.name)
+            type("Type", input.type)
+            optionalString("Semantic", input.semantic)
+            json.endObject()
+        }
+        json.endArray()
+        json.key("Outputs")
+        json.beginArray()
+        for output in reflection.outputs {
+            json.beginObject()
+            json.key("Location")
+            json.int(output.location)
+            json.key("Name")
+            json.string(output.name)
+            type("Type", output.type)
+            optionalString("Semantic", output.semantic)
+            json.endObject()
+        }
+        json.endArray()
+        json.key("PushConstants")
+        json.beginArray()
+        for range in reflection.pushConstants {
+            json.beginObject()
+            json.key("Name")
+            json.string(range.name)
+            json.key("Offset")
+            json.int(range.offset)
+            json.key("Size")
+            json.int(range.size)
+            json.key("Stages")
+            json.string(range.stages.name)
+            members(range.members)
+            json.endObject()
+        }
+        json.endArray()
+        json.key("SpecConstants")
+        json.beginArray()
+        for constant in reflection.specConstants {
+            json.beginObject()
+            json.key("Id")
+            json.int(constant.id)
+            json.key("Name")
+            json.string(constant.name)
+            type("Type", constant.type)
+            optionalString("DefaultValue", constant.defaultValue)
+            json.endObject()
+        }
+        json.endArray()
+        json.key("Permutations")
+        json.beginArray()
+        for permutation in reflection.permutations {
+            json.beginObject()
+            json.key("Name")
+            json.string(permutation.name)
+            type("Type", permutation.type)
+            json.key("DefaultValue")
+            json.string(permutation.defaultValue)
+            json.endObject()
+        }
+        json.endArray()
+        json.key("ValueParameters")
+        json.beginArray()
+        for parameter in reflection.valueParameters {
+            json.beginObject()
+            json.key("Name")
+            json.string(parameter.name)
+            type("Type", parameter.type)
+            json.endObject()
+        }
+        json.endArray()
+        json.key("Parameters")
+        json.beginArray()
+        for parameter in reflection.parameters {
+            json.beginObject()
+            json.key("Name")
+            json.string(parameter.name)
+            type("Type", parameter.type)
+            json.key("Set")
+            json.int(parameter.resourceSet)
+            json.key("Binding")
+            json.int(parameter.binding)
+            json.key("Offset")
+            json.int(parameter.offset)
+            json.key("Size")
+            json.int(parameter.size)
+            json.key("ArrayStride")
+            json.int(parameter.arrayStride)
+            json.key("MatrixStride")
+            json.int(parameter.matrixStride)
+            json.key("DefaultValue")
+            json.string(parameter.defaultValue)
+            json.endObject()
+        }
+        json.endArray()
+        strings("RequiredCapabilities", reflection.requiredCapabilities)
+        strings("UsedPermutationKeys", reflection.usedPermutationKeys)
+        json.key("Stages")
+        json.beginArray()
+        for stage in reflection.stages {
+            json.string("\(stage)")
+        }
+        json.endArray()
+        json.endObject()
+    }
+
+    mutating fn binding(_ binding: BindingInfo) {
+        json.beginObject()
+        json.key("Binding")
+        json.int(binding.binding)
+        json.key("Name")
+        json.string(binding.name)
+        json.key("Type")
+        json.string("\(binding.type)")
+        json.key("Count")
+        json.int(binding.count)
+        json.key("Stages")
+        json.string(binding.stages.name)
+        members(binding.members)
+        json.key("Size")
+        json.int(binding.size)
+        json.key("IsWritable")
+        json.bool(binding.isWritable)
+        json.key("IsDynamicOffset")
+        json.bool(binding.isDynamicOffset)
+        json.endObject()
+    }
+
+    mutating fn members(_ members: MemberInfo[:]) {
+        json.key("Members")
+        json.beginArray()
+        for member in members {
+            json.beginObject()
+            json.key("Name")
+            json.string(member.name)
+            type("Type", member.type)
+            json.key("Offset")
+            json.int(member.offset)
+            json.key("Size")
+            json.int(member.size)
+            json.key("ArrayStride")
+            json.int(member.arrayStride)
+            json.key("MatrixStride")
+            json.int(member.matrixStride)
+            json.key("DefaultValue")
+            json.string(member.defaultValue)
+            json.endObject()
+        }
+        json.endArray()
+    }
+
+    mutating fn type(_ key: String, _ type: ShaderDataType) {
+        json.key(key)
+        json.beginObject()
+        json.key("Scalar")
+        json.string("\(type.scalar)")
+        json.key("Rows")
+        json.int(type.rows)
+        json.key("Columns")
+        json.int(type.columns)
+        if writingNulls || type.arrayLength != none {
+            json.key("ArrayLength")
+            json.int(orNull: type.arrayLength)
+        }
+        optionalString("StructName", type.structName)
+        json.key("IsMatrix")
+        json.bool(type.isMatrix)
+        json.key("IsArray")
+        json.bool(type.isArray)
+        json.key("IsStruct")
+        json.bool(type.isStruct)
+        json.endObject()
+    }
+
+    mutating fn optionalString(_ key: String, _ value: String?) {
+        if writingNulls || value != none {
+            json.key(key)
+            json.string(orNull: value)
+        }
+    }
+
+    mutating fn strings(_ key: String, _ values: String[:]) {
+        json.key(key)
+        json.beginArray()
+        for value in values {
+            json.string(value)
+        }
+        json.endArray()
+    }
+}
+
+// What reading an artefact's JSON needs of a value: its properties, of the
+// shapes `System.Text.Json` would have taken, or an `ArtefactError`.
+enum JsonFields {
+    static fn wrong(_ key: String, _ expected: String) -> ArtefactError {
+        return ArtefactError("The JSON value of '\(key)' could not be read: expected \(expected).")
+    }
+
+    static fn unknown(_ name: String, _ type: String) -> ArtefactError {
+        return ArtefactError("The JSON value '\(name)' is not a \(type).")
+    }
+
+    // A number property that must be an integer; missing is the fallback.
+    static fn int(_ owner: JsonValue, _ key: String, _ fallback: Int = 0) throws(ArtefactError) -> Int {
+        guard let value = field(owner, key) else {
+            return fallback
+        }
+        return try JsonFields.int(value, named: key)
+    }
+
+    static fn int(_ value: JsonValue, named key: String) throws(ArtefactError) -> Int {
+        guard let number = asNumber(value) else {
+            throw JsonFields.wrong(key, "a number")
+        }
+        let whole = Int(number)
+        if F64(whole) != number {
+            throw JsonFields.wrong(key, "an integer")
+        }
+        return whole
+    }
+
+    static fn optionalInt(_ owner: JsonValue, _ key: String) throws(ArtefactError) -> Int? {
+        guard let value = field(owner, key) else {
+            return none
+        }
+        if isNull(value) {
+            return none
+        }
+        return try JsonFields.int(value, named: key)
+    }
+
+    static fn bool(_ owner: JsonValue, _ key: String) throws(ArtefactError) -> Bool {
+        guard let value = field(owner, key) else {
+            return false
+        }
+        guard let flag = asBool(value) else {
+            throw JsonFields.wrong(key, "true or false")
+        }
+        return flag
+    }
+
+    // A string property, or none when missing or null.
+    static fn string(_ owner: JsonValue, _ key: String) throws(ArtefactError) -> String? {
+        guard let value = field(owner, key) else {
+            return none
+        }
+        if isNull(value) {
+            return none
+        }
+        guard let text = asText(value) else {
+            throw JsonFields.wrong(key, "a string")
+        }
+        return text
+    }
+
+    // An array's item that must be a string.
+    static fn string(_ value: JsonValue) throws(ArtefactError) -> String {
+        guard let text = asText(value) else {
+            throw JsonFields.wrong("item", "a string")
+        }
+        return text
+    }
+
+    // An array property, each item read; missing or null is empty.
+    static fn list<T>(_ owner: JsonValue, _ key: String, _ read: (JsonValue) throws(ArtefactError) -> T) throws(ArtefactError) -> T[>..] {
+        guard let value = field(owner, key) else {
+            return []
+        }
+        if isNull(value) {
+            return []
+        }
+        guard case .Array(let items) = value else {
+            throw JsonFields.wrong(key, "an array")
+        }
+        var result: T[>..] = []
+        for item in items {
+            result.append(try read(item))
+        }
+        return result
+    }
+
+    static fn stages(_ owner: JsonValue, _ key: String) throws(ArtefactError) -> ShaderStages {
+        let name = try JsonFields.string(owner, key) ?? "None"
+        guard let stages = ShaderStages.named(name) else {
+            throw JsonFields.unknown(name, "ShaderStages")
+        }
+        return stages
+    }
+
+    static fn stage(_ value: JsonValue) throws(ArtefactError) -> ShaderStage {
+        let name = try JsonFields.string(value)
+        guard let stage = JsonFields.shaderStage(name) else {
+            throw JsonFields.unknown(name, "ShaderStage")
+        }
+        return stage
+    }
+
+    static fn shaderStage(_ name: String) -> ShaderStage? {
+        let stages: ShaderStage[>..] = [.None, .Vertex, .Fragment, .Geometry, .Compute]
+        for stage in stages {
+            if "\(stage)" == name {
+                return stage
+            }
+        }
+        return none
+    }
+
+    static fn typeKind(_ name: String) -> IrTypeKind? {
+        let kinds: IrTypeKind[>..] = [.Void, .Bool, .Int, .UInt, .Float, .Double, .Int64, .UInt64, .Vector, .Matrix, .Array, .Struct, .Texture, .Sampler, .StorageImage, .AccelerationStructure, .DepthTexture, .ComparisonSampler]
+        for kind in kinds {
+            if "\(kind)" == name {
+                return kind
+            }
+        }
+        return none
+    }
+}

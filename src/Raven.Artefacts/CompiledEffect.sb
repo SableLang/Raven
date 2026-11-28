@@ -1,0 +1,145 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.Artefacts
+
+import Raven.Binding
+import Raven.CodeGen
+import Raven.Reflection
+import Sable.Collections
+import Sable.Crypto
+import Sable.Text
+
+/// One pipeline stage inside a compiled effect: SPIR-V's words for a binary
+/// target, or the UTF-8 source for a text one, as `isBinary` says (not a
+/// guess at the content).
+///
+/// ```sable
+/// let effectModule = EffectModule(.Fragment, "Lit.frag", [0x23, 0x76], false)
+/// assert(effectModule.asText() == "#v" && !effectModule.isBinary)
+/// ```
+@derive(Equatable, Hashable, Debug)
+public struct EffectModule {
+    /// The stage this module drives.
+    public let stage: ShaderStage
+    /// The unit's name, as the backend made it.
+    public let name: String
+    public let bytes: U8[>..]
+    /// Whether `bytes` is a binary module rather than source text.
+    public let isBinary: Bool
+
+    public init(_ stage: ShaderStage, _ name: String, _ bytes: U8[:], _ isBinary: Bool) {
+        self.stage = stage
+        self.name = name
+        self.bytes = bytes.toArray()
+        self.isBinary = isBinary
+    }
+
+    /// The module as text; only meaningful for a source target.
+    public fn asText() -> String {
+        return String.fromUtf8Lossy(bytes)
+    }
+}
+
+/// A compiled effect: every stage's module, the interface to bind it
+/// against, and enough provenance to know whether it is still valid. The
+/// unit the runtime loads instead of compiling, written as `.rvnfx` by
+/// `CompiledEffectWriter` and read back by `CompiledEffectReader`.
+///
+/// `permutationKey` and `sourceHash` together answer "can I use this?": the
+/// key is made of the permutation values that mattered, so two variants
+/// differing only in a flag nobody read share one artefact.
+///
+/// ```sable
+/// var reflection = RavenReflection()
+/// reflection.usedPermutationKeys = ["UseDetail"]
+/// let units = [GeneratedSource("Lit.frag", .Fragment, "void main() { }\n")]
+/// let compiled = CompiledEffect.create("Lit", "glsl", units, reflection, PermutationValues.parse(["UseDetail=true", "Unread=1"]), ["shader Lit { }"])
+/// assert(compiled.permutationKey.keys == ["UseDetail"] && compiled.permutationKey["UseDetail"] == "true")
+/// assert(compiled.moduleFor(.Fragment)!.asText() == "void main() { }\n" && compiled.moduleFor(.Vertex) == none)
+/// assert(compiled.sourceHash.count == 64)
+/// ```
+@derive(Equatable)
+public struct CompiledEffect {
+    /// The name of the shader it was compiled from.
+    public var name: String
+    /// The backend that made the modules, as `TargetBackends` names it.
+    public var target: String
+    /// A module per stage.
+    public var modules: EffectModule[>..] = []
+    /// The interface to bind against.
+    public var reflection: RavenReflection
+    /// The permutation values that made it, by name: only the keys that were
+    /// read. The cache key.
+    public var permutationKey: SortedDictionary<String, String> = SortedDictionary<String, String>()
+    /// The SHA-256 of the source it was compiled from (lower-case hex), so a
+    /// stale artefact is found without compiling again; empty when none was
+    /// given.
+    public var sourceHash: String = ""
+
+    public init(name: String, target: String, reflection: RavenReflection, modules: EffectModule[:] = [], permutationKey: SortedDictionary<String, String> = SortedDictionary<String, String>(), sourceHash: String = "") {
+        self.name = name
+        self.target = target
+        self.reflection = reflection
+        self.modules = modules.toArray()
+        self.permutationKey = permutationKey
+        self.sourceHash = sourceHash
+    }
+
+    /// The module of a stage, or none if the effect has none.
+    public fn moduleFor(_ stage: ShaderStage) -> EffectModule? {
+        return modules.first(where: { $0.stage == stage })
+    }
+
+    /// The artefact of one shader of a finished compilation: its name, the
+    /// backend's name, the units the backend made for it, its reflection,
+    /// every permutation value supplied, and the sources, hashed in the order
+    /// given.
+    public static fn create(_ name: String, _ target: String, _ generated: GeneratedSource[:], _ reflection: RavenReflection, _ permutationValues: PermutationValues? = none, _ sources: String[:]? = none) -> CompiledEffect {
+        var modules: EffectModule[>..] = []
+        for unit in generated {
+            if let binary = unit.binary {
+                modules.append(EffectModule(unit.stage, unit.name, binary, unit.isBinary))
+            } else {
+                modules.append(EffectModule(unit.stage, unit.name, unit.code.utf8.toArray(), unit.isBinary))
+            }
+        }
+        return CompiledEffect(name: name, target: target, reflection: reflection, modules: modules, permutationKey: CompiledEffect.buildKey(reflection.usedPermutationKeys, permutationValues), sourceHash: CompiledEffect.hashSources(sources))
+    }
+
+    // The cache key: only the keys the compilation read, with the values it
+    // read them as. A key declared but never read is absent: twenty flags
+    // describe a million combinations, and keying on those that mattered
+    // collapses them to the handful that differ. Absent from the values
+    // means the declared default was used, which is itself part of the key.
+    static fn buildKey(_ usedKeys: String[:], _ values: PermutationValues?) -> SortedDictionary<String, String> {
+        var key = SortedDictionary<String, String>()
+        for name in usedKeys {
+            key[name] = CompiledEffect.format(values?.value(of: name))
+        }
+        return key
+    }
+
+    static fn format(_ value: ConstantValue?) -> String {
+        guard let value = value else {
+            return "default"
+        }
+        if case .Bool(let flag) = value {
+            return flag ? "true" : "false"
+        }
+        return "\(value)"
+    }
+
+    // The SHA-256 of the sources joined by newlines: content-addressed, the
+    // same on any machine.
+    static fn hashSources(_ sources: String[:]?) -> String {
+        guard let sources = sources else {
+            return ""
+        }
+        let joined = sources.joined(separator: "\n")
+        if joined.isEmpty {
+            return ""
+        }
+        return "\(Sha256.hash(utf8: joined))"
+    }
+}

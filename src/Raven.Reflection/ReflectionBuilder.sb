@@ -1,0 +1,314 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.Reflection
+
+import Raven.Binding
+import Raven.IR
+
+/// Reads a lowered shader into the `RavenReflection` the engine binds
+/// against.
+///
+/// Built from the IR, never by parsing emitted GLSL or SPIR-V back: the
+/// SPIR-V decorations and these offsets come from one `ShaderLayout`, so two
+/// backends have nothing to disagree about; and a value behind a false
+/// permutation is already gone, so the interface reported is this variant's.
+///
+/// ```sable
+/// let shader = IrShader("S")
+/// shader.add(IrBinding(IrVariable("tint", IrType.Vector(.Float, 4), .Global), .Uniform, 0, none))
+/// shader.add(IrBinding(IrVariable("albedo", IrType.Texture(.Texture2D, IrType.Vector(.Float, 4)), .Global), .Texture, 0, none))
+/// let reflection = ReflectionBuilder.describe(shader)
+/// assert(reflection.sets.count == 1 && reflection.sets[0].resourceSet == 2)
+/// assert(reflection.sets[0].bindings[0].name == "SPerMaterialUniforms" && reflection.sets[0].bindings[0].size == 16)
+/// assert(reflection.sets[0].bindings[1].type == .SampledTexture)
+/// assert(reflection.parameters.map({ $0.name }) == ["tint"])
+/// ```
+public enum ReflectionBuilder {
+    /// Describes one shader. `usedPermutationKeys` are the keys the
+    /// compilation consulted (`Compilation.usedPermutationKeys`): a fact of
+    /// how this variant was made, not of its contents.
+    public static fn describe(_ shader: IrShader, _ usedPermutationKeys: String[:] = []) -> RavenReflection {
+        var stageFlags = ShaderStages.None
+        for entryPoint in shader.entryPoints {
+            stageFlags = stageFlags | ShaderStages.of(entryPoint.stage)
+        }
+        var stages: ShaderStage[>..] = []
+        let order: ShaderStage[>..] = [.None, .Vertex, .Fragment, .Geometry, .Compute]
+        for stage in order {
+            if shader.entryPoints.contains(where: { $0.stage == stage }) {
+                stages.append(stage)
+            }
+        }
+
+        let sets = ReflectionBuilder.buildSets(shader, stageFlags)
+        var reflection = RavenReflection()
+        reflection.sets = sets
+        reflection.pushConstants = ReflectionBuilder.buildPushConstants(shader, stageFlags)
+        reflection.vertexInputs = ReflectionBuilder.buildVertexInputs(shader)
+        reflection.outputs = ReflectionBuilder.buildOutputs(shader)
+        reflection.parameters = ReflectionBuilder.buildParameters(sets)
+        reflection.permutations = shader.permutations.map({ PermutationInfo($0.name, ShaderDataType.from($0.type), ReflectionBuilder.format($0.defaultValue)) })
+        reflection.valueParameters = shader.valueParameters.map({ ValueParameterInfo($0.name, ShaderDataType.from($0.type)) })
+        reflection.requiredCapabilities = IrCapabilities.of(shader)
+        // Narrowed to what this shader declares: the list handed in is the
+        // compilation's, and a key another shader branched on did not affect
+        // this output (describing the whole library at once, a
+        // two-permutation post effect reported forty).
+        var used: String[>..] = []
+        for key in usedPermutationKeys {
+            if shader.permutations.contains(where: { $0.name == key }) {
+                used.append(key)
+            }
+        }
+        used.sort()
+        reflection.usedPermutationKeys = used
+        reflection.stages = stages
+        return reflection
+    }
+
+    /// Describes every shader of a module, by name.
+    public static fn describe(_ irModule: IrModule, _ usedPermutationKeys: String[:] = []) -> [String: RavenReflection] {
+        var described: [String: RavenReflection] = [:]
+        for shader in irModule.shaders {
+            described[shader.name] = ReflectionBuilder.describe(shader, usedPermutationKeys)
+        }
+        return described
+    }
+
+    // The descriptor sets, off `BindingPlan`, so the set and binding indices
+    // are the ones the backends decorated.
+    static fn buildSets(_ shader: IrShader, _ stages: ShaderStages) -> DescriptorSetInfo[>..] {
+        var sets: DescriptorSetInfo[>..] = []
+        var bindings: BindingInfo[>..] = []
+        var current: ResourceSet? = none
+        for planned in BindingPlan.of(shader) {
+            if let last = current {
+                if last != planned.resourceSet {
+                    sets.append(DescriptorSetInfo(ReflectionBuilder.number(last), bindings))
+                    bindings = []
+                }
+            }
+            current = planned.resourceSet
+            if let resource = planned.resource {
+                if planned.kind == .StorageBuffer {
+                    bindings.append(ReflectionBuilder.describeBuffer(planned, resource, stages))
+                } else {
+                    bindings.append(ReflectionBuilder.describeResource(planned, resource, stages))
+                }
+            } else {
+                bindings.append(ReflectionBuilder.describeBlock(planned, stages))
+            }
+        }
+        if let last = current {
+            sets.append(DescriptorSetInfo(ReflectionBuilder.number(last), bindings))
+        }
+        return sets
+    }
+
+    static fn number(_ resourceSet: ResourceSet) -> Int {
+        return match resourceSet {
+            case .PerFrame    => 0
+            case .PerView     => 1
+            case .PerMaterial => 2
+            case .PerDraw     => 3
+            case .Bindless    => 4
+        }
+    }
+
+    // The push-constant range, if the shader has one: one range, as a
+    // pipeline layout takes, at offset 0 (the whole block is emitted for
+    // every stage), std430 as both backends laid it out.
+    static fn buildPushConstants(_ shader: IrShader, _ stages: ShaderStages) -> PushConstantInfo[>..] {
+        let constants = BindingPlan.pushConstants(shader)
+        if constants.isEmpty {
+            return []
+        }
+        let (offsets, size) = ShaderLayout.members(constants.map({ $0.type }), .Std430)
+        var members: MemberInfo[>..] = []
+        for (i, constant) in constants.enumerated() {
+            ReflectionBuilder.flatten(constant.name, constant.type, offsets[i], .Std430, &members, 0)
+        }
+        return [PushConstantInfo(BindingPlan.pushConstantBlockName(shader), 0, size, stages, members)]
+    }
+
+    // A set's uniform block: the loose uniforms gathered as the backends emit
+    // them, so the offsets reported are the ones generated.
+    static fn describeBlock(_ planned: PlannedBinding, _ stages: ShaderStages) -> BindingInfo {
+        let uniforms = planned.members
+        // A record is packed std430 and read as an element of a buffer; a
+        // block is std140 and bound as itself. Reported with the rule it was
+        // emitted with, as the host writes bytes at these offsets.
+        let rule: LayoutRule = planned.isRecord ? .Std430 : .Std140
+        let (offsets, size) = ShaderLayout.members(uniforms.map({ $0.type }), rule)
+        var members: MemberInfo[>..] = []
+        for (i, uniform) in uniforms.enumerated() {
+            let top = members.count
+            ReflectionBuilder.flatten(uniform.name, uniform.type, offsets[i], rule, &members, 0)
+            // The declared default is the member's the author wrote, the
+            // first entry `flatten` adds: its leaves are a struct's fields.
+            if let declared = uniform.defaultValue {
+                members[top] = members[top].withDefault(ReflectionBuilder.format(declared))
+            }
+        }
+        // A record is a storage buffer (a uniform-buffer descriptor against a
+        // shader reading a BufferBlock is a frame lit by whatever the bytes
+        // meant), its count 0 as every storage buffer's: the host decides.
+        if planned.isRecord {
+            return BindingInfo(planned.binding, planned.name, .StorageBuffer, 0, stages, members, size: size)
+        }
+        return BindingInfo(planned.binding, planned.name, .UniformBuffer, 1, stages, members, size: size, isDynamicOffset: uniforms.contains(where: { $0.isDynamicOffset }))
+    }
+
+    // A storage buffer: the element's std430 layout, offsets relative to one
+    // element; a count of 0 (the host decides), and one element's stride as
+    // its size.
+    static fn describeBuffer(_ planned: PlannedBinding, _ buffer: IrBinding, _ stages: ShaderStages) -> BindingInfo {
+        var members: MemberInfo[>..] = []
+        var stride = 0
+        if case .Array(let element, _) = buffer.type {
+            stride = ShaderLayout.arrayStride(buffer.type, .Std430)
+            ReflectionBuilder.flatten(buffer.name, element, 0, .Std430, &members, 0)
+        }
+        return BindingInfo(planned.binding, buffer.name, .StorageBuffer, 0, stages, members, size: stride, isWritable: buffer.isWritable)
+    }
+
+    static fn describeResource(_ planned: PlannedBinding, _ resource: IrBinding, _ stages: ShaderStages) -> BindingInfo {
+        // An array of resources is one binding with a count.
+        var type = resource.type
+        var count = 1
+        if case .Array(let element, let length) = type {
+            count = length ?? 0
+            type = element
+        }
+        let descriptor: DescriptorType = match type {
+            case .Sampler               => .Sampler
+            case .Texture(_, _)         => .SampledTexture
+            case .DepthTexture          => .DepthTexture
+            case .ComparisonSampler     => .ComparisonSampler
+            case .StorageImage(_, _, _) => .StorageImage
+            case .AccelerationStructure => .AccelerationStructure
+            case _                      => ReflectionBuilder.byKind(resource.kind)
+        }
+        return BindingInfo(planned.binding, resource.name, descriptor, count, stages, [])
+    }
+
+    static fn byKind(_ kind: IrBindingKind) -> DescriptorType {
+        return match kind {
+            case .Sampler               => .Sampler
+            case .StorageImage          => .StorageImage
+            case .AccelerationStructure => .AccelerationStructure
+            case _                      => .SampledTexture
+        }
+    }
+
+    // A member into the flat list, through structs, so a nested value has its
+    // own absolute offset. An array of structs is descended into once, under
+    // `name[].field`, with element zero's offsets and the element's stride on
+    // each leaf (element i's field is at offset + i * stride): a
+    // `PunctualLight[64]` would otherwise be 512 entries saying the same
+    // eight things.
+    static fn flatten(_ path: String, _ type: IrType, _ offset: Int, _ rule: LayoutRule, _ members: inout MemberInfo[>..], _ enclosingStride: Int) {
+        var stride = enclosingStride
+        if case .Array(_, _) = type {
+            stride = ShaderLayout.arrayStride(type, rule)
+        }
+        var matrixStride = 0
+        if case .Matrix(_, _, _) = type {
+            matrixStride = ShaderLayout.matrixStride(type, rule)
+        }
+        members.append(MemberInfo(path, ShaderDataType.from(type), offset, ShaderLayout.size(type, rule), stride, matrixStride))
+        if case .Struct(let structType) = type {
+            ReflectionBuilder.fields(path, structType, offset, rule, &members, enclosingStride)
+        } else if case .Array(let element, _) = type {
+            if case .Struct(let structType) = element {
+                ReflectionBuilder.fields("\(path)[]", structType, offset, rule, &members, stride)
+            }
+        }
+    }
+
+    static fn fields(_ path: String, _ structType: IrStructType, _ offset: Int, _ rule: LayoutRule, _ members: inout MemberInfo[>..], _ enclosingStride: Int) {
+        let (offsets, _) = ShaderLayout.members(structType.fields.map({ $0.type }), rule)
+        for (i, field) in structType.fields.enumerated() {
+            ReflectionBuilder.flatten("\(path).\(field.name)", field.type, offset + offsets[i], rule, &members, enclosingStride)
+        }
+    }
+
+    // The vertex stage's attributes: the streams it reads (an attribute, as
+    // nothing earlier wrote them), then its own parameters, located after the
+    // streams by `StreamPlan`. A built-in has no location and is absent; so
+    // is an input the folded variant never reads, as the module declares no
+    // variable for it, and the rest keep their locations.
+    static fn buildVertexInputs(_ shader: IrShader) -> VertexInputInfo[>..] {
+        guard let vertex = shader.entryPoints.first(where: { $0.stage == .Vertex }) else {
+            return []
+        }
+        let locations = StreamPlan.inputLocations(shader, vertex)
+        var inputs: VertexInputInfo[>..] = []
+        for stream in vertex.streamInputs {
+            inputs.append(VertexInputInfo(StreamPlan.locationOf(shader, stream), stream.name, ShaderDataType.from(stream.type), none))
+        }
+        for (i, io) in vertex.inputs.enumerated() {
+            if !vertex.readsInput(i) {
+                continue
+            }
+            if let location = locations[i] {
+                inputs.append(VertexInputInfo(location, io.name, ShaderDataType.from(io.type), io.semantic))
+            }
+        }
+        return inputs
+    }
+
+    // The fragment stage's render targets, a location each: the member index
+    // where there is one, so a target lowering pruned leaves a hole rather
+    // than renumbering, as the emitters decorate.
+    static fn buildOutputs(_ shader: IrShader) -> FragmentOutputInfo[>..] {
+        guard let fragment = shader.entryPoints.first(where: { $0.stage == .Fragment }) else {
+            return []
+        }
+        var outputs: FragmentOutputInfo[>..] = []
+        for (index, output) in fragment.outputs.enumerated() {
+            outputs.append(FragmentOutputInfo(output.member ?? index, output.name, ShaderDataType.from(output.type), output.semantic))
+        }
+        return outputs
+    }
+
+    // Every binding's block members, flattened: a struct contributes its
+    // leaves, and is not writable itself.
+    static fn buildParameters(_ sets: DescriptorSetInfo[:]) -> ParameterInfo[>..] {
+        var parameters: ParameterInfo[>..] = []
+        for described in sets {
+            for binding in described.bindings {
+                for member in binding.members {
+                    if member.type.isStruct {
+                        continue
+                    }
+                    parameters.append(ParameterInfo(member.name, member.type, described.resourceSet, binding.binding, member.offset, member.size, member.arrayStride, member.matrixStride, defaultValue: member.defaultValue))
+                }
+            }
+        }
+        return parameters
+    }
+
+    /// A declared default as the text the reflection carries, in the
+    /// spelling a host supplies it in (`--define UseDetail=true`): empty for
+    /// none, `true`/`false`, a vector's lanes joined by `", "` (load-bearing:
+    /// a source generator with no Raven types reads them), a number as .NET's
+    /// invariant `Convert.ToString` writes it.
+    ///
+    /// ```sable
+    /// assert(ReflectionBuilder.format(none) == "" && ReflectionBuilder.format(.Bool(true)) == "true")
+    /// assert(ReflectionBuilder.format(.Vector([.Float(1), .Float(0.5)])) == "1, 0.5")
+    /// assert(ReflectionBuilder.format(.Float(0.001)) == "0.001" && ReflectionBuilder.format(.UInt(7)) == "7")
+    /// ```
+    public static fn format(_ value: ConstantValue?) -> String {
+        guard let value = value else {
+            return ""
+        }
+        return match value {
+            case .Bool(let flag)    => flag ? "true" : "false"
+            case .Vector(let lanes) => lanes.map({ ReflectionBuilder.format($0) }).joined(separator: ", ")
+            case _                  => "\(value)"
+        }
+    }
+}

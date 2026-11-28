@@ -1,0 +1,149 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module ReflectionSnapshotTests
+
+// The C# reflection and .rvnfx writer are the oracle, as the C# backends are
+// for CodeGenSnapshotTests: tools/snapshots/ wrote (tests/snapshots/
+// artefacts/), for each file of the corpus whose code it generated,
+// <file>.effects: for each target (glsl, then spirv) and each shader,
+// "== <shader> <target> <SHA-256 of the .rvnfx bytes>" and the .rvnfx's
+// JSON header on a line. And for the library, in its first variant, each
+// shader's reflection ("== <shader>" and its JSON on a line, Library.reflect),
+// and for each variant the SHA-256 of that text and of the effects text of
+// each target (Library.hashes: "<name> reflect <hash>", "<name>
+// effects-<target> <hash>"). So the .rvnfx bytes are compared byte for byte
+// through the hash, and the header line for line. A variant that differs is
+// written to target/artefacts/ to be compared whole.
+
+import IrSnapshotTests
+import Raven.Artefacts
+import Raven.Binding
+import Raven.CodeGen
+import Raven.CodeGen.Targets
+import Raven.Diagnostics
+import Raven.IR
+import Raven.Lowering
+import Raven.Parsing
+import Raven.Reflection
+import RavenTestSupport
+import Sable.Crypto
+import Sable.IO
+import Sable.Testing
+import Sable.Text
+
+// Each shader's reflection, "== <shader>" and its JSON on a line, as the C#
+// tool writes it.
+fn reflected(_ irModule: IrModule, _ compilation: Compilation) -> String {
+    let builder = TextBuilder()
+    for shader in irModule.shaders {
+        let reflection = ReflectionBuilder.describe(shader, compilation.usedPermutationKeys)
+        builder.append("== \(shader.name)\n\(ReflectionJson.text(reflection))\n")
+    }
+    return builder.build()
+}
+
+// For one target, the effects of every shader of the module, as the
+// command line makes them (a unit is its shader's by its name,
+// "<shader>.<stage>"): "== <shader> <target> <SHA-256 of the .rvnfx>" and
+// the .rvnfx's JSON header on a line.
+fn effects(_ irModule: IrModule, _ compilation: Compilation, _ target: String, _ permutations: PermutationValues) -> String {
+    var sources: String[>..] = []
+    for tree in compilation.syntaxTrees {
+        if let text = tree.text {
+            sources.append(text.text)
+        } else {
+            sources.append("")
+        }
+    }
+    let generated = TargetBackends.create(target)!.generate(irModule, DiagnosticBag())
+    let builder = TextBuilder()
+    for shader in irModule.shaders {
+        let units = generated.filter({ $0.name.hasPrefix(shader.name + ".") })
+        let compiled = CompiledEffect.create(shader.name, target, units, ReflectionBuilder.describe(shader, compilation.usedPermutationKeys), permutations, sources)
+        let bytes = CompiledEffectWriter.write(compiled)
+        let headerLength = Int(bytes[10]) | (Int(bytes[11]) << 8) | (Int(bytes[12]) << 16) | (Int(bytes[13]) << 24)
+        var header: U8[>..] = []
+        for i in 14..<(14 + headerLength) {
+            header.append(bytes[i])
+        }
+        builder.append("== \(shader.name) \(target) \(Sha256.hash(bytes))\n\(String.fromUtf8Lossy(header))\n")
+    }
+    return builder.build()
+}
+
+@test(arguments: corpusOutsideTheLibrary())
+fn aFileThatGeneratesWritesTheEffectsTheCSharpCompilerWrites(_ path: String) {
+    let tree = RavenSyntaxTree.parse(readFile(path), path: path)
+    let compilation = Compilation.create("Test", [tree])
+    let snapshot = "tests/snapshots/artefacts/\(path).effects"
+    if !compilation.getDiagnostics().isEmpty {
+        expect(!File.exists(snapshot), "\(path) does not bind here, but the C# compiler wrote its effects")
+        return
+    }
+    let bag = DiagnosticBag()
+    let irModule = Lowerer.lower(compilation, bag)
+    _ = IrVerifier.verify(irModule, bag)
+    if bag.hasErrors {
+        expect(!File.exists(snapshot), "\(path) does not lower cleanly here, but the C# compiler wrote its effects")
+        return
+    }
+    require(File.exists(snapshot), "\(path) lowers here, but the C# compiler wrote no effects: run tools/snapshots/make-snapshots.sh")
+    // The tool lowers afresh for its effects, unverified; the same module.
+    let fresh = Lowerer.lower(compilation, DiagnosticBag())
+    let text = effects(fresh, compilation, "glsl", PermutationValues.empty) + effects(fresh, compilation, "spirv", PermutationValues.empty)
+    assertEqualText(text, readFile(snapshot))
+}
+
+fn expectedHash(_ name: String, _ what: String) -> String? {
+    for line in readFile("tests/snapshots/artefacts/Library.hashes").split(separator: '\n') {
+        let parts = line.split(separator: ' ')
+        if parts.count == 3 && parts[0] == name && parts[1] == what {
+            return parts[2]
+        }
+    }
+    return none
+}
+
+// A variant's reflection and each target's effects, compared with their
+// hashes: one case per variant, which is lowered once for the three.
+@test(arguments: variantNames())
+fn theLibraryReflectsAndWritesEffectsAsTheCSharpCompilerDoes(_ name: String) {
+    let variant = variants().filter({ $0.name == name })[0]
+    let permutations = PermutationValues.parse(variant.permutations)
+    let compilation = Compilation.create("Library", permutations, composition(variant.composition), libraryTrees())
+    let diagnostics = compilation.getDiagnostics()
+    require(diagnostics.isEmpty, "the library does not bind in \(name):\n\(diagnostics.map({ "\($0)" }).joined(separator: "\n"))")
+    let irModule = Lowerer.lower(compilation, DiagnosticBag())
+    compare(name, "reflect", reflected(irModule, compilation))
+    compare(name, "effects-glsl", effects(irModule, compilation, "glsl", permutations))
+    compare(name, "effects-spirv", effects(irModule, compilation, "spirv", permutations))
+}
+
+fn compare(_ name: String, _ what: String, _ text: String) {
+    guard let expected = expectedHash(name, what) else {
+        expect(false, "no hash for the variant \(name)'s \(what): run tools/snapshots/make-snapshots.sh")
+        return
+    }
+    let actual = "\(Sha256.hash(utf8: text))"
+    if actual == expected {
+        return
+    }
+    _ = try? Directory.create("target/artefacts", recursive: true)
+    _ = try? File.write("target/artefacts/Library.\(name).\(what)", text)
+    var at = ""
+    if name == variants()[0].name && what == "reflect" {
+        at = firstDifference(text, readFile("tests/snapshots/artefacts/Library.reflect"))
+    }
+    expect(false, "the library's \(what) differs in \(name): the Sable text is target/artefacts/Library.\(name).\(what)\(at)")
+}
+
+// The first variant's reflection in full, so a difference names its line.
+@test
+fn theLibrarysFirstVariantReflectsAsTheCSharpCompilerReflectsIt() {
+    let variant = variants()[0]
+    let compilation = Compilation.create("Library", PermutationValues.parse(variant.permutations), composition(variant.composition), libraryTrees())
+    require(compilation.getDiagnostics().isEmpty, "the library does not bind in \(variant.name)")
+    let irModule = Lowerer.lower(compilation, DiagnosticBag())
+    assertEqualText(reflected(irModule, compilation), readFile("tests/snapshots/artefacts/Library.reflect"))
+}
