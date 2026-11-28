@@ -8,20 +8,20 @@ import Raven.CodeGen
 import Raven.Diagnostics
 import Raven.IR
 
-/// The GLSL backend's knobs.
-public struct GlslOptions {
-    /// The `#version` to declare: 450 by default, what Vulkan-targeted GLSL
-    /// uses and `glslangValidator` assumes.
-    public let version: Int
-
-    public init(version: Int = 450) {
-        self.version = version
-    }
-}
-
 /// Generates Vulkan GLSL from the IR: one unit per entry point, as a GLSL
-/// program is compiled a stage at a time. (A stub until the emitter is
-/// ported.)
+/// program is compiled a stage at a time.
+///
+/// ```sable
+/// let shader = IrShader("Lit")
+/// let function = IrFunction("Main", IrType.void)
+/// shader.add(function)
+/// shader.add(IrEntryPoint(.Compute, function, [], [], WorkgroupSize(x: 8, y: 1, z: 1)))
+/// let irModule = IrModule("Test")
+/// irModule.add(shader)
+/// let units = GlslBackend().generate(irModule, DiagnosticBag())
+/// assert(units.count == 1 && units[0].name == "Lit.comp" && units[0].code.hasPrefix("#version 450\n"))
+/// assert(GlslBackend.stageSuffix(.Fragment) == "frag")
+/// ```
 public final class GlslBackend: TargetBackend {
     let options: GlslOptions
 
@@ -34,7 +34,14 @@ public final class GlslBackend: TargetBackend {
     public var fileExtension: String => ".glsl"
 
     public fn generate(_ irModule: IrModule, _ diagnostics: DiagnosticBag) -> GeneratedSource[>..] {
-        return []
+        var generated: GeneratedSource[>..] = []
+        for shader in irModule.shaders {
+            for entryPoint in shader.entryPoints {
+                let emitter = GlslEmitter(irModule, shader, entryPoint, options, diagnostics)
+                generated.append(GeneratedSource("\(shader.name).\(GlslBackend.stageSuffix(entryPoint.stage))", entryPoint.stage, emitter.emit()))
+            }
+        }
+        return generated
     }
 
     /// The conventional file-name suffix of a stage.

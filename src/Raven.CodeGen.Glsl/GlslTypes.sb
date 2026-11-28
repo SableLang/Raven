@@ -1,0 +1,213 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.CodeGen.Glsl
+
+import Raven.IR
+import Sable.Collections
+import Sable.Text
+
+/// The GLSL spelling of the IR's types, and of identifiers.
+///
+/// Matrices flip: Raven writes `matRxC` as R rows by C columns, GLSL writes
+/// `matCxR` as C columns by R rows. The flip is what keeps `m * v` meaning
+/// the same thing in both languages.
+///
+/// ```sable
+/// assert(GlslTypes.name(IrType.Matrix(.Float, 2, 3)) == "mat3x2")
+/// assert(GlslTypes.name(IrType.Vector(.Bool, 3)) == "bvec3")
+/// assert(GlslTypes.name(IrType.Texture(.Texture2D, IrType.Vector(.UInt, 4))) == "utexture2D")
+/// assert(GlslTypes.name(IrType.Vector(.Int64, 2)) == none)
+/// assert(GlslTypes.declare(IrType.Array(IrType.Array(IrType.float, 3), 2), "grid") == "float grid[2][3]")
+/// assert(GlslTypes.declare(IrType.Array(IrType.float, none), "data", allowUnsizedOuter: true) == "float data[]")
+/// assert(GlslTypes.identifier("half") == "half_" && GlslTypes.identifier("gl_x") == "gl_x_")
+/// assert(GlslTypes.identifier("a#1") == "a_1" && GlslTypes.identifier("2d") == "_2d")
+/// ```
+public enum GlslTypes {
+    /// Words a generated identifier must not collide with.
+    ///
+    /// The second half is GLSL's "reserved for future use" list, which is
+    /// reserved as hard as the rest and is the half that gets forgotten: a
+    /// local called `half` (`Library/Ui/RoundedRect.rvn`) is good Raven and
+    /// emitted GLSL that `glslc` rejects.
+    static let reserved: Set<String> = Set<String>(["attribute", "const", "uniform", "varying", "buffer", "shared", "coherent", "volatile", "restrict", "readonly", "writeonly", "layout", "centroid", "flat", "smooth", "noperspective", "patch", "sample", "break", "continue", "do", "for", "while", "switch", "case", "default", "if", "else", "subroutine", "in", "out", "inout", "true", "false", "invariant", "precise", "discard", "return", "struct", "void", "bool", "int", "uint", "float", "double", "lowp", "mediump", "highp", "precision", "main", "common", "partition", "active", "asm", "class", "union", "enum", "typedef", "template", "this", "resource", "goto", "inline", "noinline", "public", "static", "extern", "external", "interface", "long", "short", "half", "fixed", "unsigned", "superp", "input", "output", "filter", "sizeof", "cast", "namespace", "using", "hvec2", "hvec3", "hvec4", "fvec2", "fvec3", "fvec4", "sampler3DRect"])
+
+    /// The combined shadow-sampler type a depth image pairs into:
+    /// `sampler2DShadow(t, s)`. A depth image has no dimension and no
+    /// component class, and 2D is its only shape.
+    public static let combinedShadow: String = "sampler2DShadow"
+
+    /// The GLSL name of a type, or none when GLSL cannot express it.
+    public static fn name(_ type: IrType) -> String? {
+        return match type {
+            case .Scalar(let scalar)                  => GlslTypes.scalarName(scalar)
+            case .Vector(let component, let size)     => GlslTypes.vectorName(component, size)
+            case .Matrix(let component, let r, let c) => GlslTypes.matrixName(component, r, c)
+            case .Struct(let structType)              => structType.name
+            // Vulkan GLSL has separate texture and sampler objects, paired at
+            // the sample site: the same shape as SPIR-V, which is why the two
+            // backends agree about binding indices.
+            case .Texture(let dimension, let sampled) => GlslTypes.sampledPrefix(sampled) + GlslTypes.textureWord(dimension)
+            case .Sampler                             => "sampler"
+            // GL_KHR_vulkan_glsl's asymmetry: a separate image has no shadow
+            // spelling, a separate sampler does (`samplerShadow`), and the
+            // pairing `sampler2DShadow(texture2D, samplerShadow)` spells the
+            // shadow-ness.
+            case .DepthTexture      => "texture2D"
+            case .ComparisonSampler => "samplerShadow"
+            // GL_EXT_ray_query's word; the emitter declares the extension.
+            case .AccelerationStructure => "accelerationStructureEXT"
+            // Prefixed by the component class it reads as; nothing pairs
+            // with it, so a load is `imageLoad`.
+            case .StorageImage(let dimension, let texel, _) => GlslTypes.componentPrefix(texel.componentType) + (dimension == .Texture3D ? "image3D" : "image2D")
+            // The prefix array type, `float[4]`, which an array constructor
+            // spells; a declaration puts the extents after the name instead.
+            case .Array(_, _) => GlslTypes.arrayName(type)
+            default           => none
+        }
+    }
+
+    static fn arrayName(_ type: IrType) -> String? {
+        guard let extents = GlslTypes.extents(type, false) else {
+            return none
+        }
+        return extents.0 + extents.1
+    }
+
+    static fn scalarName(_ scalar: IrScalarType) -> String? {
+        return match scalar {
+            case .Void   => "void"
+            case .Bool   => "bool"
+            case .Int    => "int"
+            case .UInt   => "uint"
+            case .Float  => "float"
+            case .Double => "double"
+            // The explicit-width names, as the extension that provides them
+            // calls them.
+            case .Int64  => "int64_t"
+            case .UInt64 => "uint64_t"
+        }
+    }
+
+    static fn textureWord(_ dimension: IrTextureDimension) -> String {
+        return match dimension {
+            case .Texture2D => "texture2D"
+            case .Texture3D => "texture3D"
+            case .Cube      => "textureCube"
+        }
+    }
+
+    // `i` for int, `u` for uint, nothing otherwise: a sampled texture's and a
+    // storage image's prefix.
+    static fn componentPrefix(_ component: IrScalarType) -> String {
+        return match component {
+            case .Int  => "i"
+            case .UInt => "u"
+            default    => ""
+        }
+    }
+
+    static fn sampledPrefix(_ sampled: IrType) -> String {
+        return GlslTypes.componentPrefix(sampled.componentType)
+    }
+
+    /// An array's element type and its `[a][b]` extents, outermost first, or
+    /// none when part of it has no GLSL spelling. Only the outermost extent
+    /// may be omitted, and only where the caller allows it (a storage
+    /// block's last member).
+    static fn extents(_ array: IrType, _ allowUnsizedOuter: Bool) -> (String, String)? {
+        let suffix = TextBuilder()
+        var type = array
+        var outermost = true
+        while case .Array(let element, let length) = type {
+            if let n = length {
+                suffix.append("[\(n)]")
+            } else {
+                if !(outermost && allowUnsizedOuter) {
+                    return none
+                }
+                suffix.append("[]")
+            }
+            type = element
+            outermost = false
+        }
+        guard let element = GlslTypes.name(type) else {
+            return none
+        }
+        return (element, suffix.build())
+    }
+
+    /// The combined sampler type a texture pairs into: what `sampler2D(t, s)`
+    /// constructs at the sample site.
+    public static fn combined(_ dimension: IrTextureDimension, _ sampled: IrType) -> String {
+        let word = match dimension {
+            case .Texture2D => "sampler2D"
+            case .Texture3D => "sampler3D"
+            case .Cube      => "samplerCube"
+        }
+        return GlslTypes.sampledPrefix(sampled) + word
+    }
+
+    /// A declaration of `name` at `type`; an array puts its extents after
+    /// the name. `allowUnsizedOuter` admits `Particle data[]`, which GLSL
+    /// allows only as a storage block's last member (and a descriptor array).
+    public static fn declare(_ type: IrType, _ name: String, allowUnsizedOuter: Bool = false) -> String? {
+        guard case .Array(_, _) = type else {
+            guard let simple = GlslTypes.name(type) else {
+                return none
+            }
+            return "\(simple) \(name)"
+        }
+        guard let extents = GlslTypes.extents(type, allowUnsizedOuter) else {
+            return none
+        }
+        return "\(extents.0) \(name)\(extents.1)"
+    }
+
+    /// An identifier safe to emit, mangled only when it must be.
+    public static fn identifier(_ name: String) -> String {
+        var cleaned = ""
+        for c in name {
+            cleaned += c.isLetter || c.isDigit || c == '_' ? "\(c)" : "_"
+        }
+        if cleaned.isEmpty || cleaned.at(index: 0).isDigit {
+            cleaned = "_" + cleaned
+        }
+        // `gl_` is reserved for the implementation.
+        return GlslTypes.reserved.contains(cleaned) || cleaned.hasPrefix("gl_") ? cleaned + "_" : cleaned
+    }
+
+    static fn vectorName(_ component: IrScalarType, _ size: Int) -> String? {
+        let lead: String? = match component {
+            case .Bool   => "b"
+            case .Int    => "i"
+            case .UInt   => "u"
+            case .Float  => ""
+            case .Double => "d"
+            default      => none
+        }
+        guard let p = lead else {
+            return none
+        }
+        if size < 2 || size > 4 {
+            return none
+        }
+        return "\(p)vec\(size)"
+    }
+
+    static fn matrixName(_ component: IrScalarType, _ rows: Int, _ columns: Int) -> String? {
+        let lead: String? = match component {
+            case .Float  => ""
+            case .Double => "d"
+            default      => none
+        }
+        guard let p = lead else {
+            return none
+        }
+        if rows < 2 || rows > 4 || columns < 2 || columns > 4 {
+            return none
+        }
+        // GLSL orders the suffix columns first.
+        return rows == columns ? "\(p)mat\(rows)" : "\(p)mat\(columns)x\(rows)"
+    }
+}

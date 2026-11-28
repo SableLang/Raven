@@ -1,0 +1,69 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module GoldenGlslTests
+
+// Vixen's GoldenGlslTests: each fixture tests/fixtures/<name>.rvn is compiled
+// all the way through, and each generated stage is compared with
+// tests/fixtures/<name>.<stage>.glsl, which makes a change in code generation
+// visible in review. The goldens are C#'s, as they are.
+
+import CodeGenTestSupport
+import Raven.Binding
+import Raven.CodeGen
+import Raven.CodeGen.Glsl
+import Raven.CodeGen.Targets
+import Raven.Diagnostics
+import Raven.IR
+import Raven.Lowering
+import Raven.Parsing
+import ReferenceTools
+import RavenTestSupport
+import SemanticTestSupport
+import Sable.Testing
+
+fn compileFixture(_ name: String) -> GeneratedSource[>..] {
+    let path = "tests/fixtures/\(name).rvn"
+    let tree = RavenSyntaxTree.parse(readFile(path), path: "\(name).rvn")
+    require(tree.diagnostics.isEmpty, "syntax errors: \(listing(tree.diagnostics))")
+    let compilation = Compilation.create("Test", [tree])
+    let semantic = compilation.getDiagnostics()
+    require(semantic.isEmpty, "semantic errors: \(listing(semantic))")
+    let bag = DiagnosticBag()
+    let irModule = Lowerer.lower(compilation, bag)
+    _ = IrVerifier.verify(irModule, bag)
+    let generated = TargetBackends.create("glsl")!.generate(irModule, bag)
+    let errors = bag.toArray().filter({ $0.isError })
+    require(errors.isEmpty, listing(errors))
+    return generated
+}
+
+// Every stage compiled, refusing a compile that made none: a loop over no
+// stages asserts nothing and reports a pass, the one failure a golden of
+// code generation is for.
+fn stages(_ name: String) -> GeneratedSource[>..] {
+    let generated = compileFixture(name)
+    require(!generated.isEmpty, "Compiling '\(name)' generated no stages, so the loop over them asserts nothing and the test reports a pass. An empty result is the failure this test exists to name.")
+    return generated
+}
+
+/// Every generated stage, against the source committed for it.
+@test(arguments: ["lambert"])
+fn matchesGolden(_ name: String) {
+    for unit in stages(name) {
+        assertEqualText(unit.code, readFile("tests/fixtures/\(name).\(GlslBackend.stageSuffix(unit.stage)).glsl"))
+    }
+}
+
+/// Real GLSL that a real compiler accepts. Compiled rather than only
+/// validated: the target is Vulkan GLSL, which is what makes `layout(set =
+/// …)` and the separate `texture2D`/`sampler` legal. Skipped, never passed,
+/// where no GLSL compiler is installed.
+@test(arguments: ["lambert"])
+fn aReferenceCompilerAcceptsTheGoldenGlsl(_ name: String) async throws {
+    try skip(if: glslCompiler() == none, "glslc (brew install shaderc) or glslangValidator (brew install glslang) is not on PATH; neither is a build dependency, so the reference compile was skipped")
+    for unit in stages(name) {
+        let spirv = await glslToSpirv(unit.code, unit.stage)
+        expect((spirv?.count ?? 0) > 0, "\(unit.name) compiled to no SPIR-V")
+    }
+}
