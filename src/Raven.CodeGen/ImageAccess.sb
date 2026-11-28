@@ -1,0 +1,142 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.CodeGen
+
+import Raven.IR
+import Sable.Collections
+
+/// What one stage does to the storage images it can reach: those some
+/// reachable `Load` reads, those some reachable `Store` writes, and whether
+/// every image operation's receiver was traced to a declaration.
+///
+/// An image a stage only stores into is `writeonly` in GLSL and
+/// `NonReadable` in SPIR-V, and the reverse for one it only loads. It is per
+/// (entry point, binding), not per binding: a composed implementation may
+/// store into an image another stage only loads.
+///
+/// `traced` decides the whole result. An image handed to a helper reaches
+/// the operation through the parameter, and a decoration from an incomplete
+/// picture is worse than none, so false means "decorate nothing".
+public final class ImageAccessResult {
+    /// The images some reachable load reads.
+    public let read: Set<IrVariable>
+    /// The images some reachable store writes.
+    public let written: Set<IrVariable>
+    /// Whether every image operation's receiver was resolved.
+    public let traced: Bool
+
+    public init(_ read: Set<IrVariable>, _ written: Set<IrVariable>, _ traced: Bool) {
+        self.read = read
+        self.written = written
+        self.traced = traced
+    }
+
+    /// Whether this stage may declare a binding write-only. The whole alias
+    /// group is asked, not one variable: a shared binding is one descriptor
+    /// several composed features name, each by its own variable.
+    public fn isWriteOnly(_ group: IrVariable[:]) -> Bool {
+        return traced && group.contains(where: { written.contains($0) }) && !group.contains(where: { read.contains($0) })
+    }
+
+    /// Whether this stage may declare a binding read-only.
+    public fn isReadOnly(_ group: IrVariable[:]) -> Bool {
+        return traced && group.contains(where: { read.contains($0) }) && !group.contains(where: { written.contains($0) })
+    }
+}
+
+/// Walks a stage's reachable code for what it does to each storage image.
+///
+/// ```sable
+/// let image = IrVariable("target", IrType.StorageImage(.Texture2D, IrType.Vector(.Float, 4), "rgba16f"), .Global)
+/// let main = IrFunction("Compute", IrType.void)
+/// let handle = main.newValue(image.type)
+/// main.body.add(IrInstruction.Load(IrLoadInstruction(handle, IrPlace(image))))
+/// let coordinate = main.newValue(IrType.Vector(.Int, 2))
+/// let texel = main.newValue(IrType.Vector(.Float, 4))
+/// main.body.add(IrInstruction.Intrinsic(IrIntrinsicInstruction(none, .StoreImage, [handle, coordinate, texel])))
+/// let access = ImageAccess.of(IrEntryPoint(.Compute, main, [], []))
+/// assert(access.traced && access.isWriteOnly([image]) && !access.isReadOnly([image]))
+/// ```
+public enum ImageAccess {
+    /// What the entry point's reachable code does to the storage images.
+    public static fn of(_ entryPoint: IrEntryPoint) -> ImageAccessResult {
+        var walk = ImageWalk()
+        var active = Set<IrFunction>()
+        var images: [Int: IrVariable] = [:]
+        walk.walk(entryPoint.function.body, &active, &images)
+        return ImageAccessResult(walk.read, walk.written, walk.traced)
+    }
+}
+
+struct ImageWalk {
+    var read = Set<IrVariable>()
+    var written = Set<IrVariable>()
+    var traced = true
+
+    init() { }
+
+    mutating fn note(_ receiver: IrValue, _ isWrite: Bool, _ images: [Int: IrVariable]) {
+        if let image = images[receiver.id] {
+            if isWrite {
+                written.insert(image)
+            } else {
+                read.insert(image)
+            }
+        } else {
+            traced = false
+        }
+    }
+
+    // `images` is per function, not per walk: a value id is unique only in
+    // the function that defines it, so a helper's ids would collide with its
+    // caller's.
+    mutating fn walk(_ block: IrBlock, _ active: inout Set<IrFunction>, _ images: inout [Int: IrVariable]) {
+        for statement in block.statements {
+            match statement {
+                case .Instruction(let instruction) => walkInstruction(instruction, &active, &images)
+                default => {
+                    for nested in statement.blocks {
+                        walk(nested, &active, &images)
+                    }
+                }
+            }
+        }
+    }
+
+    mutating fn walkInstruction(_ instruction: IrInstruction, _ active: inout Set<IrFunction>, _ images: inout [Int: IrVariable]) {
+        match instruction {
+            // `.Global` is load-bearing: a storage-image parameter is loaded by
+            // the same instruction with the same type, and without it a
+            // helper's parameter would be taken for the binding.
+            case .Load(let load) => {
+                if load.place.chain.isEmpty && load.place.root.kind == .Global {
+                    if case .StorageImage(_, _, _) = load.place.root.type {
+                        images[load.result.id] = load.place.root
+                    }
+                }
+            }
+            case .Intrinsic(let intrinsic) => {
+                if intrinsic.arguments.count > 0 {
+                    // A size query is neither, and saying so is the point: an
+                    // image only `GetDimensions` touches is `readonly writeonly`.
+                    if intrinsic.intrinsic == .LoadImage {
+                        note(intrinsic.arguments[0], false, images)
+                    } else if intrinsic.intrinsic == .StoreImage {
+                        note(intrinsic.arguments[0], true, images)
+                    }
+                }
+            }
+            // Expanded at the call site: a stage's code is what it reaches,
+            // and a composed implementation's functions live in another shader.
+            case .Call(let call) => {
+                if active.insert(call.function) {
+                    var calleeImages: [Int: IrVariable] = [:]
+                    walk(call.function.body, &active, &calleeImages)
+                    active.remove(call.function)
+                }
+            }
+            default => { }
+        }
+    }
+}

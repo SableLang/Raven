@@ -1,0 +1,89 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.Reflection
+
+import Raven.Binding
+import Raven.IR
+
+/// One interstage value with the location it occupies.
+public struct PlannedStream {
+    /// The stream as the shader declared it.
+    public let stream: IrStream
+    /// Its location, in both directions.
+    public let location: Int
+
+    public init(_ stream: IrStream, _ location: Int) {
+        self.stream = stream
+        self.location = location
+    }
+}
+
+/// Assigns every interstage value its location: the one place they are
+/// decided, so the GLSL `layout(location = …)`, the SPIR-V `Location` and the
+/// numbers the engine builds a vertex layout from cannot drift.
+///
+/// A stream's location is a property of the shader, not of the stage: its
+/// index in the shader's declaration order, so the stage that writes it and
+/// the one that reads it agree without either knowing of the other. A
+/// stage's own parameters are located after the streams, so adding a stream
+/// renumbers the vertex attributes, which the reflection shows.
+///
+/// ```sable
+/// let shader = IrShader("S")
+/// shader.add(IrStream(IrVariable("uv", IrType.Vector(.Float, 2), .Global)))
+/// assert(StreamPlan.parameterBase(shader) == 1)
+/// assert(StreamPlan.outputBase(shader, .Fragment) == 0 && StreamPlan.outputBase(shader, .Vertex) == 1)
+/// assert(StreamPlan.of(shader)[0].location == 0)
+/// ```
+public enum StreamPlan {
+    /// The plan for one shader: every declared stream, in declaration order.
+    public static fn of(_ shader: IrShader) -> PlannedStream[>..] {
+        var plan: PlannedStream[>..] = []
+        for (i, stream) in shader.streams.enumerated() {
+            plan.append(PlannedStream(stream, i))
+        }
+        return plan
+    }
+
+    /// The location a stage's own parameters and return value start at,
+    /// past every stream the shader declares.
+    public static fn parameterBase(_ shader: IrShader) -> Int {
+        return shader.streams.count
+    }
+
+    /// The location a stage's return value occupies, or 0 for a fragment
+    /// stage, whose output is a render-target index rather than an
+    /// interstage location.
+    public static fn outputBase(_ shader: IrShader, _ stage: ShaderStage) -> Int {
+        return stage == .Fragment ? 0 : StreamPlan.parameterBase(shader)
+    }
+
+    /// The location of each of a stage's own parameters, in order: none for
+    /// one the pipeline supplies (a built-in has no location, and must not
+    /// take one, or an `SV_VertexID` between two attributes would leave a
+    /// hole in the vertex layout).
+    public static fn inputLocations(_ shader: IrShader, _ entryPoint: IrEntryPoint) -> Int?[>..] {
+        var locations: Int?[>..] = []
+        var next = StreamPlan.parameterBase(shader)
+        for input in entryPoint.inputs {
+            if StageBuiltIns.of(input.semantic, entryPoint.stage) == none {
+                locations.append(next)
+                next += 1
+            } else {
+                locations.append(none)
+            }
+        }
+        return locations
+    }
+
+    /// The location of one stream, or -1 when the shader does not declare it.
+    public static fn locationOf(_ shader: IrShader, _ stream: IrStream) -> Int {
+        for (i, declared) in shader.streams.enumerated() {
+            if declared === stream {
+                return i
+            }
+        }
+        return -1
+    }
+}

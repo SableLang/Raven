@@ -1,0 +1,180 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.Reflection
+
+import Raven.Binding
+import Raven.IR
+
+/// One descriptor binding: a set's uniform block, or one opaque resource.
+///
+/// A block is named for its shader and set (`LitPerMaterialUniforms`), so
+/// a frame debugger showing two sets shows which is which; a resource keeps
+/// its declared name.
+public final class PlannedBinding {
+    /// The descriptor set it belongs to.
+    public let resourceSet: ResourceSet
+    /// Its binding index within that set.
+    public let binding: Int
+    /// What sort of binding it is.
+    public let kind: IrBindingKind
+    /// The name to emit.
+    public let name: String
+    /// The uniforms gathered into this block, in declaration order; empty
+    /// for an opaque resource.
+    public let members: IrBinding[>..]
+    /// The opaque resource; none for a block.
+    public let resource: IrBinding?
+    /// The other declarations of this same resource, for a `[Shared]`
+    /// binding: several composed features may each declare the frame's
+    /// texture table, and they are one binding, but each feature's body
+    /// refers to its own variable. The plan hands out one (set, binding)
+    /// pair and lists the rest here; each backend points every listed
+    /// variable at the one declaration it emitted.
+    public let aliases: IrBinding[>..]
+    /// The index of the record to read, when this block is one element of
+    /// a material buffer (the shader declared a `[MaterialIndex]`): a member
+    /// read is then `materials[index].value`. None for an ordinary block.
+    public let recordIndex: IrBinding?
+
+    public init(_ resourceSet: ResourceSet, _ binding: Int, _ kind: IrBindingKind, _ name: String, _ members: IrBinding[:], _ resource: IrBinding?, aliases: IrBinding[:] = [], recordIndex: IrBinding? = none) {
+        self.resourceSet = resourceSet
+        self.binding = binding
+        self.kind = kind
+        self.name = name
+        self.members = members.toArray()
+        self.resource = resource
+        self.aliases = aliases.toArray()
+        self.recordIndex = recordIndex
+    }
+
+    /// Whether this is a set's uniform block rather than an opaque resource.
+    public var isBlock: Bool => resource == none
+
+    /// Whether this block is one record of a buffer rather than a set bound
+    /// per material.
+    public var isRecord: Bool => recordIndex != none
+
+    /// Every declaration this covers: the resource, then its aliases.
+    public var declarations: IrBinding[>..] {
+        get {
+            var all: IrBinding[>..] = []
+            if let resource = resource {
+                all.append(resource)
+            }
+            all.append(contentsOf: aliases)
+            return all
+        }
+    }
+}
+
+/// Assigns every binding its (set, binding) pair: the one place the
+/// descriptor layout is decided. Both emitters and the reflection read this
+/// plan, so the SPIR-V decorations, the GLSL `layout(set = …, binding = …)`
+/// and the numbers the engine binds against cannot disagree.
+///
+/// ```sable
+/// let shader = IrShader("Lit")
+/// shader.add(IrBinding(IrVariable("albedo", IrType.Texture(.Texture2D, IrType.Vector(.Float, 4)), .Global), .Texture, 0, none))
+/// shader.add(IrBinding(IrVariable("tint", IrType.Vector(.Float, 4), .Global), .Uniform, 0, none))
+/// let plan = BindingPlan.of(shader)
+/// assert(plan.count == 2)
+/// assert(plan[0].isBlock && plan[0].name == "LitPerMaterialUniforms" && plan[0].binding == 0)
+/// assert(plan[1].name == "albedo" && plan[1].binding == 1)
+/// ```
+public enum BindingPlan {
+    /// The plan for one shader: sets in ascending order, and within each
+    /// set the uniform block first, then textures, samplers, storage
+    /// buffers, storage images and acceleration structures, each in
+    /// declaration order. The block goes first so that adding a texture
+    /// never renumbers it; bindings restart at 0 in each set, as a Vulkan
+    /// descriptor set layout is one namespace per set.
+    public static fn of(_ shader: IrShader) -> PlannedBinding[>..] {
+        var plan: PlannedBinding[>..] = []
+        // Push constants have no descriptor, so numbering them into a set
+        // would give a host a pair that means nothing.
+        let descriptors = shader.bindings.filter({ $0.kind != .PushConstant })
+        let sets: ResourceSet[>..] = [.PerFrame, .PerView, .PerMaterial, .PerDraw, .Bindless]
+        for resourceSet in sets {
+            let inSet = descriptors.filter({ $0.resourceSet == resourceSet })
+            if inSet.isEmpty {
+                continue
+            }
+            var binding = 0
+            let uniforms = inSet.filter({ $0.kind == .Uniform })
+            if !uniforms.isEmpty {
+                // The per-material block becomes one record of a buffer when
+                // the shader declared a [MaterialIndex]: still binding 0 of
+                // the same set, so nothing else renumbers.
+                let record = resourceSet == .PerMaterial ? BindingPlan.materialIndex(shader) : none
+                plan.append(PlannedBinding(resourceSet, binding, .Uniform, BindingPlan.blockName(shader, resourceSet), uniforms, none, recordIndex: record))
+                binding += 1
+            }
+            // Storage buffers after textures and samplers, for the reason the
+            // block goes first: adding one must not renumber what exists.
+            let kinds: IrBindingKind[>..] = [.Texture, .Sampler, .StorageBuffer, .StorageImage, .AccelerationStructure]
+            for kind in kinds {
+                // A shared binding several features declare is one binding,
+                // known by the name they all wrote: the first declaration
+                // keeps the slot and the rest become its aliases.
+                var groups: IrBinding[>..][>..] = []
+                for candidate in inSet {
+                    if candidate.kind != kind {
+                        continue
+                    }
+                    var placed = false
+                    if candidate.isShared {
+                        for i in 0..<groups.count {
+                            if groups[i][0].isShared && groups[i][0].name == candidate.name {
+                                groups[i].append(candidate)
+                                placed = true
+                                break
+                            }
+                        }
+                    }
+                    if !placed {
+                        groups.append([candidate])
+                    }
+                }
+                for group in groups {
+                    var aliases: IrBinding[>..] = []
+                    for i in 1..<group.count {
+                        aliases.append(group[i])
+                    }
+                    plan.append(PlannedBinding(resourceSet, binding, kind, group[0].name, [], group[0], aliases: aliases))
+                    binding += 1
+                }
+            }
+        }
+        return plan
+    }
+
+    /// The `[MaterialIndex]` a shader declared, or none. The first: a second
+    /// would be a second answer to which record a draw reads, which the
+    /// verifier reports, not the plan.
+    public static fn materialIndex(_ shader: IrShader) -> IrBinding? {
+        for binding in shader.bindings {
+            if binding.isMaterialIndex {
+                return binding
+            }
+        }
+        return none
+    }
+
+    /// The name of a set's uniform block: `LitPerMaterialUniforms`.
+    public static fn blockName(_ shader: IrShader, _ resourceSet: ResourceSet) -> String {
+        return "\(shader.name)\(resourceSet)Uniforms"
+    }
+
+    /// The shader's push constants, in declaration order: the members of
+    /// its one push-constant block (Vulkan gives a pipeline one range, so
+    /// several marked fields are several members of one block).
+    public static fn pushConstants(_ shader: IrShader) -> IrBinding[>..] {
+        return shader.bindings.filter({ $0.kind == .PushConstant })
+    }
+
+    /// The name of a shader's push-constant block.
+    public static fn pushConstantBlockName(_ shader: IrShader) -> String {
+        return "\(shader.name)PushConstants"
+    }
+}

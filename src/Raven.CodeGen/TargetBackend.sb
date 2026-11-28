@@ -1,0 +1,74 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.CodeGen
+
+import Raven.Binding
+import Raven.Diagnostics
+import Raven.IR
+
+/// One generated translation unit: for most targets, one pipeline stage.
+///
+/// `code` is the readable form: a source-level target's source, or a
+/// listing of what a binary target's `binary` holds. `binary` is the bytes
+/// to write, none for a source-level target.
+///
+/// ```sable
+/// let unit = GeneratedSource("Lit.frag", .Fragment, "void main() { }\n")
+/// assert(!unit.isBinary && "\(unit)" == "Lit.frag (Fragment)")
+/// let binary = GeneratedSource("Lit.frag", .Fragment, "OpCapability Shader\n", binary: [3, 2, 35, 7])
+/// assert(binary.isBinary)
+/// ```
+public struct GeneratedSource: Formattable {
+    public let name: String
+    public let stage: ShaderStage
+    public let code: String
+    public let binary: U8[>..]?
+
+    public init(_ name: String, _ stage: ShaderStage, _ code: String, binary: U8[>..]? = none) {
+        self.name = name
+        self.stage = stage
+        self.code = code
+        self.binary = binary
+    }
+
+    /// Whether this unit is written as bytes rather than as text.
+    public var isBinary: Bool => binary != none
+
+    public fn format(_ spec: FormatSpec) -> String {
+        return "\(name) (\(stage))"
+    }
+}
+
+/// The conventional file-name suffixes of the pipeline stages.
+///
+/// ```sable
+/// assert(ShaderStageNames.suffix(.Fragment) == "frag" && ShaderStageNames.suffix(.None) == "shader")
+/// ```
+public enum ShaderStageNames {
+    public static fn suffix(_ stage: ShaderStage) -> String {
+        return match stage {
+            case .Vertex   => "vert"
+            case .Fragment => "frag"
+            case .Geometry => "geom"
+            case .Compute  => "comp"
+            default        => "shader"
+        }
+    }
+}
+
+/// A code generator for one target language. A backend takes an `IrModule`
+/// and nothing else: it never sees the bound tree or the syntax tree, so a
+/// new target is a new conformance and nothing more. C#'s `ITargetBackend`.
+public protocol TargetBackend {
+    /// The name the command line uses: `glsl`.
+    var name: String { get }
+
+    /// The extension of a generated file, with its dot.
+    var fileExtension: String { get }
+
+    /// One unit per entry point. What the target cannot express is reported
+    /// to `diagnostics` rather than emitted as something that does not
+    /// compile.
+    fn generate(_ irModule: IrModule, _ diagnostics: DiagnosticBag) -> GeneratedSource[>..]
+}

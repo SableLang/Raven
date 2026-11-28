@@ -1,0 +1,57 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.Reflection
+
+import Raven.Binding
+import Raven.IR
+
+/// What a pipeline stage's interface can carry: one predicate, so both
+/// backends and the reflection agree about what is expressible (two copies
+/// of the rule once let GLSL emit `out SomeStruct` where SPIR-V refused it).
+///
+/// The rule is Vulkan's: an interface variable gets one location, so it is
+/// one scalar or vector; a bool has no interface representation, and a
+/// 64-bit component takes two locations, which would break the numbering
+/// `StreamPlan` assigns. A built-in is not asked at all: it has no location.
+///
+/// ```sable
+/// assert(StageInterface.canCarry(IrType.Vector(.Float, 3)))
+/// assert(!StageInterface.canCarry(IrType.bool) && !StageInterface.canCarry(IrType.Scalar(.Double)))
+/// assert(StageInterface.mustBeFlat(IrType.Vector(.UInt, 2)))
+/// assert(StageInterface.interpolation(IrType.int, .Smooth) == .Flat)
+/// assert(StageInterface.describe(IrType.bool, "hit", true) == "The type 'bool' of stage input 'hit'")
+/// ```
+public enum StageInterface {
+    /// Whether a stage input or output may have this type.
+    public static fn canCarry(_ type: IrType) -> Bool {
+        return match type {
+            case .Scalar(let scalar)    => scalar != .Bool && !scalar.is64Bit
+            case .Vector(let scalar, _) => scalar != .Bool && !scalar.is64Bit
+            default                     => false
+        }
+    }
+
+    /// Whether a varying of this type has to be flat: an integer, which no
+    /// interpolation could give (SPIR-V and GLSL both require it on a
+    /// fragment input).
+    public static fn mustBeFlat(_ type: IrType) -> Bool {
+        return match type {
+            case .Scalar(let scalar)    => scalar == .Int || scalar == .UInt
+            case .Vector(let scalar, _) => scalar == .Int || scalar == .UInt
+            default                     => false
+        }
+    }
+
+    /// The interpolation a varying gets: what the author asked for, unless
+    /// the type leaves only one answer. RVN2144 refuses an integer declared
+    /// otherwise, so the override matters only to an IR built by hand.
+    public static fn interpolation(_ type: IrType, _ declared: InterpolationMode) -> InterpolationMode {
+        return StageInterface.mustBeFlat(type) ? .Flat : declared
+    }
+
+    /// The reason a type cannot be carried, for RVN4001's `{0}`.
+    public static fn describe(_ type: IrType, _ name: String, _ isInput: Bool) -> String {
+        return "The type '\(type.name)' of stage \(isInput ? "input" : "output") '\(name)'"
+    }
+}
