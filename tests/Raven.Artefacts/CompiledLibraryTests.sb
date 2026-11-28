@@ -894,3 +894,69 @@ fn reportsADuplicateReference() {
     assertEqual(compilation.getDiagnostics().filter({ $0.id == "RVN5005" }).count, 1)
     assertEqual(compilation.getReferencedTypes().filter({ $0.name == "Ray" }).count, 1)
 }
+
+// --- The port's own: what the Sable reader and decoder do where C# leaned on
+// System.Text.Json (PORTING.md, departures)
+
+// A container around a payload of text.
+fn container(_ payload: String) -> U8[>..] {
+    var bytes = CompiledLibraryFormat.magic
+    let body = payload.utf8.toArray()
+    for value in [CompiledLibraryFormat.version, body.count] {
+        bytes.append(U8.truncating(value & 0xFF))
+        bytes.append(U8.truncating((value >> 8) & 0xFF))
+        bytes.append(U8.truncating((value >> 16) & 0xFF))
+        bytes.append(U8.truncating((value >> 24) & 0xFF))
+    }
+    bytes.append(contentsOf: body)
+    return bytes
+}
+
+/// A payload that is not JSON, or is JSON of the wrong shape, is refused
+/// with C#'s prefix; what follows it is the Sable reader's own account, not
+/// System.Text.Json's message.
+@test
+fn anUnreadablePayloadIsRefused() {
+    let error = expectThrows(ArtefactError.self) { _ = try CompiledLibraryReader.read(container("{not json")) }
+    let message = error?.message ?? ""
+    expect(message.hasPrefix("Compiled library has an unreadable payload: "))
+    expectThrows(ArtefactError("Compiled library has an unreadable payload.")) { _ = try CompiledLibraryReader.read(container("null")) }
+    expectThrows(ArtefactError("Compiled library has an unreadable payload: the required property 'Name' is missing")) { _ = try CompiledLibraryReader.read(container("{}")) }
+    expectThrows(ArtefactError("Compiled library has an unreadable payload: 'Types' is not an array")) { _ = try CompiledLibraryReader.read(container("{\"Name\":\"X\",\"Types\":3}")) }
+    expectThrows(ArtefactError("Compiled library has an unreadable payload: 'Sideways' is no case of 'Kind'")) { _ = try CompiledLibraryReader.read(container("{\"Name\":\"X\",\"Types\":[{\"Name\":\"T\",\"Kind\":\"Sideways\"}]}")) }
+}
+
+/// A property the payload leaves out takes C#'s default, one it does not
+/// know is ignored (the written `QualifiedName` among them), and an enum
+/// reads by its name ignoring case or by its number, as
+/// JsonStringEnumConverter reads it.
+@test
+fn aMissingPropertyTakesCSharpsDefault() throws {
+    let library = try CompiledLibraryReader.read(container("{\"Name\":\"X\",\"Extra\":[1],\"Types\":[{\"Name\":\"T\",\"Kind\":\"struct\",\"QualifiedName\":\"Elsewhere.T\",\"Fields\":[{\"Name\":\"f\",\"Type\":{\"Kind\":1,\"Special\":\"Float\"}}]}]}"))
+    assertEqual(library.sourceHash, "")
+    expect(library.ir.functions.isEmpty && library.ir.structs.isEmpty)
+    let type = library.types[0]
+    expect(type.kind == .Struct && type.namespace == "" && type.qualifiedName == "T")
+    let field = type.fields[0]
+    expect(field.resourceSet == .PerMaterial && field.resourceKind == .None && !field.isConst)
+    expect(field.type.kind == .Primitive && field.type.special == .Float && field.type.rank == 0)
+}
+
+/// A file that cannot be read is refused with .NET's message for it.
+@test
+fn aMissingFileIsRefusedAsDotNetSaysIt() {
+    expectThrows(ArtefactError("Could not find file 'no/such/Lib.rvnlib'.")) { _ = try RavenReference.fromFile("no/such/Lib.rvnlib") }
+}
+
+/// An IR enum name the decoder does not know reads as the enum's first
+/// case, the value C# gave a property the JSON did not set: the model
+/// carries names (it cannot name Raven.IR's enums), so a name is checked
+/// where it is decoded, where C#'s reader refused the file.
+@test
+fn anUnknownIrNameDecodesAsTheFirstCase() {
+    let decoder = LibraryIrDecoder({ $0 })
+    decoder.decodeStructs(LibraryIr(structs: [LibraryIrStruct(key: "Lib::S", name: "S", fields: [LibraryIrField("x", LibraryIrTypeReference(kind: "Sideways")), LibraryIrField("v", LibraryIrTypeReference(kind: "Vector", component: "Float", size: 2))])]))
+    let fields = decoder.structOf("Lib::S")!.fields
+    expect(fields[0].type == IrType.void)
+    expect(fields[1].type == IrType.Vector(.Float, 2))
+}
