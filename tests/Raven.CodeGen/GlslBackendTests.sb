@@ -1,0 +1,369 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module GlslBackendTests
+
+// Vixen's GlslBackendTests: the IR generates GLSL, one translation unit per
+// stage.
+
+import CodeGenTestSupport
+import Raven.Binding
+import Raven.CodeGen
+import Raven.CodeGen.Glsl
+import Raven.CodeGen.Targets
+import Raven.IR
+import SemanticTestSupport
+import Sable.Testing
+
+@test
+fn theBackendIsReachableByName() {
+    expectContains("glsl", TargetBackends.names)
+    let backend = require(TargetBackends.create("GLSL"))
+    assertEqual(backend.name, "glsl")
+    assertEqual(backend.fileExtension, ".glsl")
+    expect(TargetBackends.create("nope") == none)
+}
+
+@test
+fn eachEntryPointBecomesItsOwnUnit() {
+    let generated = generateClean("""
+        package A
+
+        shader Lit {
+            [VertexShader]
+            func Vertex(position: float3): float4 {
+                return float4(position, 1)
+            }
+
+            [FragmentShader]
+            func Fragment(): float4 {
+                return float4(1, 1, 1, 1)
+            }
+        }
+
+        """)
+
+    assertEqual(generated.count, 2)
+    assertEqual(generated.map({ $0.name }), ["Lit.vert", "Lit.frag"])
+    assertEqual(generated.map({ $0.stage }), [ShaderStage.Vertex, .Fragment])
+    for unit in generated {
+        expect(unit.code.hasPrefix("#version 450"), "\(unit.name) does not start with #version 450")
+    }
+}
+
+@test
+fn aUnitOnlyCarriesTheFunctionsItsStageReaches() {
+    let generated = generateClean("""
+        package A
+
+        shader Lit {
+            func OnlyVertex(): float {
+                return 1
+            }
+
+            func OnlyFragment(): float {
+                return 2
+            }
+
+            [VertexShader]
+            func Vertex(): float4 {
+                return float4(OnlyVertex(), 0, 0, 1)
+            }
+
+            [FragmentShader]
+            func Fragment(): float4 {
+                return float4(OnlyFragment(), 0, 0, 1)
+            }
+        }
+
+        """)
+
+    let vertex = single(generated.filter({ $0.stage == .Vertex })).code
+    let fragment = single(generated.filter({ $0.stage == .Fragment })).code
+
+    expectContains("OnlyVertex", vertex)
+    expectDoesNotContain("OnlyFragment", vertex)
+    expectContains("OnlyFragment", fragment)
+    expectDoesNotContain("OnlyVertex", fragment)
+}
+
+@test
+fn uniformsGoIntoAStd140BlockAndTexturesGetTheirOwnBinding() {
+    let code = generatePixel("        return albedo.Sample(linear, uv) * tint", members: "    var tint: float4\n    var albedo: Texture2D\n    var linear: Sampler\n", signature: "func Fragment(uv: float2): float4")
+
+    expectContains("layout(std140, set = 2, binding = 0) uniform SPerMaterialUniforms {", code)
+    expectContains("vec4 tint;", code)
+    expectContains("layout(set = 2, binding = 1) uniform texture2D albedo;", code)
+}
+
+/// Vulkan GLSL keeps the texture and the sampler as two bindings and pairs
+/// them at the sample site, as SPIR-V does: a combined `sampler2D` would
+/// take one binding where SPIR-V takes two.
+@test
+fn aTextureAndASamplerStayTwoBindingsAndCombineAtTheSample() {
+    let code = generatePixel("        return albedo.Sample(linear, uv)", members: "    var albedo: Texture2D\n    var linear: Sampler\n", signature: "func Fragment(uv: float2): float4")
+
+    expectContains("layout(set = 2, binding = 0) uniform texture2D albedo;", code)
+    expectContains("layout(set = 2, binding = 1) uniform sampler linear;", code)
+    expectContains("texture(sampler2D(albedo, linear),", code)
+    // Nothing is dropped, so nothing is reported as dropped.
+    expectDoesNotContain("sampler2D albedo", code)
+}
+
+/// A fetch by integer coordinate has no sampler to pair with, which is what
+/// the extension is for: declared only in the units that need it.
+@test
+fn aTexelFetchDeclaresTheSamplerlessExtension() {
+    let fetching = generatePixel("        return albedo.Load(int3(1, 2, 0))", members: "    var albedo: Texture2D\n")
+
+    expectContains("#extension GL_EXT_samplerless_texture_functions : require", fetching)
+    expectContains("texelFetch(albedo,", fetching)
+
+    let sampling = generatePixel("        return albedo.Sample(linear, uv)", members: "    var albedo: Texture2D\n    var linear: Sampler\n", signature: "func Fragment(uv: float2): float4")
+
+    expectDoesNotContain("GL_EXT_samplerless_texture_functions", sampling)
+}
+
+/// One `layout(set = …)` per marker, from the plan the SPIR-V backend reads.
+@test
+fn everySetGetsItsOwnBlockNamedForTheSet() {
+    let code = generatePixel("        return tint * time", members: "    [PerFrame] var time: float\n    var tint: float4\n")
+
+    expectContains("layout(std140, set = 0, binding = 0) uniform SPerFrameUniforms {", code)
+    expectContains("layout(std140, set = 2, binding = 0) uniform SPerMaterialUniforms {", code)
+}
+
+@test
+fn aVertexPositionGoesToGlPositionRatherThanAnOutVariable() {
+    let code = generateOne("""
+        package A
+
+        shader S {
+            [VertexShader]
+            [Semantic("SV_Position")]
+            func Vertex(position: float3): float4 {
+                return float4(position, 1)
+            }
+        }
+
+        """)
+
+    expectContains("layout(location = 0) in vec3 in_position;", code)
+    expectContains("gl_Position = Vertex(in_position);", code)
+    expectDoesNotContain("out vec4", code)
+}
+
+@test
+fn aPixelResultBecomesALocatedOutVariableKeepingItsSemantic() {
+    let code = generatePixel("        return float4(1, 1, 1, 1)")
+
+    expectContains("layout(location = 0) out vec4 out_result;", code)
+    expectContains("out_result = Fragment();", code)
+}
+
+@test(arguments: [("int", "int"), ("uint", "uint"), ("float", "float"), ("double", "double"), ("float3", "vec3"), ("int4", "ivec4"), ("uint2", "uvec2"), ("double2", "dvec2"), ("mat3", "mat3")])
+fn typesMapOntoTheirGlslSpelling(_ raven: String, _ glsl: String) {
+    let code = generatePixel("        return float4(0, 0, 0, 1)", members: "    var probe: \(raven)\n")
+
+    expectContains("\(glsl) probe;", code)
+}
+
+/// Asked of the namer rather than of a uniform block: a binding cannot hold
+/// a boolean (RVN2137), but a boolean reaches GLSL as a local, a
+/// `groupshared` and every comparison's result.
+@test
+fn booleanTypesMapOntoTheirGlslSpelling() {
+    assertEqual(GlslTypes.name(IrType.bool), "bool")
+    assertEqual(GlslTypes.name(IrType.Vector(.Bool, 3)), "bvec3")
+}
+
+@test
+fn aMatrixFlipsToGlslColumnMajorNaming() {
+    // Raven `mat2x3` is 2 rows by 3 columns; GLSL writes that as `mat3x2`.
+    assertEqual(GlslTypes.name(IrType.Matrix(.Float, 2, 3)), "mat3x2")
+    assertEqual(GlslTypes.name(IrType.Matrix(.Float, 3, 3)), "mat3")
+
+    // Which is what keeps `m * v` meaning the same thing in both languages.
+    let code = generatePixel("        return float4(m * v, 1)", members: "    var m: mat3x4\n    var v: float4\n")
+
+    expectContains("mat4x3 m;", code)
+}
+
+@test(arguments: [("normalize(v)", "normalize("), ("lerp(v, v, 0.5f)", "mix("), ("frac(f)", "fract("), ("rsqrt(f)", "inversesqrt("), ("ddx(f)", "dFdx("), ("atan2(f, f)", "atan("), ("trunc(f)", "trunc(")])
+fn intrinsicsMapOntoGlslBuiltins(_ expression: String, _ expected: String) {
+    let code = generatePixel("        val probe = \(expression)\n        return float4(0, 0, 0, 1)", members: "    var v: float3\n    var f: float\n")
+
+    expectContains(expected, code)
+}
+
+@test
+fn saturateExpandsBecauseGlslHasNoSuchBuiltin() {
+    let code = generatePixel("        val probe = saturate(f)\n        return float4(0, 0, 0, 1)", members: "    var f: float\n")
+
+    expectContains("clamp(", code)
+    expectContains("float(0.0), float(1.0)", code)
+}
+
+@test
+fn comparingVectorsUsesGlslsComponentWiseFunctions() {
+    let code = generatePixel("        val mask = v < v\n        return float4(0, 0, 0, 1)", members: "    var v: float3\n")
+
+    // `a < b` on vectors is a function in GLSL, and it yields a bvec.
+    expectContains("bvec3", code)
+    expectContains("lessThan(", code)
+}
+
+@test
+fn aCountedLoopRunsItsStepWhereContinueCanReachIt() {
+    let code = generatePixel("""
+                var total = 0f
+                for (i in 0 .. 3) {
+                    total += 1f
+                }
+
+                return float4(total, 0, 0, 1)
+        """)
+
+    // The step is hoisted to the top of the body behind a first-iteration
+    // flag, because GLSL's `continue` jumps there.
+    expectContains("bool _loop0_first = true;", code)
+    expectContains("while (true) {", code)
+    expectContains("if (_loop0_first) {", code)
+    expectContains("break;", code)
+}
+
+@test
+fn anIfStatementSurvivesAsAnIfStatement() {
+    // A uniform float compared, rather than a bool uniform: a binding cannot
+    // hold a boolean (RVN2137). The condition is still a value the compiler
+    // cannot fold.
+    let code = generatePixel("""
+                if (level > 0f) {
+                    return float4(1, 0, 0, 1)
+                } else {
+                    return float4(0, 1, 0, 1)
+                }
+        """, members: "    var level: float\n")
+
+    // The read is loaded into a temporary first, as every read is, and the
+    // comparison into another, which the condition names.
+    expectContains("float _0 = level;", code)
+    expectContains("bool _2 = (_0 > 0.0);", code)
+    expectContains("if (_2) {", code)
+    expectContains("} else {", code)
+}
+
+@test
+fn constantsAreInlinedRatherThanNamed() {
+    let code = generatePixel("        return float4(1, 2, 3, 4)")
+
+    // A constant is pure, so it needs no temporary.
+    expectContains("vec4(1.0, 2.0, 3.0, 4.0)", code)
+    expectDoesNotContain("float _0 = 1.0;", code)
+}
+
+@test
+fn floatLiteralsKeepADecimalPointAndUintsKeepTheirSuffix() {
+    let code = generatePixel("        val a = 1f\n        val b = 2u\n        return float4(0, 0, 0, 1)")
+
+    expectContains("= 1.0;", code)
+    expectContains("= 2u;", code)
+}
+
+@test
+fn identifiersThatCollideWithGlslKeywordsAreMangled() {
+    let code = generatePixel("        return float4(sample, 0, 0, 1)", members: "    var sample: float\n")
+
+    // `sample` is a GLSL keyword.
+    expectContains("float sample_;", code)
+    expectDoesNotContain("float sample;", code)
+}
+
+@test
+fn aStructAndItsMethodsComeThroughWithAnExplicitReceiver() {
+    let code = generateOne("""
+        package A
+
+        struct Ray {
+            var origin: float3
+            var direction: float3
+
+            func At(t: float): float3 => origin + direction * t
+        }
+
+        shader S {
+            [FragmentShader]
+            func Fragment(): float4 {
+                var ray: Ray
+                ray.origin = float3(0, 0, 0)
+                ray.direction = float3(0, 0, 1)
+                return float4(ray.At(1f), 1)
+            }
+        }
+
+        """)
+
+    expectContains("struct Ray {", code)
+    expectContains("vec3 origin;", code)
+    expectContains("vec3 At(Ray self, float t)", code)
+}
+
+/// An unsized array is still refused, though nothing written in Raven
+/// reaches it: RVN2126 catches the declaration, and this is the backstop for
+/// the one route past the binder (a library decoded into the IR), built from
+/// the IR directly.
+@test
+fn anUnsizedArrayIsRejectedRatherThanEmitted() {
+    expectContains(unsizedArrayDiagnostics("glsl"), { $0.id == "RVN4001" && $0.isError })
+}
+
+/// A compute stage declares its workgroup size and no locations: nothing
+/// feeds a compute invocation and nothing takes its result.
+@test
+fn aComputeEntryPointDeclaresItsWorkgroupSize() {
+    let glsl = generateOne("""
+        package A
+
+        shader S {
+            [ComputeShader(8, 4, 2)]
+            func Main() { }
+        }
+
+        """)
+
+    expectContains("layout(local_size_x = 8, local_size_y = 4, local_size_z = 2) in;", glsl)
+    expectDoesNotContain("layout(location", glsl)
+}
+
+/// A dimension left off is 1, what a 1-D dispatch means.
+@test
+fn anOmittedWorkgroupDimensionIsOne() {
+    let glsl = generateOne("""
+        package A
+
+        shader S {
+            [ComputeShader(64)]
+            func Main() { }
+        }
+
+        """)
+
+    expectContains("layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;", glsl)
+}
+
+/// Each dispatch built-in reaches the GLSL variable that carries it, passed
+/// straight into the entry point.
+@test(arguments: [("SV_DispatchThreadID", "uint3", "gl_GlobalInvocationID"), ("SV_GroupID", "uint3", "gl_WorkGroupID"), ("SV_GroupThreadID", "uint3", "gl_LocalInvocationID"), ("SV_GroupIndex", "uint", "gl_LocalInvocationIndex")])
+fn eachDispatchBuiltInReachesItsGlslVariable(_ semantic: String, _ type: String, _ expected: String) {
+    let glsl = generateOne("""
+        package A
+
+        shader S {
+            [ComputeShader(64)]
+            func Main([Semantic("\(semantic)")] id: \(type)) { }
+        }
+
+        """)
+
+    expectContains("Main(\(expected));", glsl)
+}
