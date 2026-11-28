@@ -1,0 +1,51 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.CodeGen.Spirv
+
+import Sable.Collections
+
+/// What a name in an `OpName` may be.
+///
+/// `OpName` is debug information that decides whether a shader runs.
+/// SPIR-V does not care, but a module is rarely the last step: MoltenVK
+/// cross-compiles it to Metal Shading Language and D3D12 backends to HLSL,
+/// both taking variable names from these strings. A name that is a keyword
+/// downstream makes source that does not compile, and the failure arrives as
+/// `vkCreateComputePipelines … ErrorInitializationFailed` with no name in it.
+/// The word that found it was `and`: Raven lowers `a && b` into a local of
+/// that name, and C++ (so MSL) spells `&&` as `and`.
+///
+/// So the list is not GLSL's: it is the words legal in Raven and in GLSL
+/// and illegal in C++ (the alternative operator tokens, the C++ keywords
+/// GLSL does not reserve) and MSL's own. What GLSL reserves is handled where
+/// it matters.
+///
+/// ```sable
+/// assert(SpirvNames.of("and") == "and_")
+/// assert(SpirvNames.of("andThen") == "andThen")
+/// assert(SpirvNames.of("") == "")
+/// ```
+public enum SpirvNames {
+    // What a suffixed name gains, so two distinct names stay distinct.
+    static let suffix: String = "_"
+
+    // Legal in Raven and GLSL, a keyword in the C++ dialects SPIR-V is
+    // cross-compiled into.
+    static let reserved: Set<String> = Set<String>([
+        // C++'s alternative operator spellings: not identifiers at all there,
+        // they are the operators.
+        "and", "and_eq", "bitand", "bitor", "compl", "not", "not_eq", "or", "or_eq", "xor", "xor_eq",
+        // C++ keywords GLSL leaves alone.
+        "alignas", "alignof", "constexpr", "decltype", "delete", "explicit", "export", "friend", "mutable", "namespace", "new", "noexcept", "nullptr", "operator", "private", "protected", "public", "register", "static_cast", "thread_local", "typeid", "typename", "using", "virtual",
+        // MSL's own: an address space named as a variable.
+        "device", "constant", "threadgroup", "kernel", "vertex", "fragment",
+    ])
+
+    /// The name to put in an `OpName`: the given one, or with an underscore
+    /// appended when it is a hazard (the shape the GLSL backend's sanitiser
+    /// uses). Only exact matches: `andThen` is a good identifier everywhere.
+    public static fn of(_ name: String) -> String {
+        return name.isEmpty || !SpirvNames.reserved.contains(name) ? name : name + SpirvNames.suffix
+    }
+}

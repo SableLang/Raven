@@ -3,26 +3,30 @@
 
 module Raven.CodeGen.Spirv
 
-import Raven.Binding
 import Raven.CodeGen
 import Raven.Diagnostics
 import Raven.IR
 
-/// The SPIR-V backend's knobs.
-public struct SpirvOptions {
-    /// The version word of the header: 1.0 by default, what Vulkan 1.0
-    /// accepts and all this backend needs.
-    public let version: U32
-
-    public init(version: U32 = 0x00010000) {
-        self.version = version
-    }
-}
-
 /// Generates SPIR-V from the IR: one module per entry point, as a Vulkan
-/// pipeline stage is made from one module with one `main`. Each unit has
-/// both forms, the bytes and a listing of the same instructions. (A stub
-/// until the emitter is ported.)
+/// pipeline stage is made from one module with one `main`.
+///
+/// Each unit has both forms: the bytes a driver takes (`binary`), and a
+/// listing of the same instructions (`code`), so what a golden file shows is
+/// what the binary holds.
+///
+/// ```sable
+/// let function = IrFunction("Fragment", IrType.Vector(.Float, 4))
+/// let shader = IrShader("S")
+/// shader.add(function)
+/// shader.add(IrEntryPoint(.Fragment, function, [], [IrStageIo("result", function.returnType, none)]))
+/// let irModule = IrModule("Test")
+/// irModule.add(shader)
+/// let bag = DiagnosticBag()
+/// let units = SpirvBackend().generate(irModule, bag)
+/// assert(bag.isEmpty && units.count == 1 && units[0].name == "S.frag")
+/// assert(units[0].code.hasPrefix("; SPIR-V\n; Version: 1.0\n"))
+/// assert(units[0].binary![0] == 0x03 && units[0].binary![3] == 0x07)
+/// ```
 public final class SpirvBackend: TargetBackend {
     let options: SpirvOptions
 
@@ -35,6 +39,19 @@ public final class SpirvBackend: TargetBackend {
     public var fileExtension: String => ".spv"
 
     public fn generate(_ irModule: IrModule, _ diagnostics: DiagnosticBag) -> GeneratedSource[>..] {
-        return []
+        var generated: GeneratedSource[>..] = []
+        for shader in irModule.shaders {
+            if !shader.initializer.statements.isEmpty {
+                // A descriptor-backed variable takes no initializer, so a
+                // binding's default stays host-side data. Said once per
+                // shader, not per stage.
+                diagnostics.add(BackendDiagnostics.dropped, Location.nowhere, ["Binding defaults in shader '\(shader.name)' stay host-side data: a SPIR-V uniform cannot carry an initializer"])
+            }
+            for entryPoint in shader.entryPoints {
+                let built = SpirvEmitter(irModule, shader, entryPoint, options, diagnostics).emit()
+                generated.append(GeneratedSource("\(shader.name).\(ShaderStageNames.suffix(entryPoint.stage))", entryPoint.stage, built.toAssembly(), binary: built.toBytes()))
+            }
+        }
+        return generated
     }
 }

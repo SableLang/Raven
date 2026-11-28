@@ -1,0 +1,193 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.CodeGen.Spirv
+
+import Raven.Binding
+
+/// What an operand word means, which is all that separates encoding from
+/// reading.
+@derive(Equatable, Hashable, Debug)
+enum SpirvOperandKind {
+    /// A reference to a result id.
+    Id
+    /// A literal number: one word, or two for a 64-bit value.
+    Literal
+    /// A literal UTF-8 string, null-terminated and padded to a word.
+    String
+    /// A literal of one of the spec's enumerations; its name is kept for the
+    /// listing.
+    Enumerant
+}
+
+/// One operand of a `SpirvInstruction`.
+struct SpirvOperand: Formattable {
+    let kind: SpirvOperandKind
+    /// The single word, for ids, enumerants and 32-bit literals.
+    let value: U32
+    /// The two words of a 64-bit literal, low word first.
+    let wide: U64
+    /// The string, an enumerant's spelling, or a real's.
+    let text: String?
+    /// A literal that occupies two words.
+    let isWide: Bool
+
+    init(_ kind: SpirvOperandKind, _ value: U32, _ wide: U64, _ text: String?, isWide: Bool = false) {
+        self.kind = kind
+        self.value = value
+        self.wide = wide
+        self.text = text
+        self.isWide = isWide
+    }
+
+    static fn id(_ id: U32) -> SpirvOperand {
+        return SpirvOperand(.Id, id, 0, none)
+    }
+
+    static fn literal(_ value: U32) -> SpirvOperand {
+        return SpirvOperand(.Literal, value, 0, none)
+    }
+
+    /// An `int` literal, its bits as a word.
+    static fn literal(_ value: Int) -> SpirvOperand {
+        return SpirvOperand(.Literal, value unchecked as U32, 0, none)
+    }
+
+    /// A 64-bit literal, which SPIR-V spells as two words, low first.
+    static fn literal64(_ value: U64) -> SpirvOperand {
+        return SpirvOperand(.Literal, (value & 0xFFFFFFFF) unchecked as U32, value, none, isWide: true)
+    }
+
+    static fn string(_ value: String) -> SpirvOperand {
+        return SpirvOperand(.String, 0, 0, value)
+    }
+
+    /// A float literal. SPIR-V stores the bits, the listing keeps the number
+    /// (as .NET's round trip writes it), because `1065353216` tells a reader
+    /// nothing about 1.0.
+    static fn floatLiteral(_ value: F32) -> SpirvOperand {
+        return SpirvOperand(.Literal, value.bits, 0, "\(ConstantValue.Float(value))")
+    }
+
+    static fn doubleLiteral(_ value: F64) -> SpirvOperand {
+        let bits = value.bits
+        return SpirvOperand(.Literal, (bits & 0xFFFFFFFF) unchecked as U32, bits, "\(ConstantValue.Double(value))", isWide: true)
+    }
+
+    /// An enumerant: its word and its spelling. Each enumeration's `operand`
+    /// makes one.
+    static fn enumerant(_ value: U32, _ name: String) -> SpirvOperand {
+        return SpirvOperand(.Enumerant, value, 0, name)
+    }
+
+    /// How many words it occupies.
+    var wordCount: Int {
+        get {
+            if kind == .String {
+                return SpirvOperand.stringWords(text ?? "")
+            }
+            return kind == .Literal && isWide ? 2 : 1
+        }
+    }
+
+    fn format(_ spec: FormatSpec) -> String {
+        let written = match kind {
+            case .Id        => "%\(value)"
+            case .String    => "\"\(text ?? "")\""
+            case .Enumerant => text ?? "\(value)"
+            case .Literal   => text ?? (isWide ? "\(wide)" : "\(value)")
+        }
+        return spec.padded(written)
+    }
+
+    /// A literal string's words: UTF-8, null-terminated, padded with nulls
+    /// to a word boundary.
+    static fn stringWords(_ value: String) -> Int {
+        return value.utf8Count / 4 + 1
+    }
+
+    fn encode(_ words: inout U32[>..]) {
+        if kind == .String {
+            let bytes = (text ?? "").utf8.toArray()
+            let count = SpirvOperand.stringWords(text ?? "")
+            for i in 0..<count {
+                var word: U32 = 0
+                for j in 0..<4 {
+                    let at = i * 4 + j
+                    if at < bytes.count {
+                        word = word | (U32(bytes[at]) << U32(8 * j))
+                    }
+                }
+                words.append(word)
+            }
+        } else if kind == .Literal && isWide {
+            words.append((wide & 0xFFFFFFFF) unchecked as U32)
+            words.append((wide >> 32) unchecked as U32)
+        } else {
+            words.append(value)
+        }
+    }
+}
+
+/// One instruction in the shape the spec describes: an opcode, an optional
+/// result type, an optional result id, and operands. Kept this way rather
+/// than as words, so the same value encodes to the binary and renders the
+/// listing, and the two cannot drift apart.
+struct SpirvInstruction: Formattable {
+    let op: SpirvOp
+    let resultType: U32?
+    let result: U32?
+    let operands: SpirvOperand[>..]
+
+    init(_ op: SpirvOp, _ resultType: U32?, _ result: U32?, _ operands: SpirvOperand[:] = []) {
+        self.op = op
+        self.resultType = resultType
+        self.result = result
+        self.operands = operands.toArray()
+    }
+
+    var wordCount: Int {
+        get {
+            var count = 1
+            if resultType != none {
+                count += 1
+            }
+            if result != none {
+                count += 1
+            }
+            for operand in operands {
+                count += operand.wordCount
+            }
+            return count
+        }
+    }
+
+    fn encode(_ words: inout U32[>..]) {
+        words.append(((wordCount unchecked as U32) << 16) | op.word)
+        if let type = resultType {
+            words.append(type)
+        }
+        if let id = result {
+            words.append(id)
+        }
+        for operand in operands {
+            operand.encode(&words)
+        }
+    }
+
+    /// The assembly form, in the shape `spirv-dis` prints.
+    fn format(_ spec: FormatSpec) -> String {
+        var text = ""
+        if let id = result {
+            text += "%\(id) = "
+        }
+        text += op.name
+        if let type = resultType {
+            text += " %\(type)"
+        }
+        for operand in operands {
+            text += " \(operand)"
+        }
+        return spec.padded(text)
+    }
+}

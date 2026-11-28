@@ -1,0 +1,1238 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.CodeGen.Spirv
+
+import Raven.Binding
+import Raven.Diagnostics
+import Raven.IR
+import Raven.Reflection
+
+/// A resolved storage location: a pointer, the type it points at, the
+/// packing rule that type is decorated with (none for the plain type), its
+/// storage class (which every further chain repeats), the lanes of a swizzle
+/// the pointer could not reach (applied after loading), and whether it
+/// reaches a descriptor non-uniformly.
+struct SpirvPointer {
+    let id: U32
+    let type: IrType
+    let layout: LayoutRule?
+    let storage: SpirvStorageClass
+    let swizzle: Int[>..]?
+    let nonUniform: Bool
+
+    init(_ id: U32, _ type: IrType, _ layout: LayoutRule?, _ storage: SpirvStorageClass, _ swizzle: Int[>..]? = none, _ nonUniform: Bool = false) {
+        self.id = id
+        self.type = type
+        self.layout = layout
+        self.storage = storage
+        self.swizzle = swizzle
+        self.nonUniform = nonUniform
+    }
+}
+
+extension SpirvEmitter {
+    /// A barrier's memory semantics: AcquireRelease over WorkgroupMemory,
+    /// what glslang emits for the same GLSL, and what it means (everything
+    /// written to shared storage before is visible after, to everyone).
+    static var workgroupRelease: U32 => 0x8 | 0x100
+
+    // --- Blocks -----------------------------------------------------------
+
+    fn add(_ instruction: SpirvInstruction) {
+        spirvModule.addFunctionInstruction(instruction)
+    }
+
+    fn emit(_ op: SpirvOp, _ resultType: U32, _ operands: SpirvOperand[:] = []) -> U32 {
+        let id = spirvModule.allocateId()
+        add(SpirvInstruction(op, resultType, id, operands))
+        // Here rather than at each arithmetic site: "every arithmetic
+        // instruction this body emits" is the claim, and the op set is the
+        // filter, which an intrinsic added later cannot fall outside of.
+        if noContraction && SpirvEmitter.contractible(op) {
+            spirvModule.decorate(id, .NoContraction)
+        }
+        return id
+    }
+
+    /// Whether a fused multiply-add could absorb this instruction. A
+    /// decoration on anything else is an invalid module: the five
+    /// floating-point operators and the products (OpFNegate is exact, so
+    /// out). A GLSL.std.450 result cannot be in it (`mix`, `smoothstep`,
+    /// `Fma`, `Length` stay fusable however the body was declared): a real
+    /// limit on what marking a function buys.
+    static fn contractible(_ op: SpirvOp) -> Bool {
+        return match op {
+            case .FAdd, .FSub, .FMul, .FDiv, .FRem, .FMod, .VectorTimesScalar, .MatrixTimesScalar, .VectorTimesMatrix, .MatrixTimesVector, .MatrixTimesMatrix, .Dot => true
+            default => false
+        }
+    }
+
+    fn beginBlock(_ label: U32) {
+        add(SpirvInstruction(.Label, none, label))
+        terminated = false
+    }
+
+    // Branches, unless the block has already ended; whether it did.
+    fn branch(_ target: U32) -> Bool {
+        if terminated {
+            return false
+        }
+        add(SpirvInstruction(.Branch, none, none, [SpirvOperand.id(target)]))
+        terminated = true
+        return true
+    }
+
+    // --- Statements -------------------------------------------------------
+
+    fn emitBlock(_ block: IrBlock) {
+        for statement in block.statements {
+            emitStatement(statement)
+        }
+    }
+
+    fn emitStatement(_ statement: IrStatement) {
+        // Nothing follows a block's terminator in SPIR-V.
+        if terminated {
+            return
+        }
+        match statement {
+            case .Block(let block)             => emitBlock(block)
+            case .Instruction(let instruction) => emitInstruction(instruction)
+            case .If(let conditional)          => emitIf(conditional)
+            case .Loop(let loop)               => emitLoop(loop)
+            case .Return(let value) => {
+                if let returned = value {
+                    add(SpirvInstruction(.ReturnValue, none, none, [SpirvOperand.id(self.value(returned))]))
+                } else {
+                    add(SpirvInstruction(.Return, none, none))
+                }
+                terminated = true
+            }
+            // A terminator in its own right: the invocation ends here.
+            case .Discard => {
+                add(SpirvInstruction(.Kill, none, none))
+                terminated = true
+            }
+            case .Break => {
+                if let targets = loops.last {
+                    _ = branch(targets.merge)
+                }
+            }
+            case .Continue => {
+                if let targets = loops.last {
+                    _ = branch(targets.step)
+                }
+            }
+            default => { }
+        }
+    }
+
+    /// A two-way branch with its merge declared up front, which makes the
+    /// construct structured rather than a jump.
+    fn emitIf(_ conditional: IrIfStatement) {
+        let condition = value(conditional.condition)
+        let merge = spirvModule.allocateId()
+        let then = spirvModule.allocateId()
+        let otherwise = conditional.otherwise == none ? merge : spirvModule.allocateId()
+        add(SpirvInstruction(.SelectionMerge, none, none, [SpirvOperand.id(merge), SpirvSelectionControl.None.operand]))
+        add(SpirvInstruction(.BranchConditional, none, none, [SpirvOperand.id(condition), SpirvOperand.id(then), SpirvOperand.id(otherwise)]))
+        terminated = true
+        beginBlock(then)
+        emitBlock(conditional.then)
+        var reachable = branch(merge)
+        if let elseBlock = conditional.otherwise {
+            beginBlock(otherwise)
+            emitBlock(elseBlock)
+            let leaves = branch(merge)
+            reachable = reachable || leaves
+        } else {
+            reachable = true
+        }
+        beginBlock(merge)
+        // Both arms left the construct, so nothing falls into the merge; it
+        // still has to exist, so it says it is never entered.
+        if !reachable {
+            add(SpirvInstruction(.Unreachable, none, none))
+            terminated = true
+        }
+    }
+
+    /// A structured loop: a header declaring the merge and continue
+    /// targets, a block that works out the condition, the body, and the
+    /// step. SPIR-V's continue target is a block of its own, so a `for`'s
+    /// step goes there and a `continue` branches straight to it: none of the
+    /// first-turn flag GLSL needs.
+    fn emitLoop(_ loop: IrLoopStatement) {
+        let header = spirvModule.allocateId()
+        let condition = spirvModule.allocateId()
+        let body = spirvModule.allocateId()
+        let step = spirvModule.allocateId()
+        let merge = spirvModule.allocateId()
+        _ = branch(header)
+        beginBlock(header)
+        add(SpirvInstruction(.LoopMerge, none, none, [SpirvOperand.id(merge), SpirvOperand.id(step), SpirvLoopControl.None.operand]))
+        // A `repeat` tests after the body: the header goes straight to it,
+        // and the test ends the continue block.
+        add(SpirvInstruction(.Branch, none, none, [SpirvOperand.id(loop.testBeforeBody ? condition : body)]))
+        terminated = true
+        if loop.testBeforeBody {
+            beginBlock(condition)
+            emitBlock(loop.condition)
+            branchOnCondition(loop, body, merge)
+        }
+        loops.append(SpirvLoopTargets(merge: merge, step: step))
+        beginBlock(body)
+        emitBlock(loop.body)
+        _ = branch(step)
+        _ = loops.removeLast()
+        beginBlock(step)
+        if let stepBlock = loop.step {
+            emitBlock(stepBlock)
+        }
+        if loop.testBeforeBody {
+            _ = branch(header)
+        } else {
+            emitBlock(loop.condition)
+            branchOnCondition(loop, header, merge)
+        }
+        beginBlock(merge)
+    }
+
+    fn branchOnCondition(_ loop: IrLoopStatement, _ whenTrue: U32, _ whenFalse: U32) {
+        add(SpirvInstruction(.BranchConditional, none, none, [SpirvOperand.id(value(loop.conditionValue)), SpirvOperand.id(whenTrue), SpirvOperand.id(whenFalse)]))
+        terminated = true
+    }
+
+    // --- Instructions -----------------------------------------------------
+
+    fn emitInstruction(_ instruction: IrInstruction) {
+        match instruction {
+            case .Constant(let constant) => {
+                // A constant is a module-level declaration, never an
+                // instruction in the body.
+                values[constant.result.id] = types.constant(constant.value, constant.result.type)
+                // Only what could be an index: a `uint` past int's range (a
+                // hash seed) is no array's index.
+                if let known = constant.value {
+                    if case .Int(let number) = known {
+                        constants[constant.result.id] = number as Int
+                    } else if case .UInt(let number) = known {
+                        if number <= 2147483647 {
+                            constants[constant.result.id] = number as Int
+                        }
+                    }
+                }
+                return
+            }
+            case .Store(let store) => {
+                emitStore(store.place, value(store.value))
+                return
+            }
+            case .Load(let load) => {
+                values[load.result.id] = emitLoad(load.place)
+                return
+            }
+            case .ArrayLength(let length) => {
+                values[length.result.id] = emitArrayLength(length)
+                return
+            }
+            case .Atomic(let atomic) => {
+                values[atomic.result.id] = emitAtomic(atomic)
+                return
+            }
+            case .Call(let call) => {
+                // Even a void call has a result id in SPIR-V.
+                let returnType = types.of(call.function.returnType)
+                var operands: SpirvOperand[>..] = [SpirvOperand.id(functions[call.function]!)]
+                for argument in call.arguments {
+                    operands.append(self.argument(argument))
+                }
+                let result = emit(.FunctionCall, returnType, operands)
+                if let defined = call.result {
+                    values[defined.id] = result
+                }
+                return
+            }
+            case .Intrinsic(let intrinsic) => {
+                if intrinsic.result == none {
+                    // A texel store defines nothing: OpImageWrite has no
+                    // result id.
+                    if intrinsic.intrinsic == .StoreImage && intrinsic.arguments.count == 3 {
+                        add(SpirvInstruction(.ImageWrite, none, none, [SpirvOperand.id(value(intrinsic.arguments[0])), SpirvOperand.id(value(intrinsic.arguments[1])), SpirvOperand.id(value(intrinsic.arguments[2]))]))
+                        return
+                    }
+                    // The barriers define nothing either, and take their
+                    // scopes and semantics as constant ids.
+                    if intrinsic.intrinsic == .ControlBarrier {
+                        add(SpirvInstruction(.ControlBarrier, none, none, [SpirvOperand.id(types.constantUInt(SpirvScope.Workgroup as U32)), SpirvOperand.id(types.constantUInt(SpirvScope.Workgroup as U32)), SpirvOperand.id(types.constantUInt(SpirvEmitter.workgroupRelease))]))
+                        return
+                    }
+                    if intrinsic.intrinsic == .MemoryBarrierShared {
+                        add(SpirvInstruction(.MemoryBarrier, none, none, [SpirvOperand.id(types.constantUInt(SpirvScope.Workgroup as U32)), SpirvOperand.id(types.constantUInt(SpirvEmitter.workgroupRelease))]))
+                        return
+                    }
+                }
+            }
+            default => { }
+        }
+        guard let target = instruction.result else {
+            return
+        }
+        let defined = match instruction {
+            case .Unary(let unary)         => emitUnary(unary)
+            case .Binary(let binary)       => emitBinary(binary)
+            case .Convert(let convert)     => emitConvert(convert)
+            case .Intrinsic(let intrinsic) => emitIntrinsic(intrinsic)
+            case .Construct(let construct) => emitConstruct(construct)
+            case .Extract(let extract)     => emitExtract(extract)
+            case .Select(let select)       => emitSelect(select)
+            default                        => unimplemented("This instruction", target.type)
+        }
+        values[target.id] = defined
+    }
+
+    fn emitUnary(_ unary: IrUnaryInstruction) -> U32 {
+        let resultType = types.of(unary.result.type)
+        let operand = SpirvOperand.id(value(unary.operand))
+        let component = unary.operand.type.componentType.kind
+        let op = match unary.op {
+            case .Negate => SpirvEmitter.real(component) ? SpirvOp.FNegate : SpirvOp.SNegate
+            case .Not    => SpirvOp.LogicalNot
+            default      => SpirvOp.Not
+        }
+        return emit(op, resultType, [operand])
+    }
+
+    fn emitBinary(_ binary: IrBinaryInstruction) -> U32 {
+        let resultType = types.of(binary.result.type)
+        let left = SpirvOperand.id(value(binary.left))
+        let right = SpirvOperand.id(value(binary.right))
+        // The operands decide the instruction, not the result: a comparison
+        // yields a bool but compares floats.
+        let component = binary.left.type.componentType.kind
+        if let shaped = SpirvEmitter.shaped(binary) {
+            return emit(shaped.0, resultType, shaped.1 ? [right, left] : [left, right])
+        }
+        let real = SpirvEmitter.real(component)
+        let unsigned = SpirvEmitter.unsigned(component)
+        let op = match binary.op {
+            case .Add      => real ? SpirvOp.FAdd : SpirvOp.IAdd
+            case .Subtract => real ? SpirvOp.FSub : SpirvOp.ISub
+            case .Multiply => real ? SpirvOp.FMul : SpirvOp.IMul
+            case .Divide   => real ? SpirvOp.FDiv : unsigned ? SpirvOp.UDiv : SpirvOp.SDiv
+            // `%` keeps the dividend's sign: the remainder, not the modulus
+            // (the `mod` intrinsic).
+            case .Modulo             => real ? SpirvOp.FRem : unsigned ? SpirvOp.UMod : SpirvOp.SRem
+            case .ShiftLeft          => SpirvOp.ShiftLeftLogical
+            case .ShiftRight         => unsigned ? SpirvOp.ShiftRightLogical : SpirvOp.ShiftRightArithmetic
+            case .UnsignedShiftRight => SpirvOp.ShiftRightLogical
+            case .BitwiseAnd         => SpirvOp.BitwiseAnd
+            case .BitwiseOr          => SpirvOp.BitwiseOr
+            case .BitwiseXor         => SpirvOp.BitwiseXor
+            case .LogicalAnd         => SpirvOp.LogicalAnd
+            case .LogicalOr          => SpirvOp.LogicalOr
+            case .Equal              => component == .Bool ? SpirvOp.LogicalEqual : real ? SpirvOp.FOrdEqual : SpirvOp.IEqual
+            // Unordered, so `a != b` is the negation of `a == b` on a NaN, as
+            // C, GLSL, HLSL and MSL mean it (#1226: OpFOrdNotEqual is false on
+            // a NaN, and the two targets took different branches).
+            case .NotEqual        => component == .Bool ? SpirvOp.LogicalNotEqual : real ? SpirvOp.FUnordNotEqual : SpirvOp.INotEqual
+            case .LessThan        => SpirvEmitter.comparison(component, .FOrdLessThan, .SLessThan, .ULessThan)
+            case .LessThanOrEqual => SpirvEmitter.comparison(component, .FOrdLessThanEqual, .SLessThanEqual, .ULessThanEqual)
+            case .GreaterThan     => SpirvEmitter.comparison(component, .FOrdGreaterThan, .SGreaterThan, .UGreaterThan)
+            default               => SpirvEmitter.comparison(component, .FOrdGreaterThanEqual, .SGreaterThanEqual, .UGreaterThanEqual)
+        }
+        // SPIR-V's arithmetic takes scalars and vectors, no matrices, where
+        // GLSL spells a matrix sum with `+`: a matrix is taken column by
+        // column.
+        if case .Matrix(let scalar, let rows, let columns) = binary.result.type {
+            if binary.left.type.kind == .Matrix && binary.right.type.kind == .Matrix {
+                return columnwise(scalar, rows, columns, op, resultType, left, right)
+            }
+        }
+        return emit(op, resultType, [left, right])
+    }
+
+    // The same operation on each column of two matrices, gathered again.
+    fn columnwise(_ component: IrScalarType, _ rows: Int, _ columns: Int, _ op: SpirvOp, _ resultType: U32, _ left: SpirvOperand, _ right: SpirvOperand) -> U32 {
+        let columnType = types.of(IrType.Vector(component, rows))
+        var parts: SpirvOperand[>..] = []
+        for column in 0..<columns {
+            let index = SpirvOperand.literal(column)
+            let a = emit(.CompositeExtract, columnType, [left, index])
+            let b = emit(.CompositeExtract, columnType, [right, index])
+            parts.append(SpirvOperand.id(emit(op, columnType, [SpirvOperand.id(a), SpirvOperand.id(b)])))
+        }
+        return emit(.CompositeConstruct, resultType, parts)
+    }
+
+    /// The products whose operands have different shapes: SPIR-V has an
+    /// instruction for each, with a fixed operand order (and whether to swap
+    /// the operands into it).
+    static fn shaped(_ binary: IrBinaryInstruction) -> (SpirvOp, Bool)? {
+        let left = binary.left.type
+        let right = binary.right.type
+        let leftMatrix = left.kind == .Matrix
+        let rightMatrix = right.kind == .Matrix
+        let leftVector = left.kind == .Vector
+        let rightVector = right.kind == .Vector
+        if binary.op == .MatrixMultiply {
+            if leftMatrix && rightMatrix {
+                return (SpirvOp.MatrixTimesMatrix, false)
+            }
+            if leftMatrix && rightVector {
+                return (SpirvOp.MatrixTimesVector, false)
+            }
+            if leftVector && rightMatrix {
+                return (SpirvOp.VectorTimesMatrix, false)
+            }
+            // A matrix scaled: lowering calls `*` on a matrix a matrix
+            // multiply whatever the other side, and without these it would
+            // fall to the default, which is a comparison.
+            if leftMatrix && right.isScalar {
+                return (SpirvOp.MatrixTimesScalar, false)
+            }
+            if left.isScalar && rightMatrix {
+                return (SpirvOp.MatrixTimesScalar, true)
+            }
+            return none
+        }
+        if binary.op != .Multiply {
+            return none
+        }
+        // A scalar operand comes second in SPIR-V, whichever side it was on.
+        if leftVector && right.isScalar {
+            return (SpirvOp.VectorTimesScalar, false)
+        }
+        if left.isScalar && rightVector {
+            return (SpirvOp.VectorTimesScalar, true)
+        }
+        if leftMatrix && right.isScalar {
+            return (SpirvOp.MatrixTimesScalar, false)
+        }
+        if left.isScalar && rightMatrix {
+            return (SpirvOp.MatrixTimesScalar, true)
+        }
+        if leftMatrix && rightVector {
+            return (SpirvOp.MatrixTimesVector, false)
+        }
+        if leftVector && rightMatrix {
+            return (SpirvOp.VectorTimesMatrix, false)
+        }
+        if leftMatrix && rightMatrix {
+            return (SpirvOp.MatrixTimesMatrix, false)
+        }
+        return none
+    }
+
+    static fn real(_ component: IrTypeKind) -> Bool {
+        return component == .Float || component == .Double
+    }
+
+    /// Whether an integer component is unsigned, at either width: asked
+    /// wherever SPIR-V splits by signedness. `UInt` alone would make `uint64`
+    /// arithmetic signed, wrong for the packed key the type exists for.
+    static fn unsigned(_ component: IrTypeKind) -> Bool {
+        return component == .UInt || component == .UInt64
+    }
+
+    static fn comparison(_ component: IrTypeKind, _ real: SpirvOp, _ signed: SpirvOp, _ unsigned: SpirvOp) -> SpirvOp {
+        return SpirvEmitter.real(component) ? real : SpirvEmitter.unsigned(component) ? unsigned : signed
+    }
+
+    /// One `convert`: a numeric conversion, a broadcast, or both.
+    ///
+    /// A splat is a component conversion and a broadcast, and only the
+    /// broadcast is silent in GLSL (`float3(i)`) and invalid in SPIR-V:
+    /// `OpCompositeConstruct %v3float %int_0 …`, six of a nightly's thirteen
+    /// findings. The conversion goes before the broadcast, one instruction on
+    /// a scalar rather than one per lane. The binder is right to allow the
+    /// shapes (`float3 * 0`); they are the backend's to express.
+    fn emitConvert(_ convert: IrConvertInstruction) -> U32 {
+        let converted = value(convert.operand)
+        let source = convert.operand.type
+        let target = convert.result.type
+        if convert.conversionKind == .Splat {
+            return splat(target, emitNumericConvert(convert, converted, source, IrType.Scalar(target.componentType)))
+        }
+        return emitNumericConvert(convert, converted, source, target)
+    }
+
+    /// Changes what a value's components are, leaving its shape; the value
+    /// itself when nothing changes. `convert` is only for the message, which
+    /// names the whole conversion.
+    fn emitNumericConvert(_ convert: IrConvertInstruction, _ converted: U32, _ source: IrType, _ target: IrType) -> U32 {
+        let from = source.componentType.kind
+        let to = target.componentType.kind
+        if from == to {
+            return converted
+        }
+        // Integer to integer is its own path: SPIR-V splits a width change
+        // and a signedness change into two instructions.
+        if SpirvEmitter.isInteger(from) && SpirvEmitter.isInteger(to) {
+            return emitIntegerConvert(converted, target, from, to)
+        }
+        let fromSigned = from == .Int || from == .Int64
+        let fromUnsigned = from == .UInt || from == .UInt64
+        let fromReal = SpirvEmitter.real(from)
+        let toSigned = to == .Int || to == .Int64
+        let toUnsigned = to == .UInt || to == .UInt64
+        let toReal = SpirvEmitter.real(to)
+        var op = SpirvOp.Nop
+        if fromSigned && toReal {
+            op = .ConvertSToF
+        } else if fromUnsigned && toReal {
+            op = .ConvertUToF
+        } else if fromReal && toSigned {
+            op = .ConvertFToS
+        } else if fromReal && toUnsigned {
+            op = .ConvertFToU
+        } else if fromReal && toReal {
+            op = .FConvert
+        }
+        if op == .Nop {
+            return unimplemented("The conversion from '\(convert.operand.type.name)' to '\(convert.result.type.name)'", convert.result.type)
+        }
+        return emit(op, types.of(target), [SpirvOperand.id(converted)])
+    }
+
+    /// Converts between two integer types, in up to two steps.
+    /// `OpSConvert`/`OpUConvert` change the width (and need the widths to
+    /// differ); `OpBitcast` the reading (and needs them equal). So `uint` to
+    /// `int64` widens in the source's own signedness, then reinterprets:
+    /// the other way round would sign-extend a number never signed.
+    /// `target`, not the result type, as a splat converts to the component.
+    fn emitIntegerConvert(_ converted: U32, _ target: IrType, _ from: IrTypeKind, _ to: IrTypeKind) -> U32 {
+        let resultType = types.of(target)
+        // Same width: the bits stay, only their reading changes.
+        if SpirvEmitter.wide(from) == SpirvEmitter.wide(to) {
+            return emit(.Bitcast, resultType, [SpirvOperand.id(converted)])
+        }
+        let fromUnsigned = SpirvEmitter.unsigned(from)
+        let widened = fromUnsigned ? IrScalarType.UInt64 : IrScalarType.Int64
+        let narrowed = fromUnsigned ? IrScalarType.UInt : IrScalarType.Int
+        let intermediate = SpirvEmitter.wide(to) ? widened : narrowed
+        // The width change, in the source's signedness.
+        let resized = emit(fromUnsigned ? .UConvert : .SConvert, types.of(SpirvEmitter.componentwise(target, intermediate)), [SpirvOperand.id(converted)])
+        if fromUnsigned == SpirvEmitter.unsigned(to) {
+            return resized
+        }
+        return emit(.Bitcast, resultType, [SpirvOperand.id(resized)])
+    }
+
+    static fn isInteger(_ component: IrTypeKind) -> Bool {
+        return component == .Int || component == .UInt || component == .Int64 || component == .UInt64
+    }
+
+    static fn wide(_ component: IrTypeKind) -> Bool {
+        return component == .Int64 || component == .UInt64
+    }
+
+    // The shape of `type` with another component.
+    static fn componentwise(_ type: IrType, _ component: IrScalarType) -> IrType {
+        if case .Vector(_, let size) = type {
+            return IrType.Vector(component, size)
+        }
+        return IrType.Scalar(component)
+    }
+
+    /// Builds an aggregate. A vector takes scalars and shorter vectors and
+    /// concatenates them (`float4(v3, w)` passes through); a matrix takes its
+    /// columns and nothing else, so a run of scalars is gathered into them.
+    fn emitConstruct(_ construct: IrConstructInstruction) -> U32 {
+        let resultType = types.of(construct.result.type)
+        guard case .Matrix(let component, let rows, let columns) = construct.result.type else {
+            var parts: SpirvOperand[>..] = []
+            for argument in construct.arguments {
+                parts.append(SpirvOperand.id(value(argument)))
+            }
+            return emit(.CompositeConstruct, resultType, parts)
+        }
+        let columnType = IrType.Vector(component, rows)
+        if construct.arguments.count == columns && construct.arguments.allSatisfy({ $0.type == columnType }) {
+            var parts: SpirvOperand[>..] = []
+            for argument in construct.arguments {
+                parts.append(SpirvOperand.id(value(argument)))
+            }
+            return emit(.CompositeConstruct, resultType, parts)
+        }
+        // Flatten what came in, then take `rows` per column: the order a
+        // GLSL matrix constructor fills.
+        let componentType = types.of(IrType.Scalar(component))
+        var scalars: U32[>..] = []
+        for argument in construct.arguments {
+            if case .Vector(_, let size) = argument.type {
+                for lane in 0..<size {
+                    scalars.append(emit(.CompositeExtract, componentType, [SpirvOperand.id(value(argument)), SpirvOperand.literal(lane)]))
+                }
+            } else {
+                scalars.append(value(argument))
+            }
+        }
+        if scalars.count != rows * columns {
+            return unimplemented("Building a '\(construct.result.type.name)' from these parts", construct.result.type)
+        }
+        var parts: SpirvOperand[>..] = []
+        for column in 0..<columns {
+            let type = types.of(columnType)
+            var lanes: SpirvOperand[>..] = []
+            for row in 0..<rows {
+                lanes.append(SpirvOperand.id(scalars[column * rows + row]))
+            }
+            parts.append(SpirvOperand.id(emit(.CompositeConstruct, type, lanes)))
+        }
+        return emit(.CompositeConstruct, resultType, parts)
+    }
+
+    // A scalar broadcast across a vector, or every column of a matrix.
+    fn splat(_ target: IrType, _ scalar: U32) -> U32 {
+        match target {
+            case .Vector(_, let size) => {
+                return emit(.CompositeConstruct, types.of(target), SpirvEmitter.repeated(SpirvOperand.id(scalar), size))
+            }
+            case .Matrix(let component, let rows, let columns) => {
+                let column = emit(.CompositeConstruct, types.of(IrType.Vector(component, rows)), SpirvEmitter.repeated(SpirvOperand.id(scalar), rows))
+                return emit(.CompositeConstruct, types.of(target), SpirvEmitter.repeated(SpirvOperand.id(column), columns))
+            }
+            default => {
+                return scalar
+            }
+        }
+    }
+
+    static fn repeated(_ operand: SpirvOperand, _ count: Int) -> SpirvOperand[>..] {
+        var all: SpirvOperand[>..] = []
+        for _ in 0..<count {
+            all.append(operand)
+        }
+        return all
+    }
+
+    fn emitSelect(_ select: IrSelectInstruction) -> U32 {
+        var condition = value(select.condition)
+        // Before 1.4 a select over vectors takes a condition per lane, so a
+        // scalar test is broadcast.
+        if case .Vector(_, let size) = select.result.type {
+            if select.condition.type.isScalar {
+                condition = emit(.CompositeConstruct, types.of(IrType.Vector(.Bool, size)), SpirvEmitter.repeated(SpirvOperand.id(condition), size))
+            }
+        }
+        return emit(.Select, types.of(select.result.type), [SpirvOperand.id(condition), SpirvOperand.id(value(select.whenTrue)), SpirvOperand.id(value(select.whenFalse))])
+    }
+
+    fn emitExtract(_ extract: IrExtractInstruction) -> U32 {
+        let source = value(extract.source)
+        let resultType = types.of(extract.result.type)
+        // A value has no address, so its parts come out with composite
+        // instructions rather than a chain.
+        if extract.chain.count == 1 {
+            if case .Swizzle(let components) = extract.chain[0] {
+                if components.count > 1 {
+                    return shuffle(source, source, components, resultType)
+                }
+            }
+            // A runtime index into a value reaches only a vector's lane.
+            if case .Index(let dynamic) = extract.chain[0] {
+                if extract.source.type.kind == .Vector {
+                    return emit(.VectorExtractDynamic, resultType, [SpirvOperand.id(source), SpirvOperand.id(value(dynamic))])
+                }
+            }
+        }
+        var operands: SpirvOperand[>..] = [SpirvOperand.id(source)]
+        for access in extract.chain {
+            match access {
+                case .Field(let index) => operands.append(SpirvOperand.literal(index))
+                case .Swizzle(let components) => {
+                    if components.count != 1 {
+                        return unimplemented("Indexing a value that has no address", extract.result.type)
+                    }
+                    operands.append(SpirvOperand.literal(components[0]))
+                }
+                // A constant index is a literal one, all OpCompositeExtract
+                // takes: what flattens a spread of an array and reads any part
+                // of a value with no storage at a fixed position.
+                case .Index(let index) => {
+                    guard let literal = constants[index.id] else {
+                        return unimplemented("Indexing a value that has no address", extract.result.type)
+                    }
+                    operands.append(SpirvOperand.literal(literal))
+                }
+                default => {
+                    return unimplemented("Indexing a value that has no address", extract.result.type)
+                }
+            }
+        }
+        return emit(.CompositeExtract, resultType, operands)
+    }
+
+    // --- Intrinsics -------------------------------------------------------
+
+    fn emitIntrinsic(_ intrinsic: IrIntrinsicInstruction) -> U32 {
+        let result = intrinsic.result!
+        let resultType = types.of(result.type)
+        var arguments: SpirvOperand[>..] = []
+        for argument in intrinsic.arguments {
+            arguments.append(SpirvOperand.id(value(argument)))
+        }
+        match intrinsic.intrinsic {
+            case .Saturate => {
+                // No saturate in SPIR-V: a clamp against constants made in
+                // the argument's type.
+                let low = SpirvOperand.id(splat(result.type, types.constantFloat(0)))
+                let high = SpirvOperand.id(splat(result.type, types.constantFloat(1)))
+                return extInst(.FClamp, resultType, [arguments[0], low, high])
+            }
+            case .SampleTexture                                      => return emitSample(intrinsic, resultType, arguments)
+            case .SampleTextureLevel                                 => return emitSampleLevel(intrinsic, resultType, arguments)
+            case .SampleTextureGrad                                  => return emitSampleGrad(intrinsic, resultType, arguments)
+            case .SampleTextureCompare, .SampleTextureCompareLevelZero => return emitSampleCompare(intrinsic, resultType, arguments)
+            case .LoadTexture                                        => return emitFetch(intrinsic, resultType, arguments)
+            case .TextureSize                                        => return emitQuerySize(intrinsic, resultType, arguments)
+            case .LoadImage                                          => return emit(.ImageRead, resultType, [arguments[0], arguments[1]])
+            case .ImageSize => {
+                // No level operand: a storage image has one level, so this
+                // is OpImageQuerySize rather than the Lod form.
+                spirvModule.addCapability(.ImageQuery)
+                return emit(.ImageQuerySize, resultType, [arguments[0]])
+            }
+            case .BitCast => {
+                // The identity is nothing to emit, and OpBitcast of equal
+                // types is not legal SPIR-V.
+                if intrinsic.arguments[0].type == result.type {
+                    return value(intrinsic.arguments[0])
+                }
+                return emit(.Bitcast, resultType, [arguments[0]])
+            }
+            case .ArrayLength => {
+                // Unsized arrays are refused before this, so it is known.
+                if case .Array(_, let length) = intrinsic.arguments[0].type {
+                    return types.constantInt(length ?? 0)
+                }
+                return types.constantInt(0)
+            }
+            case .TraceRayQuery => return emitTraceRayQuery(intrinsic, resultType, arguments)
+            case .Dot => {
+                // OpDot is a vector instruction ("Vector 1 must be a vector
+                // of floating-point type"), and `dot` is declared on the
+                // scalar too: on one lane a dot product is the product, which
+                // glslang emits for GLSL's own scalar `dot`. A fact about
+                // SPIR-V, so here and not in lowering (GLSL writes `dot`).
+                if intrinsic.arguments[0].type.isScalar {
+                    return emit(.FMul, resultType, [arguments[0], arguments[1]])
+                }
+            }
+            default => { }
+        }
+        let mapping = SpirvIntrinsics.map(intrinsic.intrinsic, result.type.componentType.kind)
+        if let extended = mapping.extended {
+            return extInst(extended, resultType, arguments)
+        }
+        if let core = mapping.core {
+            return emit(core, resultType, arguments)
+        }
+        return unimplemented("The '\(intrinsic.intrinsic)' intrinsic", result.type)
+    }
+
+    fn extInst(_ instruction: GlslStd450, _ resultType: U32, _ operands: SpirvOperand[:]) -> U32 {
+        var all: SpirvOperand[>..] = [SpirvOperand.id(extendedInstructions), SpirvOperand.literal(instruction as U32)]
+        all.append(contentsOf: operands)
+        return emit(.ExtInst, resultType, all)
+    }
+
+    // The argument types a sample form takes: a texture, then a sampler,
+    // then `rest` more.
+    static fn isSampling(_ arguments: IrValue[:], _ rest: Int) -> Bool {
+        if arguments.count != 2 + rest {
+            return false
+        }
+        guard case .Texture(_, _) = arguments[0].type else {
+            return false
+        }
+        return arguments[1].type == IrType.Sampler
+    }
+
+    /// Pairs an image with a sampler and samples it: SPIR-V keeps the two
+    /// bindings apart right up to the sample, which GLSL cannot.
+    fn emitSample(_ intrinsic: IrIntrinsicInstruction, _ resultType: U32, _ arguments: SpirvOperand[:]) -> U32 {
+        if !SpirvEmitter.isSampling(intrinsic.arguments, 1) {
+            return unimplemented("This form of texture sampling", intrinsic.result!.type)
+        }
+        let combined = emit(.SampledImage, types.sampledImage(types.of(intrinsic.arguments[0].type)), [arguments[0], arguments[1]])
+        // An implicit level of detail needs derivatives, which only a
+        // fragment shader has.
+        if entryPoint.stage == .Fragment {
+            return emit(.ImageSampleImplicitLod, resultType, [SpirvOperand.id(combined), arguments[2]])
+        }
+        // Image operands: bit 1 is Lod, and the level follows.
+        return emit(.ImageSampleExplicitLod, resultType, [SpirvOperand.id(combined), arguments[2], SpirvOperand.literal(0x2), SpirvOperand.id(types.constantFloat(0))])
+    }
+
+    /// Compares a depth image against a reference: `OpImageSampleDref*`.
+    /// The reference is its own operand, not a lane of the coordinate (GLSL
+    /// packs it into `P.z`; here that is a coordinate too wide). One method
+    /// for both intrinsics: a depth image has one level, so the explicit
+    /// form's level is always zero.
+    fn emitSampleCompare(_ intrinsic: IrIntrinsicInstruction, _ resultType: U32, _ arguments: SpirvOperand[:]) -> U32 {
+        let given = intrinsic.arguments
+        if given.count != 4 || given[0].type != IrType.DepthTexture || given[1].type != IrType.ComparisonSampler {
+            return unimplemented("This form of depth comparison", intrinsic.result!.type)
+        }
+        let combined = emit(.SampledImage, types.sampledImage(types.of(given[0].type)), [arguments[0], arguments[1]])
+        // Implicit only where there are derivatives; elsewhere, and for the
+        // level-zero form, the level is stated.
+        if intrinsic.intrinsic == .SampleTextureCompare && entryPoint.stage == .Fragment {
+            return emit(.ImageSampleDrefImplicitLod, resultType, [SpirvOperand.id(combined), arguments[2], arguments[3]])
+        }
+        // Bit 1 is Lod. The mask comes after the reference, not the
+        // coordinate: put where the other forms put it, it reads the
+        // reference as the mask.
+        return emit(.ImageSampleDrefExplicitLod, resultType, [SpirvOperand.id(combined), arguments[2], arguments[3], SpirvOperand.literal(0x2), SpirvOperand.id(types.constantFloat(0))])
+    }
+
+    /// Samples at a stated level: `emitSample`'s explicit form with the
+    /// author's level.
+    fn emitSampleLevel(_ intrinsic: IrIntrinsicInstruction, _ resultType: U32, _ arguments: SpirvOperand[:]) -> U32 {
+        if !SpirvEmitter.isSampling(intrinsic.arguments, 2) {
+            return unimplemented("This form of texture sampling", intrinsic.result!.type)
+        }
+        let combined = emit(.SampledImage, types.sampledImage(types.of(intrinsic.arguments[0].type)), [arguments[0], arguments[1]])
+        return emit(.ImageSampleExplicitLod, resultType, [SpirvOperand.id(combined), arguments[2], SpirvOperand.literal(0x2), arguments[3]])
+    }
+
+    /// Samples with the caller's gradients: the `Grad` operand (bit 2)
+    /// instead of `Lod`, the two exclusive; x then y.
+    fn emitSampleGrad(_ intrinsic: IrIntrinsicInstruction, _ resultType: U32, _ arguments: SpirvOperand[:]) -> U32 {
+        if !SpirvEmitter.isSampling(intrinsic.arguments, 3) {
+            return unimplemented("This form of texture sampling", intrinsic.result!.type)
+        }
+        let combined = emit(.SampledImage, types.sampledImage(types.of(intrinsic.arguments[0].type)), [arguments[0], arguments[1]])
+        return emit(.ImageSampleExplicitLod, resultType, [SpirvOperand.id(combined), arguments[2], SpirvOperand.literal(0x4), arguments[3], arguments[4]])
+    }
+
+    /// Queries one level's size, of the plain image (so GLSL needs the
+    /// samplerless-texture extension to say it). A depth image answers the
+    /// same instruction.
+    fn emitQuerySize(_ intrinsic: IrIntrinsicInstruction, _ resultType: U32, _ arguments: SpirvOperand[:]) -> U32 {
+        let given = intrinsic.arguments
+        var isImage = false
+        if given.count == 2 {
+            if case .Texture(_, _) = given[0].type {
+                isImage = true
+            } else if given[0].type == IrType.DepthTexture {
+                isImage = true
+            }
+        }
+        if !isImage {
+            return unimplemented("This form of texture size query", intrinsic.result!.type)
+        }
+        spirvModule.addCapability(.ImageQuery)
+        return emit(.ImageQuerySizeLod, resultType, [arguments[0], arguments[1]])
+    }
+
+    /// Fetches a texel by integer coordinate; the IR packs the level into
+    /// the coordinate's last lane, as GLSL reads it.
+    fn emitFetch(_ intrinsic: IrIntrinsicInstruction, _ resultType: U32, _ arguments: SpirvOperand[:]) -> U32 {
+        let given = intrinsic.arguments
+        guard given.count == 2, case .Texture(let dimension, _) = given[0].type, case .Vector(let component, let size) = given[1].type else {
+            return unimplemented("This form of texel fetch", intrinsic.result!.type)
+        }
+        let source = given[1]
+        let wanted = dimension == .Texture2D ? 2 : 3
+        if size <= wanted {
+            return emit(.ImageFetch, resultType, [arguments[0], arguments[1]])
+        }
+        let coordinateType = types.of(IrType.Vector(component, wanted))
+        var lanes: Int[>..] = []
+        for lane in 0..<wanted {
+            lanes.append(lane)
+        }
+        let trimmed = shuffle(value(source), value(source), lanes, coordinateType)
+        let level = emit(.CompositeExtract, types.of(IrType.Scalar(component)), [SpirvOperand.id(value(source)), SpirvOperand.literal(wanted)])
+        return emit(.ImageFetch, resultType, [arguments[0], SpirvOperand.id(trimmed), SpirvOperand.literal(0x2), SpirvOperand.id(level)])
+    }
+
+    /// One whole ray query, inline: `IrIntrinsic.TraceRayQuery`'s contract
+    /// in blocks. The query variable was hoisted with the locals. The
+    /// traversal is a structured loop (`OpRayQueryProceedKHR` its test),
+    /// then a selection over the committed intersection's kind, and an
+    /// `OpPhi` joins the arms: the merge discipline `emitIf` and `emitLoop`
+    /// keep. The constant 1 is three things here (flags Opaque, the
+    /// committed selector, a triangle), a coincidence of numbering spelt at
+    /// each site.
+    fn emitTraceRayQuery(_ intrinsic: IrIntrinsicInstruction, _ resultType: U32, _ arguments: SpirvOperand[:]) -> U32 {
+        guard intrinsic.arguments.count == 5, let query = rayQueryVariable else {
+            return unimplemented("This form of ray query", intrinsic.result!.type)
+        }
+        // [structure, origin, tmin, direction, tmax]; flags Opaque (0x01) and
+        // cull mask 0xFF are the contract's.
+        let flags = types.constantUInt(1)
+        let cull = types.constantUInt(0xFF)
+        add(SpirvInstruction(.RayQueryInitializeKHR, none, none, [SpirvOperand.id(query), arguments[0], SpirvOperand.id(flags), SpirvOperand.id(cull), arguments[1], arguments[2], arguments[3], arguments[4]]))
+        let header = spirvModule.allocateId()
+        let condition = spirvModule.allocateId()
+        let step = spirvModule.allocateId()
+        let merge = spirvModule.allocateId()
+        _ = branch(header)
+        beginBlock(header)
+        add(SpirvInstruction(.LoopMerge, none, none, [SpirvOperand.id(merge), SpirvOperand.id(step), SpirvLoopControl.None.operand]))
+        _ = branch(condition)
+        beginBlock(condition)
+        let proceeding = emit(.RayQueryProceedKHR, types.bool, [SpirvOperand.id(query)])
+        add(SpirvInstruction(.BranchConditional, none, none, [SpirvOperand.id(proceeding), SpirvOperand.id(step), SpirvOperand.id(merge)]))
+        terminated = true
+        beginBlock(step)
+        _ = branch(header)
+        beginBlock(merge)
+        // Committed (1), not candidate (0): the loop ran the query to its
+        // end, so no candidate is left to ask about.
+        let committed = types.constantUInt(1)
+        let kind = emit(.RayQueryGetIntersectionTypeKHR, types.uint, [SpirvOperand.id(query), SpirvOperand.id(committed)])
+        // RayQueryCommittedIntersectionTriangleKHR = 1.
+        let isTriangle = emit(.IEqual, types.bool, [SpirvOperand.id(kind), SpirvOperand.id(types.constantUInt(1))])
+        let then = spirvModule.allocateId()
+        let otherwise = spirvModule.allocateId()
+        let endif = spirvModule.allocateId()
+        add(SpirvInstruction(.SelectionMerge, none, none, [SpirvOperand.id(endif), SpirvSelectionControl.None.operand]))
+        add(SpirvInstruction(.BranchConditional, none, none, [SpirvOperand.id(isTriangle), SpirvOperand.id(then), SpirvOperand.id(otherwise)]))
+        terminated = true
+        beginBlock(then)
+        let t = emit(.RayQueryGetIntersectionTKHR, types.float, [SpirvOperand.id(query), SpirvOperand.id(committed)])
+        let primitive = emit(.RayQueryGetIntersectionPrimitiveIndexKHR, types.uint, [SpirvOperand.id(query), SpirvOperand.id(committed)])
+        let instance = emit(.RayQueryGetIntersectionInstanceIdKHR, types.uint, [SpirvOperand.id(query), SpirvOperand.id(committed)])
+        // The indices are uints, so the widening is unsigned: exact below
+        // 2^24, past what a bottom-level structure holds.
+        let primitiveReal = emit(.ConvertUToF, types.float, [SpirvOperand.id(primitive)])
+        let instanceReal = emit(.ConvertUToF, types.float, [SpirvOperand.id(instance)])
+        let hit = emit(.CompositeConstruct, resultType, [SpirvOperand.id(t), SpirvOperand.id(primitiveReal), SpirvOperand.id(instanceReal), SpirvOperand.id(types.constantFloat(1))])
+        _ = branch(endif)
+        beginBlock(otherwise)
+        // A miss takes the caller's tmax, so `.x` is a distance a march may
+        // take either way.
+        let miss = emit(.CompositeConstruct, resultType, [arguments[4], SpirvOperand.id(types.constantFloat(-1)), SpirvOperand.id(types.constantFloat(-1)), SpirvOperand.id(types.constantFloat(0))])
+        _ = branch(endif)
+        beginBlock(endif)
+        return emit(.Phi, resultType, [SpirvOperand.id(hit), SpirvOperand.id(then), SpirvOperand.id(miss), SpirvOperand.id(otherwise)])
+    }
+
+    /// One operand of an `OpFunctionCall`: a value, or the pointer a
+    /// by-reference argument hands over (the temporary's own OpVariable,
+    /// the memory object declaration SPIR-V wants; lowering guarantees a
+    /// whole local).
+    fn argument(_ argument: IrArgument) -> SpirvOperand {
+        guard let variable = argument.reference else {
+            return SpirvOperand.id(value(argument.value!))
+        }
+        if let pointer = pointers[variable] {
+            return SpirvOperand.id(pointer)
+        }
+        report(BackendDiagnostics.notImplemented, "Passing '\(variable.name)' by reference")
+        return SpirvOperand.id(types.constantInt(0))
+    }
+
+    // --- Places -----------------------------------------------------------
+
+    fn emitLoad(_ place: IrPlace) -> U32 {
+        // An opaque parameter never became memory: reading it is its value.
+        if place.chain.isEmpty {
+            if let opaque = opaqueParameters[place.root] {
+                return opaque
+            }
+        }
+        let pointer = resolve(place)
+        let plain = types.of(pointer.type)
+        let pointee = types.of(pointer.type, pointer.layout)
+        // The laid-out form of an aggregate is another type than the plain
+        // one, with no cast between: it comes out member by member.
+        let loaded = pointee != plain ? loadAcrossLayout(pointer.id, pointer.storage, pointer.type, pointer.layout!) : emit(.Load, pointee, [SpirvOperand.id(pointer.id)])
+        // The loaded descriptor as well as the index and the pointer, and
+        // this is the one a driver reads (OpImageFetch takes the image):
+        // llvmpipe read descriptor zero for all 64 invocations of
+        // `BindlessProbe` without it. What glslang emits for `nonuniformEXT`.
+        if pointer.nonUniform {
+            spirvModule.decorate(loaded, .NonUniform)
+        }
+        guard let lanes = pointer.swizzle else {
+            return loaded
+        }
+        return shuffle(loaded, loaded, lanes, types.of(IrAccess.Swizzle(lanes).resultType(pointer.type)))
+    }
+
+    /// A storage buffer's element count. `OpArrayLength` takes the block
+    /// variable and a member index, not a pointer to the array, so the chain
+    /// is skipped; its `uint` is the IR's `int` after a bitcast.
+    fn emitArrayLength(_ instruction: IrArrayLengthInstruction) -> U32 {
+        guard let global = globals[instruction.place.root], let member = global.member else {
+            return unimplemented("The length of '\(instruction.place.root.name)'", instruction.result.type)
+        }
+        let length = emit(.ArrayLength, types.uint, [SpirvOperand.id(global.variable), SpirvOperand.literal(member)])
+        return emit(.Bitcast, types.int, [SpirvOperand.id(length)])
+    }
+
+    /// Reads an aggregate out of a laid-out block into its plain form,
+    /// member by member: the block's struct is another `OpTypeStruct` than a
+    /// local's of the same Raven type, and SPIR-V converts between none, so
+    /// `surface = lights[i]` loads each leaf and rebuilds. Only structs and
+    /// arrays differ between the forms, so it stops at the first
+    /// non-aggregate.
+    fn loadAcrossLayout(_ pointer: U32, _ storage: SpirvStorageClass, _ type: IrType, _ rule: LayoutRule) -> U32 {
+        match type {
+            case .Struct(let structType) => {
+                var members: SpirvOperand[>..] = []
+                for (i, field) in structType.fields.enumerated() {
+                    let reached = step(pointer, storage, field.type, types.constantInt(i), rule)
+                    members.append(SpirvOperand.id(loadAcrossLayout(reached, storage, field.type, rule)))
+                }
+                return emit(.CompositeConstruct, types.of(type), members)
+            }
+            case .Array(let element, let length) => {
+                if let count = length {
+                    var elements: SpirvOperand[>..] = []
+                    for i in 0..<count {
+                        let reached = step(pointer, storage, element, types.constantInt(i), rule)
+                        elements.append(SpirvOperand.id(loadAcrossLayout(reached, storage, element, rule)))
+                    }
+                    return emit(.CompositeConstruct, types.of(type), elements)
+                }
+                return emit(.Load, types.of(type), [SpirvOperand.id(pointer)])
+            }
+            default => {
+                return emit(.Load, types.of(type), [SpirvOperand.id(pointer)])
+            }
+        }
+    }
+
+    // One access chain step into a laid-out aggregate.
+    fn step(_ pointer: U32, _ storage: SpirvStorageClass, _ member: IrType, _ index: U32, _ rule: LayoutRule) -> U32 {
+        return emit(.AccessChain, types.pointer(storage, types.of(member, rule)), [SpirvOperand.id(pointer), SpirvOperand.id(index)])
+    }
+
+    /// Writes a plain aggregate into a laid-out block, member by member:
+    /// the mirror of `loadAcrossLayout`, and what spirv-val asks for when a
+    /// `particles[i] = p` is one OpStore.
+    fn storeAcrossLayout(_ pointer: U32, _ storage: SpirvStorageClass, _ type: IrType, _ rule: LayoutRule, _ stored: U32) {
+        match type {
+            case .Struct(let structType) => {
+                for (i, field) in structType.fields.enumerated() {
+                    let reached = step(pointer, storage, field.type, types.constantInt(i), rule)
+                    let part = emit(.CompositeExtract, types.of(field.type), [SpirvOperand.id(stored), SpirvOperand.literal(i)])
+                    storeAcrossLayout(reached, storage, field.type, rule, part)
+                }
+                return
+            }
+            case .Array(let element, let length) => {
+                if let count = length {
+                    for i in 0..<count {
+                        let reached = step(pointer, storage, element, types.constantInt(i), rule)
+                        let part = emit(.CompositeExtract, types.of(element), [SpirvOperand.id(stored), SpirvOperand.literal(i)])
+                        storeAcrossLayout(reached, storage, element, rule, part)
+                    }
+                    return
+                }
+            }
+            default => { }
+        }
+        add(SpirvInstruction(.Store, none, none, [SpirvOperand.id(pointer), SpirvOperand.id(stored)]))
+    }
+
+    /// An atomic read-modify-write: a pointer and two constants the author
+    /// never writes. Device scope and relaxed semantics, what glslang emits:
+    /// a storage buffer is seen by the whole dispatch, and these operations
+    /// order only themselves. Device for a `groupshared` target too: wider
+    /// than needed is correct, and it keeps one spelling. The pointer is the
+    /// one a store resolves.
+    fn emitAtomic(_ instruction: IrAtomicInstruction) -> U32 {
+        let pointer = resolve(instruction.place, true)
+        let type = types.of(instruction.result.type)
+        let scope = types.constantUInt(SpirvScope.Device as U32)
+        let relaxed = types.constantUInt(0)
+        let placeType = instruction.place.type
+        let signed = placeType.scalar != none && !placeType.isUnsigned
+        // The width is a capability of its own: a device may have 64-bit
+        // integers and no atomics on them.
+        if placeType.scalar != none && placeType.is64Bit {
+            spirvModule.addCapability(.Int64Atomics)
+        }
+        if let comparand = instruction.comparand {
+            // Equal and unequal semantics, then value before comparator: the
+            // reverse of GLSL's and this language's order.
+            return emit(.AtomicCompareExchange, type, [SpirvOperand.id(pointer.id), SpirvOperand.id(scope), SpirvOperand.id(relaxed), SpirvOperand.id(relaxed), SpirvOperand.id(value(instruction.value)), SpirvOperand.id(value(comparand))])
+        }
+        let op = match instruction.op {
+            case .Add => SpirvOp.AtomicIAdd
+            case .Min => signed ? SpirvOp.AtomicSMin : SpirvOp.AtomicUMin
+            case .Max => signed ? SpirvOp.AtomicSMax : SpirvOp.AtomicUMax
+            case .And => SpirvOp.AtomicAnd
+            case .Or  => SpirvOp.AtomicOr
+            case .Xor => SpirvOp.AtomicXor
+            default   => SpirvOp.AtomicExchange
+        }
+        return emit(op, type, [SpirvOperand.id(pointer.id), SpirvOperand.id(scope), SpirvOperand.id(relaxed), SpirvOperand.id(value(instruction.value))])
+    }
+
+    fn emitStore(_ place: IrPlace, _ stored: U32) {
+        let pointer = resolve(place, true)
+        guard let lanes = pointer.swizzle else {
+            // A whole aggregate written into a descriptor goes in member by
+            // member, its laid-out form being another type.
+            if let rule = pointer.layout {
+                if types.of(pointer.type, rule) != types.of(pointer.type) {
+                    storeAcrossLayout(pointer.id, pointer.storage, pointer.type, rule, stored)
+                    return
+                }
+            }
+            add(SpirvInstruction(.Store, none, none, [SpirvOperand.id(pointer.id), SpirvOperand.id(stored)]))
+            return
+        }
+        // Writing some lanes reads the vector, shuffles the new lanes in and
+        // writes it back. For a stream the read is of the input variable (an
+        // Output cannot be loaded), which is why lowering marks a partial
+        // write as a read.
+        let whole = types.of(pointer.type)
+        let reread = resolve(place)
+        let original = emit(.Load, whole, [SpirvOperand.id(reread.id)])
+        var count = 0
+        if case .Vector(_, let size) = pointer.type {
+            count = size
+        }
+        var operands: SpirvOperand[>..] = [SpirvOperand.id(original), SpirvOperand.id(stored)]
+        for i in 0..<count {
+            var replacement = -1
+            for (j, lane) in lanes.enumerated() {
+                if lane == i {
+                    replacement = j
+                    break
+                }
+            }
+            operands.append(SpirvOperand.literal(replacement < 0 ? i : count + replacement))
+        }
+        let merged = emit(.VectorShuffle, whole, operands)
+        add(SpirvInstruction(.Store, none, none, [SpirvOperand.id(pointer.id), SpirvOperand.id(merged)]))
+    }
+
+    /// A place as a pointer, with an access chain when it needs one. `write`
+    /// is the direction a stream resolves in: every other root has one
+    /// variable either way, a stream an `Input` and an `Output`.
+    fn resolve(_ place: IrPlace, _ write: Bool = false) -> SpirvPointer {
+        var baseId: U32 = 0
+        var storage = SpirvStorageClass.Function
+        var indices: SpirvOperand[>..] = []
+        if let stream = resolveStream(place.root, write) {
+            baseId = stream
+            storage = write ? .Output : .Input
+        } else if let global = globals[place.root] {
+            baseId = global.variable
+            storage = global.storage
+            if let member = global.member {
+                // A record's member is two subscripts further than a block's:
+                // the runtime array (member 0), the record, then the member.
+                // The index is loaded here, a uniform like any other.
+                if let record = global.recordIndex {
+                    if let slot = globals[record.variable] {
+                        indices.append(SpirvOperand.id(types.constantInt(0)))
+                        indices.append(SpirvOperand.id(loadGlobal(slot, record.type)))
+                    }
+                }
+                indices.append(SpirvOperand.id(types.constantInt(member)))
+            }
+        } else if let pointer = pointers[place.root] {
+            baseId = pointer
+            storage = .Function
+        } else {
+            report(BackendDiagnostics.notImplemented, "Reaching the variable '\(place.root.name)'")
+            return SpirvPointer(types.constantInt(0), place.type, none, .Function)
+        }
+        // The rule this root's type is decorated by comes off the global, not
+        // the storage class (a uniform block and a storage buffer share
+        // `Uniform` in 1.0); a stream and a local have no host layout.
+        let layout = globals[place.root]?.layout
+        var type = place.root.type
+        var trailing: Int[>..]? = none
+        var nonUniform = false
+        for access in place.chain {
+            match access {
+                case .Field(let index) => indices.append(SpirvOperand.id(types.constantInt(index)))
+                // A matrix indexes by column, as an array element or a lane.
+                case .Index(let index) => {
+                    let id = value(index)
+                    // A descriptor array's index is the one to decorate:
+                    // without it the driver may take the number as uniform
+                    // and hoist the descriptor load, wrong only here, where a
+                    // merged draw reads a texture per fragment.
+                    if SpirvTypes.isDescriptorArray(type) {
+                        spirvModule.decorate(id, .NonUniform)
+                        nonUniform = true
+                    }
+                    indices.append(SpirvOperand.id(id))
+                }
+                case .Swizzle(let components) => {
+                    if components.count == 1 {
+                        // One lane is a component a pointer reaches.
+                        indices.append(SpirvOperand.id(types.constantInt(components[0])))
+                    } else {
+                        // More than one is no location: the pointer stops at
+                        // the vector and the shuffle is on the value.
+                        trailing = components
+                    }
+                }
+                default => { }
+            }
+            if trailing != none {
+                break
+            }
+            type = access.resultType(type)
+        }
+        if indices.isEmpty {
+            return SpirvPointer(baseId, type, layout, storage, trailing)
+        }
+        var operands: SpirvOperand[>..] = [SpirvOperand.id(baseId)]
+        operands.append(contentsOf: indices)
+        let chain = emit(.AccessChain, types.pointer(storage, types.of(type, layout)), operands)
+        // The pointer as well as the index: the index says the number
+        // varies, this that the descriptor does. With only the first a merged
+        // draw samples one material's texture everywhere, which looks like a
+        // merge that worked.
+        if nonUniform {
+            spirvModule.decorate(chain, .NonUniform)
+        }
+        return SpirvPointer(chain, type, layout, storage, trailing, nonUniform)
+    }
+
+    /// Loads a global's value: the index a material record is read at. A
+    /// small chain and a load, as the index is a binding the body never
+    /// names; at each use, as a driver would.
+    fn loadGlobal(_ global: SpirvGlobal, _ type: IrType) -> U32 {
+        var pointer = global.variable
+        if let member = global.member {
+            let pointerType = types.pointer(global.storage, types.of(type, global.layout))
+            let index = types.constantInt(member)
+            pointer = emit(.AccessChain, pointerType, [SpirvOperand.id(global.variable), SpirvOperand.id(index)])
+        }
+        return emit(.Load, types.of(type), [SpirvOperand.id(pointer)])
+    }
+
+    // --- Values -----------------------------------------------------------
+
+    fn value(_ value: IrValue) -> U32 {
+        if let id = values[value.id] {
+            return id
+        }
+        return types.constantNull(value.type)
+    }
+
+    fn shuffle(_ left: U32, _ right: U32, _ components: Int[:], _ resultType: U32) -> U32 {
+        // One lane is an extract: a shuffle always yields a vector.
+        if components.count == 1 {
+            return emit(.CompositeExtract, resultType, [SpirvOperand.id(left), SpirvOperand.literal(components[0])])
+        }
+        var operands: SpirvOperand[>..] = [SpirvOperand.id(left), SpirvOperand.id(right)]
+        for component in components {
+            operands.append(SpirvOperand.literal(component))
+        }
+        return emit(.VectorShuffle, resultType, operands)
+    }
+
+    fn unimplemented(_ what: String, _ type: IrType) -> U32 {
+        report(BackendDiagnostics.notImplemented, what)
+        return types.constantNull(type)
+    }
+}

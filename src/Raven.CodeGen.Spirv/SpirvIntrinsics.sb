@@ -1,0 +1,108 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.CodeGen.Spirv
+
+import Raven.IR
+
+/// How an intrinsic reaches SPIR-V: a GLSL.std.450 instruction through
+/// `OpExtInst`, or a core opcode taking the same operands; neither when it
+/// has no mapping.
+struct SpirvIntrinsicMapping {
+    let extended: GlslStd450?
+    let core: SpirvOp?
+
+    init(_ extended: GlslStd450?, _ core: SpirvOp?) {
+        self.extended = extended
+        self.core = core
+    }
+
+    var isMapped: Bool => extended != none || core != none
+}
+
+/// Maps `IrIntrinsic` onto SPIR-V. Most land in GLSL.std.450, a handful are
+/// core opcodes; `abs`, `min`, `clamp` and others have one instruction per
+/// signedness, so the component type is part of the question.
+///
+/// The emitter builds those with no one-instruction form: `saturate` (a
+/// clamp against constants), `sampleTexture` and `loadTexture` (an image
+/// paired with a sampler first), `arrayLength` (a constant), and a scalar
+/// `dot`, an `OpFMul`, as `OpDot` takes vectors only.
+enum SpirvIntrinsics {
+    static fn extended(_ op: GlslStd450) -> SpirvIntrinsicMapping {
+        return SpirvIntrinsicMapping(op, none)
+    }
+
+    static fn core(_ op: SpirvOp) -> SpirvIntrinsicMapping {
+        return SpirvIntrinsicMapping(none, op)
+    }
+
+    static fn signed(_ component: IrTypeKind, _ real: GlslStd450, _ integer: GlslStd450) -> SpirvIntrinsicMapping {
+        return component == .Float || component == .Double ? extended(real) : extended(integer)
+    }
+
+    static fn numeric(_ component: IrTypeKind, _ real: GlslStd450, _ signed: GlslStd450, _ unsigned: GlslStd450) -> SpirvIntrinsicMapping {
+        if component == .Float || component == .Double {
+            return extended(real)
+        }
+        return component == .UInt ? extended(unsigned) : extended(signed)
+    }
+
+    static fn numeric(_ component: IrTypeKind, _ real: SpirvOp, _ signed: SpirvOp, _ unsigned: SpirvOp) -> SpirvIntrinsicMapping {
+        if component == .Float || component == .Double {
+            return core(real)
+        }
+        return component == .UInt ? core(unsigned) : core(signed)
+    }
+
+    static fn map(_ intrinsic: IrIntrinsic, _ component: IrTypeKind) -> SpirvIntrinsicMapping {
+        return match intrinsic {
+            case .Abs         => signed(component, .FAbs, .SAbs)
+            case .Sign        => signed(component, .FSign, .SSign)
+            case .Floor       => extended(.Floor)
+            case .Ceil        => extended(.Ceil)
+            case .Round       => extended(.Round)
+            case .Truncate    => extended(.Trunc)
+            case .Fract       => extended(.Fract)
+            case .Sqrt        => extended(.Sqrt)
+            case .InverseSqrt => extended(.InverseSqrt)
+            case .Exp         => extended(.Exp)
+            case .Exp2        => extended(.Exp2)
+            case .Log         => extended(.Log)
+            case .Log2        => extended(.Log2)
+            case .Sin         => extended(.Sin)
+            case .Cos         => extended(.Cos)
+            case .Tan         => extended(.Tan)
+            case .Asin        => extended(.Asin)
+            case .Acos        => extended(.Acos)
+            case .Atan        => extended(.Atan)
+            case .Atan2       => extended(.Atan2)
+            case .Radians     => extended(.Radians)
+            case .Degrees     => extended(.Degrees)
+            case .Pow         => extended(.Pow)
+            case .Step        => extended(.Step)
+            case .SmoothStep  => extended(.SmoothStep)
+            case .Lerp        => extended(.FMix)
+            case .Length      => extended(.Length)
+            case .Distance    => extended(.Distance)
+            case .Cross       => extended(.Cross)
+            case .Normalize   => extended(.Normalize)
+            case .Reflect     => extended(.Reflect)
+            case .Refract     => extended(.Refract)
+            case .Min         => numeric(component, GlslStd450.FMin, GlslStd450.SMin, GlslStd450.UMin)
+            case .Max         => numeric(component, GlslStd450.FMax, GlslStd450.SMax, GlslStd450.UMax)
+            case .Clamp       => numeric(component, GlslStd450.FClamp, GlslStd450.SClamp, GlslStd450.UClamp)
+            // `mod` takes its divisor's sign: OpFMod, not the OpFRem `%` is.
+            case .Mod => numeric(component, SpirvOp.FMod, SpirvOp.SMod, SpirvOp.UMod)
+            // The vector case only: the emitter answers a scalar `dot` with
+            // OpFMul before it gets here.
+            case .Dot       => core(.Dot)
+            case .Transpose => core(.Transpose)
+            case .All       => core(.All)
+            case .Any       => core(.Any)
+            case .DdX       => core(.DPdx)
+            case .DdY       => core(.DPdy)
+            default         => SpirvIntrinsicMapping(none, none)
+        }
+    }
+}

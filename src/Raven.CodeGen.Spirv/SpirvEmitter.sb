@@ -1,0 +1,679 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.CodeGen.Spirv
+
+import Raven.Binding
+import Raven.CodeGen
+import Raven.Diagnostics
+import Raven.IR
+import Raven.Reflection
+
+/// Where a global lives. A uniform is a member of a block rather than a
+/// variable of its own, so reaching it begins with a member index.
+///
+/// `layout` is the rule its type is decorated by, or none: recorded rather
+/// than derived from `storage`, as a uniform block and a storage buffer
+/// share the `Uniform` class in the form Vulkan 1.0 takes, and pack
+/// differently. `recordIndex` is the binding whose value subscripts the
+/// record a member of a per-material block lives in (the chain is then
+/// `buffer[0][index].member`); the index is loaded where the access is
+/// emitted.
+struct SpirvGlobal {
+    let variable: U32
+    let storage: SpirvStorageClass
+    let member: Int?
+    let layout: LayoutRule?
+    let recordIndex: IrBinding?
+
+    init(_ variable: U32, _ storage: SpirvStorageClass, _ member: Int? = none, _ layout: LayoutRule? = none, recordIndex: IrBinding? = none) {
+        self.variable = variable
+        self.storage = storage
+        self.member = member
+        self.layout = layout
+        self.recordIndex = recordIndex
+    }
+}
+
+// A stage input and its variable; none for one the stage never reads, so
+// never declared.
+struct SpirvStageVariable {
+    let io: IrStageIo
+    let variable: U32?
+}
+
+// Where `break` and `continue` go in the innermost loop.
+struct SpirvLoopTargets {
+    let merge: U32
+    let step: U32
+}
+
+/// Emits one SPIR-V module for one entry point.
+///
+/// A bigger step down than GLSL: the IR's structured control flow becomes
+/// basic blocks with explicit merges, its named locals `OpVariable`s reached
+/// through access chains, and its types carry an explicit memory layout.
+/// What SPIR-V gives back is a separate sampler object, which GLSL lacks: a
+/// texture and a sampler stay two bindings and pair up at the sample.
+final class SpirvEmitter {
+    let diagnostics: DiagnosticBag
+    let entryPoint: IrEntryPoint
+    var functions: [IrFunction: U32] = [:]
+    var globals: [IrVariable: SpirvGlobal] = [:]
+    var interfaceIds: U32[>..] = []
+    let irModule: IrModule
+    let spirvModule: SpirvModule
+    let options: SpirvOptions
+    let shader: IrShader
+    let types: SpirvTypes
+
+    // The `Input` variables, in the order of `IrEntryPoint.inputs`.
+    var inputs: SpirvStageVariable[>..] = []
+    // The `Output` variables, in the order of `IrEntryPoint.outputs`.
+    var outputs: SpirvStageVariable[>..] = []
+
+    // The `Input` and `Output` variable a stream resolves to, by direction:
+    // SPIR-V splits what the IR does not (an `Input` pointer cannot be
+    // stored through, an `Output` is not what a load reads). A stream a
+    // stage both reads and writes gets both: the two location namespaces
+    // are separate.
+    var streamReads: [IrVariable: U32] = [:]
+    var streamWrites: [IrVariable: U32] = [:]
+
+    var extendedInstructions: U32 = 0
+
+    // Whether this module touches ray query at all (an acceleration
+    // structure binding, or a reachable trace): decided up front, as it is
+    // "is this module SPIR-V 1.4", which changes how a storage buffer is
+    // spelt and what the entry point's interface lists.
+    var usesRayQuery: Bool = false
+
+    // The current function's one `OpTypeRayQueryKHR` variable, or none when
+    // its body never traces.
+    var rayQueryVariable: U32? = none
+
+    // What this stage does to each storage image it reaches: one walk of the
+    // call graph, as the bindings are declared in one pass.
+    let imageAccess: ImageAccessResult
+
+    // --- The function being emitted (SpirvEmitter+Instructions.sb) --------
+
+    var opaqueParameters: [IrVariable: U32] = [:]
+    var pointers: [IrVariable: U32] = [:]
+    var values: [Int: U32] = [:]
+    // The integer behind each constant: SPIR-V needs a literal index, not
+    // merely a constant one (`OpCompositeExtract` takes literals), and the IR
+    // does not tell a constant index from a runtime one. That distinction is
+    // a target's, and this is the target.
+    var constants: [Int: Int] = [:]
+    var loops: SpirvLoopTargets[>..] = []
+    // Whether the block being built has branched or returned.
+    var terminated: Bool = false
+    // Whether the body being emitted forbade fusing its arithmetic: set by
+    // `emitFunction` for each body, so the entry-point wrapper is never
+    // decorated by a neighbour's flag.
+    var noContraction: Bool = false
+
+    init(_ irModule: IrModule, _ shader: IrShader, _ entryPoint: IrEntryPoint, _ options: SpirvOptions, _ diagnostics: DiagnosticBag) {
+        self.irModule = irModule
+        self.shader = shader
+        self.entryPoint = entryPoint
+        self.options = options
+        self.diagnostics = diagnostics
+        self.spirvModule = SpirvModule(options.version)
+        self.types = SpirvTypes(self.spirvModule, diagnostics)
+        self.imageAccess = ImageAccess.of(entryPoint)
+    }
+
+    // --- Declarations -----------------------------------------------------
+
+    fn emitBindings() {
+        emitPushConstants()
+        // Which (set, binding) each resource gets is BindingPlan's: the GLSL
+        // emitter and the reflection read the same plan.
+        for planned in BindingPlan.of(shader) {
+            if planned.kind == .StorageBuffer {
+                if let buffer = planned.resource {
+                    emitStorageBuffer(buffer, planned)
+                    continue
+                }
+            }
+            if let resource = planned.resource {
+                let declared = SpirvGlobal(declareOpaque(resource, planned), .UniformConstant)
+                // Every declaration the plan collapsed into this one: each
+                // composed feature's body refers to the variable it was
+                // compiled against, so all must reach the one OpVariable.
+                for declaration in planned.declarations {
+                    globals[declaration.variable] = declared
+                }
+                continue
+            }
+            emitUniformBlock(planned)
+        }
+        // Binding defaults are the shader's, not a stage's: SpirvBackend
+        // says that once however many modules come out.
+    }
+
+    /// Declares a storage buffer: a block struct holding one runtime array.
+    ///
+    /// In a 1.0 module `BufferBlock` in `Uniform` storage, rather than
+    /// `Block` in `StorageBuffer`, which needs an extension below 1.3; it is
+    /// also what glslc gives the same GLSL. A ray-query module is 1.4, which
+    /// removed `BufferBlock`, so there it is `Block` in `StorageBuffer`, and
+    /// the class rides `SpirvGlobal.storage` so every access follows. The
+    /// wrapping struct is needed (SPIR-V has no bare runtime array
+    /// variable), which is why a chain into a buffer starts with a 0.
+    fn emitStorageBuffer(_ buffer: IrBinding, _ planned: PlannedBinding) {
+        guard case .Array(let element, _) = buffer.type else {
+            report(BackendDiagnostics.notExpressible, SpirvTypes.describe(buffer.type, buffer.name))
+            return
+        }
+        let block = usesRayQuery ? SpirvDecoration.Block : SpirvDecoration.BufferBlock
+        let storage = usesRayQuery ? SpirvStorageClass.StorageBuffer : SpirvStorageClass.Uniform
+        let contents = types.runtimeArray(buffer.type, element, .Std430)
+        let structId = spirvModule.addDeclaration(.TypeStruct, none, [SpirvOperand.id(contents)])
+        spirvModule.addName(structId, buffer.name + "Block")
+        spirvModule.addMemberName(structId, 0, buffer.name)
+        spirvModule.decorate(structId, block)
+        spirvModule.decorateMember(structId, 0, .Offset, [SpirvOperand.literal(0)])
+        // Read-only on the member and the variable, as glslc emits: a driver
+        // reads the first, a later pass the second.
+        if !buffer.isWritable {
+            spirvModule.decorateMember(structId, 0, .NonWritable)
+        }
+        let variable = spirvModule.addDeclaration(.Variable, types.pointer(storage, structId), [storage.operand])
+        spirvModule.addName(variable, buffer.name)
+        decorateBinding(variable, planned)
+        if !buffer.isWritable {
+            spirvModule.decorate(variable, .NonWritable)
+        }
+        globals[buffer.variable] = SpirvGlobal(variable, storage, 0, .Std430)
+    }
+
+    fn emitUniformBlock(_ planned: PlannedBinding) {
+        let uniforms = planned.members
+        for uniform in uniforms {
+            if SpirvEmitter.containsBool(uniform.type) {
+                // A SPIR-V bool has no size and no layout, so it cannot live
+                // where the host sees it; GLSL hides this with four bytes.
+                report(BackendDiagnostics.notExpressible, "The boolean in uniform binding '\(uniform.name)'")
+            }
+        }
+        // std430 for a record (an element of a storage buffer), std140 for a
+        // block.
+        let layout = planned.isRecord ? LayoutRule.Std430 : LayoutRule.Std140
+        let members = uniforms.map({ $0.type })
+        var operands: SpirvOperand[>..] = []
+        for member in members {
+            operands.append(SpirvOperand.id(types.of(member, layout)))
+        }
+        let structId = spirvModule.addDeclaration(.TypeStruct, none, operands)
+        spirvModule.addName(structId, planned.name)
+        // Before the layout, where it has always been (the goldens pin the
+        // order). A record has `BufferBlock` on the struct that wraps it.
+        if !planned.isRecord {
+            spirvModule.decorate(structId, .Block)
+        }
+        types.decorateLayout(structId, members, layout)
+        for (i, uniform) in uniforms.enumerated() {
+            spirvModule.addMemberName(structId, i, uniform.name)
+        }
+        // A record is one element of a runtime array inside a buffer block,
+        // the shape every storage buffer has, with its version split.
+        var blockId = structId
+        var storage = SpirvStorageClass.Uniform
+        if planned.isRecord {
+            let records = types.recordArray(structId, ShaderLayout.members(members, .Std430).1)
+            blockId = spirvModule.addDeclaration(.TypeStruct, none, [SpirvOperand.id(records)])
+            if usesRayQuery {
+                storage = .StorageBuffer
+            }
+            spirvModule.addName(blockId, planned.name + "Block")
+            spirvModule.addMemberName(blockId, 0, "records")
+            spirvModule.decorate(blockId, usesRayQuery ? .Block : .BufferBlock)
+            spirvModule.decorateMember(blockId, 0, .Offset, [SpirvOperand.literal(0)])
+            spirvModule.decorateMember(blockId, 0, .NonWritable)
+        }
+        let variable = spirvModule.addDeclaration(.Variable, types.pointer(storage, blockId), [storage.operand])
+        spirvModule.addName(variable, lowerFirst(planned.name))
+        decorateBinding(variable, planned)
+        for (i, uniform) in uniforms.enumerated() {
+            globals[uniform.variable] = SpirvGlobal(variable, storage, i, layout, recordIndex: planned.recordIndex)
+        }
+    }
+
+    /// Declares the push-constant block: one `Block` struct in
+    /// `PushConstant` storage, laid out std430. No `DescriptorSet` and no
+    /// `Binding`: a push constant is in no set, and spirv-val rejects one
+    /// decorated as if it were.
+    fn emitPushConstants() {
+        let constants = BindingPlan.pushConstants(shader)
+        if constants.isEmpty {
+            return
+        }
+        for constant in constants {
+            if SpirvEmitter.containsBool(constant.type) {
+                report(BackendDiagnostics.notExpressible, "The boolean in push constant '\(constant.name)'")
+            }
+        }
+        let members = constants.map({ $0.type })
+        var operands: SpirvOperand[>..] = []
+        for member in members {
+            operands.append(SpirvOperand.id(types.of(member, .Std430)))
+        }
+        let structId = spirvModule.addDeclaration(.TypeStruct, none, operands)
+        let blockName = BindingPlan.pushConstantBlockName(shader)
+        spirvModule.addName(structId, blockName)
+        spirvModule.decorate(structId, .Block)
+        types.decorateLayout(structId, members, .Std430)
+        for (i, constant) in constants.enumerated() {
+            spirvModule.addMemberName(structId, i, constant.name)
+        }
+        let variable = spirvModule.addDeclaration(.Variable, types.pointer(.PushConstant, structId), [SpirvStorageClass.PushConstant.operand])
+        spirvModule.addName(variable, lowerFirst(blockName))
+        for (i, constant) in constants.enumerated() {
+            globals[constant.variable] = SpirvGlobal(variable, .PushConstant, i, .Std430)
+        }
+    }
+
+    fn declareOpaque(_ resource: IrBinding, _ planned: PlannedBinding) -> U32 {
+        let variable = spirvModule.addDeclaration(.Variable, types.pointer(.UniformConstant, types.of(resource.type)), [SpirvStorageClass.UniformConstant.operand])
+        spirvModule.addName(variable, resource.name)
+        decorateBinding(variable, planned)
+        // An access decoration is not documentation: `NonReadable` lets a
+        // driver skip a hazard and is what GLSL ES requires as `writeonly`.
+        // From what this stage's code does (ImageAccess), which declines to
+        // answer rather than guess.
+        if case .StorageImage(_, _, _) = resource.type {
+            let group = planned.declarations.map({ $0.variable })
+            if imageAccess.isWriteOnly(group) {
+                spirvModule.decorate(variable, .NonReadable)
+            } else if imageAccess.isReadOnly(group) {
+                spirvModule.decorate(variable, .NonWritable)
+            }
+        }
+        return variable
+    }
+
+    fn decorateBinding(_ variable: U32, _ planned: PlannedBinding) {
+        spirvModule.decorate(variable, .DescriptorSet, [SpirvOperand.literal(U32(planned.resourceSet as U8))])
+        spirvModule.decorate(variable, .Binding, [SpirvOperand.literal(planned.binding)])
+    }
+
+    /// Declares the stage interface: the streams this stage reads and
+    /// writes, then its own parameters and result. Every location is
+    /// `StreamPlan`'s, as GLSL's and the reflection's are, which lines the
+    /// vertex outputs up with the fragment inputs.
+    fn emitStageInterface() {
+        if entryPoint.stage == .Compute {
+            emitComputeInterface()
+            return
+        }
+        emitStreamInterface()
+        let locations = StreamPlan.inputLocations(shader, entryPoint)
+        for (i, input) in entryPoint.inputs.enumerated() {
+            let builtIn = StageBuiltIns.of(input.semantic, entryPoint.stage)
+            // Declared but never read: no variable, so no location and no
+            // interface entry; `main` passes a null constant. Still refused
+            // if the type has no interface form, or RVN4001 would come and
+            // go with a permutation.
+            if builtIn == none && !entryPoint.readsInput(i) {
+                if !StageInterface.canCarry(input.type) {
+                    report(BackendDiagnostics.notExpressible, StageInterface.describe(input.type, input.name, true))
+                }
+                inputs.append(SpirvStageVariable(io: input, variable: none))
+                continue
+            }
+            let variable = declareStageVariable(input, .Input, "in_" + input.name, builtIn == none)
+            // `Location` and `BuiltIn` exclude each other.
+            if let supplied = builtIn {
+                spirvModule.decorate(variable, .BuiltIn, [SpirvBuiltIn.of(supplied.builtIn).operand])
+            } else {
+                spirvModule.decorate(variable, .Location, [SpirvOperand.literal(locations[i]!)])
+            }
+            inputs.append(SpirvStageVariable(io: input, variable: variable))
+        }
+        let outputBase = StreamPlan.outputBase(shader, entryPoint.stage)
+        for (i, output) in entryPoint.outputs.enumerated() {
+            let variable = declareStageVariable(output, .Output, "out_" + output.name, !outputGoesToBuiltIn())
+            outputs.append(SpirvStageVariable(io: output, variable: variable))
+            if outputGoesToBuiltIn() {
+                spirvModule.decorate(variable, .BuiltIn, [SpirvBuiltIn.Position.operand])
+            } else {
+                // The member index, not the list position: a target lowering
+                // pruned leaves a hole rather than renumbering.
+                spirvModule.decorate(variable, .Location, [SpirvOperand.literal(outputBase + (output.member ?? i))])
+            }
+        }
+    }
+
+    /// A compute stage's parameters as built-in `Input` variables: it has
+    /// no located interface, and the binder narrowed them to the dispatch
+    /// ids. They join the interface list, as spirv-val wants every built-in
+    /// a module reads there.
+    fn emitComputeInterface() {
+        emitSharedVariables()
+        for input in entryPoint.inputs {
+            let variable = declareStageVariable(input, .Input, "in_" + input.name, false)
+            spirvModule.decorate(variable, .BuiltIn, [SpirvBuiltIn.of(StageBuiltIns.of(input.semantic, .Compute)!.builtIn).operand])
+            inputs.append(SpirvStageVariable(io: input, variable: variable))
+        }
+    }
+
+    /// The `groupshared` variables this stage reaches, in `Workgroup`
+    /// storage, with no initializer (SPIR-V has none for it; RVN2134
+    /// refuses the source). Not in the interface list: before 1.4 that
+    /// lists `Input` and `Output` only.
+    fn emitSharedVariables() {
+        for shared in entryPoint.sharedVariables {
+            let variable = spirvModule.addDeclaration(.Variable, types.pointer(.Workgroup, types.of(shared.type)), [SpirvStorageClass.Workgroup.operand])
+            spirvModule.addName(variable, shared.name)
+            globals[shared.variable] = SpirvGlobal(variable, .Workgroup)
+        }
+    }
+
+    fn emitStreamInterface() {
+        for stream in entryPoint.streamInputs {
+            streamReads[stream.variable] = declareStream(stream, .Input, "in_")
+        }
+        for stream in entryPoint.streamOutputs {
+            streamWrites[stream.variable] = declareStream(stream, .Output, "out_")
+        }
+        // A stream nothing reads goes in `globals`, not the stream tables:
+        // `resolve` gives a stream Input or Output by direction, and a Private
+        // variable reached that way is a chain through the wrong pointer
+        // type. As a global it is also listed in a 1.4 module's interface.
+        for stream in entryPoint.privateStreams {
+            let variable = spirvModule.addDeclaration(.Variable, types.pointer(.Private, types.of(stream.type)), [SpirvStorageClass.Private.operand])
+            spirvModule.addName(variable, "out_" + stream.name)
+            globals[stream.variable] = SpirvGlobal(variable, .Private)
+        }
+    }
+
+    fn declareStream(_ stream: IrStream, _ storage: SpirvStorageClass, _ namePrefix: String) -> U32 {
+        let variable = declareStageVariable(IrStageIo(stream.name, stream.type, none, interpolation: stream.interpolation), storage, namePrefix + stream.name, true)
+        spirvModule.decorate(variable, .Location, [SpirvOperand.literal(StreamPlan.locationOf(shader, stream))])
+        return variable
+    }
+
+    /// A stage variable: what it carries, which side it is on, its debug
+    /// name, and whether it takes a `Location` (a built-in does not, and is
+    /// exempt from the check, as GLSL declares nothing for it).
+    ///
+    /// `Flat` is decided here, not by each caller: SPIR-V requires it on a
+    /// located fragment input of integer type (VUID-StandaloneSpirv-Flat-
+    /// 04744), and when only `declareStream` applied it, `func PSMain(uv:
+    /// int)` emitted an undecorated `Input %int`.
+    fn declareStageVariable(_ io: IrStageIo, _ storage: SpirvStorageClass, _ name: String, _ located: Bool) -> U32 {
+        // No boolean interface type, and an aggregate needs a location per
+        // leaf: both refused, by the predicate GLSL shares.
+        if located && !StageInterface.canCarry(io.type) {
+            report(BackendDiagnostics.notExpressible, StageInterface.describe(io.type, io.name, storage == .Input))
+        }
+        let variable = spirvModule.addDeclaration(.Variable, types.pointer(storage, types.of(io.type)), [storage.operand])
+        spirvModule.addName(variable, name)
+        interfaceIds.append(variable)
+        // The input only, and only a located one: a decoration says how a
+        // value is received, so the producing stage carries none.
+        if located && storage == .Input && entryPoint.stage == .Fragment {
+            match StageInterface.interpolation(io.type, io.interpolation) {
+                case .Flat          => spirvModule.decorate(variable, .Flat)
+                case .NoPerspective => spirvModule.decorate(variable, .NoPerspective)
+                case .Centroid      => spirvModule.decorate(variable, .Centroid)
+                default             => { }
+            }
+        }
+        return variable
+    }
+
+    /// The variable a stream resolves to in a direction, or none when the
+    /// root is no stream. A write-only stream loaded (or the reverse) falls
+    /// back to the other direction: lowering marks a partial write a read,
+    /// so only a whole-value use gets here, and a wrong class is a clear
+    /// spirv-val failure rather than a silent miscompilation.
+    fn resolveStream(_ root: IrVariable, _ write: Bool) -> U32? {
+        if let preferred = write ? streamWrites[root] : streamReads[root] {
+            return preferred
+        }
+        return write ? streamReads[root] : streamWrites[root]
+    }
+
+    // Whether the stage result belongs in `Position` rather than a located
+    // output.
+    fn outputGoesToBuiltIn() -> Bool {
+        guard entryPoint.stage == .Vertex, let output = entryPoint.output else {
+            return false
+        }
+        if let semantic = output.semantic {
+            let lower = semantic.lowercased()
+            if lower != "sv_position" && lower != "position" {
+                return false
+            }
+        }
+        return output.type == IrType.Vector(.Float, 4)
+    }
+
+    // --- Functions --------------------------------------------------------
+
+    fn emitFunction(_ function: IrFunction) {
+        values = [:]
+        constants = [:]
+        pointers = [:]
+        opaqueParameters = [:]
+        loops = []
+        // Assigned, not or-ed: only this body's declaration is in scope.
+        noContraction = function.noContraction
+        let returnType = types.of(function.returnType)
+        // A by-reference parameter takes a pointer into function storage:
+        // the caller always passes a function-scoped temporary, as SPIR-V
+        // wants a memory object declaration of the same class.
+        var parameterTypes: U32[>..] = []
+        for parameter in function.parameters {
+            if parameter.isByReference {
+                parameterTypes.append(types.pointer(.Function, types.of(parameter.type)))
+            } else {
+                parameterTypes.append(types.of(parameter.type))
+            }
+        }
+        let id = functions[function]!
+        spirvModule.addName(id, function.name)
+        add(SpirvInstruction(.Function, returnType, id, [SpirvFunctionControl.None.operand, SpirvOperand.id(types.function(returnType, parameterTypes))]))
+        var parameterIds: U32[>..] = []
+        for (i, parameter) in function.parameters.enumerated() {
+            let parameterId = spirvModule.allocateId()
+            parameterIds.append(parameterId)
+            spirvModule.addName(parameterId, parameter.name)
+            add(SpirvInstruction(.FunctionParameter, parameterTypes[i], parameterId))
+        }
+        beginBlock(spirvModule.allocateId())
+        // Every OpVariable sits at the top of the first block, so the
+        // parameter copies and the locals are declared before anything runs.
+        var copies: (U32, U32)[>..] = []
+        for (i, parameter) in function.parameters.enumerated() {
+            // An opaque parameter cannot live in function storage, so reads
+            // of it resolve to its value. `isOpaque`, not a list here: the
+            // list once missed storage images, and `func Clear(image:
+            // RWTexture2D<float4>, …)` emitted an OpVariable of OpTypeImage
+            // in Function storage, green in every test that only asked for
+            // diagnostics.
+            if parameter.type.isOpaque {
+                opaqueParameters[parameter] = parameterIds[i]
+                continue
+            }
+            // A by-reference parameter is a pointer: every access resolves
+            // through the caller's storage, which copy-out has to observe.
+            if parameter.isByReference {
+                pointers[parameter] = parameterIds[i]
+                continue
+            }
+            copies.append((declareLocal(parameter), parameterIds[i]))
+        }
+        for local in function.locals {
+            _ = declareLocal(local)
+        }
+        // Found by scanning the body, as the variable must sit with the
+        // locals: one query per function, reused by each trace.
+        rayQueryVariable = none
+        if SpirvEmitter.traces(function.body) {
+            let query = spirvModule.allocateId()
+            add(SpirvInstruction(.Variable, types.pointer(.Function, types.rayQuery()), query, [SpirvStorageClass.Function.operand]))
+            spirvModule.addName(query, "_rayQuery")
+            rayQueryVariable = query
+        }
+        for (pointer, value) in copies {
+            add(SpirvInstruction(.Store, none, none, [SpirvOperand.id(pointer), SpirvOperand.id(value)]))
+        }
+        emitBlock(function.body)
+        // A body that runs off its end needs a terminator: a return for a
+        // void function; for any other the verifier ruled the path out.
+        if !terminated {
+            add(SpirvInstruction(function.returnType.isVoid ? .Return : .Unreachable, none, none))
+        }
+        add(SpirvInstruction(.FunctionEnd, none, none))
+    }
+
+    fn declareLocal(_ variable: IrVariable) -> U32 {
+        let pointer = spirvModule.allocateId()
+        add(SpirvInstruction(.Variable, types.pointer(.Function, types.of(variable.type)), pointer, [SpirvStorageClass.Function.operand]))
+        spirvModule.addName(pointer, variable.name)
+        pointers[variable] = pointer
+        return pointer
+    }
+
+    /// The `main` the pipeline calls: it reads the stage inputs, hands them
+    /// to the user's function, and writes the result to the outputs.
+    fn emitEntryPoint() {
+        values = [:]
+        constants = [:]
+        pointers = [:]
+        loops = []
+        let main = spirvModule.allocateId()
+        spirvModule.addName(main, "main")
+        add(SpirvInstruction(.Function, types.void, main, [SpirvFunctionControl.None.operand, SpirvOperand.id(types.function(types.void, []))]))
+        beginBlock(spirvModule.allocateId())
+        var arguments: SpirvOperand[>..] = []
+        for input in inputs {
+            if let declared = input.variable {
+                arguments.append(SpirvOperand.id(emit(.Load, types.of(input.io.type), [SpirvOperand.id(declared)])))
+            } else {
+                arguments.append(SpirvOperand.id(types.constantNull(input.io.type)))
+            }
+        }
+        let target = entryPoint.function
+        let returnType = types.of(target.returnType)
+        var callOperands: SpirvOperand[>..] = [SpirvOperand.id(functions[target]!)]
+        callOperands.append(contentsOf: arguments)
+        let call = emit(.FunctionCall, returnType, callOperands)
+        for output in outputs {
+            // A render target takes one member of the returned struct;
+            // anything else the value itself. One call either way.
+            var value = call
+            if let member = output.io.member {
+                value = emit(.CompositeExtract, types.of(output.io.type), [SpirvOperand.id(call), SpirvOperand.literal(member)])
+            }
+            add(SpirvInstruction(.Store, none, none, [SpirvOperand.id(output.variable!), SpirvOperand.id(value)]))
+        }
+        add(SpirvInstruction(.Return, none, none))
+        add(SpirvInstruction(.FunctionEnd, none, none))
+        // From 1.4 the interface lists every global the call tree
+        // references, and spirv-val rejects one missing: a ray-query module
+        // lists every global (a superset is legal), sorted by id so the
+        // module is the same every compilation.
+        var interface = interfaceIds
+        if usesRayQuery {
+            var extra: U32[>..] = []
+            for (_, global) in globals {
+                if !interfaceIds.contains(global.variable) && !extra.contains(global.variable) {
+                    extra.append(global.variable)
+                }
+            }
+            extra.sort()
+            interface.append(contentsOf: extra)
+        }
+        spirvModule.addEntryPoint(SpirvEmitter.executionModel(entryPoint.stage), main, "main", interface)
+        if entryPoint.stage == .Fragment {
+            // Vulkan takes only the upper-left origin.
+            spirvModule.addExecutionMode(main, .OriginUpperLeft)
+        }
+        if let size = entryPoint.workgroupSize {
+            // GLCompute requires LocalSize; the verifier guarantees one here.
+            spirvModule.addExecutionMode(main, .LocalSize, [size.x unchecked as U32, size.y unchecked as U32, size.z unchecked as U32])
+        }
+    }
+
+    static fn executionModel(_ stage: ShaderStage) -> SpirvExecutionModel {
+        return match stage {
+            case .Vertex   => SpirvExecutionModel.Vertex
+            case .Geometry => SpirvExecutionModel.Geometry
+            case .Compute  => SpirvExecutionModel.GLCompute
+            default        => SpirvExecutionModel.Fragment
+        }
+    }
+
+    fn report(_ descriptor: DiagnosticDescriptor, _ subject: String) {
+        diagnostics.add(descriptor, Location.nowhere, [subject, "SPIR-V"])
+    }
+
+    /// Whether a body runs a ray query anywhere, however deep. The GLSL
+    /// emitter has its own copy, deliberately: each backend reads the rule
+    /// off the IR, not off the other backend.
+    static fn traces(_ block: IrBlock) -> Bool {
+        for statement in block.statements {
+            match statement {
+                case .Instruction(let instruction) => {
+                    if case .Intrinsic(let intrinsic) = instruction {
+                        if intrinsic.intrinsic == .TraceRayQuery {
+                            return true
+                        }
+                    }
+                }
+                default => {
+                    for nested in statement.blocks {
+                        if SpirvEmitter.traces(nested) {
+                            return true
+                        }
+                    }
+                }
+            }
+        }
+        return false
+    }
+
+    // Whether a bool is anywhere inside a type.
+    static fn containsBool(_ type: IrType) -> Bool {
+        return match type {
+            case .Scalar(let scalar)     => scalar == .Bool
+            case .Vector(let component, _) => component == .Bool
+            case .Array(let element, _)  => SpirvEmitter.containsBool(element)
+            case .Struct(let structType) => structType.fields.contains(where: { SpirvEmitter.containsBool($0.type) })
+            default                      => false
+        }
+    }
+
+    /// Builds the module and hands it back for encoding.
+    fn emit() -> SpirvModule {
+        spirvModule.addCapability(.Shader)
+        extendedInstructions = spirvModule.addExtendedInstructionSet("GLSL.std.450")
+        spirvModule.setMemoryModel(.Logical, .GLSL450)
+        // Decided before the first binding: a ray-query module is 1.4, which
+        // changes how a storage buffer is spelt, and the plan may put a buffer
+        // before the acceleration structure.
+        usesRayQuery = shader.bindings.contains(where: { $0.type == IrType.AccelerationStructure }) || CallGraph.reachable(entryPoint.function).contains(where: { SpirvEmitter.traces($0.body) })
+        emitBindings()
+        emitStageInterface()
+        // Callees before callers: SPIR-V is read in one pass, and a reader
+        // need not accept a call to a function not yet defined.
+        let ordered = CallGraph.inCallOrder(entryPoint.function)
+        for function in ordered {
+            functions[function] = spirvModule.allocateId()
+        }
+        for function in ordered {
+            emitFunction(function)
+        }
+        // Cleared: the wrapper is the compiler's, and the flag is otherwise
+        // the last body's (the entry point's own).
+        noContraction = false
+        emitEntryPoint()
+        return spirvModule
+    }
+}

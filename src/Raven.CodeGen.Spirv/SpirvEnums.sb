@@ -1,0 +1,314 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.CodeGen.Spirv
+
+import Raven.Binding
+
+// The spec's enumerations this backend uses, with their numbers. Each case's
+// name is its spelling in a listing (`"\(case)"`), as C#'s enum names were.
+
+/// Values a module declares support for.
+@derive(Equatable, Hashable, Debug)
+enum SpirvCapability: U32 {
+    Matrix = 0
+    Shader = 1
+    Float64 = 10
+    /// 64-bit integer types: optional on Vulkan, absent from WebGPU.
+    Int64 = 11
+    /// An atomic on a 64-bit integer. Separately optional from `Int64`
+    /// (`VK_KHR_shader_atomic_int64`): declaring only the type's capability
+    /// is a module `spirv-val` accepts and a driver refuses.
+    Int64Atomics = 12
+    /// A storage image whose format is outside SPIR-V's base set: three of
+    /// `ImageFormats`' sixteen (rg32f, rg16f, r16f), as Vulkan's
+    /// `shaderStorageImageExtendedFormats` draws the line.
+    StorageImageExtendedFormats = 49
+    /// Asking an image about itself: `OpImageQuerySizeLod` and its siblings.
+    ImageQuery = 50
+    /// Inline ray tracing. Declaring it moves the module to SPIR-V 1.4, so it
+    /// is added only where an acceleration structure or a trace appears.
+    RayQueryKHR = 4472
+    /// An index into a descriptor array may differ across a subgroup: what a
+    /// merged draw of several materials rests on.
+    ShaderNonUniform = 5301
+    /// A descriptor array declared without a length.
+    RuntimeDescriptorArray = 5302
+    /// Indexing an array of sampled images non-uniformly. `ShaderNonUniform`
+    /// is not enough on its own, and nothing catches its absence: spirv-val
+    /// and the layers accept a module without it. Declaring it did not change
+    /// llvmpipe's bindless result either, so it is correctness for its own
+    /// sake, not that failure's fix.
+    ShaderSampledImageArrayNonUniformIndexing = 5307
+}
+
+extension SpirvCapability {
+    var operand: SpirvOperand => SpirvOperand.enumerant(self as U32, "\(self)")
+}
+
+/// The SPIR-V extensions this backend declares, spelled as the registry
+/// spells them: a misspelt `OpExtension` is no error here, only a capability
+/// the validator then rejects.
+enum SpirvExtensions {
+    /// Unbounded descriptor arrays and non-uniform indexing. Core from 1.5;
+    /// declared where used, as an extension declared where it is already
+    /// core is legal and ignored.
+    static let descriptorIndexing: String = "SPV_EXT_descriptor_indexing"
+
+    /// Inline ray tracing against an acceleration structure, declared only
+    /// when used (the module is then 1.4).
+    static let rayQuery: String = "SPV_KHR_ray_query"
+}
+
+@derive(Equatable, Hashable, Debug)
+enum SpirvAddressingModel: U32 {
+    Logical = 0
+}
+
+extension SpirvAddressingModel {
+    var operand: SpirvOperand => SpirvOperand.enumerant(self as U32, "\(self)")
+}
+
+@derive(Equatable, Hashable, Debug)
+enum SpirvMemoryModel: U32 {
+    Simple = 0
+    GLSL450 = 1
+}
+
+extension SpirvMemoryModel {
+    var operand: SpirvOperand => SpirvOperand.enumerant(self as U32, "\(self)")
+}
+
+@derive(Equatable, Hashable, Debug)
+enum SpirvExecutionModel: U32 {
+    Vertex = 0
+    TessellationControl = 1
+    TessellationEvaluation = 2
+    Geometry = 3
+    Fragment = 4
+    GLCompute = 5
+}
+
+extension SpirvExecutionModel {
+    var operand: SpirvOperand => SpirvOperand.enumerant(self as U32, "\(self)")
+}
+
+@derive(Equatable, Hashable, Debug)
+enum SpirvExecutionMode: U32 {
+    /// A fragment shader declares one of the two origins; Vulkan wants this.
+    OriginUpperLeft = 7
+    LocalSize = 17
+}
+
+extension SpirvExecutionMode {
+    var operand: SpirvOperand => SpirvOperand.enumerant(self as U32, "\(self)")
+}
+
+/// How far an atomic or a barrier reaches. An id wherever it is used (a
+/// constant, so a specialization constant could supply it), never a literal.
+@derive(Equatable, Hashable, Debug)
+enum SpirvScope: U32 {
+    /// The whole dispatch: what an atomic on a storage buffer needs.
+    Device = 1
+    /// One workgroup: what a barrier waits for.
+    Workgroup = 2
+}
+
+@derive(Equatable, Hashable, Debug)
+enum SpirvStorageClass: U32 {
+    UniformConstant = 0
+    Input = 1
+    Uniform = 2
+    Output = 3
+    /// One copy per workgroup; legal only under `GLCompute`, which is why
+    /// lowering refuses a `groupshared` another stage reaches.
+    Workgroup = 4
+    /// Module-scope storage private to one invocation: a `stream` nothing
+    /// reads. It stays out of a 1.0 entry point's interface list.
+    Private = 6
+    Function = 7
+    /// The push-constant block.
+    PushConstant = 9
+    /// A storage buffer as SPIR-V 1.3 spells it; a 1.0 module uses
+    /// `BufferBlock` in `Uniform` instead.
+    StorageBuffer = 12
+}
+
+extension SpirvStorageClass {
+    var operand: SpirvOperand => SpirvOperand.enumerant(self as U32, "\(self)")
+}
+
+@derive(Equatable, Hashable, Debug)
+enum SpirvDim: U32 {
+    Dim2D = 1
+    Dim3D = 2
+    Cube = 3
+}
+
+extension SpirvDim {
+    var operand: SpirvOperand => SpirvOperand.enumerant(self as U32, "\(self)")
+}
+
+@derive(Equatable, Hashable, Debug)
+enum SpirvImageFormat: U32 {
+    Unknown = 0
+}
+
+extension SpirvImageFormat {
+    var operand: SpirvOperand => SpirvOperand.enumerant(self as U32, "\(self)")
+}
+
+@derive(Equatable, Hashable, Debug)
+enum SpirvDecoration: U32 {
+    Block = 2
+    BufferBlock = 3
+    RowMajor = 4
+    ColMajor = 5
+    ArrayStride = 6
+    MatrixStride = 7
+    BuiltIn = 11
+    /// Not interpolated: required on a fragment input of integer type.
+    Flat = 14
+    /// Interpolated at the centroid: `[Interpolation("centroid")]`.
+    Centroid = 16
+    /// Interpolated without the perspective divide.
+    NoPerspective = 13
+    Location = 30
+    Binding = 33
+    DescriptorSet = 34
+    /// Nothing writes this binding: `readonly` in GLSL.
+    NonWritable = 24
+    /// Nothing reads this binding: `writeonly` in GLSL.
+    NonReadable = 25
+    Offset = 35
+    /// This result may not be fused with a neighbour: `[NoContraction]`.
+    /// Per result id, so a marked body gets one per arithmetic instruction.
+    NoContraction = 42
+    /// This value may differ across a subgroup: put on a descriptor array's
+    /// index, on the access chain, and on the loaded descriptor. A module
+    /// with only some of them validates and then reads one material's
+    /// texture on every fragment of a merged draw.
+    NonUniform = 5300
+}
+
+extension SpirvDecoration {
+    var operand: SpirvOperand => SpirvOperand.enumerant(self as U32, "\(self)")
+}
+
+@derive(Equatable, Hashable, Debug)
+enum SpirvBuiltIn: U32 {
+    Position = 0
+    PointSize = 1
+    FragCoord = 15
+    FrontFacing = 17
+    FragDepth = 22
+    // The stage-supplied values, SPIR-V's names (StageBuiltIns has HLSL's).
+    WorkgroupSize = 25
+    WorkgroupId = 26
+    LocalInvocationId = 27
+    GlobalInvocationId = 28
+    LocalInvocationIndex = 29
+    VertexIndex = 42
+    InstanceIndex = 43
+}
+
+extension SpirvBuiltIn {
+    var operand: SpirvOperand => SpirvOperand.enumerant(self as U32, "\(self)")
+
+    /// The SPIR-V built-in a stage semantic maps to. Both targets read the
+    /// same `StageBuiltIn`, so one added there cannot be missing here; kept
+    /// an enumerant, so a listing says `BuiltIn VertexIndex`.
+    static fn of(_ builtIn: StageBuiltIn) -> SpirvBuiltIn {
+        return match builtIn {
+            case .DispatchThreadId => SpirvBuiltIn.GlobalInvocationId
+            case .GroupId          => SpirvBuiltIn.WorkgroupId
+            case .GroupThreadId    => SpirvBuiltIn.LocalInvocationId
+            case .GroupIndex       => SpirvBuiltIn.LocalInvocationIndex
+            case .VertexId         => SpirvBuiltIn.VertexIndex
+            case .InstanceId       => SpirvBuiltIn.InstanceIndex
+            case .FragmentPosition => SpirvBuiltIn.FragCoord
+            case .IsFrontFace      => SpirvBuiltIn.FrontFacing
+            default                => fatalError("not a stage built-in: \(builtIn)")
+        }
+    }
+}
+
+@derive(Equatable, Hashable, Debug)
+enum SpirvFunctionControl: U32 {
+    None = 0
+}
+
+extension SpirvFunctionControl {
+    var operand: SpirvOperand => SpirvOperand.enumerant(self as U32, "\(self)")
+}
+
+@derive(Equatable, Hashable, Debug)
+enum SpirvLoopControl: U32 {
+    None = 0
+}
+
+extension SpirvLoopControl {
+    var operand: SpirvOperand => SpirvOperand.enumerant(self as U32, "\(self)")
+}
+
+@derive(Equatable, Hashable, Debug)
+enum SpirvSelectionControl: U32 {
+    None = 0
+}
+
+extension SpirvSelectionControl {
+    var operand: SpirvOperand => SpirvOperand.enumerant(self as U32, "\(self)")
+}
+
+/// The GLSL.std.450 extended instruction set, where most of the maths
+/// intrinsics live; numbers from its spec.
+@derive(Equatable, Hashable, Debug)
+enum GlslStd450: U32 {
+    Round = 1
+    RoundEven = 2
+    Trunc = 3
+    FAbs = 4
+    SAbs = 5
+    FSign = 6
+    SSign = 7
+    Floor = 8
+    Ceil = 9
+    Fract = 10
+    Radians = 11
+    Degrees = 12
+    Sin = 13
+    Cos = 14
+    Tan = 15
+    Asin = 16
+    Acos = 17
+    Atan = 18
+    Atan2 = 25
+    Pow = 26
+    Exp = 27
+    Log = 28
+    Exp2 = 29
+    Log2 = 30
+    Sqrt = 31
+    InverseSqrt = 32
+    Determinant = 33
+    MatrixInverse = 34
+    FMin = 37
+    UMin = 38
+    SMin = 39
+    FMax = 40
+    UMax = 41
+    SMax = 42
+    FClamp = 43
+    UClamp = 44
+    SClamp = 45
+    FMix = 46
+    Step = 48
+    SmoothStep = 49
+    Length = 66
+    Distance = 67
+    Cross = 68
+    Normalize = 69
+    FaceForward = 70
+    Reflect = 71
+    Refract = 72
+}

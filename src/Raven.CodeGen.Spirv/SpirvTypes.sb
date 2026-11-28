@@ -1,0 +1,447 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.CodeGen.Spirv
+
+import Raven.Binding
+import Raven.Diagnostics
+import Raven.IR
+import Raven.Reflection
+
+// A struct's SPIR-V type is per layout: C#'s (IrStructType, LayoutRule?) key.
+@derive(Equatable, Hashable)
+struct StructKey {
+    let structType: IrStructType
+    let layout: LayoutRule?
+
+    init(_ structType: IrStructType, _ layout: LayoutRule?) {
+        self.structType = structType
+        self.layout = layout
+    }
+}
+
+/// Maps IR types and constants onto SPIR-V type and constant ids, interning
+/// as it goes: SPIR-V requires type uniqueness (two `OpTypeFloat 32` are
+/// invalid, not merely wasteful), so every lookup goes through here.
+///
+/// Types come in three flavours. A type reached through a descriptor is
+/// explicitly laid out (`Offset` on its struct members, `ArrayStride` on its
+/// arrays); the same struct as a local carries none, and Vulkan will not
+/// take one type in both roles. And a uniform block packs std140 where a
+/// storage buffer packs std430, so the layout is a `LayoutRule`, not a flag:
+/// each is interned apart, and the rule goes down through the members.
+///
+/// What it cannot express it reports itself (C# called back into the
+/// emitter, which here would be a reference cycle).
+final class SpirvTypes {
+    var structs: [StructKey: U32] = [:]
+    let spirvModule: SpirvModule
+    let diagnostics: DiagnosticBag
+
+    let void: U32
+    let bool: U32
+    let int: U32
+    let uint: U32
+    let float: U32
+
+    init(_ spirvModule: SpirvModule, _ diagnostics: DiagnosticBag) {
+        self.spirvModule = spirvModule
+        self.diagnostics = diagnostics
+        self.void = spirvModule.intern("void", { spirvModule.addDeclaration(.TypeVoid, none) })
+        self.bool = spirvModule.intern("bool", { spirvModule.addDeclaration(.TypeBool, none) })
+        self.int = SpirvTypes.integer(spirvModule, true)
+        self.uint = SpirvTypes.integer(spirvModule, false)
+        self.float = spirvModule.intern("f32", { spirvModule.addDeclaration(.TypeFloat, none, [SpirvOperand.literal(32)]) })
+    }
+
+    // Reports what has no SPIR-V form, as RVN4001.
+    fn unsupported(_ type: IrType, _ what: String) {
+        diagnostics.add(BackendDiagnostics.notExpressible, Location.nowhere, [SpirvTypes.describe(type, what), "SPIR-V"])
+    }
+
+    static fn describe(_ type: IrType, _ what: String) -> String {
+        if case .Array(_, let length) = type {
+            if length == none {
+                return "The unsized array type of '\(what)'"
+            }
+        }
+        return "The type '\(what)'"
+    }
+
+    // --- Building blocks --------------------------------------------------
+
+    fn scalar(_ scalar: IrScalarType) -> U32 {
+        return match scalar {
+            case .Void   => void
+            case .Bool   => bool
+            case .Int    => int
+            case .UInt   => uint
+            case .Float  => float
+            case .Double => double()
+            case .Int64  => long(true)
+            case .UInt64 => long(false)
+        }
+    }
+
+    fn double() -> U32 {
+        spirvModule.addCapability(.Float64)
+        return spirvModule.intern("f64", { spirvModule.addDeclaration(.TypeFloat, none, [SpirvOperand.literal(64)]) })
+    }
+
+    /// A 64-bit integer, and the capability that makes one legal: declared
+    /// with the type, as a module holding `OpTypeInt 64` needs `Int64`
+    /// whether or not anything atomic touches it.
+    fn long(_ signed: Bool) -> U32 {
+        spirvModule.addCapability(.Int64)
+        return spirvModule.intern(signed ? "i64" : "u64", { spirvModule.addDeclaration(.TypeInt, none, [SpirvOperand.literal(64), SpirvOperand.literal(signed ? 1 : 0)]) })
+    }
+
+    static fn integer(_ spirvModule: SpirvModule, _ signed: Bool) -> U32 {
+        return spirvModule.intern(signed ? "i32" : "u32", { spirvModule.addDeclaration(.TypeInt, none, [SpirvOperand.literal(32), SpirvOperand.literal(signed ? 1 : 0)]) })
+    }
+
+    fn array(_ array: IrType, _ element: IrType, _ length: Int, _ layout: LayoutRule?) -> U32 {
+        // The length is an id, not a literal: SPIR-V spells an extent as a
+        // constant, so it can be a specialization constant.
+        let elementType = of(element, layout)
+        let extent = constantUInt(length unchecked as U32)
+        let id = spirvModule.addDeclaration(.TypeArray, none, [SpirvOperand.id(elementType), SpirvOperand.id(extent)])
+        if let rule = layout {
+            spirvModule.decorate(id, .ArrayStride, [SpirvOperand.literal(ShaderLayout.arrayStride(array, rule))])
+        }
+        return id
+    }
+
+    /// A runtime-sized array: a storage buffer's contents.
+    fn runtimeArray(_ array: IrType, _ element: IrType, _ rule: LayoutRule) -> U32 {
+        let elementType = of(element, rule)
+        let id = spirvModule.addDeclaration(.TypeRuntimeArray, none, [SpirvOperand.id(elementType)])
+        spirvModule.decorate(id, .ArrayStride, [SpirvOperand.literal(ShaderLayout.arrayStride(array, rule))])
+        return id
+    }
+
+    /// A descriptor array: the other array with no extent, and no layout.
+    /// The same `OpTypeRuntimeArray`, deliberately not the same method: a
+    /// storage buffer's is memory with a stride inside a block; this is a
+    /// range of the descriptor set, and a stride on it is a validation
+    /// error. `RuntimeDescriptorArray` makes the variable legal and
+    /// `ShaderNonUniform` lets the index vary, which is the point of one
+    /// (a merged draw); both from `SPV_EXT_descriptor_indexing` below 1.5.
+    fn descriptorArray(_ element: IrType) -> U32 {
+        spirvModule.addExtension(SpirvExtensions.descriptorIndexing)
+        spirvModule.addCapability(.RuntimeDescriptorArray)
+        spirvModule.addCapability(.ShaderNonUniform)
+        // And the one for what the array holds, which Vulkan requires and
+        // nothing checks. Unconditional, as `isDescriptorArray` admits one
+        // element type; another would need its own capability.
+        spirvModule.addCapability(.ShaderSampledImageArrayNonUniformIndexing)
+        return spirvModule.intern("descriptors \(element.name)", { spirvModule.addDeclaration(.TypeRuntimeArray, none, [SpirvOperand.id(of(element))]) })
+    }
+
+    /// A runtime array of one record struct, with the stride the host
+    /// writes. A material record has no IR array type: the plan assembled
+    /// it from a set's uniforms, and the array exists because SPIR-V has no
+    /// bare runtime-array variable.
+    fn recordArray(_ element: U32, _ stride: Int) -> U32 {
+        let id = spirvModule.addDeclaration(.TypeRuntimeArray, none, [SpirvOperand.id(element)])
+        spirvModule.decorate(id, .ArrayStride, [SpirvOperand.literal(stride)])
+        return id
+    }
+
+    /// Whether this is a descriptor array rather than a laid-out one. One
+    /// place, as the type, the variable and the access chain must agree.
+    static fn isDescriptorArray(_ type: IrType) -> Bool {
+        if case .Array(let element, let length) = type {
+            if length == none {
+                if case .Texture(_, _) = element {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    fn structOf(_ structType: IrStructType, _ layout: LayoutRule?) -> U32 {
+        let key = StructKey(structType, layout)
+        if let existing = structs[key] {
+            return existing
+        }
+        let members = structType.fields.map({ $0.type })
+        var operands: SpirvOperand[>..] = []
+        for member in members {
+            operands.append(SpirvOperand.id(of(member, layout)))
+        }
+        let id = spirvModule.addDeclaration(.TypeStruct, none, operands)
+        structs[key] = id
+        // The layout is part of the name, and has to be: one struct in a
+        // uniform block and a storage buffer is two SPIR-V types, and a
+        // translator with one namespace of struct definitions (on Metal)
+        // gave both the uniform block's: every member after the first
+        // `float3` was read four bytes late.
+        if let named = layout {
+            spirvModule.addName(id, "\(structType.name).\(named)")
+        } else {
+            spirvModule.addName(id, structType.name)
+        }
+        for (i, field) in structType.fields.enumerated() {
+            spirvModule.addMemberName(id, i, field.name)
+        }
+        if let rule = layout {
+            decorateLayout(id, members, rule)
+        }
+        return id
+    }
+
+    fn image(_ dimension: IrTextureDimension, _ sampled: IrType) -> U32 {
+        let dim = match dimension {
+            case .Texture3D => SpirvDim.Dim3D
+            case .Cube      => SpirvDim.Cube
+            default         => SpirvDim.Dim2D
+        }
+        let component = sampled.componentType
+        return spirvModule.intern("image \(dim) \(component.name)", {
+            // The sampled type is the component, not the vector a sample
+            // returns; not depth, arrayed or multisampled, and used with a
+            // sampler (1) rather than as storage (2).
+            spirvModule.addDeclaration(.TypeImage, none, [SpirvOperand.id(scalar(component)), dim.operand, SpirvOperand.literal(0), SpirvOperand.literal(0), SpirvOperand.literal(0), SpirvOperand.literal(1), SpirvImageFormat.Unknown.operand])
+        })
+    }
+
+    /// A depth image: `image`'s shape with `Depth` set. The sampled type is
+    /// `float`, a comparison's result. A driver takes a Dref sample of a
+    /// `Depth = 0` image (what glslc emits for the GLSL backend's output),
+    /// but SPIRV-Cross reads the operand to choose `texture_depth_2d` in
+    /// WGSL, and WebGPU must say `sampleType: "depth"`; so it is stated.
+    fn depthImage() -> U32 {
+        return spirvModule.intern("depth image 2D", { spirvModule.addDeclaration(.TypeImage, none, [SpirvOperand.id(float), SpirvDim.Dim2D.operand, SpirvOperand.literal(1), SpirvOperand.literal(0), SpirvOperand.literal(0), SpirvOperand.literal(1), SpirvImageFormat.Unknown.operand]) })
+    }
+
+    /// A storage image: `Sampled = 2` and a stated format. A known format
+    /// keeps the module from needing `StorageImageReadWithoutFormat`, which
+    /// not every device has; the value is `ImageFormats`', the table GLSL's
+    /// qualifier is spelt from.
+    fn storageImage(_ dimension: IrTextureDimension, _ texel: IrType, _ format: String) -> U32 {
+        let dim = dimension == .Texture3D ? SpirvDim.Dim3D : SpirvDim.Dim2D
+        let known = ImageFormats.lookup(format)
+        // rg32f, rg16f and r16f are outside SPIR-V's base set: invalid
+        // without this. The texture graph rewrites a kernel's format to r16f
+        // at run time for an R16Float image.
+        if known?.requiresExtendedFormats ?? false {
+            spirvModule.addCapability(.StorageImageExtendedFormats)
+        }
+        let component = texel.componentType
+        return spirvModule.intern("storage image \(dim) \(component.name) \(format)", { spirvModule.addDeclaration(.TypeImage, none, [SpirvOperand.id(scalar(component)), dim.operand, SpirvOperand.literal(0), SpirvOperand.literal(0), SpirvOperand.literal(0), SpirvOperand.literal(2), SpirvOperand.literal(known?.spirvValue ?? 0)]) })
+    }
+
+    // --- Types ------------------------------------------------------------
+
+    /// The id of a type, plain or laid out by a rule. A rule rather than a
+    /// flag, as std140 and std430 are two layouts of one Raven type (a
+    /// `float[4]` member strides 16 bytes in a uniform block, 4 in a storage
+    /// buffer).
+    fn of(_ type: IrType, _ layout: LayoutRule? = none) -> U32 {
+        match type {
+            case .Scalar(let scalar) => {
+                return self.scalar(scalar)
+            }
+            case .Vector(let component, let size) => {
+                return spirvModule.intern("vec \(component.name) \(size)", { spirvModule.addDeclaration(.TypeVector, none, [SpirvOperand.id(scalar(component)), SpirvOperand.literal(size)]) })
+            }
+            case .Matrix(let component, let rows, let columns) => {
+                // A SPIR-V matrix repeats a column, so Raven's R rows by C
+                // columns is C columns of R: the flip GLSL's `matCxR` makes,
+                // which keeps `m * v` meaning the same.
+                spirvModule.addCapability(.Matrix)
+                return spirvModule.intern("mat \(component.name) \(rows) \(columns)", { spirvModule.addDeclaration(.TypeMatrix, none, [SpirvOperand.id(of(IrType.Vector(component, rows))), SpirvOperand.literal(columns)]) })
+            }
+            case .Array(let element, let length) => {
+                if let extent = length {
+                    let ruled = layout == none ? "" : ".\(layout!)"
+                    return spirvModule.intern("array\(ruled) \(element.name) \(extent)", { array(type, element, extent, layout) })
+                }
+                if SpirvTypes.isDescriptorArray(type) {
+                    return descriptorArray(element)
+                }
+                // A runtime array is legal as a storage buffer's last member
+                // (reached through `runtimeArray`) and as a descriptor array
+                // (above); anything else has no extent and no descriptor.
+                unsupported(type, "an unsized array")
+                return float
+            }
+            case .Struct(let structType) => {
+                return structOf(structType, layout)
+            }
+            case .Texture(let dimension, let sampled) => {
+                return image(dimension, sampled)
+            }
+            case .StorageImage(let dimension, let texel, let format) => {
+                return storageImage(dimension, texel, format)
+            }
+            case .DepthTexture => {
+                return depthImage()
+            }
+            // The same id as a filtering sampler, deliberately: SPIR-V has
+            // one OpTypeSampler, and the compare is on the instruction and
+            // the host's sampler object.
+            case .Sampler, .ComparisonSampler => {
+                return spirvModule.intern("sampler", { spirvModule.addDeclaration(.TypeSampler, none) })
+            }
+            case .AccelerationStructure => {
+                return accelerationStructure()
+            }
+            default => {
+                unsupported(type, type.name)
+                return float
+            }
+        }
+    }
+
+    fn pointer(_ storage: SpirvStorageClass, _ pointee: U32) -> U32 {
+        return spirvModule.intern("ptr \(storage) \(pointee)", { spirvModule.addDeclaration(.TypePointer, none, [storage.operand, SpirvOperand.id(pointee)]) })
+    }
+
+    fn function(_ returnType: U32, _ parameters: U32[:]) -> U32 {
+        let key = "fn \(returnType) (\(parameters.map({ "\($0)" }).joined(separator: ",")))"
+        return spirvModule.intern(key, {
+            var operands: SpirvOperand[>..] = [SpirvOperand.id(returnType)]
+            for parameter in parameters {
+                operands.append(SpirvOperand.id(parameter))
+            }
+            return spirvModule.addDeclaration(.TypeFunction, none, operands)
+        })
+    }
+
+    /// The acceleration structure type, with its capability and extension:
+    /// declared with the type, as `long` does.
+    fn accelerationStructure() -> U32 {
+        spirvModule.addCapability(.RayQueryKHR)
+        spirvModule.addExtension(SpirvExtensions.rayQuery)
+        return spirvModule.intern("acceleration-structure", { spirvModule.addDeclaration(.TypeAccelerationStructureKHR, none) })
+    }
+
+    /// The ray query type, the one opaque type in `Function` storage. No
+    /// Raven value has it; only the emitter's own traversal asks.
+    fn rayQuery() -> U32 {
+        spirvModule.addCapability(.RayQueryKHR)
+        spirvModule.addExtension(SpirvExtensions.rayQuery)
+        return spirvModule.intern("ray-query", { spirvModule.addDeclaration(.TypeRayQueryKHR, none) })
+    }
+
+    /// An image paired with a sampler, which a sample instruction takes.
+    fn sampledImage(_ image: U32) -> U32 {
+        return spirvModule.intern("sampled-image \(image)", { spirvModule.addDeclaration(.TypeSampledImage, none, [SpirvOperand.id(image)]) })
+    }
+
+    // --- Constants --------------------------------------------------------
+
+    fn constantBool(_ value: Bool) -> U32 {
+        return spirvModule.intern("const bool \(value)", { spirvModule.addDeclaration(value ? .ConstantTrue : .ConstantFalse, bool) })
+    }
+
+    fn constantInt(_ value: Int) -> U32 {
+        return spirvModule.intern("const i32 \(value)", { spirvModule.addDeclaration(.Constant, int, [SpirvOperand.literal(value)]) })
+    }
+
+    fn constantUInt(_ value: U32) -> U32 {
+        return spirvModule.intern("const u32 \(value)", { spirvModule.addDeclaration(.Constant, uint, [SpirvOperand.literal(value)]) })
+    }
+
+    /// A 64-bit integer constant: two literal words.
+    fn constantLong(_ value: I64) -> U32 {
+        return spirvModule.intern("const i64 \(value)", { spirvModule.addDeclaration(.Constant, scalar(.Int64), [SpirvOperand.literal64(value unchecked as U64)]) })
+    }
+
+    fn constantULong(_ value: U64) -> U32 {
+        return spirvModule.intern("const u64 \(value)", { spirvModule.addDeclaration(.Constant, scalar(.UInt64), [SpirvOperand.literal64(value)]) })
+    }
+
+    fn constantFloat(_ value: F32) -> U32 {
+        // The round-trip spelling, so -0.0 and 0.0 stay two constants.
+        return spirvModule.intern("const f32 \(ConstantValue.Float(value))", { spirvModule.addDeclaration(.Constant, float, [SpirvOperand.floatLiteral(value)]) })
+    }
+
+    fn constantDouble(_ value: F64) -> U32 {
+        return spirvModule.intern("const f64 \(ConstantValue.Double(value))", { spirvModule.addDeclaration(.Constant, scalar(.Double), [SpirvOperand.doubleLiteral(value)]) })
+    }
+
+    /// The all-zero value of a type, for a constant with no value.
+    ///
+    /// `void` is refused rather than nulled: it has no zero, and an
+    /// `OpConstantNull` of it is invalid however it was reached. It was
+    /// reached once by a namespace called as a function, which bound with
+    /// nothing reported; that hole is closed, and the next lowering defect
+    /// that makes a void operand should be told, not turned into a module a
+    /// driver rejects. Report, then hand back something well-formed.
+    fn constantNull(_ type: IrType) -> U32 {
+        if type.isVoid {
+            return reject(type)
+        }
+        return match type.kind {
+            case .Bool   => constantBool(false)
+            case .Int    => constantInt(0)
+            case .UInt   => constantUInt(0)
+            case .Int64  => constantLong(0)
+            case .UInt64 => constantULong(0)
+            case .Float  => constantFloat(0)
+            case .Double => constantDouble(0)
+            default => nullOf(type)
+        }
+    }
+
+    fn nullOf(_ type: IrType) -> U32 {
+        let id = of(type)
+        return spirvModule.intern("null \(id)", { spirvModule.addDeclaration(.ConstantNull, of(type)) })
+    }
+
+    // Reports a type that has no constant, and substitutes a well-formed one.
+    fn reject(_ type: IrType) -> U32 {
+        unsupported(type, "a constant of type '\(type.name)'")
+        return constantInt(0)
+    }
+
+    /// An IR constant as a SPIR-V constant of the given type.
+    fn constant(_ value: ConstantValue?, _ type: IrType) -> U32 {
+        guard let known = value else {
+            return constantNull(type)
+        }
+        return match known {
+            case .Bool(let flag)     => constantBool(flag)
+            case .Int(let number)    => constantInt(number as Int)
+            case .UInt(let number)   => constantUInt(number)
+            case .Int64(let number)  => constantLong(number)
+            case .UInt64(let number) => constantULong(number)
+            case .Float(let number)  => constantFloat(number)
+            case .Double(let number) => constantDouble(number)
+            default                  => constantNull(type)
+        }
+    }
+
+    /// Writes the offsets and matrix strides a laid-out struct needs.
+    fn decorateLayout(_ structId: U32, _ members: IrType[:], _ rule: LayoutRule) {
+        let (offsets, _) = ShaderLayout.members(members, rule)
+        for (i, member) in members.enumerated() {
+            spirvModule.decorateMember(structId, i, .Offset, [SpirvOperand.literal(offsets[i])])
+            // A member that is a matrix and one that is an array of them are
+            // both "a matrix member" to the layout rules (ShadowCaster's
+            // `mat4[256]` bone palette found it).
+            guard let matrix = SpirvTypes.matrixIn(member) else {
+                continue
+            }
+            // The IR reads a matrix as rows; the SPIR-V type holds columns.
+            // ColMajor says how they sit, the stride is the gap between them.
+            // The stride is std140's whatever the rule, as C# measured it
+            // (its MatrixStride's default): kept, to be the same.
+            spirvModule.decorateMember(structId, i, .ColMajor)
+            spirvModule.decorateMember(structId, i, .MatrixStride, [SpirvOperand.literal(ShaderLayout.matrixStride(matrix))])
+        }
+    }
+
+    // The matrix a block member is, or is an array of, however deep.
+    static fn matrixIn(_ type: IrType) -> IrType? {
+        return match type {
+            case .Matrix(_, _, _)    => type
+            case .Array(let element, _) => SpirvTypes.matrixIn(element)
+            default                  => none
+        }
+    }
+}
