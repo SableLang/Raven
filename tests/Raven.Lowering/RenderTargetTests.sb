@@ -7,16 +7,18 @@ module RenderTargetTests
 // returns a struct, and the entry point takes it apart, one output a member
 // in declaration order (the rule StreamPlan uses for streams).
 //
-// Not here: GLSL_declares_one_out_per_target_and_destructures_once,
+// The code-generation tests (GLSL_declares_one_out_per_target_and_destructures_once,
 // SPIR_V_extracts_each_member_from_one_call,
 // An_aggregate_return_from_a_vertex_stage_is_still_refused,
 // A_target_of_a_type_no_location_can_carry_is_refused (RVN4001, a backend's),
-// GLSL_for_the_folded_variant_declares_only_the_written_target (code
-// generation, phase 4); The_reflection_reports_one_colour_attachment_per_target
-// (reflection, phase 5); A_pruned_target_leaves_a_hole_rather_than_renumbering
-// (GLSL and the reflection's locations). A_single_value_return_is_unchanged is
-// partial: its GLSL line waits.
+// GLSL_for_the_folded_variant_declares_only_the_written_target, and the GLSL
+// half of A_pruned_target_leaves_a_hole_rather_than_renumbering) are
+// tests/Raven.CodeGen/RenderTargetCodeGenTests.sb, over this file's sources.
+// Not yet (ReflectionBuilder, phase 5):
+// The_reflection_reports_one_colour_attachment_per_target and the reflected
+// locations of A_pruned_target_leaves_a_hole_rather_than_renumbering.
 
+import CodeGenTestSupport
 import Raven.Binding
 import Raven.Diagnostics
 import Raven.IR
@@ -26,7 +28,8 @@ import LoweringTestSupport
 import SemanticTestSupport
 import Sable.Testing
 
-let gBuffer = """
+/// A fragment stage writing three targets through a struct.
+public let gBuffer = """
     package A
 
     struct GBufferData {
@@ -73,24 +76,19 @@ fn aReturnedStructBecomesOneOutputPerMemberInDeclarationOrder() {
     expect(entry.output == none)
 }
 
-/// Partial: the GLSL half (`out_result = Fragment();`) waits for code
-/// generation.
 @test
 fn aSingleValueReturnIsUnchanged() {
-    let entry = entryOf(
-        lower(
-            """
-            package A
+    let one = """
+        package A
 
-            shader S {
-                [FragmentShader]
-                [Semantic("SV_Target")]
-                func Fragment(): float4 => float4(1, 0, 0, 1)
-            }
+        shader S {
+            [FragmentShader]
+            [Semantic("SV_Target")]
+            func Fragment(): float4 => float4(1, 0, 0, 1)
+        }
 
-            """
-        )
-    )
+        """
+    let entry = entryOf(lower(one))
     let output = single(entry.outputs)
 
     // No member index: the output is the returned value, so nothing is
@@ -98,11 +96,13 @@ fn aSingleValueReturnIsUnchanged() {
     expect(output.member == none)
     assertEqual(output.name, "result")
     assertEqual(output.semantic, "SV_Target")
+
+    expectContains("out_result = Fragment();", single(generateClean(one)).code)
 }
 
 /// A struct member only one permutation stores: the shape of
 /// `ForwardPlus.SplitOutputs`, one shader both halves of an MRT split.
-let gated = """
+public let gated = """
     package A
 
     struct SplitTargets {

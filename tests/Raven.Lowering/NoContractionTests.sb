@@ -7,13 +7,17 @@ module NoContractionTests
 // body's arithmetic is a comparison rather than a picture (a target may fuse
 // a multiply and an add into one rounding, or not; #1190).
 //
-// Not here, waiting for code generation (phase 4): SpirvDecoratesTheMarkedBodysArithmetic,
+// The backend tests (SpirvDecoratesTheMarkedBodysArithmetic,
 // SpirvDecoratesNothingThatIsNotArithmetic, ItDoesNotReachACallee,
-// TheGlslBackendSaysItDroppedIt, TheGlslBackendIsSilentWithoutTheAttribute;
-// and for the artefacts (phase 5): ALibraryCarriesTheFlagAcross.
+// TheGlslBackendSaysItDroppedIt, TheGlslBackendIsSilentWithoutTheAttribute)
+// are tests/Raven.CodeGen/NoContractionCodeGenTests.sb, whose listing
+// helpers AnInstantiationKeepsTheDeclarationsFlag below shares. Not yet:
+// ALibraryCarriesTheFlagAcross (the artefacts, phase 5).
 
+import NoContractionCodeGenTests
 import Raven.IR
 import LoweringTestSupport
+import ReferenceTools
 import SemanticTestSupport
 import Sable.Testing
 
@@ -51,15 +55,16 @@ fn theDeclaredFlagReachesTheIr() {
     expect(!single(functions.filter({ $0.name == "Shade" })).noContraction)
 }
 
-// Partial: the IR half of C#'s AnInstantiationKeepsTheDeclarationsFlag, whose
-// SPIR-V half (the instantiation's arithmetic decorated, its neighbour's not)
-// waits for phase 4. A generic's body is bound once and lowered per
+// A marked method of a generic struct is still marked in every
+// instantiation. A generic's body is bound once and lowered per
 // instantiation through a substitution, so the symbol lowering reads is a
-// substituted one; the C# checks the names, and this also checks the flag
-// the substituted symbol forwards.
+// substituted one. Asserted through SPIR-V, as the claim is about what the
+// instantiated body emits (and, beyond the C#, on the IR flag the substituted
+// symbol forwards).
 @test
-fn anInstantiationOfAMarkedMethodIsAModuleFunctionThatKeepsTheFlag() {
-    let irModule = lower("""
+fn anInstantiationKeepsTheDeclarationsFlag() async throws {
+    try skip(if: !validatorAvailable(), validatorMissing)
+    let source = """
         package A
 
         struct Box<T> {
@@ -84,9 +89,10 @@ fn anInstantiationOfAMarkedMethodIsAModuleFunctionThatKeepsTheFlag() {
             }
         }
 
-        """)
+        """
+    let irModule = lower(source)
 
-    // The open definition is emitted nowhere, and an instantiation of a
+    // The instrument first: the open definition is emitted nowhere, and an instantiation of a
     // struct's method is a module-level function, not the shader's.
     let names = irModule.functions.map({ $0.name })
 
@@ -95,4 +101,20 @@ fn anInstantiationOfAMarkedMethodIsAModuleFunctionThatKeepsTheFlag() {
 
     expect(findFunction(irModule, "Box_float_Fused").noContraction)
     expect(!findFunction(irModule, "Box_float_Free").noContraction)
+
+    let listing = await fragmentListing(source)
+    let marked = decorated(listing)
+
+    let fused = arithmetic(functionBody(listing, "Box_float_Fused"))
+    let free = arithmetic(functionBody(listing, "Box_float_Free"))
+
+    assertEqual(fused.count, 2)
+    assertEqual(free.count, 2)
+
+    for id in fused {
+        expectContains(id, marked)
+    }
+    for id in free {
+        expectDoesNotContain(id, marked)
+    }
 }

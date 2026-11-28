@@ -1,0 +1,223 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module LibraryTreeCodeGenTests
+
+// The tests of Vixen's LibraryTreeTests that read the generated GLSL of the
+// lowered library (the rest are tests/Raven.Lowering/LibraryTreeTests.sb,
+// whose helpers these take): a composed shading model or surface feature
+// reaches the pass, by what the pass's unit calls and samples. Each lowers
+// the whole library, most more than once, so in a debug build they are slow.
+
+import LibraryTreeTests
+import Raven.Binding
+import ReferenceTools
+import SemanticTestSupport
+import Sable.Collections
+import Sable.Testing
+
+// The two diffuse models are the harder half of this claim: every other model
+// changes what the pass adds (a second lobe, a rim, a wrap), so falling back
+// to the default would lose a whole term and show it; these two replace one
+// term with another of the same size, so that the unit differs from the
+// standard model's is the only thing that says the slot was taken.
+@test(arguments: ["AnisotropicShading", "ClearCoatShading", "SheenShading", "SubsurfaceShading", "HairShading", "CelShading", "OrenNayarShading", "BurleyShading"])
+fn everyShadingModelComposesIntoTheForwardPassAndReachesBothBackends(_ model: String) async throws {
+    try skip(if: !validatorAvailable(), validatorMissing)
+    let standard = forwardPlusSource(lowerTree(composition: [("shading", "StandardShading")]))
+    let irModule = lowerTree(composition: [("shading", model)])
+    let source = forwardPlusSource(irModule)
+
+    expect(standard != source, "the pass composed with \(model) is the StandardShading pass's text")
+    expectContains("Shade", source)
+
+    let mine = callees(source)
+    let theirs = callees(standard)
+
+    // The instrument: two empty sets are equal, so a `callees` that stopped
+    // matching anything fails here rather than quietly agreeing.
+    expect(mine.count > 40 && theirs.count > 40, "\(model)'s pass names \(mine.count) functions and StandardShading's names \(theirs.count), which is far too few for the forward pass -- so nothing was compared.")
+
+    var apart: String[>..] = []
+    for name in mine {
+        if !theirs.contains(name) {
+            apart.append(name)
+        }
+    }
+    for name in theirs {
+        if !mine.contains(name) {
+            apart.append(name)
+        }
+    }
+
+    // Comparing the text cannot see a model that shades like the default:
+    // one extra local renumbers every temporary after it (#1249).
+    expect(!apart.isEmpty, "the pass composed with \(model) calls exactly the functions StandardShading's pass calls. A model that shades like the default compiles, looks lit and is not the model the material asked for.")
+
+    try await passReachesBothBackends(irModule, "ForwardPlus")
+}
+
+@test(arguments: [("OrenNayarShading", "OrenNayar"), ("BurleyShading", "Burley")])
+fn aDiffuseModelReachesThePassThroughTheShadingModelThatSelectsIt(_ model: String, _ function: String) {
+    let standard = forwardPlusSource(lowerTree(composition: [("shading", "StandardShading")]))
+    let source = forwardPlusSource(lowerTree(composition: [("shading", model)]))
+
+    expectContains(function, source)
+    expectDoesNotContain(function, standard)
+}
+
+@test(arguments: ["StandardShading", "AnisotropicShading", "ClearCoatShading", "SheenShading"])
+fn everyShadingModelComposesIntoTheResolveAndReachesBothBackends(_ model: String) async throws {
+    try skip(if: !validatorAvailable(), validatorMissing)
+    let standard = resolveSource(lowerTree(composition: [("shading", "StandardShading")]))
+    let irModule = lowerTree(composition: [("shading", model)])
+    let source = resolveSource(irModule)
+
+    expectContains("Shade", source)
+
+    if model != "StandardShading" {
+        expect(standard != source, "the resolve composed with \(model) is the StandardShading resolve's text")
+    }
+
+    try await passReachesBothBackends(irModule, "VisibilityResolve")
+}
+
+@test
+fn theResolveSamplesWithGradientsAndTheForwardPassDoesNot() {
+    // Unqualified, as a permutation is one key across the compilation: the
+    // declaration is on MaterialTextures and every feature that inherits it
+    // reads the same value. A pass either has a quad or it does not.
+    let gradients = PermutationValues.parse(["UseAnalyticGradients=true"])
+
+    let resolve = resolveSource(lowerTree(gradients, composition: [("surface", "TexturedMetalRoughnessSurface"), ("shading", "StandardShading")]))
+    expectContains("textureGrad(", resolve)
+
+    // And off, which is every rasterized pass in the library.
+    let forward = forwardPlusSource(lowerTree(composition: [("surface", "TexturedMetalRoughnessSurface"), ("shading", "StandardShading")]))
+    expectDoesNotContain("textureGrad(", forward)
+    expectContains("texture(", forward)
+}
+
+@test(arguments: ["TexturedEmissiveSurface", "TexturedOpacitySurface", "TexturedMaterialLayersSurface"])
+fn aSamplingFeatureReachesTheForwardPassAsASample(_ feature: String) {
+    let source = forwardPlusSource(lowerTree(composition: [("surface", feature)]))
+
+    expectContains("texture(", source)
+}
+
+@test
+fn theLayeredSurfacesCountIsAPermutationTheCompilationHonours() {
+    let two = forwardPlusSource(lowerTree(PermutationValues.parse(["LayerCount=2"]), composition: [("surface", "TexturedMaterialLayersSurface")]))
+    let four = forwardPlusSource(lowerTree(PermutationValues.parse(["LayerCount=4"]), composition: [("surface", "TexturedMaterialLayersSurface")]))
+
+    expectContains("layers[2]", two)
+    expectDoesNotContain("layers[4]", two)
+
+    expectContains("layers[4]", four)
+    expectDoesNotContain("layers[2]", four)
+}
+
+@test
+fn thePaintedStacksAlphaChannelIsGatedOnADeclaredChannelCount() {
+    let four = forwardPlusSource(lowerTree(PermutationValues.parse(["LayerCount=4"]), composition: [("surface", "TexturedMaterialLayersSurface")]))
+
+    let painted = body(four, "TexturedMaterialLayersSurface_Painted")
+
+    // Inside the function, not merely in the unit: a uniform is emitted into
+    // the material block whether or not anything reads it.
+    expectContains("paintedChannels", painted)
+
+    // And the fourth channel is still reachable, so the guard is a gate
+    // rather than a removal. `channels`, not `splat`: the same chain reads the
+    // height map, so its parameter is named after what it is.
+    expectContains("channels.w", painted)
+}
+
+@test
+fn thePaintedStacksHeightBlendIsAPermutationThatFoldsItsSampleAway() {
+    let blended = forwardPlusSource(lowerTree(PermutationValues.parse(["LayerCount=4", "HeightBlended=true"]), composition: [("surface", "TexturedMaterialLayersSurface")]))
+    let plain = forwardPlusSource(lowerTree(PermutationValues.parse(["LayerCount=4"]), composition: [("surface", "TexturedMaterialLayersSurface")]))
+
+    let on = body(blended, "TexturedMaterialLayersSurface_Compute")
+    let off = body(plain, "TexturedMaterialLayersSurface_Compute")
+
+    // Inside `Compute`, not merely in the unit.
+    expectContains("heightIndex", on)
+    expectDoesNotContain("heightIndex", off)
+
+    // And the bias itself, the arithmetic rather than the sample: `Keyed`
+    // carries it, and the unblended variant's copy folds to the painted
+    // weight alone.
+    expectContains("heightContrast", body(blended, "TexturedMaterialLayersSurface_Keyed"))
+    expectDoesNotContain("heightContrast", body(plain, "TexturedMaterialLayersSurface_Keyed"))
+}
+
+// ---- Plumbing ---------------------------------------------------------------
+
+// The definition of a function in a unit: the line that names it with its
+// opening brace, to the line that closes it (a `}` at the start of a line).
+// C#'s Body, by lines: it took the text from the name, this the whole first
+// line.
+fn body(_ source: String, _ name: String) -> String {
+    let all = source.split("\n", omittingEmpty: false)
+    var start = -1
+    for (i, line) in all.enumerated() {
+        let pieces = line.split("\(name)(", omittingEmpty: false)
+        var opens = false
+        var j = 1
+        while j < pieces.count {
+            if pieces[j].contains("{") {
+                opens = true
+            }
+            j += 1
+        }
+        if opens {
+            start = i
+            break
+        }
+    }
+    require(start >= 0, "The emitted unit has no definition of '\(name)'.")
+
+    var end = -1
+    for i in (start + 1)..<all.count {
+        if all[i].hasPrefix("}") {
+            end = i
+            break
+        }
+    }
+    require(end > start, "'\(name)' is not closed in the emitted unit.")
+
+    var lines: String[>..] = []
+    for i in start..<end {
+        lines.append("\(all[i])")
+    }
+    return lines.joined(separator: "\n")
+}
+
+// Every name a unit calls or declares: each identifier followed, past any
+// white space, by `(`; a numeric literal is not a name. C#'s Callees.
+fn callees(_ glsl: String) -> Set<String> {
+    var found = Set<String>()
+    var current = ""
+    var candidate = ""
+    for c in glsl {
+        if c.isLetter || c.isDigit || c == '_' {
+            current += "\(c)"
+            candidate = ""
+        } else {
+            if !current.isEmpty {
+                candidate = current
+                current = ""
+            }
+            if c == '(' {
+                if !candidate.isEmpty && !candidate.first!.isDigit {
+                    found.insert(candidate)
+                }
+                candidate = ""
+            } else if !c.isWhitespace {
+                candidate = ""
+            }
+        }
+    }
+    return found
+}

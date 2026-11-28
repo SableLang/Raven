@@ -1,0 +1,161 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module InterpolationCodeGenTests
+
+// The code-generation half of Vixen's InterpolationTests (what binds and
+// lowers is tests/Raven.Lowering/InterpolationTests.sb): the asymmetry of the
+// two backends. SPIR-V decorates the fragment input only, as a stage is its
+// own module and the decoration says how a value is received; GLSL is linked
+// as one program, so both ends say the same word or the program does not
+// link. A test of one backend would pass with the other emitting a link
+// error, so both are asserted.
+
+import Raven.Binding
+import Raven.CodeGen
+import Raven.CodeGen.Glsl
+import Raven.CodeGen.Spirv
+import Raven.Diagnostics
+import Raven.IR
+import LoweringTestSupport
+import ReferenceTools
+import SemanticTestSupport
+import SpirvTestSupport
+import Sable.Testing
+
+/// One shader carrying all four modes, so every assertion reads the same
+/// source.
+let source = """
+    package A
+
+    shader Lit {
+        [Interpolation("noperspective")] stream var screenUv: float2
+        [Interpolation("flat")] stream var faceTint: float3
+        [Interpolation("centroid")] stream var edgeSafe: float4
+        stream var normalWS: float3
+
+        [VertexShader]
+        func Vertex([Semantic("POSITION")] position: float3): float4 {
+            screenUv = float2(position.x, position.y)
+            faceTint = float3(1f, 0f, 0f)
+            edgeSafe = float4(position.x, position.y, 0f, 1f)
+            normalWS = float3(0f, 1f, 0f)
+            return float4(position.x, position.y, position.z, 1f)
+        }
+
+        [FragmentShader]
+        func Shade(): float4 {
+            return float4(screenUv.x, faceTint.y, edgeSafe.z, normalWS.y)
+        }
+    }
+
+    """
+
+fn glslFor(_ irModule: IrModule, _ stage: ShaderStage) -> String {
+    let bag = DiagnosticBag()
+    let generated = GlslBackend().generate(irModule, bag)
+    expectDoesNotContain(bag.toArray(), { $0.isError })
+    return single(generated.filter({ $0.stage == stage })).code
+}
+
+fn spirvFor(_ irModule: IrModule, _ stage: ShaderStage) async -> String {
+    let bag = DiagnosticBag()
+    let generated = SpirvBackend().generate(irModule, bag)
+    expectDoesNotContain(bag.toArray(), { $0.isError })
+    let unit = single(generated.filter({ $0.stage == stage }))
+    await validate(unit)
+    return unit.code
+}
+
+// --- GLSL: both ends ---------------------------------------------------------
+
+/// GLSL qualifies the consuming and the producing declaration with the same
+/// word: a linked program whose halves disagree about an interpolation
+/// qualifier does not link.
+@test
+fn glslQualifiesBothEndsWithTheDeclaredWord() {
+    let irModule = lower(source)
+    let fragment = glslFor(irModule, .Fragment)
+    let vertex = glslFor(irModule, .Vertex)
+
+    expectContains("noperspective in vec2 in_screenUv;", fragment)
+    expectContains("noperspective out vec2 out_screenUv;", vertex)
+
+    expectContains("flat in vec3 in_faceTint;", fragment)
+    expectContains("flat out vec3 out_faceTint;", vertex)
+
+    expectContains("centroid in vec4 in_edgeSafe;", fragment)
+    expectContains("centroid out vec4 out_edgeSafe;", vertex)
+}
+
+/// A stream that asked for nothing takes no qualifier at either end: an
+/// emitter that qualified every varying would satisfy the test above.
+/// `smooth` is GLSL's default, so the word is not written.
+@test
+fn aStreamThatAskedForNothingTakesNoQualifier() {
+    let irModule = lower(source)
+
+    expectContains("in vec3 in_normalWS;", glslFor(irModule, .Fragment))
+    expectDoesNotContain("smooth", glslFor(irModule, .Fragment))
+    expectDoesNotContain("flat in vec3 in_normalWS", glslFor(irModule, .Fragment))
+    expectDoesNotContain("flat out vec3 out_normalWS", glslFor(irModule, .Vertex))
+}
+
+// --- SPIR-V: the receiving end only ------------------------------------------
+
+/// SPIR-V decorates the fragment input and leaves the vertex output bare: a
+/// decoration says how a value is received. spirv-val runs over both
+/// modules, so a decoration on the wrong side fails as an invalid module.
+@test
+fn spirvDecoratesOnlyTheFragmentInput() async throws {
+    try skip(if: !validatorAvailable(), validatorMissing)
+    let irModule = lower(source)
+    let fragment = await spirvFor(irModule, .Fragment)
+    let vertex = await spirvFor(irModule, .Vertex)
+
+    expectContains("OpDecorate \(idNamed(fragment, "in_screenUv")) NoPerspective", fragment)
+    expectContains("OpDecorate \(idNamed(fragment, "in_faceTint")) Flat", fragment)
+    expectContains("OpDecorate \(idNamed(fragment, "in_edgeSafe")) Centroid", fragment)
+
+    // The stream that asked for nothing takes a Location and nothing else,
+    // named one mode at a time, as every located variable has a Location.
+    let bare = idNamed(fragment, "in_normalWS")
+    for mode in ["NoPerspective", "Flat", "Centroid"] {
+        expectDoesNotContain("OpDecorate \(bare) \(mode)", fragment)
+    }
+
+    expectDoesNotContain("NoPerspective", vertex)
+    expectDoesNotContain("Centroid", vertex)
+}
+
+// --- The other declaration a varying can be ----------------------------------
+
+/// A fragment entry point's own parameter carries the attribute too: a
+/// varying that arrives as a parameter is no less a varying.
+@test
+fn aFragmentParameterCarriesItToo() async throws {
+    try skip(if: !validatorAvailable(), validatorMissing)
+    let irModule = lower(
+        """
+        package A
+
+        shader Lit {
+            [VertexShader]
+            func Vertex([Semantic("POSITION")] position: float3): float4 {
+                return float4(position.x, position.y, position.z, 1f)
+            }
+
+            [FragmentShader]
+            func Shade([Interpolation("noperspective")] uv: float2): float4 {
+                return float4(uv.x, uv.y, 0f, 1f)
+            }
+        }
+
+        """
+    )
+
+    expectContains("noperspective in vec2 in_uv;", glslFor(irModule, .Fragment))
+
+    let fragment = await spirvFor(irModule, .Fragment)
+    expectContains("OpDecorate \(idNamed(fragment, "in_uv")) NoPerspective", fragment)
+}

@@ -1,0 +1,174 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module RayQueryCodeGenTests
+
+// The code-generation half of Vixen's RayQueryTests (what lowers is
+// tests/Raven.Lowering/RayQueryTests.sb): an acceleration structure traced
+// from a compute stage, in GLSL (`GL_EXT_ray_query`, through an injected
+// helper) and SPIR-V (`SPV_KHR_ray_query`, which moves the module to 1.4).
+
+import CodeGenTestSupport
+import ReferenceTools
+import SemanticTestSupport
+import SpirvTestSupport
+import Sable.Testing
+
+let probe = """
+    package A
+
+    shader Probe {
+        [PerFrame] var scene: AccelerationStructure
+
+        [Format("rgba32f")] var target: RWTexture2D<float4>
+
+        [ComputeShader(8, 8, 1)]
+        func Main([Semantic("SV_DispatchThreadID")] id: uint3) {
+            val answer = scene.Trace(float3(0f, 0f, 0f), 0f, float3(0f, 0f, 1f), 100f)
+            target.Store(int2(int(id.x), int(id.y)), answer)
+        }
+    }
+
+    """
+
+let tracedJobs = """
+    package A
+
+    shader TracedJobs {
+        [PerFrame] var scene: AccelerationStructure
+
+        var jobs: RWBuffer<float4>
+
+        var hits: RWBuffer<int>
+
+        [Format("rgba32f")] var target: RWTexture2D<float4>
+
+        [ComputeShader(8, 8, 1)]
+        func Main([Semantic("SV_DispatchThreadID")] id: uint3) {
+            val job = jobs[int(id.x)]
+            val answer = scene.Trace(job.xyz, 0f, float3(0f, 0f, 1f), job.w)
+            jobs[int(id.x)] = answer
+
+            if (answer.w > 0f) {
+                atomicAdd(hits[0], 1)
+            }
+
+            target.Store(int2(int(id.x), int(id.y)), answer)
+        }
+    }
+
+    """
+
+let plain = """
+    package A
+
+    shader Plain {
+        [Format("rgba32f")] var target: RWTexture2D<float4>
+
+        [ComputeShader(8, 8, 1)]
+        func Main([Semantic("SV_DispatchThreadID")] id: uint3) {
+            target.Store(int2(int(id.x), int(id.y)), float4(0f, 0f, 0f, 1f))
+        }
+    }
+
+    """
+
+@test
+fn glslDeclaresTheExtensionAndTracesThroughTheInjectedHelper() {
+    let unit = single(generateClean(probe))
+
+    // glslang only admits rayQueryEXT from 4.60, so a tracing unit states at
+    // least that.
+    expectContains("#version 460", unit.code)
+    expectContains("#extension GL_EXT_ray_query : require", unit.code)
+    expectContains("accelerationStructureEXT", unit.code)
+    expectContains("rayQueryInitializeEXT", unit.code)
+
+    // The helper owns the query object, is defined once, and every Trace goes
+    // through it.
+    expectContains("vec4 vx_traceRayQuery(accelerationStructureEXT", unit.code)
+    expectContains("vx_traceRayQuery(scene,", unit.code)
+
+    // The contract's constants, spelled in the helper: opaque geometry, every
+    // instance.
+    expectContains("gl_RayFlagsOpaqueEXT, 0xffu", unit.code)
+}
+
+@test
+fn aRealFrontEndAcceptsTheTracedGlsl() async throws {
+    try skip(if: !oracleAvailable(), oracleMissing)
+    for unit in generateClean(probe) {
+        // glslToSpirv targets Vulkan 1.2 for a unit that declares
+        // GL_EXT_ray_query.
+        let spirv = await glslToSpirv(unit.code, unit.stage)
+        expect((spirv?.count ?? 0) > 0, "\(unit.name) compiled to no SPIR-V")
+    }
+}
+
+@test
+fn spirvDeclaresTheCapabilityAndMovesTheHeaderTo1_4() async throws {
+    try skip(if: !validatorAvailable(), validatorMissing)
+    // `one` validates through spirv-val, which picks the 1.4 target
+    // environment off the header word.
+    let unit = await one(probe)
+
+    expectContains("OpCapability RayQueryKHR", unit.code)
+    expectContains("OpExtension \"SPV_KHR_ray_query\"", unit.code)
+    expectContains("OpTypeAccelerationStructureKHR", unit.code)
+    expectContains("OpTypeRayQueryKHR", unit.code)
+
+    // The synthesized traversal: initialize, the proceed loop, the committed
+    // read, and the phi that joins hit with miss.
+    expectContains("OpRayQueryInitializeKHR", unit.code)
+    expectContains("OpRayQueryProceedKHR", unit.code)
+    expectContains("OpRayQueryGetIntersectionTypeKHR", unit.code)
+    expectContains("OpRayQueryGetIntersectionTKHR", unit.code)
+    expectContains("OpRayQueryGetIntersectionPrimitiveIndexKHR", unit.code)
+    expectContains("OpRayQueryGetIntersectionInstanceIdKHR", unit.code)
+    expectContains("OpPhi", unit.code)
+
+    // SPV_KHR_ray_query requires SPIR-V 1.4, and only the modules that use it
+    // move.
+    let binary = require(unit.binary)
+    assertEqual(versionWord(binary), 0x00010400 as U32)
+}
+
+@test
+fn aTracedStorageBufferBecomesABlockInStorageBufferStorage() async throws {
+    try skip(if: !validatorAvailable(), validatorMissing)
+    // `one` validates at vulkan1.1spv1.4, picked off the header: the referee
+    // that rejects BufferBlock in a 1.4 module.
+    let unit = await one(tracedJobs)
+
+    expectContains("OpCapability RayQueryKHR", unit.code)
+    let binary = require(unit.binary)
+    assertEqual(versionWord(binary), 0x00010400 as U32)
+
+    // The 1.3+ spelling, forced by the version ray query forces.
+    expectDoesNotContain("BufferBlock", unit.code)
+    expectContains("OpTypePointer StorageBuffer", unit.code)
+
+    // The storage image is untouched by the version split, and an atomic
+    // through the relocated storage class is still an atomic.
+    expectContains("OpImageWrite", unit.code)
+    expectContains("OpAtomicIAdd", unit.code)
+}
+
+@test
+fn aRealFrontEndAcceptsTheTracedBufferGlsl() async throws {
+    try skip(if: !oracleAvailable(), oracleMissing)
+    for unit in generateClean(tracedJobs) {
+        let spirv = await glslToSpirv(unit.code, unit.stage)
+        expect((spirv?.count ?? 0) > 0, "\(unit.name) compiled to no SPIR-V")
+    }
+}
+
+@test
+fn aShaderWithoutRayQueryKeepsThe1_0Header() async throws {
+    try skip(if: !validatorAvailable(), validatorMissing)
+    let unit = await one(plain)
+
+    let binary = require(unit.binary)
+    assertEqual(versionWord(binary), 0x00010000 as U32)
+    expectDoesNotContain("RayQueryKHR", unit.code)
+}

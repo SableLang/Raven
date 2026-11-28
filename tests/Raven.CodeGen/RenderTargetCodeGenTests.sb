@@ -1,0 +1,154 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module RenderTargetCodeGenTests
+
+// The code-generation tests of Vixen's RenderTargetTests (what lowers is
+// tests/Raven.Lowering/RenderTargetTests.sb, whose sources these take): a
+// fragment stage's returned struct is one output a member, taken apart from
+// one call; a vertex stage's aggregate and a target no location can carry are
+// refused (RVN4001, the backends').
+
+import CodeGenTestSupport
+import ReferenceTools
+import RenderTargetTests
+import SemanticTestSupport
+import SpirvTestSupport
+import Sable.Testing
+
+// How many times a piece occurs in a text.
+fn occurrences(_ piece: String, _ text: String) -> Int {
+    return text.split(piece, omittingEmpty: false).count - 1
+}
+
+@test
+fn glslDeclaresOneOutPerTargetAndDestructuresOnce() {
+    let unit = single(generateClean(gBuffer))
+
+    expectContains("layout(location = 0) out vec4 out_albedo;", unit.code)
+    expectContains("layout(location = 1) out vec4 out_normal;", unit.code)
+    expectContains("layout(location = 2) out vec4 out_material;", unit.code)
+
+    // One call, not one per target: calling per target would run the shader
+    // body three times.
+    assertEqual(occurrences("Fragment(in_normalWS)", unit.code), 1)
+    expectContains("out_material = _targets.material;", unit.code)
+}
+
+@test
+fn spirvExtractsEachMemberFromOneCall() async throws {
+    try skip(if: !validatorAvailable(), validatorMissing)
+    let listing = await disassemble((await one(gBuffer)).binary!)
+
+    assertEqual(occurrences("OpCompositeExtract", listing), 3)
+    assertEqual(occurrences("OpFunctionCall", listing), 1)
+
+    for location in ["Location 0", "Location 1", "Location 2"] {
+        expectContains(location, listing)
+    }
+}
+
+@test(arguments: ["glsl", "spirv"])
+fn anAggregateReturnFromAVertexStageIsStillRefused(_ target: String) {
+    let reported = generate(
+        """
+        package A
+
+        struct Varyings {
+            var position: float4
+            var uv: float2
+        }
+
+        shader S {
+            [VertexShader]
+            func Vertex(p: float3): Varyings {
+                var v: Varyings
+                v.position = float4(p, 1)
+                v.uv = float2(0, 0)
+                return v
+            }
+        }
+
+        """,
+        target
+    ).diagnostics
+
+    expectContains(reported, { $0.id == "RVN4001" && $0.isError })
+}
+
+@test(arguments: ["glsl", "spirv"])
+fn aTargetOfATypeNoLocationCanCarryIsRefused(_ target: String) {
+    let reported = generate(
+        """
+        package A
+
+        struct Targets {
+            var colour: float4
+            var visible: bool
+        }
+
+        shader S {
+            [FragmentShader]
+            func Fragment(): Targets {
+                var t: Targets
+                t.colour = float4(1, 1, 1, 1)
+                t.visible = true
+                return t
+            }
+        }
+
+        """,
+        target
+    ).diagnostics
+
+    expectContains(reported, { $0.id == "RVN4001" && $0.isError })
+}
+
+@test
+fn glslForTheFoldedVariantDeclaresOnlyTheWrittenTarget() {
+    let unit = single(generateClean(gated))
+
+    expectContains("layout(location = 0) out vec4 out_color;", unit.code)
+    expectDoesNotContain("out_normal", unit.code)
+}
+
+/// Partial: the reflection's locations (`[0, 2]`) wait for ReflectionBuilder
+/// (phase 5); the GLSL half is here.
+@test
+fn aPrunedTargetLeavesAHoleRatherThanRenumbering() {
+    let unit = single(
+        generateClean(
+            """
+            package A
+
+            struct Holes {
+                var color: float4
+                var extra: float4
+                var normal: float4
+            }
+
+            shader S {
+                [Permutation] val Extra: bool = false
+
+                [FragmentShader]
+                func Fragment(normalWS: float3): Holes {
+                    var t: Holes
+                    t.color = float4(1f, 0f, 0f, 1f)
+
+                    if (Extra) {
+                        t.extra = float4(0f, 1f, 0f, 1f)
+                    }
+
+                    t.normal = float4(normalWS, 1f)
+                    return t
+                }
+            }
+
+            """
+        )
+    )
+
+    expectContains("layout(location = 0) out vec4 out_color;", unit.code)
+    expectContains("layout(location = 2) out vec4 out_normal;", unit.code)
+    expectDoesNotContain("out_extra", unit.code)
+}

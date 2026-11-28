@@ -1,0 +1,113 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module SampleGradCodeGenTests
+
+// The code-generation half of Vixen's SampleGradTests (the binding half is
+// tests/Raven.Binding/SampleGradTests.sb): `SampleGrad`, sampling with
+// stated gradients, reaches GLSL as `textureGrad` and SPIR-V as an explicit
+// sample with the Grad operand.
+
+import CodeGenTestSupport
+import ReferenceTools
+import SemanticTestSupport
+import SpirvTestSupport
+import Sable.Testing
+
+let resolve = """
+    package A
+
+    shader S {
+        var albedo: Texture2D
+        var linear: Sampler
+
+        [FragmentShader]
+        func Fragment(uv: float2, dx: float2, dy: float2): float4 {
+            return albedo.SampleGrad(linear, uv, dx, dy)
+        }
+    }
+
+    """
+
+let compute = """
+    package A
+
+    shader S {
+        var albedo: Texture2D
+        var linear: Sampler
+        var output: RWBuffer<float4>
+
+        [ComputeShader(64, 1, 1)]
+        func Main([Semantic("SV_DispatchThreadID")] id: uint3) {
+            val uv = float2(float(id.x), float(id.y)) * 0.01f
+            output[int(id.x)] = albedo.SampleGrad(linear, uv, float2(0.01f, 0f), float2(0f, 0.01f))
+        }
+    }
+
+    """
+
+@test
+fn gradientsReachGlslAsTextureGrad() {
+    let unit = single(generateClean(resolve))
+
+    expectContains("textureGrad(sampler2D(albedo, linear)", unit.code)
+
+    // Neither of the other two forms: an implicit sample would take the
+    // quad's derivatives and an explicit level would throw the anisotropy
+    // away.
+    expectDoesNotContain("textureLod(", unit.code)
+    expectDoesNotContain("texture(sampler2D", unit.code)
+}
+
+@test
+fn bothGradientsReachGlslInOrder() {
+    let unit = single(generateClean(resolve))
+
+    // `uv`, `dx`, `dy` are loaded in declaration order, so the three ids in
+    // the call say which argument went where: an x/y swap would read `_4, _3`.
+    expectContains("textureGrad(sampler2D(albedo, linear), _2, _3, _4)", unit.code)
+    expectContains("vec4 Fragment(vec2 uv, vec2 dx, vec2 dy)", unit.code)
+}
+
+@test
+fn gradientsReachSpirvAsTheGradImageOperand() async throws {
+    try skip(if: !validatorAvailable(), validatorMissing)
+    let listing = await disassemble((await one(resolve)).binary!)
+
+    // Grad is image-operands bit 2, exclusive with Lod: the reason this is a
+    // third instruction shape rather than a fourth operand on SampleLevel.
+    expectContains("OpImageSampleExplicitLod", listing)
+    expectContains("Grad", listing)
+    expectDoesNotContain(" Lod ", listing)
+}
+
+@test
+fn aComputeStageMaySampleWithStatedGradients() async throws {
+    try skip(if: !validatorAvailable(), validatorMissing)
+    let listing = await disassemble((await one(compute)).binary!)
+
+    expectContains("OpImageSampleExplicitLod", listing)
+    expectDoesNotContain("OpImageSampleImplicitLod", listing)
+}
+
+@test(arguments: ["glsl", "spirv"])
+fn samplingACubeAndAVolumeByGradientGenerates(_ target: String) {
+    _ = generateClean(
+        """
+        package A
+
+        shader S {
+            var volume: Texture3D
+            val sky: TextureCube
+            var linear: Sampler
+
+            [FragmentShader]
+            func Fragment(uvw: float3, dx: float3, dy: float3): float4 {
+                return volume.SampleGrad(linear, uvw, dx, dy) + sky.SampleGrad(linear, uvw, dx, dy)
+            }
+        }
+
+        """,
+        target
+    )
+}

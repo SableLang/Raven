@@ -7,29 +7,39 @@ module LibraryTreeTests
 // round-trips, the library binds as one compilation, and what the lowered
 // library holds. That the whole library lowers as the C# compiler lowers it,
 // in 35 variants, is tests/Raven.Lowering/IrSnapshotTests.sb; these are the
-// C# tests that assert on the IR of the lowered library (several partial:
-// the IR half of a test that then generates GLSL and SPIR-V).
+// C# tests that assert on the lowered library, and then on what both
+// backends make of it: every GLSL unit through the GLSL compiler, every
+// SPIR-V unit through spirv-val (skipped, with the reason, where either is
+// missing). Each lowers the whole library at least once, so in a debug build
+// they are slow.
 //
-// Not here: the tests that need .rvnlib references or LibraryBuilder (phase
-// 5: everyExportedLibraryFileExportsToARvnlib, aShaderCompilesAgainstThe
-// LibraryThroughReferences, aFunctionReachedThroughSeveralReferencesIsEmitted
-// Once, unreachedLibraryFunctionsAreNotEmitted, aReferencedLibraryFunction
-// LowersToWhatItsSourceDid), and those that read only the generated GLSL
-// (phase 4: everyShadingModelComposesIntoTheForwardPassAndReachesBothBackends,
+// The tests that read only the generated GLSL
+// (everyShadingModelComposesIntoTheForwardPassAndReachesBothBackends,
 // aDiffuseModelReachesThePassThroughTheShadingModelThatSelectsIt,
 // every_shading_model_composes_into_the_resolve_and_reaches_both_backends,
 // the_resolve_samples_with_gradients_and_the_forward_pass_does_not,
 // a_sampling_feature_reaches_the_forward_pass_as_a_sample,
 // the_layered_surfaces_count_is_a_permutation_the_compilation_honours, and
-// the painted stack's two).
+// the painted stack's two) are tests/Raven.CodeGen/LibraryTreeCodeGenTests.sb,
+// through this file's helpers.
+//
+// Not yet: the tests that need .rvnlib references or LibraryBuilder (phase
+// 5: everyExportedLibraryFileExportsToARvnlib, aShaderCompilesAgainstThe
+// LibraryThroughReferences, aFunctionReachedThroughSeveralReferencesIsEmitted
+// Once, unreachedLibraryFunctionsAreNotEmitted, aReferencedLibraryFunction
+// LowersToWhatItsSourceDid).
 
+import CodeGenTestSupport
 import Raven.Binding
+import Raven.CodeGen
+import Raven.CodeGen.Targets
 import Raven.Diagnostics
 import Raven.IR
 import Raven.Lowering
 import Raven.Parsing
 import LoweringTestSupport
 import RavenTestSupport
+import ReferenceTools
 import SemanticTestSupport
 import Sable.Testing
 
@@ -82,9 +92,9 @@ fn theWholeLibraryBindsAsOneCompilation() {
 ///         unit test's.
 ///     </para>
 /// </remarks>
-// Partial: what the module holds; generating each entry point for both backends waits for phase 4.
 @test
-fn everyShippedShaderLowers() {
+fn everyShippedShaderReachesBothBackends() async throws {
+    try skip(if: !validatorAvailable(), validatorMissing)
     let irModule = lowerTree()
 
     // Sanity: the tree really does contain the passes, so a refactor that stopped finding files
@@ -99,6 +109,8 @@ fn everyShippedShaderLowers() {
         entryPoints += shader.entryPoints.count
     }
     expect(entryPoints >= 20, "Only \(entryPoints) entry points across the library.")
+
+    try await reachesBothBackends(irModule, entryPoints)
 }
 
 /// <summary>
@@ -119,9 +131,9 @@ fn everyShippedShaderLowers() {
 ///         asking for by name.
 ///     </para>
 /// </remarks>
-// Partial: the IR; the backends wait for phase 4.
 @test
-fn theClusteredVariantSharesTheCullingPasssLayout() {
+fn theClusteredVariantReachesBothBackendsAndSharesTheCullingPasssLayout() async throws {
+    try skip(if: !validatorAvailable(), validatorMissing)
     let irModule = lowerTree(PermutationValues.parse(["UseClusteredLights=true"]))
 
     let written = single(findShader(irModule, "ClusterCulling").bindings.filter({ $0.name == "clusters" }))
@@ -136,6 +148,8 @@ fn theClusteredVariantSharesTheCullingPasssLayout() {
     // The clustered loop is emitted and the uniform-array one is not, which is the permutation
     // doing its job rather than a branch surviving into the variant.
     _ = single(findShader(irModule, "ForwardPlus").functions.filter({ $0.name.contains("Clustered") }))
+
+    try await reachesBothBackends(irModule)
 }
 
 /// <summary>
@@ -155,10 +169,11 @@ fn theClusteredVariantSharesTheCullingPasssLayout() {
 ///         backends" would also be true of a variant that quietly stopped writing anything.
 ///     </para>
 /// </remarks>
-// Partial: the IR; the backends wait for phase 4.
 @test(arguments: [("Mode=0", "FirstStep=true"), ("Mode=0", "FirstStep=false"), ("Mode=1", "FirstStep=false")])
-fn everyAutoExposureModeLowersWithTheBindingsItWrites(_ mode: String, _ firstStep: String) {
-    let shader = findShader(lowerTree(PermutationValues.parse([mode, firstStep])), "AutoExposure")
+fn everyAutoExposureModeReachesBothBackends(_ mode: String, _ firstStep: String) async throws {
+    try skip(if: !validatorAvailable(), validatorMissing)
+    let irModule = lowerTree(PermutationValues.parse([mode, firstStep]))
+    let shader = findShader(irModule, "AutoExposure")
 
     if mode == "Mode=1" {
         // The adaptation step is the one that outlives the frame: a storage buffer the next
@@ -168,6 +183,7 @@ fn everyAutoExposureModeLowersWithTheBindingsItWrites(_ mode: String, _ firstSte
     }
 
     expect(shader.bindings.contains(where: { $0.kind == IrBindingKind.StorageImage }))
+    try await reachesBothBackends(irModule)
 }
 
 /// <summary>
@@ -187,14 +203,30 @@ fn everyAutoExposureModeLowersWithTheBindingsItWrites(_ mode: String, _ firstSte
 ///         shadow map is precisely the drift keeping them apart is meant to catch.
 ///     </para>
 /// </remarks>
-// Partial: the IR; the backends wait for phase 4.
 @test
-fn theCutoutPassesDiscardWithAlphaTestingOn() {
+fn theCutoutPassesReachBothBackendsWithAlphaTestingOn() async throws {
+    try skip(if: !validatorAvailable(), validatorMissing)
     let irModule = lowerTree(PermutationValues.parse(["AlphaTested=true"]))
 
     for name in ["DepthOnly", "ShadowCaster"] {
         let fragment = single(findShader(irModule, name).entryPoints.filter({ $0.stage == ShaderStage.Fragment }))
         expect(fragment.function.discards, "\(name)'s cutout did not survive lowering.")
+    }
+
+    for target in ["glsl", "spirv"] {
+        let bag = DiagnosticBag()
+        let generated = TargetBackends.create(target)!.generate(irModule, bag)
+
+        let errors = bag.toArray().filter({ $0.isError })
+        expect(errors.isEmpty, "The alpha-tested library does not reach \(target):\n\(listing(errors))")
+
+        if target == "spirv" {
+            for unit in generated {
+                await validate(unit)
+            }
+        } else {
+            try await glslCompiles(generated)
+        }
     }
 }
 
@@ -216,10 +248,11 @@ fn theCutoutPassesDiscardWithAlphaTestingOn() {
 ///         asking for by name, and the same defect that found.
 ///     </para>
 /// </remarks>
-// Partial: the IR; the backends wait for phase 4.
 @test
-fn theClusterTraversalVariantOwnsTheSharedMemory() {
-    let culling = findShader(lowerTree(PermutationValues.parse(["Clusters=true"])), "Culling")
+fn theClusterTraversalVariantReachesBothBackendsAndOwnsTheSharedMemory() async throws {
+    try skip(if: !validatorAvailable(), validatorMissing)
+    let traversal = lowerTree(PermutationValues.parse(["Clusters=true"]))
+    let culling = findShader(traversal, "Culling")
 
     let shared = single(culling.entryPoints).sharedVariables
     assertEqual(shared.map({ $0.name }), ["queue", "pushed", "taken", "overflowed"])
@@ -229,8 +262,10 @@ fn theClusterTraversalVariantOwnsTheSharedMemory() {
     expect(culling.bindings.contains(where: { $0.name == "visible" && $0.isWritable }))
     expect(culling.bindings.contains(where: { $0.name == "requests" && $0.isWritable }))
 
+    try await reachesBothBackends(traversal)
+
     // And the object variant carries none of it: the branch is folded before lowering, so the
-    // shared declarations are unreachable and no entry point declares them.
+    // shared declarations are unreachable and no unit declares them.
     let objects = findShader(lowerTree(), "Culling")
     expectEmpty(single(objects.entryPoints).sharedVariables)
 }
@@ -252,10 +287,24 @@ fn theClusterTraversalVariantOwnsTheSharedMemory() {
 ///         library still compiles when nothing does.
 ///     </para>
 /// </remarks>
-// Partial: the sources; what the resolve's GLSL reaches waits for phase 4.
 @test
-fn theForwardPassAndTheResolveDeclareOneIrradianceSlot() {
-    // The forward pass reaches it through the same slot name, which is what makes the two
+fn theResolveTakesItsIrradianceFromTheSlotTheForwardPassUses() {
+    let source = resolveSource(lowerTree(PermutationValues.parse(["UseIrradianceField=true"])))
+
+    // The resolve's own override, emitted: the thing that was missing. Its bindings alone prove
+    // nothing, as a composed shader's uniforms attach to the shader declaring the slot whether or
+    // not anything reaches it.
+    expectContains("VisibilityResolve_SampleIrradiance", source)
+
+    // And what it reaches is the field's own lookup, from `IrradianceFieldProbes`: the shader
+    // the library composition binds the slot to, not something this file wrote.
+    expectContains("IrradianceSample Sample(", source)
+
+    // With the permutation off it is gone entirely, so the ambient term costs a variant that has
+    // no field nothing.
+    expectDoesNotContain("VisibilityResolve_SampleIrradiance", resolveSource(lowerTree()))
+
+    // And the forward pass reaches it through the same slot name, which is what makes the two
     // one decision rather than two that agree.
     for pass in ["ForwardPlus.rvn", "VisibilityResolve.rvn"] {
         expectContains("compose val irradiance: IIrradianceSource", readFile("Library/Pipeline/\(pass)"))
@@ -312,9 +361,9 @@ fn aCompositionThatNamesNoOptionalSlotStillCompilesTheLibrary() {
 ///         bindings; see <see cref="ComposeInterfaceTests" /> for the defect itself.
 ///     </para>
 /// </remarks>
-// Partial: the IR; the backends wait for phase 4.
 @test(arguments: ["MetalRoughnessSurface", "SpecularGlossinessSurface", "NormalMapSurface", "EmissiveSurface", "OcclusionSurface", "AnisotropySurface", "ClearCoatSurface", "ClearCoatNormalMapSurface", "SheenSurface", "SubsurfaceSurface"])
-fn everyMaterialFeatureComposesByReferenceUnderItsOwnName(_ feature: String) {
+fn everyMaterialFeatureComposesAndReachesBothBackends(_ feature: String) async throws {
+    try skip(if: !validatorAvailable(), validatorMissing)
     let irModule = lowerMaterial(feature)
 
     // The contract really is by-reference all the way to the IR, which is why `inout` exists.
@@ -332,6 +381,20 @@ fn everyMaterialFeatureComposesByReferenceUnderItsOwnName(_ feature: String) {
     // them so two features with a `strength` stay distinguishable.
     let forward = findShader(irModule, "Forward")
     expect(forward.bindings.contains(where: { $0.name.hasPrefix(feature + ".") }))
+
+    for target in ["glsl", "spirv"] {
+        let bag = DiagnosticBag()
+        let generated = TargetBackends.create(target)!.generate(irModule, bag)
+
+        let errors = bag.toArray().filter({ $0.isError })
+        expect(errors.isEmpty, listing(errors))
+
+        if target == "spirv" {
+            for unit in generated.filter({ $0.name.hasPrefix("Forward") }) {
+                await validate(unit)
+            }
+        }
+    }
 }
 
 /// <summary>
@@ -366,9 +429,9 @@ fn aShadingModelsParametersReachThePass(_ model: String, _ parameter: String) {
 ///         types it was reached through, and the chain is part of that path.
 ///     </para>
 /// </remarks>
-// Partial: the IR; the backends wait for phase 4.
 @test
-fn severalFeaturesComposeThroughTheChainUnderTheirOwnNames() {
+fn severalFeaturesComposeThroughTheChainUnderTheirOwnNames() async throws {
+    try skip(if: !validatorAvailable(), validatorMissing)
     let irModule = lowerTree(composition: [("surface", "CompositeSurface"), ("first", "MetalRoughnessSurface"), ("second", "NormalMapSurface"), ("third", "EmissiveSurface")])
 
     let names = findShader(irModule, "ForwardPlus").bindings.map({ $0.name })
@@ -380,6 +443,8 @@ fn severalFeaturesComposeThroughTheChainUnderTheirOwnNames() {
     // The slots the material did not use contributed nothing — which is what makes one chain
     // able to stand in for every length.
     expect(!names.contains(where: { $0.contains("IdentitySurface") }))
+
+    try await passReachesBothBackends(irModule, "ForwardPlus")
 }
 
 /// <summary>
@@ -391,14 +456,16 @@ fn severalFeaturesComposeThroughTheChainUnderTheirOwnNames() {
 ///     have one base colour. The permutation is what keeps that from costing anything — a
 ///     two-layer material's block holds two layers, not the maximum anyone might use.
 /// </remarks>
-// Partial: the IR; the backends wait for phase 4.
 @test(arguments: [2, 4])
-fn aLayeredMaterialSizesItsLayersByPermutation(_ count: Int) {
+fn aLayeredMaterialSizesItsLayersByPermutation(_ count: Int) async throws {
+    try skip(if: !validatorAvailable(), validatorMissing)
     let irModule = lowerTree(PermutationValues.parse(["LayerCount=\(count)"]), composition: [("surface", "MaterialLayersSurface")])
 
     let names = findShader(irModule, "ForwardPlus").bindings.map({ $0.name })
 
     expect(names.contains(where: { $0.contains("MaterialLayersSurface.layers") }))
+
+    try await passReachesBothBackends(irModule, "ForwardPlus")
 }
 
 /// <summary>
@@ -410,9 +477,9 @@ fn aLayeredMaterialSizesItsLayersByPermutation(_ count: Int) {
 ///     metal-roughness layers would be one set of parameters read twice. This asserts the case
 ///     that works; <c>MaterialCompilerTests</c> asserts the engine refuses the one that does not.
 /// </remarks>
-// Partial: the IR; the backends wait for phase 4.
 @test
-fn aBlendOfTwoDifferentSurfacesComposesUnderBothNames() {
+fn aBlendOfTwoDifferentSurfacesReachesBothBackends() async throws {
+    try skip(if: !validatorAvailable(), validatorMissing)
     let irModule = lowerTree(composition: [("surface", "BlendSurface"), ("under", "MetalRoughnessSurface"), ("over", "SpecularGlossinessSurface")])
 
     let names = findShader(irModule, "ForwardPlus").bindings.map({ $0.name })
@@ -420,6 +487,8 @@ fn aBlendOfTwoDifferentSurfacesComposesUnderBothNames() {
     expectContains("BlendSurface.MetalRoughnessSurface.baseColor", names)
     expectContains("BlendSurface.SpecularGlossinessSurface.specularColor", names)
     expectContains("BlendSurface.blend", names)
+
+    try await passReachesBothBackends(irModule, "ForwardPlus")
 }
 
 /// <summary>
@@ -441,9 +510,9 @@ fn aBlendOfTwoDifferentSurfacesComposesUnderBothNames() {
 ///         where it says so.
 ///     </para>
 /// </remarks>
-// Partial: the IR; the backends wait for phase 4.
 @test
-fn theCompositionShapeTheEngineEmitsLowers() {
+fn theCompositionShapeTheEngineEmitsCompiles() async throws {
+    try skip(if: !validatorAvailable(), validatorMissing)
     let irModule = lowerTree(composition: [
         ("surface", "CompositeSurface"),
         ("shading", "StandardShading"),
@@ -464,6 +533,8 @@ fn theCompositionShapeTheEngineEmitsLowers() {
     expectContains("CompositeSurface.MetalRoughnessSurface.baseColor", names)
     expectContains("CompositeSurface.NormalMapSurface.normalTS", names)
     expectContains("CompositeSurface.ClearCoatSurface.clearCoat", names)
+
+    try await passReachesBothBackends(irModule, "ForwardPlus")
 }
 
 /// <summary>
@@ -533,9 +604,22 @@ fn theLibraryDeclaresExactlyTheSlotsTheEngineBinds() {
 ///         the cascade selection and the split-sum ambient, and that neither declares them itself.
 ///     </para>
 /// </remarks>
-// Partial: the sources; the GLSL of the two passes waits for phase 4.
 @test
-fn theLightLoopIsDeclaredOnceInTheSharedBase() {
+fn theForwardPassAndTheResolveShareOneLightLoop() {
+    let permutations = PermutationValues.parse(["UseClusteredLights=true", "UseShadows=true"])
+    let irModule = lowerTree(permutations, composition: [("surface", "MetalRoughnessSurface"), ("shading", "StandardShading")])
+
+    // The clustered lookup and the shadow map, by the buffers only that code reads: a fragment and a
+    // resolve invocation both find their lights in the grid the culling pass filled and both sample
+    // the cascade atlas. On the binding names rather than on function names, because a library
+    // function is inlined and renamed on the way out and a binding is not.
+    for source in [forwardPlusSource(irModule), resolveSource(irModule)] {
+        expectContains("clusters", source)
+        expectContains("lightBuffer", source)
+        expectContains("shadowMap", source)
+        expectContains("cascades", source)
+    }
+
     // The source of truth is one file. Neither pass declares the loop itself — the base does — which
     // is what stops the two from being edited apart.
     let shared = readFile("Library/Pipeline/ClusteredShading.rvn")
@@ -645,9 +729,9 @@ fn chainBindings() -> (String, String)[>..] {
     return bindings
 }
 
-// The whole tree lowered with a default material bound, verified, with no
-// error: C#'s LowerTree.
-fn lowerTree(_ permutations: PermutationValues = PermutationValues.empty, composition: (String, String)[:] = []) -> IrModule {
+/// The whole tree lowered with a default material bound, verified, with no
+/// error: C#'s LowerTree.
+public fn lowerTree(_ permutations: PermutationValues = PermutationValues.empty, composition: (String, String)[:] = []) -> IrModule {
     let compilation = Compilation.create("Library", permutations, libraryComposition(composition), libraryTrees())
     let diagnostics = compilation.getDiagnostics()
     require(diagnostics.isEmpty, listing(diagnostics))
@@ -658,6 +742,86 @@ fn lowerTree(_ permutations: PermutationValues = PermutationValues.empty, compos
     let errors = bag.toArray().filter({ $0.isError })
     expect(errors.isEmpty, "The library does not lower cleanly:\n\(listing(errors))")
     return irModule
+}
+
+/// Generates both targets and puts every unit through the reference tools:
+/// the GLSL through the GLSL compiler (skipped where there is none), the
+/// SPIR-V through spirv-val; with a count, that many units each. C#'s
+/// AssertReachesBothBackends.
+public fn reachesBothBackends(_ irModule: IrModule, _ expectedUnits: Int? = none) async throws {
+    for target in ["glsl", "spirv"] {
+        let bag = DiagnosticBag()
+        let generated = TargetBackends.create(target)!.generate(irModule, bag)
+
+        let errors = bag.toArray().filter({ $0.isError })
+        expect(errors.isEmpty, "The library does not reach \(target):\n\(listing(errors))")
+
+        if let count = expectedUnits {
+            assertEqual(generated.count, count)
+        }
+
+        if target == "spirv" {
+            for unit in generated {
+                await validate(unit)
+            }
+        } else {
+            try await glslCompiles(generated)
+        }
+    }
+}
+
+/// Generates both targets and puts the units of one pass (by the prefix of
+/// their names) through the reference tools; a pass that generated nothing
+/// fails.
+public fn passReachesBothBackends(_ irModule: IrModule, _ pass: String) async throws {
+    for target in ["glsl", "spirv"] {
+        let bag = DiagnosticBag()
+        let generated = TargetBackends.create(target)!.generate(irModule, bag)
+
+        let errors = bag.toArray().filter({ $0.isError })
+        expect(errors.isEmpty, "\(pass) does not reach \(target):\n\(listing(errors))")
+
+        let units = generated.filter({ $0.name.hasPrefix(pass) })
+        require(!units.isEmpty, emptyResult(target))
+
+        if target == "spirv" {
+            for unit in units {
+                await validate(unit)
+            }
+        } else {
+            try await glslCompiles(units)
+        }
+    }
+}
+
+/// Every GLSL unit through the GLSL compiler: C#'s AssertGlslCompiles. The
+/// count is asserted before the skip, so generating nothing is a failure
+/// rather than a pass that claims a compiler accepted it.
+public fn glslCompiles(_ generated: GeneratedSource[:]) async throws {
+    require(!generated.isEmpty, emptyResult("glsl"))
+    try skip(if: !oracleAvailable(), oracleMissing)
+
+    for unit in generated {
+        let spirv = await glslToSpirv(unit.code, unit.stage)
+        expect((spirv?.count ?? 0) > 0, "\(unit.name) compiled to no SPIR-V")
+    }
+}
+
+/// The GLSL of the forward pass's fragment stage: C#'s ForwardPlusSource.
+public fn forwardPlusSource(_ irModule: IrModule) -> String {
+    return glslUnit(irModule, "ForwardPlus", .Fragment)
+}
+
+/// The GLSL of the visibility resolve's compute stage: C#'s ResolveSource.
+public fn resolveSource(_ irModule: IrModule) -> String {
+    return glslUnit(irModule, "VisibilityResolve", .Compute)
+}
+
+fn glslUnit(_ irModule: IrModule, _ shader: String, _ stage: ShaderStage) -> String {
+    let bag = DiagnosticBag()
+    let generated = TargetBackends.create("glsl")!.generate(irModule, bag)
+    expectDoesNotContain(bag.toArray(), { $0.isError })
+    return single(generated.filter({ $0.name.hasPrefix(shader) && $0.stage == stage })).code
 }
 
 // The library and a forward shader written once against the material

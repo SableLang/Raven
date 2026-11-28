@@ -1,0 +1,66 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module PushConstantCodeGenTests
+
+// The code-generation half of Vixen's PushConstantTests (what binds is
+// tests/Raven.Lowering/PushConstantTests.sb): one push-constant block per
+// shader, in no descriptor set, std430.
+
+import CodeGenTestSupport
+import ReferenceTools
+import SemanticTestSupport
+import Sable.Testing
+
+let sprite = """
+    package A
+
+    shader S {
+        [PushConstant] var offset: float2
+        [PushConstant] var scale: float2
+
+        var tint: float4
+
+        [VertexShader]
+        [Semantic("SV_Position")]
+        func Vertex(position: float2): float4 {
+            val p = position * scale + offset
+            return float4(p.x, p.y, 0f, 1f)
+        }
+
+        [FragmentShader]
+        [Semantic("SV_Target")]
+        func Fragment(): float4 => tint
+    }
+
+    """
+
+@test
+fn glslDeclaresOneBlockWithNoSetOrBinding() {
+    for unit in generateClean(sprite) {
+        expectContains("layout(push_constant, std430) uniform SPushConstants {", unit.code)
+    }
+
+    // The vertex stage reads them as ordinary globals, as it reads a uniform.
+    let vertex = single(generateClean(sprite).filter({ $0.name.hasSuffix(".vert") }))
+    expectContains("vec2 _1 = scale;", vertex.code)
+}
+
+@test
+fn spirvUsesThePushConstantStorageClassAndNoDescriptorDecorations() async throws {
+    try skip(if: !validatorAvailable(), validatorMissing)
+    let vertex = single(generateClean(sprite, "spirv").filter({ $0.name.hasSuffix(".vert") }))
+    let listing = await disassemble(vertex.binary!)
+
+    expectContains("OpVariable %_ptr_PushConstant_SPushConstants PushConstant", listing)
+    expectContains("OpDecorate %SPushConstants Block", listing)
+
+    // std430, so the second vec2 sits at 8 rather than at std140's 16.
+    expectContains("OpMemberDecorate %SPushConstants 1 Offset 8", listing)
+
+    // A DescriptorSet or Binding on a push constant is a module spirv-val
+    // rejects; the only decorated variables are the uniform block and the
+    // stage interface.
+    expectDoesNotContain("%sPushConstants DescriptorSet", listing)
+    expectDoesNotContain("%sPushConstants Binding", listing)
+}

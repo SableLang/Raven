@@ -8,10 +8,13 @@ module OperatorOverloadTests
 // is the reason to have them: it resolves statically to one call.
 //
 // C# asserted on the GLSL; the function an operator becomes, its name and its
-// parameters are lowering's, so these assert the same on the IR (partial: the
-// GLSL half, and bothBackendsEmitAnOperatorCall, which puts the module through
-// spirv-val and glslc, wait for phase 4).
+// parameters are lowering's, so these assert the same on the IR, and then on
+// the GLSL as C# did. Both_backends_emit_an_operator_call, which puts the
+// module through spirv-val and the GLSL compiler, is
+// tests/Raven.CodeGen/OperatorOverloadCodeGenTests.sb. Nothing of the class
+// waits.
 
+import CodeGenTestSupport
 import Raven.IR
 import LoweringTestSupport
 import SemanticTestSupport
@@ -30,6 +33,12 @@ let spectrum = """
     }
     """
 
+let sumBody = """
+            val x = Spectrum(1f, 2f)
+            val sum = x + x
+            return float4(sum.r, sum.g, 0, 1)
+    """
+
 /// <summary>
 ///     Named for the operator rather than mangled. <c>operator+</c> is not an identifier in
 ///     either target, and letting the GLSL mangler have it would turn every operator on a type
@@ -37,16 +46,14 @@ let spectrum = """
 /// </summary>
 @test
 fn aBinaryOperatorBecomesACallNamedForTheOperator() {
-    let irModule = fragment(
-        """
-                val x = Spectrum(1f, 2f)
-                val sum = x + x
-                return float4(sum.r, sum.g, 0, 1)
-        """
-    )
+    let irModule = fragment(sumBody)
 
     expectContains("func Spectrum_Add($a : Spectrum, $b : Spectrum) : Spectrum", printFunction(irModule, "Spectrum_Add"))
     expectContains("call Spectrum_Add(", printFunction(irModule, "Fragment"))
+
+    let glsl = fragmentGlsl(sumBody)
+    expectContains("Spectrum Spectrum_Add(Spectrum a, Spectrum b)", glsl)
+    expectContains("Spectrum_Add(", glsl)
 }
 
 /// <summary>
@@ -55,44 +62,40 @@ fn aBinaryOperatorBecomesACallNamedForTheOperator() {
 /// </summary>
 @test
 fn anOperatorTakesItsOperandsAndNoReceiver() {
-    let irModule = fragment(
-        """
-                val x = Spectrum(1f, 2f)
-                val sum = x + x
-                return float4(sum.r, sum.g, 0, 1)
-        """
-    )
+    let irModule = fragment(sumBody)
 
     let add = findFunction(irModule, "Spectrum_Add")
     assertEqual(add.parameters.map({ $0.name }), ["a", "b"])
     expectDoesNotContain("self", printFunction(irModule, "Spectrum_Add"))
+
+    expectDoesNotContain("Spectrum_Add(Spectrum self", fragmentGlsl(sumBody))
 }
 
 @test
 fn aUnaryOperatorResolvesToo() {
-    let irModule = fragment(
-        """
+    let body = """
                 val x = Spectrum(1f, 2f)
                 val negated = -x
                 return float4(negated.r, negated.g, 0, 1)
         """
-    )
+    let irModule = fragment(body)
 
     expectContains("func Spectrum_Subtract($a : Spectrum) : Spectrum", printFunction(irModule, "Spectrum_Subtract"))
+    expectContains("Spectrum Spectrum_Subtract(Spectrum a)", fragmentGlsl(body))
 }
 
 /// <summary>Mixed operand types resolve against the type that declares the operator.</summary>
 @test
 fn anOperatorWithAScalarOperandResolves() {
-    let irModule = fragment(
-        """
+    let body = """
                 val x = Spectrum(1f, 2f)
                 val scaled = x * 2f
                 return float4(scaled.r, scaled.g, 0, 1)
         """
-    )
+    let irModule = fragment(body)
 
     expectContains("call Spectrum_Multiply(", printFunction(irModule, "Fragment"))
+    expectContains("Spectrum_Multiply(", fragmentGlsl(body))
 }
 
 /// <summary>
@@ -101,8 +104,7 @@ fn anOperatorWithAScalarOperandResolves() {
 /// </summary>
 @test
 fn aDeclarationCannotChangeWhatThePrimitivesMean() {
-    let irModule = lower(
-        """
+    let source = """
         package A
 
         struct Odd {
@@ -120,11 +122,12 @@ fn aDeclarationCannotChangeWhatThePrimitivesMean() {
         }
 
         """
-    )
+    let irModule = lower(source)
 
     // Still ordinary addition, not a call.
     expectDoesNotContain("Odd_Add", printFunction(irModule, "Fragment"))
     expectDoesNotContain("call", printFunction(irModule, "Fragment"))
+    expectDoesNotContain("Odd_Add", generateOne(source))
 }
 
 @test
@@ -163,8 +166,17 @@ fn anOperatorThatDoesNotApplyStillReports() {
 // The source with the Spectrum and a fragment stage of this body, lowered
 // with no diagnostic.
 fn fragment(_ body: String) -> IrModule {
-    return lower(
-        """
+    return lower(fragmentSource(body))
+}
+
+// Its GLSL, the one unit: C#'s Fragment.
+fn fragmentGlsl(_ body: String) -> String {
+    return generateOne(fragmentSource(body))
+}
+
+// The source with the Spectrum and a fragment stage of this body.
+fn fragmentSource(_ body: String) -> String {
+    return """
         package A
 
         \(spectrum)
@@ -177,5 +189,4 @@ fn fragment(_ body: String) -> IrModule {
         }
 
         """
-    )
 }
