@@ -1,0 +1,360 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module PermutationTests
+
+import Raven.Binding
+import Raven.Diagnostics
+import Raven.Parsing
+import SemanticTestSupport
+import Sable.Testing
+
+let skinned = """
+    package A
+
+    shader Lit {
+        [Permutation] val UseSkinning: bool = false
+        [Permutation] val TapCount: int = 4
+
+        var tint: float4
+
+        func Shade(): float4 {
+            if (UseSkinning) {
+                return tint * 2.0f
+            }
+
+            return tint
+        }
+    }
+
+    """
+
+@test
+fn aKeyTakesItsDeclaredDefaultWhenNoValueIsSupplied() {
+    let compilation = bindWith(skinned, PermutationValues.empty)
+
+    assertEqualCs(ConstantValue.Bool(false), permutationKey(compilation, "Lit", "UseSkinning").constantValue())
+    assertEqualCs(ConstantValue.Int(4), permutationKey(compilation, "Lit", "TapCount").constantValue())
+}
+
+@test
+fn aSuppliedValueReplacesTheDefault() {
+    let values = PermutationValues.create([("UseSkinning", ConstantValue.Bool(true)), ("TapCount", ConstantValue.Int(9))]).ok!
+    let compilation = bindWith(skinned, values)
+
+    assertEqualCs(ConstantValue.Bool(true), permutationKey(compilation, "Lit", "UseSkinning").constantValue())
+    assertEqualCs(ConstantValue.Int(9), permutationKey(compilation, "Lit", "TapCount").constantValue())
+}
+
+/// <summary>
+///     A key is const to everything downstream, so it is not a uniform — it must not
+///     take a constant-buffer slot in a variant that hard-codes it.
+/// </summary>
+@test
+fn aKeyIsConstantAndNotAUniform() {
+    let compilation = bindWith(skinned, PermutationValues.empty)
+    let key = permutationKey(compilation, "Lit", "UseSkinning")
+
+    expect(key.isPermutation())
+    expect(key.isConst())
+    expect(key.isReadOnly())
+    assertEqualCs(ResourceKind.None, key.resourceKind())
+
+    // A plain shader field of the same shape still is a uniform.
+    assertEqualCs(ResourceKind.Uniform, permutationKey(compilation, "Lit", "tint").resourceKind())
+}
+
+/// <summary>
+///     The two variants must differ, otherwise the fold is not doing anything and the
+///     assertions above would pass for the wrong reason.
+/// </summary>
+/// <summary>
+///     The whole point: the cache key is the set of keys that mattered, not the set
+///     declared. A shader with twenty flags has a million define combinations but any
+///     one entry point reads a handful.
+/// </summary>
+// onlyKeysThatWereReadAreReportedAsUsed waits for lowering (phase 3): a key
+// is recorded as used when its value is read, which lowering does.
+@test
+fn supplyingAnUnreadKeyDoesNotMakeItUsed() {
+    let values = PermutationValues.create([("TapCount", ConstantValue.Int(8))]).ok!
+    let compilation = bindWith(skinned, values)
+
+    expectDoesNotContain("TapCount", compilation.usedPermutationKeys)
+}
+
+/// <summary>
+///     Two variants differing only in an unread key produce identical code, which is
+///     the property that makes the reported set safe to cache on.
+/// </summary>
+@test
+fn aPermutationOutsideAShaderIsRejected() {
+    _ = assertDiagnostics(
+                """
+        package A
+
+        struct S {
+            [Permutation] val Flag: bool = false
+        }
+
+        """, ["RVN2060"])
+}
+
+@test
+fn aMutablePermutationIsRejected() {
+    _ = assertDiagnostics(
+                """
+        package A
+
+        shader S {
+            [Permutation] var Flag: bool = false
+        }
+
+        """, ["RVN2061"])
+}
+
+@test(arguments: [("float", "1.0f"), ("double", "1.0")])
+fn aPermutationOfAnUnsupportedTypeIsRejected(_ type: String, _ literal: String) {
+    _ = assertDiagnostics(
+                """
+        package A
+
+        shader S {
+            [Permutation] val Key: \(type) = \(literal)
+        }
+
+        """, ["RVN2062"])
+}
+
+/// <summary>
+///     <c>RVN2062</c> and <c>RVN2081</c> admit and refuse exactly the same types.
+/// </summary>
+/// <remarks>
+///     <para>
+///         The two rules are one restriction — a permutation key and a value parameter are both
+///         cache keys — and until <c>CacheKeyTypes</c> existed they were the same predicate
+///         written out twice with nothing making them move together. Widening one to admit, say,
+///         a small enum left the other refusing it, and the failure is a shader that compiles as
+///         a permutation and not as a value parameter.
+///     </para>
+///     <para>
+///         ⚠ <b>Agreement alone would be satisfied by a predicate that always says yes</b>, so
+///         the counts are asserted too: this fixture is only evidence while both sides of the
+///         restriction are non-empty. That is the same trap the duplicate itself set — a
+///         widening applied to the first textual match left the value-parameter fixture green,
+///         which reads exactly like a fixture that proves nothing.
+///     </para>
+///     <para>
+///         Every type is measured before anything is asserted, so one run names every type the
+///         two rules disagree about rather than only the first.
+///     </para>
+/// </remarks>
+@test
+fn aPermutationKeyAndAValueParameterAdmitTheSameTypes() {
+    // A literal for each: a key with no default is another diagnostic.
+    let types: (String, String)[>..] = [("bool", "false"), ("int", "1"), ("uint", "1u"), ("float", "1.0f"), ("double", "1.0"), ("float2", "float2(1.0f, 1.0f)"), ("float4", "float4(1.0f, 1.0f, 1.0f, 1.0f)")]
+    var disagreed: String[>..] = []
+    var admitted: String[>..] = []
+    var refused: String[>..] = []
+    for (type, literal) in types {
+        let asKey = diagnosticsWith("package A\n\nshader S {\n    [Permutation] val Key: \(type) = \(literal)\n}\n", PermutationValues.empty).contains(where: { $0.id == "RVN2062" })
+        let asParameter = diagnosticsWith("package A\n\nshader S<val Key: \(type)> {\n}\n", PermutationValues.empty).contains(where: { $0.id == "RVN2081" })
+        if asKey != asParameter {
+            disagreed.append("\(type): a permutation key of it is \(asKey ? "refused" : "admitted") and a value parameter of it is \(asParameter ? "refused" : "admitted")")
+        }
+        if asKey {
+            refused.append(type)
+        } else {
+            admitted.append(type)
+        }
+    }
+    expect(disagreed.isEmpty, "RVN2062 and RVN2081 are one restriction and they disagree:\n\(disagreed.joined(separator: "\n"))")
+    expectNotEmpty(admitted)
+    expectNotEmpty(refused)
+}
+
+@test
+fn aPermutationWithoutADefaultIsRejected() {
+    _ = assertDiagnostics(
+                """
+        package A
+
+        shader S {
+            [Permutation] val Flag: bool
+        }
+
+        """, ["RVN2063"])
+}
+
+@test
+fn aSuppliedValueOfTheWrongTypeIsRejected() {
+    let diagnostics = diagnosticsWith(
+        """
+        package A
+
+        shader S {
+            [Permutation] val Flag: bool = false
+        }
+
+        """,
+        PermutationValues.create([("Flag", ConstantValue.Int(3))]).ok!
+    )
+
+    let diagnostic = single(diagnostics)
+    assertEqualCs("RVN2064", diagnostic.id)
+    expectContains("Flag", diagnostic.message)
+}
+
+/// <summary>
+///     A <c>uint</c> key takes the value a define supplies for it, and takes it as a
+///     <c>uint</c>.
+/// </summary>
+/// <remarks>
+///     ⚠ This is the over-fire <c>NegativeDiagnosticTests</c>' <c>RVN2064</c> fixture found, and
+///     the reason it is worth a positive of its own. <see cref="PermutationValues.TryParse" />
+///     tries bool, then int, then uint, so <c>-D Slots=16</c> parses as an <c>int</c> whatever
+///     it is for and the <c>uint</c> branch is reached only above <c>int.MaxValue</c>. While the
+///     rule compared CLR types, no value a build could supply was accepted for a <c>uint</c>
+///     key: every one of them was <c>RVN2064</c>, so the key silently kept its declared default
+///     and the shader compiled as though nothing had been asked for.
+/// </remarks>
+// Above int.MaxValue, where the parse does yield a uint of its own accord.
+@test(arguments: [("Slots=16", 16 as U32), ("Slots=0", 0 as U32), ("Slots=4000000000", 4000000000 as U32)])
+fn aUintKeyTakesTheValueADefineSupplies(_ define: String, _ expected: U32) {
+    let compilation = bindWith(
+        """
+        package A
+
+        shader S {
+            [Permutation] val Slots: uint = 8u
+
+            var tint: float4
+
+            func Shade(): float4 {
+                return tint * float(Slots)
+            }
+        }
+
+        """,
+        PermutationValues.parse([define])
+    )
+
+    assertEqualCs(ConstantValue.UInt(expected), permutationKey(compilation, "S", "Slots").constantValue())
+}
+
+/// <summary>
+///     An <c>int</c> key is the same story from the other side: a define above
+///     <c>int.MaxValue</c> parses as a <c>uint</c> and does not fit, and one below it does.
+/// </summary>
+@test(arguments: [("Taps=6", true), ("Taps=4000000000", false)])
+fn anIntKeyTakesWhatFitsInIt(_ define: String, _ accepted: Bool) {
+    let diagnostics = diagnosticsWith(
+        """
+        package A
+
+        shader S {
+            [Permutation] val Taps: int = 4
+        }
+
+        """,
+        PermutationValues.parse([define])
+    )
+
+    assertEqualCs(accepted, !diagnostics.contains(where: { $0.id == "RVN2064" }))
+}
+
+/// <summary>
+///     The declared type is the authority over how the text parsed, but it is not a licence:
+///     a negative value is a fact about the value, and it does not fit a <c>uint</c>.
+/// </summary>
+@test
+fn aNegativeDefineDoesNotFitAUintKey() {
+    let diagnostic = single(
+        diagnosticsWith(
+            """
+        package A
+
+        shader S {
+            [Permutation] val Slots: uint = 8u
+        }
+
+        """,
+            PermutationValues.parse(["Slots=-1"])
+        )
+    )
+
+    assertEqualCs("RVN2064", diagnostic.id)
+    expectContains("Slots", diagnostic.message)
+}
+
+/// <summary>
+///     A switched-off permutation is still bound, so its code is still type-checked.
+///     This is the main thing this has over textual <c>#if</c>: a variant you are not
+///     currently building cannot quietly rot.
+/// </summary>
+@test
+fn emptySuppliesNothing() {
+    assertEqualCs(0, PermutationValues.empty.count)
+    expectNot(PermutationValues.empty.contains("Anything"))
+}
+
+@test(arguments: [("Flag", true), ("Flag=true", true), ("Flag=false", false)])
+fn aBareNameMeansTrue(_ define: String, _ expected: Bool) {
+    assertEqualCs(ConstantValue.Bool(expected), PermutationValues.parse([define]).value(of: "Flag"))
+}
+
+@test
+fn numbersParseAsInt() {
+    assertEqualCs(ConstantValue.Int(8), PermutationValues.parse(["TapCount=8"]).value(of: "TapCount"))
+}
+
+@test
+fn whitespaceAroundADefineIsTrimmed() {
+    assertEqualCs(ConstantValue.Int(2), PermutationValues.parse([" TapCount = 2 "]).value(of: "TapCount"))
+}
+
+@test
+fn blankEntriesAreSkipped() {
+    assertEqualCs(0, PermutationValues.parse(["", "   "]).count)
+}
+
+@test
+fn aMalformedDefineIsRejected() {
+    // C# threw; tryParse says why, and parse traps.
+    expect(PermutationValues.tryParse(["Key=not-a-number"]).1 != none)
+    expect(PermutationValues.tryParse(["=4"]).1 != none)
+}
+
+@test
+fn anUnsupportedValueTypeIsRejectedAtTheBoundary() {
+    // C# threw; create says why.
+    let made = PermutationValues.create([("Key", ConstantValue.Double(1.5))])
+    expect(made.isFailure)
+}
+
+@test
+fn aLaterEntryWins() {
+    assertEqualCs(ConstantValue.Int(2), PermutationValues.parse(["K=1", "K=2"]).value(of: "K"))
+}
+
+
+// The compilation of the source with those values, which must bind clean:
+// C#'s LowerWith without the lowering (phase 3); its tests that read the
+// module wait for that phase.
+fn bindWith(_ source: String, _ values: PermutationValues) -> Compilation {
+    let tree = RavenSyntaxTree.parse(source, path: "Test.rvn")
+    expectEmpty(tree.diagnostics)
+    let compilation = Compilation.create("Test", values, [tree])
+    expectEmpty(compilation.getDiagnostics())
+    return compilation
+}
+
+fn diagnosticsWith(_ source: String, _ values: PermutationValues) -> Diagnostic[>..] {
+    let tree = RavenSyntaxTree.parse(source, path: "Test.rvn")
+    expectEmpty(tree.diagnostics)
+    return Compilation.create("Test", values, [tree]).getDiagnostics()
+}
+
+fn permutationKey(_ compilation: Compilation, _ shader: String, _ name: String) -> FieldSymbol {
+    return require(member(findType(compilation, shader), name) as? FieldSymbol)
+}

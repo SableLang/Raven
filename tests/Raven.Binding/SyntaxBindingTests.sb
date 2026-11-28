@@ -1,0 +1,192 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module SyntaxBindingTests
+
+// The halves of phase 1's syntax tests that bind: RemovedConstructsTests,
+// RecoveryTests, RoundTripTests, LineBreakTests and DiagnosticFormatterTests
+// each had tests that ask the binder what a construct now means.
+
+import Raven.Binding
+import Raven.Diagnostics
+import Raven.Parsing
+import Raven.Syntax
+import SemanticTestSupport
+import Sable.Syntax
+import Sable.Testing
+
+// ---- RemovedConstructsTests ---------------------------------------------------
+
+// `sizeof(float4)` now reads as a call to an undefined function.
+@test(arguments: [("        val n = sizeof(float4)", "RVN2010")])
+fn theKeywordIsGoneSoItReadsAsAnUndefinedName(_ body: String, _ id: String) {
+    let diagnostics = diagnose("package A\n\nshader S {\n    var tint: float4\n\n    func Helper(v: float4): float4 => v\n\n    func M() {\n\(body)\n    }\n}\n")
+    expectContains(id, ids(diagnostics))
+}
+
+@test
+fn nullIsNoLongerAKeywordSoItReadsAsAnUndefinedName() {
+    _ = assertDiagnostics("package A\n\nshader S {\n    func M() {\n        val x = null\n    }\n}\n", ["RVN2010"])
+}
+
+// `string`, `char`, `long` and `object` are gone from the type table, so one
+// is an ordinary "type not found".
+@test(arguments: ["string", "char", "long", "object"])
+fn theTypeNoLongerExists(_ name: String) {
+    _ = assertDiagnostics("package A\n\nshader S {\n    val x: \(name)\n}\n", ["RVN2002"])
+}
+
+@test
+fn anAttributeKeepsReadingItsStringArgument() {
+    let compilation = compileClean("""
+        package A
+
+        shader S {
+            [Semantic("SV_Target")]
+            var tint: float4
+        }
+
+        """)
+    assertEqual(require(member(findType(compilation, "S"), "tint") as? FieldSymbol).semanticName(), "SV_Target")
+}
+
+@test
+fn aStringLiteralInExpressionPositionIsRejected() {
+    _ = assertDiagnostics("""
+        package A
+
+        shader S {
+            func M() {
+                val s = "text"
+            }
+        }
+
+        """, ["RVN2025"])
+}
+
+// The `$` is RVN1002 from the lexer, which carries it as trivia; what is left
+// is an ordinary string, which the binder refuses as a value.
+@test
+fn anInterpolatedStringInExpressionPositionIsRejectedTwiceOver() {
+    let tree = RavenSyntaxTree.parse("package A\n\nshader S {\n    var tint: float4\n\n    func M() {\n        val s = $\"tint is {tint}\"\n    }\n}\n", path: "Test.rvn")
+    assertEqual(single(tree.diagnostics).id, "RVN1002")
+    expectContains(Compilation.create("Test", [tree]).getDiagnostics(), { $0.id == "RVN2025" })
+}
+
+// In the one position a string literal is legal, the interpolation is read
+// as though its holes were literal characters.
+@test
+fn anInterpolatedAttributeArgumentIsReadAsItsOwnBraces() {
+    let tree = RavenSyntaxTree.parse("package A\n\nshader S {\n    [Semantic($\"SV_Target{0}\")]\n    var tint: float4\n}\n", path: "Test.rvn")
+    assertEqual(single(tree.diagnostics).id, "RVN1002")
+    let compilation = Compilation.create("Test", [tree])
+    assertEqual(require(member(findType(compilation, "S"), "tint") as? FieldSymbol).semanticName(), "SV_Target{0}")
+}
+
+@test
+fn anIntegerLiteralTooLargeForIntTakesTheUnsignedShape() {
+    let compiled = compile("""
+        package A
+
+        shader S {
+            func M() {
+                val big = 3000000000
+            }
+        }
+
+        """)
+    expectEmpty(compiled.compilation.getDiagnostics())
+    let local = require(compiled.model.getDeclaredSymbol(variableDeclaration(compiled.tree, "big")) as? LocalSymbol)
+    assertEqual(local.type.toDisplayString(), "uint")
+}
+
+// ---- RecoveryTests --------------------------------------------------------------
+
+@test
+fn aMissingTokenIsZeroWidthAndTheTreeStaysWalkable() {
+    let source = "package A\n\nshader S {\n    func M() {\n        x = (1 + 2\n    }\n}\n"
+    let tree = RavenSyntaxTree.parse(source)
+    expect(!tree.diagnostics.isEmpty)
+    assertEqual(tree.root.fullText, source)
+    // Binding a broken tree must not trap: the error list, not a crash, is
+    // where a broken file shows.
+    _ = Compilation.create("Broken", [tree]).getDiagnostics()
+}
+
+// ---- RoundTripTests -------------------------------------------------------------
+
+// RVN2095 exists because nothing reads a statement's attributes; a block was
+// the one statement it could not fire on while the parser left them out.
+@test
+fn anAttributedBlockIsToldItsAttributesDoNothing() {
+    let tree = RavenSyntaxTree.parse("package A.B\n\nshader Foo {\n    func M() {\n        [Unroll] {\n        }\n    }\n}\n", path: "Test.rvn")
+    expectContains(Compilation.create("Test", [tree]).getDiagnostics(), { $0.id == "RVN2095" })
+}
+
+// ---- LineBreakTests -------------------------------------------------------------
+
+let broken = """
+    package A
+
+    shader S {
+        var world: mat4
+
+        func Blend(
+            a: float3,
+            b: float3,
+            t: float
+        ): float3 {
+            return a * (1f - t) + b * t
+        }
+
+        [VertexShader]
+        [Semantic("SV_Position")]
+        func Vertex(position: float3): float4 {
+            val mixed = Blend(
+                float3(1f, 0f, 0f),
+                float3(0f, 1f, 0f),
+                position.x
+            )
+
+            return world * float4(mixed, 1f)
+        }
+    }
+
+    """
+
+// Breaking a signature changes nothing the binder sees: the same three
+// parameters, in order, on the same symbol.
+@test
+fn breakingASignatureDoesNotChangeIt() {
+    let tree = RavenSyntaxTree.parse(broken, path: "Test.rvn")
+    let compilation = Compilation.create("Broken", [tree])
+    expectEmpty(compilation.getDiagnostics())
+    let method = require(MethodDeclarationSyntax.cast(findNode(tree, .MethodDeclaration, where: { MethodDeclarationSyntax.cast($0)!.identifier.text == "Blend" })))
+    let names = method.parameterList.parameters.map({ $0.identifier.text })
+    assertEqual(names, ["a", "b", "t"])
+}
+
+// ---- DiagnosticFormatterTests ---------------------------------------------------
+
+// The C# test asked for the host's line ending; DiagnosticFormatter ends
+// lines with "\n" everywhere (PORTING.md's departures).
+@test
+fn aRunOfDiagnosticsIsSeparatedByABlankLine() {
+    let tree = RavenSyntaxTree.parse("""
+        package A
+
+        shader S {
+            [FragmentShader]
+            func Fragment(): float4 {
+                return float4(missingA, missingB, 0, 1)
+            }
+        }
+
+        """, path: "Two.rvn")
+    let diagnostics = Compilation.create("Test", [tree]).getDiagnostics()
+    assertEqual(diagnostics.count, 2)
+    let rendered = DiagnosticFormatter.format(all: diagnostics)
+    expectContains("missingA", rendered)
+    expectContains("missingB", rendered)
+    expectContains("\n\n", rendered)
+}
