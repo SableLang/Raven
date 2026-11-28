@@ -1,0 +1,179 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module ComposeLoweringTests
+
+// The lowering half of Vixen's ComposeTests (the binding half is
+// tests/Raven.Binding/ComposeTests.sb): a call through a `compose` slot lowers
+// to a direct call to the bound implementation, and the slot is no binding.
+//
+// Not here (GLSL, phase 4): Only_the_bound_implementation_is_emitted,
+// Two_bindings_produce_different_code,
+// An_implementation_declared_after_the_composing_shader_still_resolves.
+// A_slot_resolves_to_its_own_default_when_nothing_is_bound is partial: its
+// GLSL line (the default's body is emitted) waits.
+
+import Raven.Binding
+import Raven.Diagnostics
+import Raven.IR
+import Raven.Lowering
+import Raven.Parsing
+import LoweringTestSupport
+import SemanticTestSupport
+import Sable.Testing
+
+let material = """
+    package A
+
+    protocol IDiffuseModel {
+        func Diffuse(albedo: float4): float4
+    }
+
+    shader Lambert : IDiffuseModel {
+        func Diffuse(albedo: float4): float4 {
+            return albedo * 0.5f
+        }
+    }
+
+    shader Lit {
+        compose val diffuse: IDiffuseModel
+
+        var tint: float4
+
+        [FragmentShader]
+        func Shade(): float4 {
+            return diffuse.Diffuse(tint)
+        }
+    }
+
+    shader OrenNayar : IDiffuseModel {
+        func Diffuse(albedo: float4): float4 {
+            return albedo * 0.25f
+        }
+    }
+
+    """
+
+let defaulted = """
+    package A
+
+    protocol IDiffuseModel {
+        func Diffuse(albedo: float4): float4
+    }
+
+    shader Lambert : IDiffuseModel {
+        func Diffuse(albedo: float4): float4 {
+            return albedo * 0.5f
+        }
+    }
+
+    shader OrenNayar : IDiffuseModel {
+        func Diffuse(albedo: float4): float4 {
+            return albedo * 0.25f
+        }
+    }
+
+    shader Lit {
+        compose val diffuse: IDiffuseModel = Lambert
+
+        var tint: float4
+
+        [FragmentShader]
+        func Shade(): float4 {
+            return diffuse.Diffuse(tint)
+        }
+    }
+
+    """
+
+/// The compilation of the source with those bindings and its module, which
+/// must bind, lower and verify clean: C#'s LowerWith.
+fn lowerWith(_ source: String, _ bindings: ComposeBindings) -> (Compilation, IrModule) {
+    let compilation = compileCleanly(source, PermutationValues.empty, bindings)
+    let bag = DiagnosticBag()
+    let irModule = Lowerer.lower(compilation, bag)
+    _ = IrVerifier.verify(irModule, bag)
+    expectEmpty(bag.toArray())
+    return (compilation, irModule)
+}
+
+fn bind(_ slot: String, _ shader: String) -> ComposeBindings {
+    return ComposeBindings.create([(slot, shader)])
+}
+
+fn slot(_ compilation: Compilation, _ shader: String, _ name: String) -> FieldSymbol {
+    return require(member(findType(compilation, shader), name) as? FieldSymbol)
+}
+
+fn bindingNames(_ shader: IrShader) -> String[>..] {
+    return shader.bindings.map({ $0.variable.name })
+}
+
+@test
+fn aSlotIsNotABinding() {
+    let (compilation, irModule) = lowerWith(material, bind("diffuse", "Lambert"))
+
+    expect(slot(compilation, "Lit", "diffuse").resourceKind() == .None)
+    expectDoesNotContain("diffuse", bindingNames(findShader(irModule, "Lit")))
+
+    // The uniform beside it is still bound.
+    expectContains("tint", bindingNames(findShader(irModule, "Lit")))
+}
+
+@test
+fn aCallThroughASlotBecomesADirectCallToTheImplementation() {
+    let (_, irModule) = lowerWith(material, bind("diffuse", "Lambert"))
+
+    // The call names a function, not a dispatch through a value.
+    expectContains("call", printFunction(irModule, "Shade"))
+
+    // And the protocol's own declaration produced nothing to call.
+    expectDoesNotContain("IDiffuseModel", printFunction(irModule, "Shade"))
+}
+
+@test
+fn anImplementationInheritedFromABaseShaderResolves() {
+    let (_, irModule) = lowerWith(
+        """
+        package A
+
+        protocol IDiffuseModel {
+            func Diffuse(albedo: float4): float4
+        }
+
+        shader BaseModel {
+            func Diffuse(albedo: float4): float4 {
+                return albedo * 0.75f
+            }
+        }
+
+        shader Derived : BaseModel, IDiffuseModel {
+        }
+
+        shader Lit {
+            compose val diffuse: IDiffuseModel
+
+            var tint: float4
+
+            func Shade(): float4 {
+                return diffuse.Diffuse(tint)
+            }
+        }
+
+        """,
+        bind("diffuse", "Derived")
+    )
+
+    expectContains("0.75", IrPrinter.print(findShader(irModule, "BaseModel").functions[0]))
+}
+
+/// A slot's default is a composition rather than a name kept somewhere.
+/// Partial: that the call lowers into the default's body is asserted on the
+/// GLSL in C#, which waits for code generation.
+@test
+fn aSlotResolvesToItsOwnDefaultWhenNothingIsBound() {
+    let (compilation, irModule) = lowerWith(defaulted, ComposeBindings.empty)
+
+    assertEqual(slot(compilation, "Lit", "diffuse").composedType()?.name, "Lambert")
+    expectDoesNotContain("diffuse", bindingNames(findShader(irModule, "Lit")))
+}

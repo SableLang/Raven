@@ -82,10 +82,6 @@ fn aSlotResolvesToTheBoundShader() {
     assertEqualCs("Lambert", slot.composedType()?.name)
 }
 
-/// <summary>
-///     A slot is not data. It must not take a uniform slot or a constant-buffer field —
-///     nothing about it survives to the target.
-/// </summary>
 @test
 fn aQualifiedBindingWinsOverABareOne() {
     let compilation = bindWith(
@@ -244,6 +240,37 @@ fn aBindingThatDoesNotImplementTheProtocolIsRejected() {
 }
 
 @test
+fn assigningToASlotIsRejectedWithAReason() {
+    let diagnostics = diagnosticsWith(
+        """
+        package A
+
+        protocol IThing {
+            func Do(): int
+        }
+
+        shader Impl : IThing {
+            func Do(): int {
+                return 1
+            }
+        }
+
+        shader S {
+            compose val thing: IThing
+
+            func Probe() {
+                thing = thing
+            }
+        }
+
+        """,
+        bind("thing", "Impl")
+    )
+
+    expectContains("RVN2077", ids(diagnostics))
+}
+
+@test
 fn emptyBindsNothing() {
     assertEqualCs(0, ComposeBindings.empty.count)
     expectNone(ComposeBindings.empty.resolve("Lit", "diffuse"))
@@ -296,8 +323,9 @@ fn tryParseReportsInsteadOfThrowing() {
 }
 
 // The compilation of the source with those bindings, which must bind clean:
-// C#'s LowerWith without the lowering (phase 3); its tests that read the
-// module or the GLSL wait for those phases.
+// C#'s LowerWith without the lowering. The tests that read the module are in
+// tests/Raven.Lowering/ComposeLoweringTests.sb; those that read the GLSL wait
+// for code generation (phase 4).
 fn bindWith(_ source: String, _ bindings: ComposeBindings) -> Compilation {
     let tree = RavenSyntaxTree.parse(source, path: "Test.rvn")
     expectEmpty(tree.diagnostics)

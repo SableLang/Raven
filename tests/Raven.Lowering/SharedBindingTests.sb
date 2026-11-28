@@ -1,0 +1,89 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module SharedBindingTests
+
+// Vixen's SharedBindingTests: `[Shared]`, one resource for the whole
+// compilation rather than a qualified contribution from each feature that
+// names it (the frame's texture table, which two of is two descriptor arrays).
+// Marked rather than inferred: two features that happened to name a texture
+// `noise` would otherwise share one descriptor silently.
+//
+// Not here: Two_features_that_name_one_table_get_one_binding,
+// An_unshared_binding_is_still_one_per_feature (BindingPlan, phase 5),
+// Both_features_reach_the_one_declaration, The_module_validates (code
+// generation, phase 4), The_reflection_reports_one (reflection, phase 5).
+
+import Raven.Binding
+import Raven.Diagnostics
+import Raven.IR
+import Raven.Lowering
+import Raven.Parsing
+import SemanticTestSupport
+import Sable.Testing
+
+/// Two shared declarations of one name that are not the same resource are
+/// refused: one author is wrong and nothing can say which. The set counts as
+/// well as the kind: a `[PerFrame]` and a `[PerMaterial]` are two descriptor
+/// sets.
+@test(arguments: [("[PerFrame] [Shared] var thing: Sampler", "[PerFrame] [Shared] var thing: Texture2D"), ("[PerFrame] [Shared] var thing: Texture2D", "[PerMaterial] [Shared] var thing: Texture2D")])
+fn declarationsThatDisagreeAreRefused(_ first: String, _ second: String) {
+    let source = """
+        package A
+
+        protocol ISurface {
+            func Compute(inout value: float4)
+        }
+
+        shader First : ISurface {
+            \(first)
+
+            func Compute(inout value: float4) {
+                value += float4(1f, 1f, 1f, 1f)
+            }
+        }
+
+        shader Second : ISurface {
+            \(second)
+
+            func Compute(inout value: float4) {
+                value += float4(1f, 1f, 1f, 1f)
+            }
+        }
+
+        shader Composite : ISurface {
+            compose val a: ISurface
+            compose val b: ISurface
+
+            func Compute(inout value: float4) {
+                a.Compute(value)
+                b.Compute(value)
+            }
+        }
+
+        shader Pass {
+            compose val surface: ISurface
+
+            [FragmentShader]
+            func Fragment(): float4 {
+                var value = float4(0f, 0f, 0f, 1f)
+                surface.Compute(value)
+                return value
+            }
+        }
+
+        """
+
+    let tree = RavenSyntaxTree.parse(source, path: "Test.rvn")
+    expectEmpty(tree.diagnostics)
+
+    let bindings = ComposeBindings.create([("Pass.surface", "Composite"), ("Composite.a", "First"), ("Composite.b", "Second")])
+    let compilation = Compilation.create("Test", PermutationValues.empty, bindings, [tree])
+    expectEmpty(compilation.getDiagnostics())
+
+    let bag = DiagnosticBag()
+    let irModule = Lowerer.lower(compilation, bag)
+    _ = IrVerifier.verify(irModule, bag)
+
+    expectContains(bag.toArray(), { $0.id == "RVN3011" && $0.isError })
+}

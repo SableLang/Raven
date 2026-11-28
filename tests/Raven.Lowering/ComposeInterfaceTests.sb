@@ -1,0 +1,236 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module ComposeInterfaceTests
+
+// Vixen's ComposeInterfaceTests: what a composed implementation brings with
+// it. A feature's bindings lived on its own IrShader and only the consuming
+// shader's reached the emitted unit, so `compose` worked only for a stateless
+// implementation; nothing had composed one that declared a `var`.
+//
+// Not here: AComposedFeaturesResourcesAreDescriptorsOfTheConsumer (BindingPlan,
+// phase 5), AComposedFeatureReachesBothBackends (code generation, phase 4),
+// ACollidingNameIsQualifiedInTheReflection (the reflection's parameters,
+// phase 5, and glslc). ATransitivelyComposedFeatureContributesUnderItsWholePath
+// is partial: its glslc half waits.
+
+import Raven.Binding
+import Raven.Diagnostics
+import Raven.IR
+import Raven.Lowering
+import Raven.Parsing
+import LoweringTestSupport
+import SemanticTestSupport
+import Sable.Testing
+
+let tinted = """
+    package A
+
+    protocol IDiffuse {
+        func Diffuse(albedo: float3): float3
+    }
+
+    shader Tinted : IDiffuse {
+        var tint: float3
+        var albedoMap: Texture2D
+        var albedoSampler: Sampler
+
+        func Diffuse(albedo: float3): float3 => albedo * tint
+    }
+
+    shader Lit {
+        compose val diffuse: IDiffuse
+
+        var baseColor: float3
+
+        [FragmentShader]
+        [Semantic("SV_Target")]
+        func Fragment(): float4 {
+            return float4(diffuse.Diffuse(baseColor), 1f)
+        }
+    }
+
+    """
+
+/// A composed feature's bindings become the consumer's, so the emitted unit
+/// declares them.
+@test
+fn aComposedFeaturesBindingsReachTheConsumer() {
+    let shader = findShader(lowerComposed(tinted, ["diffuse=Tinted"]), "Lit")
+
+    assertEqual(bindingNames(shader), ["baseColor", "Tinted.tint", "Tinted.albedoMap", "Tinted.albedoSampler"])
+}
+
+/// A feature's own `compose` slot contributes too, with the whole path in the
+/// name. Transitive composition did not work at all before: validation ran as
+/// a side effect of resolution and reported RVN2076 on correct source (see
+/// `SourceNamedTypeSymbol.EnsureValidated`). Partial: glslc's half waits.
+@test
+fn aTransitivelyComposedFeatureContributesUnderItsWholePath() {
+    let layered = """
+        package A
+
+        protocol INdf {
+            func D(x: float): float
+        }
+
+        protocol IDiffuse {
+            func Diffuse(albedo: float3): float3
+        }
+
+        shader Ggx : INdf {
+            var alpha: float
+
+            func D(x: float): float => alpha * x
+        }
+
+        shader Layered : IDiffuse {
+            compose val ndf: INdf
+
+            var strength: float
+
+            func Diffuse(albedo: float3): float3 => albedo * strength * ndf.D(0.5f)
+        }
+
+        shader Lit {
+            compose val diffuse: IDiffuse
+
+            var baseColor: float3
+
+            [FragmentShader]
+            [Semantic("SV_Target")]
+            func Fragment(): float4 {
+                return float4(diffuse.Diffuse(baseColor), 1f)
+            }
+        }
+
+        """
+
+    let shader = findShader(lowerComposed(layered, ["diffuse=Layered", "ndf=Ggx"]), "Lit")
+
+    assertEqual(bindingNames(shader), ["baseColor", "Layered.strength", "Layered.Ggx.alpha"])
+}
+
+/// A shader that both implements a protocol and declares a slot of its own is
+/// accepted: the narrow regression test for the resolution-order defect above.
+@test
+fn anImplementationMayDeclareItsOwnSlot() {
+    let source = """
+        package A
+
+        protocol INdf {
+            func D(x: float): float
+        }
+
+        protocol IDiffuse {
+            func Diffuse(albedo: float3): float3
+        }
+
+        shader Ggx : INdf {
+            func D(x: float): float => x
+        }
+
+        shader Layered : IDiffuse {
+            compose val ndf: INdf
+
+            func Diffuse(albedo: float3): float3 => albedo
+        }
+
+        shader Lit {
+            compose val diffuse: IDiffuse
+
+            [FragmentShader]
+            [Semantic("SV_Target")]
+            func Fragment(): float4 {
+                return float4(diffuse.Diffuse(float3(1f)), 1f)
+            }
+        }
+
+        """
+
+    let diagnostics = compileComposed(source, ["diffuse=Layered", "ndf=Ggx"]).getDiagnostics()
+
+    expectDoesNotContain(diagnostics, { $0.id == "RVN2076" })
+    expectEmpty(diagnostics)
+}
+
+/// Two slots filled with the same implementation contribute its bindings
+/// once: the implementation is one shader with one set of storage, so both
+/// slots read the same parameter.
+@test
+fn oneImplementationInTwoSlotsContributesOnce() {
+    let twice = """
+        package A
+
+        protocol IDiffuse {
+            func Diffuse(albedo: float3): float3
+        }
+
+        shader Tinted : IDiffuse {
+            var tint: float3
+
+            func Diffuse(albedo: float3): float3 => albedo * tint
+        }
+
+        shader Lit {
+            compose val a: IDiffuse
+            compose val b: IDiffuse
+
+            [FragmentShader]
+            [Semantic("SV_Target")]
+            func Fragment(): float4 {
+                return float4(a.Diffuse(float3(1f)) + b.Diffuse(float3(2f)), 1f)
+            }
+        }
+
+        """
+
+    let shader = findShader(lowerComposed(twice, ["a=Tinted", "b=Tinted"]), "Lit")
+
+    assertEqual(bindingNames(shader), ["Tinted.tint"])
+}
+
+/// A shader that composes nothing is unchanged, bindings and names alike: a
+/// regression here would rename every parameter a host binds against.
+@test
+fn aShaderWithoutSlotsIsUnchanged() {
+    let plain = """
+        package A
+
+        shader Lit {
+            var baseColor: float3
+            var roughness: float
+
+            [FragmentShader]
+            [Semantic("SV_Target")]
+            func Fragment(): float4 {
+                return float4(baseColor, roughness)
+            }
+        }
+
+        """
+
+    let shader = findShader(lowerComposed(plain, []), "Lit")
+    assertEqual(bindingNames(shader), ["baseColor", "roughness"])
+}
+
+// --- Plumbing ----------------------------------------------------------------
+
+fn bindingNames(_ shader: IrShader) -> String[>..] {
+    return shader.bindings.map({ $0.name })
+}
+
+fn compileComposed(_ source: String, _ bindings: String[:]) -> Compilation {
+    return Compilation.create("Test", PermutationValues.empty, ComposeBindings.parse(bindings), [RavenSyntaxTree.parse(source, path: "Test.rvn")])
+}
+
+fn lowerComposed(_ source: String, _ bindings: String[:]) -> IrModule {
+    let compilation = compileComposed(source, bindings)
+    expectEmpty(compilation.getDiagnostics())
+
+    let bag = DiagnosticBag()
+    let irModule = Lowerer.lower(compilation, bag)
+    expect(IrVerifier.verify(irModule, bag), listing(bag.toArray()))
+    expectEmpty(bag.toArray())
+    return irModule
+}
