@@ -44,16 +44,47 @@
 //   <output dir>/codegen/Library.hashes  for each variant and target, "<name> <target> <SHA-256 of
 //                                      that text>"
 //
+// With --artefacts (and --ir), it also writes what the C# reflection and artefact writers make
+// (tests/Raven.Artefacts' ArtefactSnapshotTests compares the Sable writers' with), in
+// <output dir>/artefacts/:
+//
+//   <file>.effects     for each corpus file whose code it wrote, for each target (glsl, spirv) and
+//                      each shader of the module: "== <shader> <target> <SHA-256 of the .rvnfx
+//                      bytes>", then the .rvnfx's JSON header on a line (its reflection, the
+//                      modules' offsets)
+//   <file>.library     for each corpus file whose IR it wrote: the SHA-256 of the .rvnlib bytes of
+//                      LibraryBuilder's library of it (named Test), each diagnostic ("!"), then
+//                      the library's indented JSON (CompiledLibraryWriter.WriteJson)
+//   Library.reflect    the library's reflection in the first variant: "== <shader>" and the
+//                      reflection's JSON (the .rvnfx header's form) on a line, for each shader
+//   Library.hashes     for each variant, "<name> reflect <SHA-256 of that text>" and, for each
+//                      target, "<name> effects-<target> <SHA-256 of the effects text of the
+//                      library for it>" (its sources the library's files, its permutation values
+//                      the variant's)
+//   Library.library    LibraryBuilder's library of the whole library in the first variant: the
+//                      SHA-256 of its bytes and each diagnostic
+//   Exported.rvnlib    the library of the exported packages (Core, Shading, Geometry) named
+//                      Exported: the bytes themselves
+//   Exported.json      the same, indented
+//   Exported.hashes    for each exported file, "<name> <SHA-256 of the bytes of the library of the
+//                      exported packages named for it>", as LibraryTreeTests builds them
+//   Consumer.ir        tests/artefacts/Consumer.rvn lowered against those libraries, each written
+//                      to a .rvnlib file and read back as a reference: the IR dump and diagnostics,
+//                      as <file>.ir is
+//   Consumer.glsl, Consumer.spirv  what the backends make of that module, as <file>.glsl is
+//
 // A variant is a line "<name> <key=value,...|-> <slot=shader,...|-|minimal>": the permutation
 // values, and the compose bindings over LibraryComposition.With's defaults (or Minimal's).
 //
-// Usage: Snapshots <root> <output dir> [--mutants=<file>,...] [--ir=<file>] <file or directory relative to root>...
+// Usage: Snapshots <root> <output dir> [--mutants=<file>,...] [--ir=<file>] [--artefacts] <file or directory relative to root>...
 
 using System.Security.Cryptography;
 using System.Text;
 using Vixen.Core.Syntax;
 using Vixen.Core.Syntax.Diagnostics;
 using Vixen.Raven;
+using Vixen.Raven.Artefacts;
+using Vixen.Raven.Reflection;
 using Vixen.Raven.CodeGen;
 using Vixen.Raven.IR;
 using Vixen.Raven.Lowering;
@@ -70,10 +101,16 @@ var output = Path.GetFullPath(args[1]);
 var files = new List<string>();
 var mutated = new List<string>();
 string? variantsFile = null;
+var artefacts = false;
 
 foreach (var input in args.Skip(2)) {
     if (input.StartsWith("--mutants=", StringComparison.Ordinal)) {
         mutated.AddRange(input["--mutants=".Length..].Split(',', StringSplitOptions.RemoveEmptyEntries));
+        continue;
+    }
+
+    if (input == "--artefacts") {
+        artefacts = true;
         continue;
     }
 
@@ -127,6 +164,7 @@ foreach (var relative in mutated) {
 
 var lowered = 0;
 var generated = 0;
+var artefactCount = 0;
 if (variantsFile is not null) {
     foreach (var file in files) {
         var relative = Path.GetRelativePath(root, file).Replace('\\', '/');
@@ -145,11 +183,29 @@ if (variantsFile is not null) {
         File.WriteAllText(target, Lowered(compilation), new UTF8Encoding(false));
         lowered++;
 
+        var wroteCode = false;
         foreach (var (name, code) in Generated(compilation)) {
             var generatedTarget = Path.Combine(output, "codegen", relative + "." + name);
             Directory.CreateDirectory(Path.GetDirectoryName(generatedTarget)!);
             File.WriteAllText(generatedTarget, code, new UTF8Encoding(false));
             generated++;
+            wroteCode = true;
+        }
+
+        if (artefacts) {
+            var artefactTarget = Path.Combine(output, "artefacts", relative);
+            Directory.CreateDirectory(Path.GetDirectoryName(artefactTarget)!);
+            if (wroteCode) {
+                File.WriteAllText(
+                    artefactTarget + ".effects",
+                    Effects(compilation, PermutationValues.Empty),
+                    new UTF8Encoding(false)
+                );
+                artefactCount++;
+            }
+
+            File.WriteAllText(artefactTarget + ".library", Library(compilation, true), new UTF8Encoding(false));
+            artefactCount++;
         }
     }
 
@@ -164,6 +220,7 @@ if (variantsFile is not null) {
 
     var hashes = new StringBuilder();
     var generatedHashes = new StringBuilder();
+    var artefactHashes = new StringBuilder();
     var first = true;
     var firstGenerated = true;
     Directory.CreateDirectory(Path.Combine(output, "ir"));
@@ -202,7 +259,36 @@ if (variantsFile is not null) {
             generated++;
         }
 
+        if (artefacts) {
+            Directory.CreateDirectory(Path.Combine(output, "artefacts"));
+            var reflection = Reflected(compilation);
+            if (firstGenerated) {
+                File.WriteAllText(Path.Combine(output, "artefacts", "Library.reflect"), reflection, new UTF8Encoding(false));
+                File.WriteAllText(
+                    Path.Combine(output, "artefacts", "Library.library"),
+                    Library(compilation, false),
+                    new UTF8Encoding(false)
+                );
+                artefactCount += 2;
+            }
+
+            artefactHashes.Append(parts[0]).Append(" reflect ").Append(Sha(reflection)).Append('\n');
+            foreach (var (target, effects) in EffectsByTarget(compilation, permutations)) {
+                artefactHashes.Append(parts[0]).Append(" effects-").Append(target).Append(' ').Append(Sha(effects))
+                    .Append('\n');
+            }
+        }
+
         firstGenerated = false;
+    }
+
+    if (artefacts) {
+        File.WriteAllText(
+            Path.Combine(output, "artefacts", "Library.hashes"),
+            artefactHashes.ToString(),
+            new UTF8Encoding(false)
+        );
+        artefactCount += 1 + Exported(root, output);
     }
 
     File.WriteAllText(Path.Combine(output, "ir", "Library.hashes"), hashes.ToString(), new UTF8Encoding(false));
@@ -214,7 +300,7 @@ if (variantsFile is not null) {
 }
 
 Console.WriteLine(
-    $"wrote {files.Count} snapshots, {mutated.Count} sets of mutants, {lowered} lowerings and {generated} generations to {Path.GetRelativePath(root, output)}"
+    $"wrote {files.Count} snapshots, {mutated.Count} sets of mutants, {lowered} lowerings, {generated} generations and {artefactCount} artefact files to {Path.GetRelativePath(root, output)}"
 );
 return 0;
 
@@ -264,6 +350,161 @@ static IEnumerable<(string Target, string Code)> Generated(Compilation compilati
 
         yield return (target, builder.ToString());
     }
+}
+
+// The hex SHA-256 of a text's UTF-8.
+static string Sha(string text) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
+
+// The reflection of each shader of a compilation's module: "== <shader>" and its JSON on a line.
+static string Reflected(Compilation compilation) {
+    var module = Lowerer.Lower(compilation, new DiagnosticBag());
+    var builder = new StringBuilder();
+    foreach (var shader in module.Shaders) {
+        var reflection = ReflectionBuilder.Describe(shader, compilation.UsedPermutationKeys);
+        builder.Append("== ").Append(shader.Name).Append('\n').Append(ReflectionJson(reflection)).Append('\n');
+    }
+
+    return builder.ToString();
+}
+
+// A reflection as the .rvnfx header writes it (CompiledEffectFormat.Json's options).
+static string ReflectionJson(RavenReflection reflection) {
+    var options = new System.Text.Json.JsonSerializerOptions {
+        WriteIndented = false, Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() }
+    };
+    return System.Text.Json.JsonSerializer.Serialize(reflection, options);
+}
+
+// The effects of a compilation, both targets.
+static string Effects(Compilation compilation, PermutationValues permutations) =>
+    string.Concat(EffectsByTarget(compilation, permutations).Select(static entry => entry.Text));
+
+// For each target, the effects of every shader of a compilation's module, as the command line
+// makes them (a unit is its shader's by its name, "<shader>.<stage>"): "== <shader> <target>
+// <SHA-256 of the .rvnfx bytes>" and the .rvnfx's JSON header on a line.
+static IEnumerable<(string Target, string Text)> EffectsByTarget(Compilation compilation, PermutationValues permutations) {
+    var module = Lowerer.Lower(compilation, new DiagnosticBag());
+    var sources = compilation.SyntaxTrees.Select(static tree => tree.Text?.ToString() ?? string.Empty).ToArray();
+    foreach (var target in new[] { "glsl", "spirv" }) {
+        var generated = TargetBackends.Create(target)!.Generate(module, new DiagnosticBag());
+        var builder = new StringBuilder();
+        foreach (var shader in module.Shaders) {
+            var units = generated
+                .Where(unit => unit.Name.StartsWith(shader.Name + ".", StringComparison.Ordinal))
+                .ToArray();
+            var effect = CompiledEffect.Create(
+                shader.Name,
+                target,
+                units,
+                ReflectionBuilder.Describe(shader, compilation.UsedPermutationKeys),
+                permutations,
+                sources
+            );
+            var bytes = CompiledEffectWriter.Write(effect);
+            var headerLength = System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(10));
+            builder.Append("== ").Append(shader.Name).Append(' ').Append(target).Append(' ')
+                .Append(Convert.ToHexStringLower(SHA256.HashData(bytes))).Append('\n')
+                .Append(Encoding.UTF8.GetString(bytes, 14, headerLength)).Append('\n');
+        }
+
+        yield return (target, builder.ToString());
+    }
+}
+
+// LibraryBuilder's library of a compilation: the SHA-256 of its .rvnlib bytes, each diagnostic,
+// and (when asked) its indented JSON.
+static string Library(Compilation compilation, bool withJson) {
+    var bag = new DiagnosticBag();
+    var lowered = Lowerer.LowerWithLinks(compilation, bag);
+    var library = LibraryBuilder.Build(compilation, lowered, bag);
+    var builder = new StringBuilder();
+    builder.Append(Convert.ToHexStringLower(SHA256.HashData(CompiledLibraryWriter.Write(library)))).Append('\n');
+    foreach (var diagnostic in bag.ToArray()) {
+        builder.Append('!').Append(diagnostic).Append('\n');
+    }
+
+    if (withJson) {
+        builder.Append(CompiledLibraryWriter.WriteJson(library)).Append('\n');
+    }
+
+    return builder.ToString();
+}
+
+// The libraries of the exported packages, and a consumer linked against them, as LibraryTreeTests
+// builds them: Exported.rvnlib, Exported.json, Exported.hashes, Consumer.ir, Consumer.glsl and
+// Consumer.spirv. Gives how many files it wrote.
+static int Exported(string root, string output) {
+    var files = new[] { "Core", "Shading", "Geometry" }
+        .SelectMany(package => Directory.EnumerateFiles(Path.Combine(root, "Library", package), "*.rvn"))
+        .OrderBy(static file => file, StringComparer.Ordinal)
+        .ToArray();
+
+    CompiledLibrary Build(string name) {
+        var trees = files
+            .Select(static f => SyntaxTree.ParseText(File.ReadAllText(f), path: Path.GetFileName(f)))
+            .ToArray();
+        var compilation = Compilation.Create(name, trees);
+        if (compilation.GetDiagnostics().Count != 0) {
+            throw new InvalidOperationException("the exported packages do not bind");
+        }
+
+        var bag = new DiagnosticBag();
+        var lowered = Lowerer.LowerWithLinks(compilation, bag);
+        var library = LibraryBuilder.Build(compilation, lowered, bag);
+        if (bag.ToArray().Any(static d => d.Severity == DiagnosticSeverity.Error)) {
+            throw new InvalidOperationException($"{name} does not export:\n" + string.Join("\n", bag.ToArray()));
+        }
+
+        return library;
+    }
+
+    var directory = Path.Combine(output, "artefacts");
+    Directory.CreateDirectory(directory);
+    var exported = Build("Exported");
+    File.WriteAllBytes(Path.Combine(directory, "Exported.rvnlib"), CompiledLibraryWriter.Write(exported));
+    File.WriteAllText(
+        Path.Combine(directory, "Exported.json"),
+        CompiledLibraryWriter.WriteJson(exported) + "\n",
+        new UTF8Encoding(false)
+    );
+
+    var hashes = new StringBuilder();
+    var temporary = Directory.CreateTempSubdirectory("raven-snapshots").FullName;
+    var references = new List<RavenReference>();
+    try {
+        foreach (var file in files) {
+            var name = Path.GetFileNameWithoutExtension(file);
+            var library = Build(name);
+            hashes.Append(name).Append(' ')
+                .Append(Convert.ToHexStringLower(SHA256.HashData(CompiledLibraryWriter.Write(library)))).Append('\n');
+            var path = Path.Combine(temporary, name + CompiledLibraryFormat.Extension);
+            CompiledLibraryWriter.WriteFile(path, library);
+            references.Add(RavenReference.FromFile(path));
+        }
+    } finally {
+        Directory.Delete(temporary, true);
+    }
+
+    File.WriteAllText(Path.Combine(directory, "Exported.hashes"), hashes.ToString(), new UTF8Encoding(false));
+
+    var consumer = SyntaxTree.ParseText(
+        File.ReadAllText(Path.Combine(root, "tests", "artefacts", "Consumer.rvn")),
+        path: "Consumer.rvn"
+    );
+    var linked = Compilation.Create("Consumer", references, [consumer]);
+    var diagnostics = linked.GetDiagnostics();
+    if (diagnostics.Count != 0) {
+        throw new InvalidOperationException("the consumer does not bind:\n" + string.Join("\n", diagnostics));
+    }
+
+    File.WriteAllText(Path.Combine(directory, "Consumer.ir"), Lowered(linked), new UTF8Encoding(false));
+    var count = 4;
+    foreach (var (name, code) in Generated(linked)) {
+        File.WriteAllText(Path.Combine(directory, "Consumer." + name), code, new UTF8Encoding(false));
+        count++;
+    }
+
+    return count;
 }
 
 // The compose bindings of a variant: LibraryComposition.With's, these over them, or Minimal's.

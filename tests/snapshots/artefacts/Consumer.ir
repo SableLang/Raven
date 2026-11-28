@@ -1,0 +1,386 @@
+module Consumer
+
+struct ShadingAngles
+  NdotL : f32
+  NdotV : f32
+  NdotH : f32
+  VdotH : f32
+end
+
+func LinearToSrgb($linear : vec<f32,3>) : vec<f32,3>
+  local !r : f32
+  local !g : f32
+  local !b : f32
+  %0 = load $linear.x : f32
+  %1 = call LinearToSrgbChannel(%0) : f32
+  store !r, %1
+  %2 = load $linear.y : f32
+  %3 = call LinearToSrgbChannel(%2) : f32
+  store !g, %3
+  %4 = load $linear.z : f32
+  %5 = call LinearToSrgbChannel(%4) : f32
+  store !b, %5
+  %6 = load !r : f32
+  %7 = load !g : f32
+  %8 = load !b : f32
+  %9 = construct %6, %7, %8 : vec<f32,3>
+  return %9
+end
+
+func LinearToSrgbChannel($c : f32) : f32
+  %0 = load $c : f32
+  %1 = const 0.0031308f : f32
+  %2 = lessThanOrEqual %0, %1 : bool
+  if %2
+    %3 = load $c : f32
+    %4 = const 12.92f : f32
+    %5 = multiply %3, %4 : f32
+    return %5
+  end
+  %6 = const 1.055f : f32
+  %7 = load $c : f32
+  %8 = const 1f : f32
+  %9 = const 2.4f : f32
+  %10 = divide %8, %9 : f32
+  %11 = intrinsic.pow %7, %10 : f32
+  %12 = multiply %6, %11 : f32
+  %13 = const 0.055f : f32
+  %14 = subtract %12, %13 : f32
+  return %14
+end
+
+func Pow2($x : f32) : f32
+  %0 = load $x : f32
+  %1 = load $x : f32
+  %2 = multiply %0, %1 : f32
+  return %2
+end
+
+func Pow4($x : f32) : f32
+  %0 = load $x : f32
+  %1 = call Pow2(%0) : f32
+  %2 = call Pow2(%1) : f32
+  return %2
+end
+
+func Pow5($x : f32) : f32
+  %0 = load $x : f32
+  %1 = call Pow4(%0) : f32
+  %2 = load $x : f32
+  %3 = multiply %1, %2 : f32
+  return %3
+end
+
+func SafeNormalize($v : vec<f32,3>) : vec<f32,3>
+  local !lengthSquared : f32
+  %0 = load $v : vec<f32,3>
+  %1 = load $v : vec<f32,3>
+  %2 = intrinsic.dot %0, %1 : f32
+  store !lengthSquared, %2
+  %3 = load !lengthSquared : f32
+  %4 = const 0.0001f : f32
+  %5 = const 0.0001f : f32
+  %6 = multiply %4, %5 : f32
+  %7 = greaterThan %3, %6 : bool
+  if %7
+    %8 = load $v : vec<f32,3>
+    %9 = load !lengthSquared : f32
+    %10 = intrinsic.inverseSqrt %9 : f32
+    %11 = convert.splat %10 : vec<f32,3>
+    %12 = multiply %8, %11 : vec<f32,3>
+    return %12
+  end
+  %13 = const 0f : f32
+  %14 = convert.splat %13 : vec<f32,3>
+  return %14
+end
+
+func TransformDirection($m : mat<f32,4,4>, $direction : vec<f32,3>) : vec<f32,3>
+  %1 = load $m : mat<f32,4,4>
+  %2 = load $direction : vec<f32,3>
+  %3 = const 0f : f32
+  %4 = construct %2, %3 : vec<f32,4>
+  %5 = matrixMultiply %1, %4 : vec<f32,4>
+  %0 = extract %5.xyz : vec<f32,3>
+  return %0
+end
+
+func TransformNormalRigid($m : mat<f32,4,4>, $normal : vec<f32,3>) : vec<f32,3>
+  %0 = load $m : mat<f32,4,4>
+  %1 = load $normal : vec<f32,3>
+  %2 = call TransformDirection(%0, %1) : vec<f32,3>
+  %3 = call SafeNormalize(%2) : vec<f32,3>
+  return %3
+end
+
+func Of($n : vec<f32,3>, $v : vec<f32,3>, $l : vec<f32,3>) : ShadingAngles
+  local !h : vec<f32,3>
+  local !angles : ShadingAngles
+  %0 = load $v : vec<f32,3>
+  %1 = load $l : vec<f32,3>
+  %2 = add %0, %1 : vec<f32,3>
+  %3 = call SafeNormalize(%2) : vec<f32,3>
+  store !h, %3
+  %4 = load $n : vec<f32,3>
+  %5 = load $l : vec<f32,3>
+  %6 = intrinsic.dot %4, %5 : f32
+  %7 = intrinsic.saturate %6 : f32
+  store !angles.0, %7
+  %8 = load $n : vec<f32,3>
+  %9 = load $v : vec<f32,3>
+  %10 = intrinsic.dot %8, %9 : f32
+  %11 = intrinsic.saturate %10 : f32
+  store !angles.1, %11
+  %12 = load $n : vec<f32,3>
+  %13 = load !h : vec<f32,3>
+  %14 = intrinsic.dot %12, %13 : f32
+  %15 = intrinsic.saturate %14 : f32
+  store !angles.2, %15
+  %16 = load $v : vec<f32,3>
+  %17 = load !h : vec<f32,3>
+  %18 = intrinsic.dot %16, %17 : f32
+  %19 = intrinsic.saturate %18 : f32
+  store !angles.3, %19
+  %20 = load !angles : ShadingAngles
+  return %20
+end
+
+func Alpha($perceptualRoughness : f32) : f32
+  %0 = load $perceptualRoughness : f32
+  %1 = call Pow2(%0) : f32
+  return %1
+end
+
+func ClampAlpha($alpha : f32) : f32
+  %0 = load $alpha : f32
+  %1 = const 0.002f : f32
+  %2 = intrinsic.max %0, %1 : f32
+  return %2
+end
+
+func DistributionGgx($NdotH : f32, $alpha : f32) : f32
+  local !a : f32
+  local !a2 : f32
+  local !d : f32
+  %0 = load $alpha : f32
+  %1 = call ClampAlpha(%0) : f32
+  store !a, %1
+  %2 = load !a : f32
+  %3 = load !a : f32
+  %4 = multiply %2, %3 : f32
+  store !a2, %4
+  %5 = load $NdotH : f32
+  %6 = load $NdotH : f32
+  %7 = multiply %5, %6 : f32
+  %8 = load !a2 : f32
+  %9 = const 1f : f32
+  %10 = subtract %8, %9 : f32
+  %11 = multiply %7, %10 : f32
+  %12 = const 1f : f32
+  %13 = add %11, %12 : f32
+  store !d, %13
+  %14 = load !a2 : f32
+  %15 = const 3.1415927f : f32
+  %16 = load !d : f32
+  %17 = multiply %15, %16 : f32
+  %18 = load !d : f32
+  %19 = multiply %17, %18 : f32
+  %20 = const 0.0001f : f32
+  %21 = intrinsic.max %19, %20 : f32
+  %22 = divide %14, %21 : f32
+  return %22
+end
+
+func VisibilitySmithGgx($NdotL : f32, $NdotV : f32, $alpha : f32) : f32
+  local !a2 : f32
+  local !lambdaV : f32
+  local !lambdaL : f32
+  %0 = load $alpha : f32
+  %1 = call ClampAlpha(%0) : f32
+  %2 = call Pow2(%1) : f32
+  store !a2, %2
+  %3 = load $NdotL : f32
+  %4 = load $NdotV : f32
+  %5 = load $NdotV : f32
+  %6 = multiply %4, %5 : f32
+  %7 = const 1f : f32
+  %8 = load !a2 : f32
+  %9 = subtract %7, %8 : f32
+  %10 = multiply %6, %9 : f32
+  %11 = load !a2 : f32
+  %12 = add %10, %11 : f32
+  %13 = intrinsic.sqrt %12 : f32
+  %14 = multiply %3, %13 : f32
+  store !lambdaV, %14
+  %15 = load $NdotV : f32
+  %16 = load $NdotL : f32
+  %17 = load $NdotL : f32
+  %18 = multiply %16, %17 : f32
+  %19 = const 1f : f32
+  %20 = load !a2 : f32
+  %21 = subtract %19, %20 : f32
+  %22 = multiply %18, %21 : f32
+  %23 = load !a2 : f32
+  %24 = add %22, %23 : f32
+  %25 = intrinsic.sqrt %24 : f32
+  %26 = multiply %15, %25 : f32
+  store !lambdaL, %26
+  %27 = const 0.5f : f32
+  %28 = load !lambdaV : f32
+  %29 = load !lambdaL : f32
+  %30 = add %28, %29 : f32
+  %31 = const 0.0001f : f32
+  %32 = intrinsic.max %30, %31 : f32
+  %33 = divide %27, %32 : f32
+  return %33
+end
+
+func FresnelSchlick($f0 : vec<f32,3>, $VdotH : f32) : vec<f32,3>
+  %0 = load $f0 : vec<f32,3>
+  %1 = const 1f : f32
+  %2 = convert.splat %1 : vec<f32,3>
+  %3 = load $f0 : vec<f32,3>
+  %4 = subtract %2, %3 : vec<f32,3>
+  %5 = const 1f : f32
+  %6 = load $VdotH : f32
+  %7 = subtract %5, %6 : f32
+  %8 = intrinsic.saturate %7 : f32
+  %9 = call Pow5(%8) : f32
+  %10 = convert.splat %9 : vec<f32,3>
+  %11 = multiply %4, %10 : vec<f32,3>
+  %12 = add %0, %11 : vec<f32,3>
+  return %12
+end
+
+func F0FromMetalness($baseColor : vec<f32,3>, $metalness : f32, $reflectance : f32) : vec<f32,3>
+  %0 = load $reflectance : f32
+  %1 = convert.splat %0 : vec<f32,3>
+  %2 = load $baseColor : vec<f32,3>
+  %3 = load $metalness : f32
+  %4 = convert.splat %3 : vec<f32,3>
+  %5 = intrinsic.lerp %1, %2, %4 : vec<f32,3>
+  return %5
+end
+
+func Lambert($albedo : vec<f32,3>) : vec<f32,3>
+  %0 = load $albedo : vec<f32,3>
+  %1 = const 0.31830987f : f32
+  %2 = convert.splat %1 : vec<f32,3>
+  %3 = multiply %0, %2 : vec<f32,3>
+  return %3
+end
+
+func Ggx($f0 : vec<f32,3>, $a : ShadingAngles, $alpha : f32) : vec<f32,3>
+  local !d : f32
+  local !v : f32
+  %0 = load $a.2 : f32
+  %1 = load $alpha : f32
+  %2 = call DistributionGgx(%0, %1) : f32
+  store !d, %2
+  %3 = load $a.0 : f32
+  %4 = load $a.1 : f32
+  %5 = load $alpha : f32
+  %6 = call VisibilitySmithGgx(%3, %4, %5) : f32
+  store !v, %6
+  %7 = load $f0 : vec<f32,3>
+  %8 = load $a.3 : f32
+  %9 = call FresnelSchlick(%7, %8) : vec<f32,3>
+  %10 = load !d : f32
+  %11 = load !v : f32
+  %12 = multiply %10, %11 : f32
+  %13 = convert.splat %12 : vec<f32,3>
+  %14 = multiply %9, %13 : vec<f32,3>
+  return %14
+end
+
+shader Lit
+  binding uniform @world : mat<f32,4,4> slot 0
+  binding uniform @baseColor : vec<f32,3> slot 1
+  binding uniform @roughness : f32 slot 2
+  binding uniform @metalness : f32 slot 3
+  binding uniform @lightDirection : vec<f32,3> slot 4
+  stream @normalWS : vec<f32,3>
+  entry vertex Vertex(position : vec<f32,3>, normal : vec<f32,3>) -> result : vec<f32,4> "SV_Position"
+  entry fragment Fragment() -> result : vec<f32,4> "SV_Target"
+
+  func Vertex($position : vec<f32,3>, $normal : vec<f32,3>) : vec<f32,4>
+    %0 = load @world : mat<f32,4,4>
+    %1 = load $normal : vec<f32,3>
+    %2 = call TransformNormalRigid(%0, %1) : vec<f32,3>
+    store @normalWS, %2
+    %3 = load @world : mat<f32,4,4>
+    %4 = load $position : vec<f32,3>
+    %5 = const 1f : f32
+    %6 = construct %4, %5 : vec<f32,4>
+    %7 = matrixMultiply %3, %6 : vec<f32,4>
+    return %7
+  end
+
+  func Fragment() : vec<f32,4>
+    local !n : vec<f32,3>
+    local !l : vec<f32,3>
+    local !v : vec<f32,3>
+    local !h : vec<f32,3>
+    local !alpha : f32
+    local !f0 : vec<f32,3>
+    local !angles : ShadingAngles
+    local !spec : vec<f32,3>
+    local !diff : vec<f32,3>
+    local !lit : vec<f32,3>
+    %0 = load @normalWS : vec<f32,3>
+    %1 = call SafeNormalize(%0) : vec<f32,3>
+    store !n, %1
+    %2 = load @lightDirection : vec<f32,3>
+    %3 = negate %2 : vec<f32,3>
+    %4 = call SafeNormalize(%3) : vec<f32,3>
+    store !l, %4
+    %5 = const 0f : f32
+    %6 = const 0f : f32
+    %7 = const 1f : f32
+    %8 = construct %5, %6, %7 : vec<f32,3>
+    store !v, %8
+    %9 = load !l : vec<f32,3>
+    %10 = load !v : vec<f32,3>
+    %11 = add %9, %10 : vec<f32,3>
+    %12 = call SafeNormalize(%11) : vec<f32,3>
+    store !h, %12
+    %13 = load @roughness : f32
+    %14 = call Alpha(%13) : f32
+    store !alpha, %14
+    %15 = load @baseColor : vec<f32,3>
+    %16 = load @metalness : f32
+    %17 = const 0.04f : f32
+    %18 = call F0FromMetalness(%15, %16, %17) : vec<f32,3>
+    store !f0, %18
+    %19 = load !n : vec<f32,3>
+    %20 = load !v : vec<f32,3>
+    %21 = load !l : vec<f32,3>
+    %22 = call Of(%19, %20, %21) : ShadingAngles
+    store !angles, %22
+    %23 = load !f0 : vec<f32,3>
+    %24 = load !angles : ShadingAngles
+    %25 = load !alpha : f32
+    %26 = call Ggx(%23, %24, %25) : vec<f32,3>
+    store !spec, %26
+    %27 = load @baseColor : vec<f32,3>
+    %28 = const 1f : f32
+    %29 = load @metalness : f32
+    %30 = subtract %28, %29 : f32
+    %31 = convert.splat %30 : vec<f32,3>
+    %32 = multiply %27, %31 : vec<f32,3>
+    %33 = call Lambert(%32) : vec<f32,3>
+    store !diff, %33
+    %34 = load !diff : vec<f32,3>
+    %35 = load !spec : vec<f32,3>
+    %36 = add %34, %35 : vec<f32,3>
+    %37 = load !angles.0 : f32
+    %38 = convert.splat %37 : vec<f32,3>
+    %39 = multiply %36, %38 : vec<f32,3>
+    store !lit, %39
+    %40 = load !lit : vec<f32,3>
+    %41 = call LinearToSrgb(%40) : vec<f32,3>
+    %42 = const 1f : f32
+    %43 = construct %41, %42 : vec<f32,4>
+    return %43
+  end
+end

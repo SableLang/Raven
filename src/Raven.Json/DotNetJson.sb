@@ -1,0 +1,181 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.Json
+
+import Sable.Serialize
+
+/// JSON written as .NET's `System.Text.Json` writes it, byte for byte: the
+/// artefacts (`.rvnfx`, `.rvnlib`) are compared by the tools that read them,
+/// so the Sable compiler's must be the C# compiler's.
+///
+/// The layout is Sable.Serialize's `JsonWriter`'s (compact, or indented by
+/// two spaces with `"key": value`, which is .NET's `Utf8JsonWriter`'s); what
+/// differs is a string's escaping, which is .NET's default encoder's:
+/// everything outside ASCII as `\uXXXX` (UTF-16 units, upper-case hex), and
+/// so the characters HTML gives a meaning to (`"`, `&`, `'`, `+`, `<`, `>`,
+/// `` ` ``), DEL, and the control characters but `\b`, `\t`, `\n`, `\f` and
+/// `\r`.
+///
+/// ```sable
+/// var writer = DotNetJson()
+/// writer.beginObject()
+/// writer.key("Name")
+/// writer.string("a<b> é")
+/// writer.key("Count")
+/// writer.int(2)
+/// writer.key("Empty")
+/// writer.beginArray()
+/// writer.endArray()
+/// writer.endObject()
+/// assert(writer.text() == "{\"Name\":\"a\\u003Cb\\u003E \\u00E9\",\"Count\":2,\"Empty\":[]}")
+///
+/// var indented = DotNetJson(indented: true)
+/// indented.beginObject()
+/// indented.key("A")
+/// indented.beginArray()
+/// indented.int(1)
+/// indented.endArray()
+/// indented.key("B")
+/// indented.beginObject()
+/// indented.endObject()
+/// indented.endObject()
+/// assert(indented.text() == "{\n  \"A\": [\n    1\n  ],\n  \"B\": {}\n}")
+/// ```
+public struct DotNetJson {
+    var writer: JsonWriter
+
+    /// A writer of compact JSON, or of JSON indented as .NET's
+    /// `WriteIndented` indents it.
+    public init(indented: Bool = false) {
+        writer = JsonWriter(options: indented ? pretty(2) : compact())
+    }
+
+    /// The JSON written.
+    public fn text() -> String {
+        return writer.toString()
+    }
+
+    /// The JSON written, as UTF-8, taken text of the writer.
+    public mutating fn bytes() -> U8[>..] {
+        return writer.takeBytes()
+    }
+
+    public mutating fn beginObject() {
+        writer.writeBeginObject()
+    }
+
+    public mutating fn endObject() {
+        writer.writeEndObject()
+    }
+
+    public mutating fn beginArray() {
+        writer.writeBeginArray()
+    }
+
+    public mutating fn endArray() {
+        writer.writeEndArray()
+    }
+
+    /// A member's name. The artefacts' names are C# property names, ASCII
+    /// letters, which need no escaping.
+    public mutating fn key(_ name: String) {
+        writer.writeKey(name)
+    }
+
+    /// A string, escaped as .NET escapes it.
+    public mutating fn string(_ value: String) {
+        writer.writeRaw(DotNetJson.quoted(value))
+    }
+
+    /// A string, or `null`.
+    public mutating fn string(orNull value: String?) {
+        if let value = value {
+            string(value)
+        } else {
+            writer.writeNull()
+        }
+    }
+
+    public mutating fn int(_ value: Int) {
+        writer.writeInt(value)
+    }
+
+    /// A number, or `null`.
+    public mutating fn int(orNull value: Int?) {
+        if let value = value {
+            writer.writeInt(value)
+        } else {
+            writer.writeNull()
+        }
+    }
+
+    public mutating fn bool(_ value: Bool) {
+        writer.writeBool(value)
+    }
+
+    public mutating fn null() {
+        writer.writeNull()
+    }
+
+    /// A string in quotes, escaped as .NET's default encoder escapes it.
+    ///
+    /// ```sable
+    /// assert(DotNetJson.quoted("plain") == "\"plain\"")
+    /// assert(DotNetJson.quoted("\"\\\n+") == "\"\\u0022\\\\\\n\\u002B\"")
+    /// assert(DotNetJson.quoted("😀") == "\"\\uD83D\\uDE00\"")
+    /// ```
+    public static fn quoted(_ value: String) -> String {
+        if !needsEscaping(value) {
+            return "\"" + value + "\""
+        }
+        var text = "\""
+        for character in value {
+            let code = Int(character.codePoint)
+            if !isEscaped(code) {
+                text += String.fromChar(character: character)
+            } else if code == 0x5C {
+                text += "\\\\"
+            } else if code == 0x08 {
+                text += "\\b"
+            } else if code == 0x09 {
+                text += "\\t"
+            } else if code == 0x0A {
+                text += "\\n"
+            } else if code == 0x0C {
+                text += "\\f"
+            } else if code == 0x0D {
+                text += "\\r"
+            } else if code >= 0x10000 {
+                let offset = code - 0x10000
+                text += escapedUnit(0xD800 + (offset >> 10)) + escapedUnit(0xDC00 + (offset & 0x3FF))
+            } else {
+                text += escapedUnit(code)
+            }
+        }
+        return text + "\""
+    }
+}
+
+// Whether .NET's default encoder escapes the scalar.
+fn isEscaped(_ code: Int) -> Bool {
+    if code < 0x20 || code >= 0x7F {
+        return true
+    }
+    return code == 0x22 || code == 0x26 || code == 0x27 || code == 0x2B || code == 0x3C || code == 0x3E || code == 0x5C || code == 0x60
+}
+
+fn needsEscaping(_ value: String) -> Bool {
+    for byte in value.utf8 {
+        if isEscaped(Int(byte)) {
+            return true
+        }
+    }
+    return false
+}
+
+// `\uXXXX`, upper-case.
+fn escapedUnit(_ code: Int) -> String {
+    let digits: String[>..] = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "A", "B", "C", "D", "E", "F"]
+    return "\\u" + digits[(code >> 12) & 0xF] + digits[(code >> 8) & 0xF] + digits[(code >> 4) & 0xF] + digits[code & 0xF]
+}
