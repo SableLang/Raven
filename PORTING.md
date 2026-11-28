@@ -7,7 +7,7 @@ conventions, the state of every C# file, and what Sable lacks. Each phase extend
 | Phase | Scope | State |
 |---|---|---|
 | 1 | Text, diagnostics, syntax description, lexer, parser, incremental reparse | done |
-| 2 | Symbols and binding (`Symbols/`, `Binding/`, `SemanticModel`, `SymbolInfo`) | not yet |
+| 2 | Symbols and binding (`Symbols/`, `Binding/`, `SemanticModel`, `SymbolInfo`, `Compilation`) | done (references to compiled libraries wait for phase 5; some binding halves of mixed test files are not yet ported, below) |
 | 3 | IR and lowering (`IR/`, `Lowering/`) | not yet |
 | 4 | SPIR-V and GLSL code generation (`CodeGen/`) | not yet |
 | 5 | Reflection and artefacts (`Reflection/`, `Artefacts/`) | not yet |
@@ -24,7 +24,7 @@ A Sable package holds several modules: every `.sb` file under `src/` is the libr
 a module imports only those before it:
 
 ```
-Raven.Text  ←  Raven.Diagnostics  ←  Raven.Syntax  ←  Raven.Parsing  ←  (phase 2 on)
+Raven.Text  ←  Raven.Diagnostics  ←  Raven.Syntax  ←  Raven.Parsing  ←  Raven.Binding  ←  (phase 3 on)
 ```
 
 | Module | What | C# |
@@ -33,6 +33,7 @@ Raven.Text  ←  Raven.Diagnostics  ←  Raven.Syntax  ←  Raven.Parsing  ←  
 | `Raven.Diagnostics` | `Diagnostic`, `DiagnosticBag`, `DiagnosticDescriptor`, `DiagnosticSeverity`, `Location`, `DiagnosticFormatter`; Raven's descriptors (`SyntaxDiagnostics`, and later `SemanticDiagnostics`, `LoweringDiagnostics`, `LibraryDiagnostics`, `BackendDiagnostics`) | `Core.Syntax/Diagnostics`, `Vixen.Raven/Diagnostics` |
 | `Raven.Syntax` | The `@syntax` description of Raven's tree (`Raven.sb`, from `Syntax.xml`), which writes `RavenKind`, a view per node kind and category, and `RavenVisitor`; `SyntaxFacts`; `SyntaxFactory` | `Vixen.Raven/Syntax` |
 | `Raven.Parsing` | `RavenTokenKind`, `LexedToken`, `RavenLexer`, `RavenParser`, `MemberReuse` (with `ReuseContext`), `RavenSyntaxTree`, `ParseOptions` | `Vixen.Raven/Parsing`, `Syntax/SyntaxTree.cs`, `Core.Syntax/Parsing` |
+| `Raven.Binding` | The symbols (`Symbols/`: the hierarchy, built-in types, intrinsics, conversions, source symbols and their checks in `Symbols/Source/`), the binder and bound trees (`Binding/`), `Compilation`, `SemanticModel`, `SymbolInfo`/`TypeInfo`, `PermutationValues`, `ComposeBindings`, and `GlslBuiltIns`'s names | `Vixen.Raven/Symbols`, `Binding`, `Compilation.cs`, `SemanticModel.cs`, `SymbolInfo.cs`, `PermutationValues.cs`, `ComposeBindings.cs`, `CodeGen/Glsl/GlslBuiltIns.cs` (the set) |
 
 The plan for the later phases, one module per C# folder unless a cycle says otherwise (C#'s
 namespaces may refer to each other in a circle; Sable's modules may not, and two that do are one
@@ -40,14 +41,12 @@ module):
 
 | Module | C# |
 |---|---|
-| `Raven.Symbols` | `Symbols/` (likely one module with `Binding/` if they refer to each other: check first) |
-| `Raven.Binding` | `Binding/`, `SemanticModel.cs`, `SymbolInfo.cs` |
 | `Raven.IR` | `IR/` |
 | `Raven.Lowering` | `Lowering/` |
 | `Raven.CodeGen`, `Raven.CodeGen.Glsl`, `Raven.CodeGen.Spirv` | `CodeGen/`, `CodeGen/Glsl/`, `CodeGen/Spirv/` |
 | `Raven.Reflection` | `Reflection/` |
 | `Raven.Artefacts` | `Artefacts/` |
-| `Raven` | `Compilation.cs`, `ComposeBindings.cs`, `PermutationValues.cs`, `RavenReference.cs`: the front door |
+| `Raven.Binding` (phase 5 adds to it) | `RavenReference.cs`, `Symbols/Metadata/` (they read `Artefacts/`'s `CompiledLibrary`, so they come with phase 5; `Compilation.create` takes references then) |
 | executable target | `Vixen.Raven.Cli`, `Vixen.Raven.Transpile` (an `.executable` in `package.sb`) |
 
 Data:
@@ -62,6 +61,12 @@ Data:
 - `.gitattributes` keeps `.rvn`, `.tree` and `.mutants` files byte for byte (a corpus file with
   `\r\n` is a test of `\r\n`).
 
+`Symbols/`, `Binding/` and `Compilation` are one module, `Raven.Binding`, because they refer to each
+other in a circle: a source symbol binds its type through a binder, a binder reads the
+compilation's namespaces and permutation values, and the compilation makes the symbols. Its files
+are in `src/Raven.Binding/` as C# has them: `Symbols/`, `Symbols/Source/`, `Binding/`, and the
+front door (`Compilation.sb`, `SemanticModel.sb`, `PermutationValues.sb`) at the top.
+
 Tests are in `tests/<Module>/`, a module per file (`module ParserTests`); `tests/Raven.Parsing/
 TestSupport.sb` (`module RavenTestSupport`) is what they share. They run from the package's root
 and read their data by paths from it.
@@ -70,7 +75,7 @@ and read their data by paths from it.
 
 ```sh
 SABLE=/path/to/sable          # the driver; no build of Sable is needed
-nice $SABLE test              # every test (600 now)
+nice $SABLE test              # every test (1107 now; 1169 with --doc)
 nice $SABLE test --doc        # and the doc examples
 SABLE_GENERICS=unspecialised nice $SABLE test
 SABLE_CHECK_SHARED=1 nice $SABLE test
@@ -144,6 +149,44 @@ names the mutants that differ. **All 976 match.**
 - `SPDX-FileCopyrightText: Copyright (c) Rikarin` / `SPDX-License-Identifier: Apache-2.0` at the
   top of every file, as Vixen's.
 - **A workaround of a Sable gap** is marked `// GAP: <name>` where it is, and listed below.
+- **Symbols and bound nodes are class hierarchies**, as in C# (Sable has single inheritance and
+  `open`/`abstract` members). A C# property a subclass overrides is a **method** of the same name
+  (`field.type()`, `type.baseType()`, `type.getMembers()`, `expression.constantValue()`,
+  `method.parameters()`); one fixed when the symbol is made is a stored property set through
+  `init` (`kind`, `name`, `containingSymbol`, `typeKind`, `specialType`, `resourceKind`,
+  `methodKind`); a non-virtual C# property stays a property (`isBinding`, `arity`,
+  `containingType`). That is the gap `class-property-override`; when it is fixed the methods go
+  back to properties.
+- **Equality.** C# `==` on a symbol or bound node is reference equality: `===` here. C#'s
+  `Equals` (structural for arrays, tuples, buffers, textures, constructed types) is
+  `equals(_:)`, with `hashInto(_:)` its hash. A symbol is not itself `Equatable` (gap
+  `subclass-key`): a dictionary or set of symbols is keyed by `SymbolKey`, which compares with
+  `equals`, so it is keyed as C#'s were; a set of bound nodes by a key of the node's identity.
+- **`object` values are `ConstantValue`**, a union (`Bool`, `Int` (I32), `UInt` (U32), `Int64`,
+  `UInt64`, `Float` (F32), `Double` (F64), `String`, `Vector`): a literal's, a folded
+  expression's, a const's, a permutation value's. `ConstantEvaluator` folds as C# did: integers
+  wrap, a division by zero or `int.MinValue / -1` folds to nothing, `System.Convert`'s rounding
+  (half to even) and overflow (nothing) for conversions.
+- **Diagnostic arguments are strings**: a symbol's `toDisplayString()`, a number's `"\(n)"`, an
+  enum's name (C#'s `ToString()`, lower-cased where C# lower-cased it).
+- **Locations come from the compilation.** C#'s `node.GetLocation()` asked the node's tree;
+  a Sable.Syntax node does not know its tree, so `Compilation.location(of:)` finds the tree by
+  the node's root (a node of no tree of the compilation is `Location.nowhere`). `Binder.location`
+  forwards to it.
+- Keyword clashes: `Conversion.None` is `Conversion.noConversion`, `SymbolInfo.None` and
+  `TypeInfo.None` are `.nothing`; locals that C# called `set`, `prefix`, `postfix`, `package`,
+  `protocol`, `out` are renamed.
+- **`PermutationValues` and `ComposeBindings`** keep C#'s `Parse` (a malformed define traps,
+  where C# threw), `TryParse` (`tryParse` gives the values and the message, a tuple), and
+  `Create` (`PermutationValues.create` gives an `Outcome`, its error C#'s exception message).
+  `GetValueOrDefault(key)` is `value(of:)`.
+- **Tests that bind** are in `tests/Raven.Binding/`, one module per C# test class; what they share
+  (`compile`, `diagnose`, `assertDiagnostics`, `findType`, `member`, `findNode`, and xUnit's
+  asserts as the C# tests use them: `single`, `expectContains`, `assertEqualCs`) is
+  `SemanticTestSupport.sb`. A C# test that reads the lowered module, the IR or the generated
+  code is not ported (its phase); a test whose binding half stands alone is ported as that half,
+  its helper named for what it does (`bindWith` for C#'s `LowerWith` without the lowering), and the
+  tests that need lowering are named in a comment where they were.
 
 ## Departures from C#
 
@@ -160,6 +203,21 @@ Deliberate, and each tested:
 - The Unicode tables are Sable's, not .NET's; categories of characters new in one version and not
   the other could differ.
 
+- Phase 2: `RavenReference` and `Symbols/Metadata/` are not ported (phase 5's artefacts), so a
+  compilation has no references: `getReferencedTypes()` is empty and the two diagnostics a
+  reference makes (`ReferenceHiddenBySource`, `DuplicateReference`) are never reported.
+- `Compilation.getSemanticModel` of a tree that is not the compilation's traps; C# made a model.
+- `SemanticModel.getTypeInfo` and `getSymbolInfo` take a `SyntaxNode` (and `getTypeInfo` an
+  `ExpressionSyntax`); a token, which C# passed as a node, has overloads that answer nothing.
+- A `\u` escape in a string literal that names a lone surrogate is left as written (C# kept the
+  UTF-16 unit, which a Sable string cannot hold). A hexadecimal literal's digit that is no hex
+  digit counts as 0 (C#'s `Convert.ToInt32(c, 16)` threw); the lexer makes no such literal.
+- `ConstantValue` writes a real as .NET does (`1`, not `1.0`; `1E+21`).
+- The symbol graph has cycles (a type and its namespace, a compilation and its semantic models),
+  which ARC does not free: a compilation is never released. C# had a garbage collector. A
+  host that compiles again and again (hot reload) will want this broken (weak back references),
+  which is left for the phase that has such a host.
+
 Kept although odd, to be the same:
 
 - After a member is reused, the member loop records its reach again as the parser's own
@@ -173,7 +231,7 @@ Kept although odd, to be the same:
 | C# file | Sable | State |
 |---|---|---|
 | `Diagnostics/SyntaxDiagnostics.cs` | `src/Raven.Diagnostics/SyntaxDiagnostics.sb` | ported |
-| `Diagnostics/SemanticDiagnostics.cs` | `src/Raven.Diagnostics/` | not yet (phase 2) |
+| `Diagnostics/SemanticDiagnostics.cs` | `src/Raven.Diagnostics/SemanticDiagnostics.sb` | ported (108 descriptors, written from the C# by a script: codes, titles, messages, categories, severities) |
 | `Diagnostics/LoweringDiagnostics.cs` | `src/Raven.Diagnostics/` | not yet (phase 3) |
 | `Diagnostics/BackendDiagnostics.cs` | `src/Raven.Diagnostics/` | not yet (phase 4) |
 | `Diagnostics/LibraryDiagnostics.cs` | `src/Raven.Diagnostics/` | not yet (phase 5) |
@@ -193,14 +251,30 @@ Kept although odd, to be the same:
 | `Syntax/SyntaxRewriter.cs` | — | not yet: nothing in the compiler uses it; Sable.Syntax's `SyntaxNode.replacing(with:)` rebuilds a path, and a rewriter can come with the first user |
 | `Syntax/InternalSyntax/` (the generator's output) | written by `@syntax` | dropped: generated |
 | `ParseOptions.cs` | `src/Raven.Parsing/RavenSyntaxTree.sb` (`ParseOptions`) | ported |
-| `Compilation.cs`, `ComposeBindings.cs`, `PermutationValues.cs`, `RavenReference.cs` | `Raven` | not yet (phase 2 and on) |
-| `SemanticModel.cs`, `SymbolInfo.cs` | `Raven.Binding` | not yet (phase 2) |
-| `Symbols/*.cs`, `Symbols/Metadata/*.cs`, `Symbols/Source/*.cs` (47 files) | `Raven.Symbols` | not yet (phase 2) |
-| `Binding/*.cs` (21 files, `LiteralParser.cs` among them: a token's value) | `Raven.Binding` | not yet (phase 2) |
+| `Compilation.cs` | `src/Raven.Binding/Compilation.sb` | ported: declarations, diagnostics, entry points, the recursion and GLSL-name checks, `location(of:)`; references (phase 5) and the lowering entry points (`Lowerer` takes a compilation, phase 3) not |
+| `ComposeBindings.cs`, `PermutationValues.cs` | `src/Raven.Binding/PermutationValues.sb` | ported |
+| `RavenReference.cs` | — | not yet (phase 5: it wraps a `CompiledLibrary`) |
+| `SemanticModel.cs`, `SymbolInfo.cs` | `src/Raven.Binding/SemanticModel.sb` | ported (`getBoundBodies`, `getBoundNode` public, as lowering and the tests use them) |
+| `Symbols/Symbol.cs`, `SymbolKind.cs`, `TypeKind.cs`, `TypeSymbol.cs`, `NamedTypeSymbol.cs` | `src/Raven.Binding/Symbols/Symbol.sb` | ported |
+| `Symbols/PrimitiveTypeSymbol.cs`, `BuiltInNamedTypeSymbol.cs`, `ErrorTypeSymbol.cs`, `ArrayTypeSymbol.cs`, `TupleTypeSymbol.cs`, `SequenceTypeSymbol.cs`, `BufferTypeSymbol.cs`, `SampledTextureTypeSymbol.cs`, `StorageImageTypeSymbol.cs`, `ConstructedNamedTypeSymbol.cs`, `TypeParameterSymbol.cs`, `TypeMap.cs` | `src/Raven.Binding/Symbols/TypeSymbols.sb` | ported (swizzles cached in a plain dictionary: nothing here is shared between threads) |
+| `Symbols/FieldSymbol.cs`, `PropertySymbol.cs`, `MethodSymbol.cs`, `ParameterSymbol.cs`, `LocalSymbol.cs` | `src/Raven.Binding/Symbols/MemberSymbols.sb` | ported |
+| `Symbols/SubstitutedSymbols.cs` | `src/Raven.Binding/Symbols/SubstitutedSymbols.sb` | ported |
+| `Symbols/NamespaceSymbol.cs` | `src/Raven.Binding/Symbols/NamespaceSymbol.sb` | ported (`ReplaceType`, which only a reference uses, waits for phase 5) |
+| `Symbols/SpecialType.cs`, `ShaderStage.cs` (with `WorkgroupSize`, `ResourceKind`, `ResourceSet`), `InterpolationMode.cs`, `CacheKeyTypes.cs` | `src/Raven.Binding/Symbols/SpecialType.sb` | ported (`IsCacheKeyType` is `SpecialType.isCacheKeyType`) |
+| `Symbols/Conversion.cs`, `Conversions.cs` | `src/Raven.Binding/Symbols/Conversions.sb` | ported |
+| `Symbols/BuiltInTypes.cs` | `src/Raven.Binding/Symbols/BuiltInTypes.sb` | ported (a resource's methods are made on first use rather than in a static constructor) |
+| `Symbols/Intrinsics.cs` | `src/Raven.Binding/Symbols/Intrinsics.sb` | ported (overloads in C#'s order) |
+| `Symbols/ImageFormats.cs`, `StageBuiltIns.cs` | `src/Raven.Binding/Symbols/ImageFormats.sb`, `StageBuiltIns.sb` | ported |
+| `Symbols/Source/*.cs` (9 files) | `src/Raven.Binding/Symbols/Source/`: `DeclarationFacts.sb`, `TypeDeclarationInfo.sb` (with `ConstraintResolution`, `SuppliedValue`), `SourceFieldSymbol.sb` (with `SourceEnumMemberSymbol`), `SourceMethodSymbol.sb` (with the parameter, property and value-parameter symbols), `SourceNamedTypeSymbol.sb` and `+Validation.sb` | ported |
+| `Symbols/Metadata/*.cs` (3 files) | — | not yet (phase 5: they read `CompiledLibrary`) |
+| `Binding/Binder.cs`, `Binders.cs`, `Binders.ImportBinder.cs`, `BindingContext.cs` | `src/Raven.Binding/Binding/Binder.sb` | ported |
+| `Binding/Binder.Types.cs`, `.Conversions.cs` (with `.Operators.cs`), `.Expressions.cs`, `.Invocations.cs`, `.Statements.cs` (with `.Remainders.cs`) | `src/Raven.Binding/Binding/Binder+Types.sb`, `+Conversions.sb`, `+Expressions.sb`, `+Invocations.sb`, `+Statements.sb` | ported |
+| `Binding/BoundNode.cs`, `BoundKind.cs`, `BoundExpressions.cs`, `BoundStatements.cs`, `BoundBody.cs`, `OperatorKind.cs` | `src/Raven.Binding/Binding/BoundNodes.sb` | ported (public: lowering is another module) |
+| `Binding/ConstantEvaluator.cs`, `FlowAnalysis.cs`, `RecursionCheck.cs`, `LiteralParser.cs` | `src/Raven.Binding/Binding/` of the same names | ported |
 | `IR/*.cs` (11 files) | `Raven.IR` | not yet (phase 3) |
 | `Lowering/*.cs` (9 files) | `Raven.Lowering` | not yet (phase 3) |
 | `CodeGen/CallGraph.cs`, `ITargetBackend.cs`, `ImageAccess.cs` | `Raven.CodeGen` | not yet (phase 4) |
-| `CodeGen/Glsl/*.cs` (6 files) | `Raven.CodeGen.Glsl` | not yet (phase 4) |
+| `CodeGen/Glsl/*.cs` (6 files) | `Raven.CodeGen.Glsl` | not yet (phase 4), but `GlslBuiltIns`'s set of names is `src/Raven.Binding/Symbols/GlslBuiltIns.sb`, as the binder reports a name that collides (RVN2142) |
 | `CodeGen/Spirv/*.cs` (11 files) | `Raven.CodeGen.Spirv` | not yet (phase 4) |
 | `Reflection/*.cs` (6 files) | `Raven.Reflection` | not yet (phase 5) |
 | `Artefacts/*.cs` (7 files) | `Raven.Artefacts` | not yet (phase 5) |
@@ -208,26 +282,15 @@ Kept although odd, to be the same:
 
 The files of the later phases, one by one, for whoever takes them: `Artefacts/` CompiledEffect,
 CompiledEffectFormat, CompiledLibrary, CompiledLibraryFormat, LibraryBuilder, LibraryIr,
-LibraryIrCodec; `Binding/` Binder (and .Conversions, .Expressions, .Invocations, .Operators,
-.Remainders, .Statements, .Types), Binders, Binders.ImportBinder, BindingContext, BoundBody,
-BoundExpressions, BoundKind, BoundNode, BoundStatements, ConstantEvaluator, FlowAnalysis,
-LiteralParser, OperatorKind, RecursionCheck; `CodeGen/` CallGraph, ITargetBackend, ImageAccess,
+LibraryIrCodec; `CodeGen/` CallGraph, ITargetBackend, ImageAccess,
 `Glsl/` GlslBackend, GlslBuiltIns, GlslEmitter, GlslIntrinsics, GlslOptions, GlslTypes, `Spirv/`
 SpirvBackend, SpirvEmitter (and .Instructions), SpirvEnums, SpirvInstruction, SpirvIntrinsics,
 SpirvModule, SpirvNames, SpirvOp, SpirvOptions, SpirvTypes; `IR/` IrCapabilities, IrFunction,
 IrInstruction, IrIntrinsic, IrModule, IrOp, IrPrinter, IrShader, IrType, IrValue, IrVerifier;
 `Lowering/` ImportPruner, Lowerer (and .Expressions, .Inheritance, .Linking, .Statements, .Types),
 LoweringResult, Monomorphiser; `Reflection/` BindingPlan, RavenReflection, ReflectionBuilder,
-ShaderLayout, StageInterface, StreamPlan; `Symbols/` ArrayTypeSymbol, BufferTypeSymbol,
-BuiltInNamedTypeSymbol, BuiltInTypes, CacheKeyTypes, ConstructedNamedTypeSymbol, Conversion,
-Conversions, ErrorTypeSymbol, FieldSymbol, ImageFormats, InterpolationMode, Intrinsics,
-LocalSymbol, MethodSymbol, NamedTypeSymbol, NamespaceSymbol, ParameterSymbol, PrimitiveTypeSymbol,
-PropertySymbol, SampledTextureTypeSymbol, SequenceTypeSymbol, ShaderStage, SpecialType,
-StageBuiltIns, StorageImageTypeSymbol, SubstitutedSymbols, Symbol, SymbolKind, TupleTypeSymbol,
-TypeKind, TypeMap, TypeParameterSymbol, TypeSymbol, `Metadata/` MetadataLoader, MetadataMembers,
-MetadataNamedTypeSymbol, `Source/` ConstraintResolution, DeclarationFacts, SourceFieldSymbol,
-SourceMethodSymbol, SourceNamedTypeSymbol, SourceParameterSymbol, SourcePropertySymbol,
-SourceValueParameterSymbol, SuppliedValue, TypeDeclarationInfo.
+ShaderLayout, StageInterface, StreamPlan; `Symbols/Metadata/` MetadataLoader, MetadataMembers,
+MetadataNamedTypeSymbol (phase 5); `RavenReference.cs` (phase 5).
 
 ### Vixen.Core.Syntax
 
@@ -263,8 +326,14 @@ SourceValueParameterSymbol, SuppliedValue, TypeDeclarationInfo.
 | `GreenNodeTests` | `tests/Raven.Syntax/SyntaxTests.sb` | ported, over Raven's kinds |
 | — | `tests/Raven.Parsing/LexerTests.sb` | new: the lexer by itself |
 | `GoldenFileTests` | — | dropped: the C# snapshot helper's own tests |
-| The parts of `ElseIfTests`, `RemovedConstructsTests`, `LineBreakTests`, `RecoveryTests`, `RoundTripTests`, `DiagnosticFormatterTests` that bind, lower or emit | — | not yet (their phases) |
-| Every other file of `Vixen.Raven.Tests` | — | not yet (they bind, lower, emit or reflect) |
+| The parts of `RemovedConstructsTests`, `LineBreakTests`, `RecoveryTests`, `RoundTripTests`, `DiagnosticFormatterTests` that bind | `tests/Raven.Binding/SyntaxBindingTests.sb` | ported |
+| The parts of `ElseIfTests` and the others above that lower or emit | — | not yet (their phases) |
+| `BindingTests`, `SymbolTests`, `SemanticModelTests`, `FlowAnalysisTests`, `ModifierAndConstraintTests`, `ShaderSemanticsTests`, `SemanticDiagnosticsTests` | `tests/Raven.Binding/` of the same names | ported, every test |
+| `TypeSystemTests`, `EnumValueTests` | `tests/Raven.Binding/TypeSystemTests.sb` | ported, every test |
+| `NegativeDiagnosticTests` | `tests/Raven.Binding/NegativeDiagnosticTests.sb` | the 78 that bind ported; the 13 that lower, verify the IR or build a library wait: A_compute_stage_beside_a_graphics_stage_may_use_workgroup_storage, A_barrier_in_a_helper_only_compute_calls_is_allowed, A_discard_reached_only_from_the_fragment_stage_is_allowed, A_stream_the_next_stage_reads_is_not_reported, Calling_through_a_compose_slot_is_not_assigning_to_it, A_body_that_takes_the_value_rather_than_reading_it_still_exports, A_compute_stage_beside_the_streams_it_never_touches_is_allowed, Shared_declarations_that_agree_beside_unshared_ones_that_do_not_are_allowed, Group_shared_storage_beside_other_kinds_of_field_is_allowed, A_library_of_helpers_with_no_entry_point_reports_nothing, A_compose_slot_with_a_default_is_bound, A_compose_binding_naming_a_shader_declared_later_is_allowed, A_compose_binding_naming_a_shader_rather_than_its_protocol_is_allowed |
+| `PermutationTests`, `ComposeTests`, `ValueParameterTests`, `ComputeTests`, `SizedArrayTests`, `WritableResourceTests`, `InOutTests`, `AtomicTests`, `GroupSharedTests`, `Int64Tests`, `ConstructorTests` | `tests/Raven.Binding/` of the same names | the tests that bind ported; those that read the lowered module, the IR or the generated code wait. Two that look like binding (`onlyKeysThatWereReadAreReportedAsUsed`, `aReadValueParameterIsReportedAsUsed`) wait too: a key is recorded as used when lowering reads it |
+| The binding halves of `BindlessTextureTests`, `BitCastTests`, `CapabilityTests`, `ComposeInterfaceTests`, `ConventionTests`, `DepthTextureTests`, `DescriptorSetTests`, `DiagnosticCoverageTests`, `DiscardTests`, `InterpolationTests`, `MaterialRecordTests`, `OperatorOverloadTests`, `PushConstantTests`, `SampleGradTests`, `SampledTextureTests`, `StageBuiltInTests`, `StorageImageTests`, `StreamTests`, `SwitchTests`, `TextureIntrinsicTests`, `UnprovenDiagnosticTests`, `ElseIfTests` | — | **not yet**: each has a few tests (one to eight) that need no more than binding, about 70 in all, not ported in phase 2 for time; the rest of each file waits for its phase |
+| `CompiledEffectTests`, `CompiledLibraryTests`, `ReflectionTests`, `LibraryReflectionTests`, `LibraryTreeTests`, `CliTests`, and the lowering, IR and backend test files | — | not yet (phases 3 to 6) |
 
 The C# tests use `Vixen.Fuzz`'s raven target, which is not ported; its findings are rows of the
 tests above.
@@ -292,7 +361,7 @@ What Raven needed of `Vixen.Core.Syntax` and Sable.Syntax lacks, ported into thi
 - **Equivalence that ignores trivia** (C#'s `IsEquivalentTo`): Sable.Syntax's `isEquivalent`
   compares trivia too. `SyntaxNavigationTests.sayTheSame` is the one use.
 - **A token's value** (C#'s `SyntaxToken.Value`, `ValueText`): not needed by the parser, which
-  makes no values; the binder parses a literal's text (`Binding/LiteralParser.cs`, phase 2).
+  makes no values; the binder parses a literal's text (`LiteralParser`, ported in phase 2).
 
 ## Compiler and stdlib gaps
 
@@ -321,35 +390,253 @@ error[S3021]: cannot infer what '.High' refers to here
 Used: `tests/Raven.Diagnostics/DiagnosticsTests.sb`, `severitiesAreInOrderAndNamed` (the literal
 is given a type: `let severities: DiagnosticSeverity[>..] = [...]`; undo by inlining it).
 
-### `array-insert`
+### `class-property-override`
 
-`T[>..]` has no `insert(_:at:)` or `remove(at:)` (`Sable.Collections.List` has both).
+An overriding property is not dispatched through the dynamic type once a class is in between
+(or when it is written `=> expr`): the base's runs. An abstract property does not lower at all.
 
 ```sable
-fn f() {
-    var xs: Int[>..] = [1, 3]
-    xs.insert(2, at: 1)
-    _ = xs.remove(at: 0)
+public open class QBase {
+    public init() { }
+    public open var q: String {
+        get {
+            return "base"
+        }
+    }
+}
+public abstract class QMid: QBase { }
+public final class QDer: QMid {
+    public override init() {
+        super.init()
+    }
+    public override var q: String {
+        get {
+            return "derived"
+        }
+    }
+}
+fn read() -> String {
+    let b: QBase = QDer()
+    return b.q          // "base"
+}
+public abstract class T {
+    public abstract var kind: Int { get }
 }
 ```
 
 ```
-error[S2002]: 'Int[>..]' has no member named 'insert'
-error[S2002]: 'Int[>..]' has no member named 'remove'
+(no diagnostic: `read()` returns "base")
+error[S7000]: SIL lowering does not handle the property 'kind' of 'T' yet
 ```
 
-Used: `src/Raven.Parsing/RavenParser.sb`, `splitCurrentToken` (an empty range replaced:
-`tokens.replaceSubrange(at..<at, with: [...])`; undo with `tokens.insert(..., at: at)`), and
-`tests/Raven.Parsing/MutantTests.sb`, `everyMutantRecoversAsTheCSharpParserDoes` (the lines either
-side joined; undo with `remove(at:)`). Neither is wrong, so this may be a spelling to document
-rather than a gap.
+Used: throughout the symbol, bound-node and binder hierarchies, each marked once at its root
+(`src/Raven.Binding/Symbols/Symbol.sb`, `Binding/BoundNodes.sb`, `Binding/Binder.sb`): every
+member a C# subclass overrides is a method (`type()`, `getMembers()`, `baseType()`,
+`interfaces()`, `typeParameters()`, `typeArguments()`, `originalDefinition()`, `isStatic()`,
+`declaringSyntax()`, `toDisplayString()`, the `FieldSymbol`/`ParameterSymbol`/`MethodSymbol`
+flags, `BoundExpression.type()`/`constantValue()`/`symbol()`, `BoundNode.children()`, the
+binders' `context()`/`containingType()`/`containingMember()`/`returnType()`/`isInLoop()`). Undo:
+make each a property, `override var` in the subclasses, and drop the `()` at the call sites.
+
+### `override-hides-overload`
+
+Overriding one overload of a method hides the others the base class declares.
+
+```sable
+public open class B {
+    public init() { }
+    public open fn members() -> Int[>..] { return [] }
+    public open fn members(_ name: String) -> Int[>..] { return members() }
+}
+public final class D: B {
+    public override init() { super.init() }
+    public override fn members() -> Int[>..] { return [1] }
+}
+fn f() -> Int { return D().members("x").count }
+```
+
+```
+error[S3007]: 'members' cannot be called with these arguments: it takes 0 arguments, and this passes 1
+```
+
+Used: `src/Raven.Binding/Symbols/TypeSymbols.sb`, the nine `getMembers` overrides marked there
+(`PrimitiveTypeSymbol`, `BuiltInNamedTypeSymbol`, `ArrayTypeSymbol`, `TupleTypeSymbol`,
+`BufferTypeSymbol`, `SampledTextureTypeSymbol`, `StorageImageTypeSymbol`,
+`ConstructedNamedTypeSymbol`, `TypeParameterSymbol`) each also override the other overload,
+forwarding to what the base does. Undo: delete them.
+
+### `super-inherited-member`
+
+`super.m()` does not find a member the superclass inherits rather than declares.
+
+```sable
+public open class A {
+    public init() { }
+    public open fn m() -> Int { return 1 }
+}
+public open class B: A { }
+public final class C: B {
+    public override fn m() -> Int { return super.m() + 1 }
+}
+```
+
+```
+error[S2002]: 'B' has no member named 'm'
+```
+
+Used: the same nine overrides in `src/Raven.Binding/Symbols/TypeSymbols.sb` (marked with
+`override-hides-overload`) do what `TypeSymbol`'s method does (`TypeSymbol.named(getMembers(),
+name)`, or `[]`) instead of calling `super`. Undo: `return super.getMembers(name)`.
+
+### `subclass-key`
+
+A class's `Equatable` and `Hashable`, declared on a base class, do not reach its subclasses: `==`
+is not found for two values of a subclass, a dictionary keyed by a subclass fails SIL
+verification, and under `SABLE_GENERICS=unspecialised` so does every generic that compares a
+subclass's values through the conformance (`Optional`'s `==`, which `x == none` of a `Local?`
+may reach, and an array's).
+
+```sable
+public open class Symbol: Equatable, Hashable {
+    public init() { }
+    public operator == (lhs: Symbol, rhs: Symbol) -> Bool { return lhs === rhs }
+    public fn hash(into hasher: inout Hasher) { }
+}
+public final class Local: Symbol { }
+fn f(_ a: Local, _ b: Local) -> Bool {
+    var seen: [Local: Int] = [:]
+    seen[a] = 1
+    return a == b
+}
+```
+
+```
+error[S3009]: '==' is not defined for 'Local' and 'Local'
+internal error: SIL verification failed: @Sable.Core.Dictionary.find$by$_$_$of$Local$Int bb12: apply passes (Local, Local) to (Symbol, Symbol) -> Bool
+(unspecialised) internal error: SIL verification failed: @Sable.Core.Optional.==$of$Local bb6: apply passes (Local, Local) to (Symbol, Symbol) -> Bool
+```
+
+Used: `Symbol` and `BoundNode` are not `Equatable` or `Hashable`; `SymbolKey`
+(`src/Raven.Binding/Symbols/Symbol.sb`, marked) keys every dictionary and set of symbols
+(`TypeSymbol.typeAndBases`; `Binding/Binder+Expressions.sb`, the user-defined operators' `seen`;
+`Binding/Binder+Statements.sb`, the remainder check's `held`; `Binding/FlowAnalysis.sb`'s
+`assigned`; `Symbols/Source/SourceNamedTypeSymbol+Validation.sb`'s layout `visited` and `seen`),
+`CallNode` compares its member with `equals` by hand and `BoundNodeKey` keys the recursion
+check's sets of bound nodes (`Binding/RecursionCheck.sb`, marked). Undo: `Symbol: Equatable,
+Hashable` (its `==` calling `equals`), `BoundNode` by identity, and the collections keyed by
+the symbols themselves, by the subclass where C# was.
+
+### `optional-class-upcast`
+
+An optional of a subclass does not convert to an optional of its base; `as Base?` type-checks
+but fails SIL verification.
+
+```sable
+public open class Base { public init() { } }
+public final class Derived: Base { public override init() { super.init() } }
+fn maybe() -> Derived? { return Derived() }
+fn f() -> Base? { return maybe() }
+fn g() -> Base? { return maybe() as Base? }
+```
+
+```
+error[S3004]: expected 'Base?' but found 'Derived?'
+internal error: SIL verification failed: @g bb1: branch passes (Derived) to a block taking (Optional$Base)
+```
+
+Used (unwrapped with `if let`, then returned or assigned): `src/Raven.Binding/Symbols/Conversions.sb`
+(`findCommonType`), `Symbols/NamespaceSymbol.sb` (`init`), `Binding/BoundNodes.sb`
+(`BoundObjectCreationExpression.symbol`), `Binding/Binder+Types.sb` (`bindQualifiedType`).
+Undo: return or pass the optional as it is.
+
+### `optional-coalesce`
+
+`a ?? b` does not take an optional `b` (Swift's `T? ?? T? -> T?`).
+
+```sable
+fn f(_ a: String?, _ b: String?) -> String? {
+    return a ?? b
+}
+```
+
+```
+error[S3011]: 'String' is not optional, so there is nothing to unwrap
+error[S3004]: expected 'String' but found 'String?'
+```
+
+Used: `either(a, b)` (`src/Raven.Binding/Symbols/MemberSymbols.sb`) at each place marked:
+`PermutationValues.sb` (`ComposeBindings.resolve`), `SemanticModel.sb` (`TypeInfo.init`,
+`getTypeInfo`, `getDeclaredSymbol`, `findBound`), `Symbols/Source/SourceFieldSymbol.sb`
+(`composedType`, twice; `constantValue`), `Symbols/Source/SourceMethodSymbol.sb`
+(`SourceValueParameterSymbol.constantValue`), `Symbols/Source/SourceNamedTypeSymbol+Validation.sb`
+(`reportComposeIssues`, `reportValueParameterIssues`), `Binding/Binder+Invocations.sb`
+(`checkConstantIndex`). Undo: `a ?? b`, and delete `either`.
+
+### `tuple-array-upcast`
+
+An array literal of tuples does not take its element type from its parameter when a tuple's
+element is of a subclass, and two subclasses in one literal are no common type.
+
+```sable
+fn take(_ parameters: (String, TypeSymbol)[:]) { }
+fn f() {
+    take([("uv", BuiltInTypes.float2)])
+    take([("sampler", BuiltInTypes.sampler), ("uv", BuiltInTypes.float2)])
+}
+```
+
+```
+error[S3007]: 'take' cannot be called with these arguments: argument 1 is '(String, PrimitiveTypeSymbol)[]', and 'parameters' takes '(String, TypeSymbol)[:]'
+error[S3015]: this element is '(String, PrimitiveTypeSymbol)' but the array holds '(String, BuiltInNamedTypeSymbol)'
+```
+
+Used: every built-in method's parameter list, written `[typed("uv", float2)]` (`typed` in
+`src/Raven.Binding/Symbols/MemberSymbols.sb`): `Symbols/BuiltInTypes.sb`, `Symbols/Intrinsics.sb`,
+`Symbols/TypeSymbols.sb`. Undo: `[("uv", float2)]`, and delete `typed`.
+
+### `array-literal-class-upcast`
+
+The same for plain arrays: an array literal of subclass values passed for a parameter of base
+class elements.
+
+```sable
+fn take(_ types: TypeSymbol[:]) { }
+fn f() {
+    take([BuiltInTypes.int, BuiltInTypes.float])
+}
+```
+
+```
+error[S3007]: 'take' cannot be called with these arguments: argument 1 is 'PrimitiveTypeSymbol[]', and 'types' takes 'TypeSymbol[:]'
+```
+
+Used: the literal is given its type first (`let types: TypeSymbol[>..] = [...]`) in the doc
+examples of `TupleTypeSymbol`, `ConstructedNamedTypeSymbol` and `TypeMap`
+(`src/Raven.Binding/Symbols/TypeSymbols.sb`) and in `tests/Raven.Binding/TypeSystemTests.sb`
+(`structuralTypesCompareByShapeNotIdentity`, `displayStringsReadLikeSource`, marked). Undo:
+pass the literal.
+
+### Not gaps
+
+- `T[>..]` has no `insert(_:at:)` or `remove(at:)` by design: a grow-only array grows
+  (docs/03 §3.9), and `Sable.Collections.List` is the type for inserting and removing at an
+  index. Phase 1 listed this as `array-insert`; its two uses stay as they are (an empty range
+  replaced is an insertion, `RavenParser.splitCurrentToken`; the lines either side joined,
+  `MutantTests`), which is simpler than a `List` there.
+- `===` is not defined between `T?` and `T` (S3009); the tests unwrap first (`x! === y`).
+- A `Diagnostic`'s `Formattable` is used for `"\(diagnostic)"`; a `TypeKind` or `ShaderStage`
+  writes its case's name, lower-cased by `.name` where C# lower-cased it.
 
 ## Not done, not verified
 
 - Phase 1 has no executable: the command line is phase 6.
 - The tests were run on macOS only (default, `SABLE_GENERICS=unspecialised`, `SABLE_CHECK_SHARED=1`,
   and `--doc`); not on Linux, Windows or WASI, and not with `SABLE_TEST_NATIVE`.
-- No benchmark of the parser against the C# one yet.
-- Coverage of `src/` (`sable test --coverage`): every hand-written file is above 85% of lines but
-  `RavenSyntaxTree.sb` (85%); branches are lower in `MemberReuse.sb` (77%) and `SyntaxFacts.sb`
-  (one `match` over every kind); the code `@syntax` writes is about half run.
+- No benchmark of the parser or the binder against the C# ones yet.
+- Coverage of `src/` was not measured for phase 2.
+- Phase 2: the binding halves of about twenty mixed test files are not ported (the tests table
+  names them); references (`RavenReference`, `Symbols/Metadata/`) wait for phase 5. The symbol
+  graph's reference cycles (departures) are not broken.
+- Phase 2's tests were ported from the C# with a script (a draft of each test method: its
+  strings, asserts and names rewritten) and fixed by hand; every ported test passes, but a test
+  the script dropped as "needs lowering" was judged by the helpers it calls, not read one by one.
