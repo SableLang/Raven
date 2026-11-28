@@ -10,10 +10,11 @@ module InheritanceTests
 // is emitted per derived type. That is what makes `override` mean something
 // in a language with no dynamic dispatch.
 //
-// The first five tests are partial: each C# test also generates GLSL and
-// SPIR-V from the source with no diagnostic (CodeGenTestBase.GenerateClean),
-// which waits for phase 4. What is here is the IR half.
+// The first five tests read the IR and then, as C#'s did, generate GLSL and
+// SPIR-V from the source with no diagnostic (CodeGenTestBase.GenerateClean).
+// Nothing of the class waits.
 
+import CodeGenTestSupport
 import Raven.Binding
 import Raven.IR
 import LoweringTestSupport
@@ -26,7 +27,7 @@ import Sable.Testing
 /// declared, the merge `compose` uses.
 @test
 fn anInheritedUniformBecomesABindingOfTheDerivedShader() {
-    let shader = findShader(lower("""
+    let source = """
         package A
 
         shader Base {
@@ -45,11 +46,14 @@ fn anInheritedUniformBecomesABindingOfTheDerivedShader() {
             }
         }
 
-        """), "Derived")
+        """
+    let shader = findShader(lower(source), "Derived")
 
     // The shader's own first, then what it pulls in, so a shader's own
     // layout does not move when a base gains a field.
     assertEqual(shader.bindings.map({ $0.name }), ["extra", "tint"])
+
+    generatesClean(source)
 }
 
 /// An inherited struct field is in the derived layout, at the derived
@@ -58,7 +62,7 @@ fn anInheritedUniformBecomesABindingOfTheDerivedShader() {
 /// prefix the base's layout.
 @test
 fn anInheritedStructFieldIsInTheDerivedLayout() {
-    let irModule = lower("""
+    let source = """
         package A
 
         struct Base {
@@ -80,7 +84,8 @@ fn anInheritedStructFieldIsInTheDerivedLayout() {
             }
         }
 
-        """)
+        """
+    let irModule = lower(source)
 
     let derived = findStruct(irModule, "Derived")
 
@@ -88,6 +93,8 @@ fn anInheritedStructFieldIsInTheDerivedLayout() {
 
     // The read of `a` is index 0 of the derived struct, which used to be `b`'s.
     expectContains("load !d.0 : f32", printFunction(irModule, "Fragment"))
+
+    generatesClean(source)
 }
 
 /// An `override` replaces the base's member, in the base's own calls too: the
@@ -95,7 +102,7 @@ fn anInheritedStructFieldIsInTheDerivedLayout() {
 /// the override.
 @test
 fn anOverrideReplacesTheBaseMemberInTheBasesOwnCalls() {
-    let irModule = lower("""
+    let source = """
         package A
 
         shader Base {
@@ -116,7 +123,8 @@ fn anOverrideReplacesTheBaseMemberInTheBasesOwnCalls() {
             }
         }
 
-        """)
+        """
+    let irModule = lower(source)
 
     let derived = findShader(irModule, "Derived")
 
@@ -127,12 +135,14 @@ fn anOverrideReplacesTheBaseMemberInTheBasesOwnCalls() {
     // And the base's own copy is untouched: it is still a shader of its own.
     let baseShader = findShader(irModule, "Base")
     expectContains("call Shade", IrPrinter.print(single(baseShader.functions.filter({ $0.name == "Compute" }))))
+
+    generatesClean(source)
 }
 
 /// A chain of three flattens once per type, nearest declaration winning.
 @test
 fn aChainFlattensAtEveryLevel() {
-    let irModule = lower("""
+    let source = """
         package A
 
         struct A1 {
@@ -166,7 +176,8 @@ fn aChainFlattensAtEveryLevel() {
             }
         }
 
-        """)
+        """
+    let irModule = lower(source)
 
     // Base to derived, so a value's prefix is its base's layout.
     assertEqual(findStruct(irModule, "C1").fields.map({ $0.name }), ["a", "b", "c"])
@@ -175,13 +186,15 @@ fn aChainFlattensAtEveryLevel() {
     // copy reaches C1's override, two levels down from where the call is.
     expectContains("call C1_Value", IrPrinter.print(findFunction(irModule, "C1_Twice")))
     expectContains("call B1_Value", IrPrinter.print(findFunction(irModule, "B1_Twice")))
+
+    generatesClean(source)
 }
 
 /// A derived shader inherits its base's streams as well as its bindings, and
 /// its entry point can read one the base declared.
 @test
 fn aDerivedShaderInheritsStreams() {
-    let shader = findShader(lower("""
+    let source = """
         package A
 
         shader Base {
@@ -208,10 +221,13 @@ fn aDerivedShaderInheritsStreams() {
             func Fragment(): float4 => Sample() * tint
         }
 
-        """), "Derived")
+        """
+    let shader = findShader(lower(source), "Derived")
 
     assertEqual(shader.streams.map({ $0.name }), ["uv"])
     expect(shader.bindings.contains(where: { $0.name == "albedo" }))
+
+    generatesClean(source)
 }
 
 /// The case the checks must not catch: a stateless base supplying a method
@@ -248,4 +264,11 @@ fn inheritingOnlyAMethodForAComposeSlotStaysLegal() {
         """, ComposeBindings.parse(["diffuse=Derived"]))
 
     expectDoesNotContain(diagnostics, { $0.id == "RVN3002" })
+}
+
+/// Both backends generate the source with no error: C#'s
+/// `CodeGenTestBase.GenerateClean(Source)` and `GenerateClean(Source, "spirv")`.
+fn generatesClean(_ source: String) {
+    _ = generateClean(source)
+    _ = generateClean(source, "spirv")
 }

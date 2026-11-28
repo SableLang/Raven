@@ -1,0 +1,82 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module ComposeCodeGenTests
+
+// The GLSL tests of Vixen's ComposeTests (the binding half is
+// tests/Raven.Binding/ComposeTests.sb, the lowering half
+// tests/Raven.Lowering/ComposeLoweringTests.sb): the module holds every
+// implementation, as all types are lowered, so the emitted unit is where it
+// shows that only the bound one ships. Nothing of the class waits.
+
+import CodeGenTestSupport
+import Raven.Binding
+import SemanticTestSupport
+import Sable.Testing
+
+/// Two implementations, with one declared after the shader that composes
+/// it: a slot must not care where in the file its implementation sits.
+let material = """
+    package A
+
+    protocol IDiffuseModel {
+        func Diffuse(albedo: float4): float4
+    }
+
+    shader Lambert : IDiffuseModel {
+        func Diffuse(albedo: float4): float4 {
+            return albedo * 0.5f
+        }
+    }
+
+    shader Lit {
+        compose val diffuse: IDiffuseModel
+
+        var tint: float4
+
+        [FragmentShader]
+        func Shade(): float4 {
+            return diffuse.Diffuse(tint)
+        }
+    }
+
+    shader OrenNayar : IDiffuseModel {
+        func Diffuse(albedo: float4): float4 {
+            return albedo * 0.25f
+        }
+    }
+
+    """
+
+fn bind(_ slot: String, _ shader: String) -> ComposeBindings {
+    return ComposeBindings.create([(slot, shader)])
+}
+
+/// The GLSL of the one unit, which must lower and generate clean: C#'s
+/// GenerateWith.
+fn generateWith(_ source: String, _ bindings: ComposeBindings) -> String {
+    return single(generateClean(source, "glsl", PermutationValues.empty, bindings)).code
+}
+
+@test(arguments: [("Lambert", "0.5", "0.25"), ("OrenNayar", "0.25", "0.5")])
+fn onlyTheBoundImplementationIsEmitted(_ implementation: String, _ used: String, _ unused: String) {
+    let glsl = generateWith(material, bind("diffuse", implementation))
+
+    expectContains(used, glsl)
+    expectDoesNotContain(unused, glsl)
+}
+
+/// The two materials must differ, or the assertions above would pass for
+/// the wrong reason.
+@test
+fn twoBindingsProduceDifferentCode() {
+    expect(generateWith(material, bind("diffuse", "Lambert")) != generateWith(material, bind("diffuse", "OrenNayar")))
+}
+
+/// `OrenNayar` is declared after the shader that composes it. Before
+/// function shells existed this failed to lower: a body was lowered before a
+/// callee declared later in the module had been registered.
+@test
+fn anImplementationDeclaredAfterTheComposingShaderStillResolves() {
+    expectContains("0.25", generateWith(material, bind("diffuse", "OrenNayar")))
+}

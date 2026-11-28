@@ -8,10 +8,12 @@ module ConstructorLoweringTests
 // builds a value and returns it, with `self` as a local.
 //
 // C# asserted on the GLSL; what a constructor lowers to is lowering's, so
-// these assert the same on the IR (partial: the GLSL half, its names
-// (`Ray_init`) and aBindingDefaultIsTheWayToGiveAUniformAValue, which reads a
-// comment the GLSL backend writes, wait for phase 4).
+// these assert the same on the IR, and then C#'s assertions on the GLSL.
+// aBindingDefaultIsTheWayToGiveAUniformAValue, which reads only a comment
+// the GLSL backend writes, is in tests/Raven.CodeGen/ConstructorCodeGenTests.sb.
+// Nothing of the class waits.
 
+import CodeGenTestSupport
 import Raven.IR
 import LoweringTestSupport
 import SemanticTestSupport
@@ -30,25 +32,31 @@ let ray = """
 /// </summary>
 @test
 fn aDeclaredConstructorLowersToAFunctionReturningTheValue() {
-    let irModule = lower(
-        fragment(
-            """
-            struct Ray {
-                var origin: float3
+    let source = fragment(
+        """
+        struct Ray {
+            var origin: float3
 
-                init(o: float3) {
-                    origin = o
-                }
+            init(o: float3) {
+                origin = o
             }
-            """,
-            "        val r = Ray(colour)\n        return float4(r.origin, 1)"
-        )
+        }
+        """,
+        "        val r = Ray(colour)\n        return float4(r.origin, 1)"
     )
+    let irModule = lower(source)
 
     let initializer = printFunction(irModule, "Ray.init")
     expectContains("func Ray.init($o : vec<f32,3>) : Ray", initializer)
     expectContains("local !self : Ray", initializer)
     expectContains("call Ray.init(", printFunction(irModule, "Fragment"))
+
+    // Named `Ray_init`, not `Ray`: GLSL generates its own positional
+    // `Ray(...)` for every struct, and two things of one name is one too many.
+    let glsl = generateOne(source)
+    expectContains("Ray Ray_init(vec3 o) {", glsl)
+    expectContains("Ray self;", glsl)
+    expectContains("Ray_init(", glsl)
 }
 
 /// <summary>
@@ -58,7 +66,8 @@ fn aDeclaredConstructorLowersToAFunctionReturningTheValue() {
 /// </summary>
 @test
 fn aStructWithNoConstructorIsBuiltFromItsFields() {
-    let irModule = lower(fragment(ray, "        val r = Ray(colour, colour)\n        return float4(r.origin, 1)"))
+    let source = fragment(ray, "        val r = Ray(colour, colour)\n        return float4(r.origin, 1)")
+    let irModule = lower(source)
 
     // Straight to a construct of the struct: no generated function in between.
     let body = printFunction(irModule, "Fragment")
@@ -66,48 +75,55 @@ fn aStructWithNoConstructorIsBuiltFromItsFields() {
     expectContains("construct", body)
     expectDoesNotContain("call", body)
     expectEmpty(irModule.functions.filter({ $0.name.contains("init") }))
+
+    // Straight through to GLSL's own constructor.
+    let glsl = generateOne(source)
+    expectContains("Ray(", glsl)
+    expectDoesNotContain("Ray_init", glsl)
 }
 
 @test
 fn thePositionalFormConvertsEachArgumentToItsFieldType() {
-    let irModule = lower(
-        fragment(
-            "struct Weights {\n    var scale: float\n    var count: float\n}",
-            "        val w = Weights(1, 2)\n        return float4(w.scale, w.count, 0, 1)"
-        )
+    let source = fragment(
+        "struct Weights {\n    var scale: float\n    var count: float\n}",
+        "        val w = Weights(1, 2)\n        return float4(w.scale, w.count, 0, 1)"
     )
+    let irModule = lower(source)
 
     // `1` and `2` are int literals widened to the fields' float.
     let body = printFunction(irModule, "Fragment")
     expectContains("%0 = const 1f : f32\n  %1 = const 2f : f32\n  %2 = construct %0, %1 : Weights", body)
+    expectContains("Weights(1.0, 2.0)", generateOne(source))
 }
 
 @test
 fn aZeroArgumentBuildStillZeroInitializes() {
-    let body = printFunction(lower(fragment(ray, "        val r = Ray()\n        return float4(r.origin, 1)")), "Fragment")
+    let source = fragment(ray, "        val r = Ray()\n        return float4(r.origin, 1)")
+    let body = printFunction(lower(source), "Fragment")
 
     expectContains("const zero : vec<f32,3>", body)
     expectContains("construct", body)
+    expect(!generateOne(source).isEmpty)
 }
 
 @test
 fn declaringAValueAndFillingItByFieldCompiles() {
-    let irModule = lower(
-        fragment(
-            """
-            struct Ray {
-                var origin: float3
+    let source = fragment(
+        """
+        struct Ray {
+            var origin: float3
 
-                init(o: float3) {
-                    origin = o
-                }
+            init(o: float3) {
+                origin = o
             }
-            """,
-            "        var r: Ray\n        r.origin = colour\n        return float4(r.origin, 1)"
-        )
+        }
+        """,
+        "        var r: Ray\n        r.origin = colour\n        return float4(r.origin, 1)"
     )
+    let irModule = lower(source)
 
     expectNotEmpty(instructions(findFunction(irModule, "Fragment")))
+    expect(!generateOne(source).isEmpty)
 }
 
 fn fragment(_ types: String, _ body: String) -> String {

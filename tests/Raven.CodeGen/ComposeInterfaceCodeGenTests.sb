@@ -1,0 +1,97 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module ComposeInterfaceCodeGenTests
+
+// The tests of Vixen's ComposeInterfaceTests that read BindingPlan or the
+// emitted code (the rest is tests/Raven.Lowering/ComposeInterfaceTests.sb): a
+// composed feature's bindings reach the emitted unit. Before, the GLSL named
+// identifiers it never declared; glslc rejected it and Raven said nothing.
+//
+// Not here (the reflection, phase 5): ACollidingNameIsQualifiedInTheReflection.
+
+import CodeGenTestSupport
+import Raven.Binding
+import Raven.Diagnostics
+import Raven.IR
+import Raven.Lowering
+import Raven.Reflection
+import LoweringTestSupport
+import ReferenceTools
+import SemanticTestSupport
+import Sable.Testing
+
+let tinted = """
+    package A
+
+    protocol IDiffuse {
+        func Diffuse(albedo: float3): float3
+    }
+
+    shader Tinted : IDiffuse {
+        var tint: float3
+        var albedoMap: Texture2D
+        var albedoSampler: Sampler
+
+        func Diffuse(albedo: float3): float3 => albedo * tint
+    }
+
+    shader Lit {
+        compose val diffuse: IDiffuse
+
+        var baseColor: float3
+
+        [FragmentShader]
+        [Semantic("SV_Target")]
+        func Fragment(): float4 {
+            return float4(diffuse.Diffuse(baseColor), 1f)
+        }
+    }
+
+    """
+
+/// Opaque resources come across too, not only the uniform block's members:
+/// a texture and a sampler are their own descriptors, and travel a different
+/// path through BindingPlan.
+@test
+fn aComposedFeaturesResourcesAreDescriptorsOfTheConsumer() {
+    let compilation = compileCleanly(tinted, PermutationValues.empty, ComposeBindings.parse(["diffuse=Tinted"]))
+    let bag = DiagnosticBag()
+    let irModule = Lowerer.lower(compilation, bag)
+    expect(IrVerifier.verify(irModule, bag), listing(bag.toArray()))
+    expectEmpty(bag.toArray())
+    let plan = BindingPlan.of(findShader(irModule, "Lit"))
+
+    expect(plan.contains(where: { $0.resource?.kind == .Texture }))
+    expect(plan.contains(where: { $0.resource?.kind == .Sampler }))
+
+    // Every binding gets a distinct (set, binding) pair, which is what the
+    // host binds against.
+    let pairs = plan.map({ "\($0.resourceSet) \($0.binding)" })
+    for i in 0..<pairs.count {
+        for j in (i + 1)..<pairs.count {
+            expect(pairs[i] != pairs[j], "\(pairs[i]) is planned twice")
+        }
+    }
+}
+
+/// Both backends emit something the reference tools accept: the claim that
+/// failed before.
+@test(arguments: ["glsl", "spirv"])
+fn aComposedFeatureReachesBothBackends(_ target: String) async throws {
+    if target == "spirv" {
+        try skip(if: !validatorAvailable(), validatorMissing)
+    }
+    let generated = generateClean(tinted, target, PermutationValues.empty, ComposeBindings.parse(["diffuse=Tinted"]))
+
+    if target == "spirv" {
+        for unit in generated {
+            await validate(unit)
+        }
+    } else {
+        // The identifier the GLSL declares, whatever it renamed it to, has
+        // to be there: an undeclared one is what glslc caught and Raven did
+        // not.
+        expectContains("tint", single(generated).code)
+    }
+}

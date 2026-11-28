@@ -8,18 +8,21 @@ module ComposeInterfaceTests
 // shader's reached the emitted unit, so `compose` worked only for a stateless
 // implementation; nothing had composed one that declared a `var`.
 //
-// Not here: AComposedFeaturesResourcesAreDescriptorsOfTheConsumer (BindingPlan,
-// phase 5), AComposedFeatureReachesBothBackends (code generation, phase 4),
-// ACollidingNameIsQualifiedInTheReflection (the reflection's parameters,
-// phase 5, and glslc). ATransitivelyComposedFeatureContributesUnderItsWholePath
-// is partial: its glslc half waits.
+// AComposedFeaturesResourcesAreDescriptorsOfTheConsumer (BindingPlan) and
+// AComposedFeatureReachesBothBackends are in
+// tests/Raven.CodeGen/ComposeInterfaceCodeGenTests.sb. Not here (phase 5):
+// ACollidingNameIsQualifiedInTheReflection (the reflection's parameters; its
+// glslc half is one assertion after them, so it waits whole).
 
+import CodeGenTestSupport
 import Raven.Binding
+import Raven.CodeGen
 import Raven.Diagnostics
 import Raven.IR
 import Raven.Lowering
 import Raven.Parsing
 import LoweringTestSupport
+import ReferenceTools
 import SemanticTestSupport
 import Sable.Testing
 
@@ -64,9 +67,9 @@ fn aComposedFeaturesBindingsReachTheConsumer() {
 /// A feature's own `compose` slot contributes too, with the whole path in the
 /// name. Transitive composition did not work at all before: validation ran as
 /// a side effect of resolution and reported RVN2076 on correct source (see
-/// `SourceNamedTypeSymbol.EnsureValidated`). Partial: glslc's half waits.
+/// `SourceNamedTypeSymbol.EnsureValidated`). And the GLSL compiles.
 @test
-fn aTransitivelyComposedFeatureContributesUnderItsWholePath() {
+fn aTransitivelyComposedFeatureContributesUnderItsWholePath() async throws {
     let layered = """
         package A
 
@@ -109,6 +112,8 @@ fn aTransitivelyComposedFeatureContributesUnderItsWholePath() {
     let shader = findShader(lowerComposed(layered, ["diffuse=Layered", "ndf=Ggx"]), "Lit")
 
     assertEqual(bindingNames(shader), ["baseColor", "Layered.strength", "Layered.Ggx.alpha"])
+
+    try await assertGlslCompiles(generateClean(layered, "glsl", PermutationValues.empty, ComposeBindings.parse(["diffuse=Layered", "ndf=Ggx"])))
 }
 
 /// A shader that both implements a protocol and declares a slot of its own is
@@ -215,6 +220,20 @@ fn aShaderWithoutSlotsIsUnchanged() {
 }
 
 // --- Plumbing ----------------------------------------------------------------
+
+/// Runs the emitted GLSL through the reference compiler, the tool that
+/// caught this defect when Raven did not. The units are counted before the
+/// skip (generateClean refuses none), so nothing generated is never a pass.
+fn assertGlslCompiles(_ generated: GeneratedSource[:]) async throws {
+    require(!generated.isEmpty, emptyResult("glsl"))
+
+    try skip(if: !oracleAvailable(), oracleMissing)
+
+    for unit in generated {
+        let spirv = await glslToSpirv(unit.code, unit.stage)
+        expect((spirv?.count ?? 0) > 0, "\(unit.name) compiled to no SPIR-V")
+    }
+}
 
 fn bindingNames(_ shader: IrShader) -> String[>..] {
     return shader.bindings.map({ $0.name })

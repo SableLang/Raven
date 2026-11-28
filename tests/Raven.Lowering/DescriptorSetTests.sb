@@ -5,24 +5,25 @@ module DescriptorSetTests
 
 // Vixen's DescriptorSetTests: the engine's four-set convention, set 0
 // per-frame, 1 per-view, 2 per-material, 3 per-draw. BindingPlan alone
-// numbers the sets and bindings, and both emitters and the reflection read it;
-// what lowering decides is each binding's set and kind (IrBinding's
-// resourceSet and kind, which the plan reads), so three tests are partial, on
-// the IR bindings: An_unmarked_binding_is_per_material,
-// Each_marker_places_its_binding_in_the_matching_set,
-// An_array_of_textures_is_one_binding_with_a_count.
+// numbers the sets and bindings, and both emitters and the reflection read it.
+// These assert each binding's set and kind as lowering decides them
+// (IrBinding's resourceSet and kind), then the plan made of them.
+// An_array_of_textures_is_one_binding_with_a_count is partial: the count the
+// reflection reports (ReflectionBuilder) waits for phase 5.
 //
-// Not here: Sets_are_ordered_and_the_block_precedes_its_resources,
-// A_set_with_no_uniforms_gets_no_block (BindingPlan's numbering and blocks,
-// phase 5), An_array_of_textures_is_declared_outside_the_block (GLSL, phase 4),
-// Both_backends_and_the_reflection_report_the_same_sets_and_bindings (both
-// backends and the reflection, phases 4 and 5).
+// The tests of the plan alone and of the emitted code
+// (Sets_are_ordered_and_the_block_precedes_its_resources,
+// A_set_with_no_uniforms_gets_no_block,
+// An_array_of_textures_is_declared_outside_the_block, and the backends' half of
+// Both_backends_and_the_reflection_report_the_same_sets_and_bindings) are in
+// tests/Raven.CodeGen/DescriptorSetCodeGenTests.sb.
 
 import Raven.Binding
 import Raven.Diagnostics
 import Raven.IR
 import Raven.Lowering
 import Raven.Parsing
+import Raven.Reflection
 import LoweringTestSupport
 import SemanticTestSupport
 import Sable.Testing
@@ -65,7 +66,7 @@ fn lowerShader(_ source: String, _ name: String = "S") -> IrShader {
 
 /// An unmarked field is a material parameter. Defaulting to set 0 would put
 /// every unannotated shader in the per-frame set, on top of the camera and
-/// lighting buffers. Partial: the plan's set is the binding's.
+/// lighting buffers.
 @test
 fn anUnmarkedBindingIsPerMaterial() {
     let shader = lowerShader(
@@ -85,19 +86,26 @@ fn anUnmarkedBindingIsPerMaterial() {
     )
 
     expect(single(shader.bindings).resourceSet == .PerMaterial)
+    expect(single(BindingPlan.of(shader)).resourceSet == .PerMaterial)
 }
 
 // --- The sets ----------------------------------------------------------------
 
-/// Each marker puts its field in the matching set. Partial: the plan's block
-/// names and binding numbers wait for phase 5.
+/// Each marker puts its field in the matching set, and the plan gathers each
+/// set's uniforms into its block.
 @test
 fn eachMarkerPlacesItsBindingInTheMatchingSet() {
-    let bindings = lowerShader(source).bindings
+    let shader = lowerShader(source)
+    let bindings = shader.bindings
     let sets: ResourceSet[>..] = [.PerFrame, .PerView, .PerMaterial, .PerMaterial, .PerMaterial, .PerDraw]
 
     assertEqual(bindings.map({ $0.name }), ["time", "viewProjection", "tint", "albedo", "linear", "world"])
     assertEqual(bindings.map({ $0.resourceSet }), sets)
+
+    let plan = BindingPlan.of(shader)
+    assertEqual(plan.map({ $0.resourceSet }), sets)
+    assertEqual(plan.map({ $0.binding }), [0, 0, 0, 1, 2, 0])
+    assertEqual(plan.map({ $0.name }), ["SPerFrameUniforms", "SPerViewUniforms", "SPerMaterialUniforms", "albedo", "linear", "SPerDrawUniforms"])
 }
 
 /// A shader picking one of several probe cubes by an index the host writes.
@@ -119,13 +127,13 @@ let probeArray = """
 
     """
 
-/// An array of textures is a texture binding, not a member of the uniform
-/// block. It used to be the block: an array reported no resource kind and the
-/// lowerer's binding kind fell through to Uniform, so `TextureCube[4]`
-/// compiled into a uniform block with an image in it. Partial: the plan and
-/// the reflection's count wait for phase 5.
+/// An array of textures is one binding with a count, not a member of the
+/// uniform block. It used to be the block: an array reported no resource kind
+/// and the lowerer's binding kind fell through to Uniform, so `TextureCube[4]`
+/// compiled into a uniform block with an image in it. Partial: the count the
+/// reflection reports waits for phase 5.
 @test
-fn anArrayOfTexturesIsATextureBindingRatherThanAUniform() {
+fn anArrayOfTexturesIsOneBindingWithACount() {
     let shader = lowerShader(probeArray)
 
     let probes = single(shader.bindings.filter({ $0.name == "probes" }))
@@ -135,6 +143,15 @@ fn anArrayOfTexturesIsATextureBindingRatherThanAUniform() {
     // The uniform that does exist is the index and nothing else.
     let uniforms = shader.bindings.filter({ $0.kind == .Uniform }).map({ $0.name })
     assertEqual(uniforms, ["probeIndex"])
+
+    // And so in the plan, which both backends and the reflection read.
+    let plan = BindingPlan.of(shader)
+    let planned = single(plan.filter({ $0.name == "probes" }))
+    expect(!planned.isBlock)
+    expect(planned.kind == .Texture)
+
+    let block = single(plan.filter({ $0.isBlock }))
+    assertEqual(block.members.map({ $0.variable.name }), ["probeIndex"])
 }
 
 // --- Validation --------------------------------------------------------------

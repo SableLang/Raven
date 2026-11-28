@@ -1,0 +1,183 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module DescriptorSetCodeGenTests
+
+// The tests of Vixen's DescriptorSetTests that read BindingPlan's numbering
+// or the emitted code (the rest is tests/Raven.Lowering/DescriptorSetTests.sb):
+// BindingPlan alone numbers the sets and bindings, and both emitters read it,
+// so neither may keep a numbering of its own.
+//
+// Both_backends_and_the_reflection_report_the_same_sets_and_bindings is
+// partial: the plan against both backends is here; the reflection's half
+// (ReflectionBuilder) waits for phase 5.
+
+import CodeGenTestSupport
+import Raven.Binding
+import Raven.Diagnostics
+import Raven.IR
+import Raven.Lowering
+import Raven.Parsing
+import Raven.Reflection
+import LoweringTestSupport
+import SemanticTestSupport
+import SpirvTestSupport
+import Sable.Testing
+
+let source = """
+    package A
+
+    shader S {
+        [PerFrame] var time: float
+        [PerView] var viewProjection: mat4
+        var tint: float4
+        var albedo: Texture2D
+        var linear: Sampler
+        [PerDraw] var world: mat4
+
+        [FragmentShader]
+        func Fragment(uv: float2): float4 {
+            return albedo.Sample(linear, uv) * tint * time + viewProjection * world * tint
+        }
+    }
+
+    """
+
+/// A shader picking one of several probe cubes by an index the host writes.
+let probeArray = """
+    package A
+
+    shader S {
+        [Permutation] val ProbeCount: int = 4
+
+        var probes: TextureCube[ProbeCount]
+        var probeSampler: Sampler
+        var probeIndex: int
+
+        [FragmentShader]
+        func Fragment(direction: float3): float4 {
+            return probes[probeIndex].Sample(probeSampler, direction)
+        }
+    }
+
+    """
+
+fn lowerShader(_ source: String, _ name: String = "S") -> IrShader {
+    let tree = RavenSyntaxTree.parse(source, path: "Test.rvn")
+    expectEmpty(tree.diagnostics)
+
+    let compilation = Compilation.create("Test", [tree])
+    expectEmpty(compilation.getDiagnostics())
+
+    let bag = DiagnosticBag()
+    let irModule = Lowerer.lower(compilation, bag)
+    _ = IrVerifier.verify(irModule, bag)
+    expectDoesNotContain(bag.toArray(), { $0.isError })
+
+    return findShader(irModule, name)
+}
+
+/// The number a set is bound at: C#'s `(int)ResourceSet`.
+fn setNumber(_ resourceSet: ResourceSet) -> Int {
+    return match resourceSet {
+        case .PerFrame    => 0
+        case .PerView     => 1
+        case .PerMaterial => 2
+        case .PerDraw     => 3
+        case .Bindless    => 4
+    }
+}
+
+// --- The plan ---------------------------------------------------------------
+
+/// A set is one binding namespace, so numbering restarts, and the block
+/// comes first, so adding a texture never renumbers it.
+@test
+fn setsAreOrderedAndTheBlockPrecedesItsResources() {
+    let plan = BindingPlan.of(lowerShader(source))
+
+    let numbers = plan.map({ setNumber($0.resourceSet) })
+    assertEqual(numbers, numbers.sorted())
+
+    var i = 0
+    while i < plan.count {
+        var inSet: PlannedBinding[>..] = []
+        while i < plan.count && (inSet.isEmpty || plan[i].resourceSet == inSet[0].resourceSet) {
+            inSet.append(plan[i])
+            i += 1
+        }
+        var expected: Int[>..] = []
+        for n in 0..<inSet.count {
+            expected.append(n)
+        }
+        assertEqual(inSet.map({ $0.binding }), expected)
+        expect(inSet[0].isBlock || inSet.allSatisfy({ !$0.isBlock }))
+    }
+}
+
+@test
+fn aSetWithNoUniformsGetsNoBlock() {
+    let plan = BindingPlan.of(
+        lowerShader(
+            """
+            package A
+
+            shader S {
+                [PerFrame] var albedo: Texture2D
+                [PerFrame] var linear: Sampler
+
+                [FragmentShader]
+                func Fragment(uv: float2): float4 {
+                    return albedo.Sample(linear, uv)
+                }
+            }
+
+            """
+        )
+    )
+
+    expect(!plan.contains(where: { $0.isBlock }))
+    assertEqual(plan.map({ $0.binding }), [0, 1])
+}
+
+// --- The emitted code -------------------------------------------------------
+
+/// An array of textures is declared outside the block: glslc rejects an
+/// opaque type inside one ("member of block cannot be or contain a
+/// sampler"), and the declaration carrying its own `layout(...)` is what
+/// says it is no longer in one.
+@test
+fn anArrayOfTexturesIsDeclaredOutsideTheBlock() {
+    let glsl = single(generateClean(probeArray)).code
+
+    expectContains("uniform textureCube probes[4]", single(lines(glsl).filter({ $0.hasPrefix("layout(") && $0.contains(" probes[") })))
+}
+
+/// Doc 07 § C: "both emitters must agree". They read one plan, so this
+/// checks the wiring: that neither has kept a numbering scheme of its own.
+/// Partial: the reflection's half waits for phase 5.
+@test
+fn bothBackendsAndTheReflectionReportTheSameSetsAndBindings() {
+    let shader = lowerShader(source)
+    let plan = BindingPlan.of(shader)
+
+    let glsl = single(generateClean(source)).code
+    let spirv = single(generateClean(source, "spirv")).code
+
+    for planned in plan {
+        let number = setNumber(planned.resourceSet)
+
+        // GLSL writes the pair as a layout qualifier on the declaration, so
+        // the name and its set and binding are on one line.
+        expectContains("set = \(number), binding = \(planned.binding))", single(lines(glsl).filter({ $0.hasPrefix("layout(") && $0.contains(" \(planned.name)") })))
+
+        // SPIR-V writes it as two decorations on the variable's id. A
+        // block's OpName names the struct type, and the emitter names the
+        // variable after it with a lower-case initial.
+        let named = planned.isBlock ? "\(planned.name.first!.lowercased())\(planned.name[planned.name.index(after: planned.name.startIndex)...])" : planned.name
+
+        let id = idNamed(spirv, named)
+        expectContains("OpDecorate \(id) DescriptorSet \(number)", spirv)
+        expectContains("OpDecorate \(id) Binding \(planned.binding)", spirv)
+    }
+}
