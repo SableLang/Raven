@@ -1,0 +1,185 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.CodeGen.Glsl
+
+import Raven.IR
+
+/// The IR's intrinsics spelled as GLSL's built-in functions.
+///
+/// ```sable
+/// let f = IrType.float
+/// assert(GlslIntrinsics.call(.Lerp, ["a", "b", "t"], [f, f, f], "float", f) == "mix(a, b, t)")
+/// assert(GlslIntrinsics.call(.Saturate, ["x"], [f], "float", f) == "clamp(x, float(0.0), float(1.0))")
+/// assert(GlslIntrinsics.call(.BitCast, ["x"], [f], "uint", IrType.uint) == "floatBitsToUint(x)")
+/// assert(GlslIntrinsics.call(.Saturate, [], [], "float", f) == none)
+/// ```
+public enum GlslIntrinsics {
+    /// The intrinsics GLSL spells as the IR does, but for the case.
+    static fn directName(_ intrinsic: IrIntrinsic) -> String? {
+        return match intrinsic {
+            case .Abs         => "abs"
+            case .Sign        => "sign"
+            case .Floor       => "floor"
+            case .Ceil        => "ceil"
+            case .Round       => "round"
+            case .Truncate    => "trunc"
+            case .Fract       => "fract"
+            case .Sqrt        => "sqrt"
+            case .InverseSqrt => "inversesqrt"
+            case .Exp         => "exp"
+            case .Exp2        => "exp2"
+            case .Log         => "log"
+            case .Log2        => "log2"
+            case .Sin         => "sin"
+            case .Cos         => "cos"
+            case .Tan         => "tan"
+            case .Asin        => "asin"
+            case .Acos        => "acos"
+            case .Atan        => "atan"
+            // GLSL overloads `atan` on arity rather than having an atan2.
+            case .Atan2       => "atan"
+            case .Radians     => "radians"
+            case .Degrees     => "degrees"
+            case .DdX         => "dFdx"
+            case .DdY         => "dFdy"
+            case .Min         => "min"
+            case .Max         => "max"
+            case .Pow         => "pow"
+            case .Mod         => "mod"
+            case .Step        => "step"
+            case .Clamp       => "clamp"
+            case .Lerp        => "mix"
+            case .SmoothStep  => "smoothstep"
+            case .Length      => "length"
+            case .Distance    => "distance"
+            case .Dot         => "dot"
+            case .Cross       => "cross"
+            case .Normalize   => "normalize"
+            case .Reflect     => "reflect"
+            case .Refract     => "refract"
+            case .Transpose   => "transpose"
+            case .All         => "all"
+            case .Any         => "any"
+            default           => none
+        }
+    }
+
+    /// The GLSL expression of an intrinsic call, or none when GLSL has no
+    /// way to spell it. `arguments` are the emitted arguments and
+    /// `argumentTypes` their types (a sample's combined sampler follows from
+    /// the texture's dimension); `resultType` is the result's GLSL name
+    /// (saturate's bounds) and `result` its IR type (a bit cast is named for
+    /// the pair of types).
+    public static fn call(_ intrinsic: IrIntrinsic, _ arguments: String[:], _ argumentTypes: IrType[:], _ resultType: String, _ result: IrType) -> String? {
+        let a = arguments
+        let n = arguments.count
+        match intrinsic {
+            // GLSL has no saturate: a clamp to the unit range.
+            case .Saturate => {
+                return n == 1 ? "clamp(\(a[0]), \(resultType)(0.0), \(resultType)(1.0))" : none
+            }
+            // The texture and the sampler are two bindings right up to here,
+            // as in SPIR-V, and combine into one value for the sample.
+            case .SampleTexture => {
+                if n == 3 {
+                    if case .Texture(let dimension, let sampled) = argumentTypes[0] {
+                        return "texture(\(GlslTypes.combined(dimension, sampled))(\(a[0]), \(a[1])), \(a[2]))"
+                    }
+                }
+                return none
+            }
+            case .SampleTextureLevel => {
+                if n == 4 {
+                    if case .Texture(let dimension, let sampled) = argumentTypes[0] {
+                        return "textureLod(\(GlslTypes.combined(dimension, sampled))(\(a[0]), \(a[1])), \(a[2]), \(a[3]))"
+                    }
+                }
+                return none
+            }
+            // Gradients in x-then-y order, as SPIR-V's Grad operand.
+            case .SampleTextureGrad => {
+                if n == 5 {
+                    if case .Texture(let dimension, let sampled) = argumentTypes[0] {
+                        return "textureGrad(\(GlslTypes.combined(dimension, sampled))(\(a[0]), \(a[1])), \(a[2]), \(a[3]), \(a[4]))"
+                    }
+                }
+                return none
+            }
+            // GLSL packs the reference into the coordinate's last lane (a
+            // vec3 of u, v, reference) where HLSL, WGSL and SPIR-V keep it
+            // apart; repacked here so one target's convention does not
+            // become the language's.
+            case .SampleTextureCompare => {
+                if n == 4 {
+                    if case .DepthTexture = argumentTypes[0] {
+                        return "texture(\(GlslTypes.combinedShadow)(\(a[0]), \(a[1])), vec3(\(a[2]), \(a[3])))"
+                    }
+                }
+                return none
+            }
+            // The same, at a stated level zero: a shadow map has one level,
+            // and a stated level makes the lookup legal outside a fragment
+            // stage.
+            case .SampleTextureCompareLevelZero => {
+                if n == 4 {
+                    if case .DepthTexture = argumentTypes[0] {
+                        return "textureLod(\(GlslTypes.combinedShadow)(\(a[0]), \(a[1])), vec3(\(a[2]), \(a[3])), 0.0)"
+                    }
+                }
+                return none
+            }
+            // Samplerless, like texelFetch: a size is the image's.
+            case .TextureSize => return n == 2 ? "textureSize(\(a[0]), \(a[1]))" : none
+            case .LoadImage   => return n == 2 ? "imageLoad(\(a[0]), \(a[1]))" : none
+            case .StoreImage  => return n == 3 ? "imageStore(\(a[0]), \(a[1]), \(a[2]))" : none
+            // A storage image has one level, so no lod.
+            case .ImageSize => return n == 1 ? "imageSize(\(a[0]))" : none
+            case .BitCast   => return n == 1 ? GlslIntrinsics.bitCast(argumentTypes[0].componentType, result, a[0], resultType) : none
+            // No sampler: a fetch by integer coordinate does not filter. The
+            // third coordinate carries the level, as in HLSL.
+            case .LoadTexture => return n == 2 ? "texelFetch(\(a[0]), \(a[1]).xy, \(a[1]).z)" : none
+            // A compute stage's `barrier()` is both the execution barrier and
+            // the memory barrier over shared storage the opcode means.
+            case .ControlBarrier      => return n == 0 ? "barrier()" : none
+            case .MemoryBarrierShared => return n == 0 ? "memoryBarrierShared()" : none
+            case .ArrayLength         => return n == 1 ? "\(a[0]).length()" : none
+            // A helper the emitter injects once per unit, which owns the
+            // query object, the proceed loop and the committed-hit read.
+            case .TraceRayQuery => return n == 5 ? "vx_traceRayQuery(\(a[0]), \(a[1]), \(a[2]), \(a[3]), \(a[4]))" : none
+            default => {
+                guard let name = GlslIntrinsics.directName(intrinsic) else {
+                    return none
+                }
+                return "\(name)(\(a.joined(separator: ", ")))"
+            }
+        }
+    }
+
+    // GLSL names one function per direction across the float boundary and
+    // none for int and uint, whose constructor keeps the bits. The same type
+    // in and out is the argument itself, not a constructor that would read
+    // as a conversion.
+    static fn bitCast(_ from: IrScalarType, _ result: IrType, _ argument: String, _ resultType: String) -> String? {
+        let to = result.componentType
+        if from == to {
+            return argument
+        }
+        var name: String? = none
+        if from == .Float && to == .Int {
+            name = "floatBitsToInt"
+        } else if from == .Float && to == .UInt {
+            name = "floatBitsToUint"
+        } else if from == .Int && to == .Float {
+            name = "intBitsToFloat"
+        } else if from == .UInt && to == .Float {
+            name = "uintBitsToFloat"
+        } else if (from == .Int && to == .UInt) || (from == .UInt && to == .Int) {
+            name = resultType
+        }
+        guard let spelled = name else {
+            return none
+        }
+        return "\(spelled)(\(argument))"
+    }
+}

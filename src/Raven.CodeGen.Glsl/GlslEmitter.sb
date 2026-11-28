@@ -1,0 +1,1195 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.CodeGen.Glsl
+
+import Raven.Binding
+import Raven.CodeGen
+import Raven.Diagnostics
+import Raven.IR
+import Raven.Reflection
+import Sable.Collections
+import Sable.Text
+
+// The indent-tracking line writer the emitter writes through.
+final class GlslWriter {
+    let builder: TextBuilder = TextBuilder()
+    var depth: Int = 0
+
+    init() { }
+
+    fn indent() {
+        depth += 1
+    }
+
+    fn outdent() {
+        depth -= 1
+    }
+
+    fn line(_ text: String) {
+        builder.append(" ".repeated(depth * 4))
+        builder.append(text)
+        builder.append("\n")
+    }
+
+    fn blank() {
+        builder.append("\n")
+    }
+
+    fn text() -> String {
+        return builder.build()
+    }
+}
+
+// A member of a material record: reached through the buffer and the index,
+// so its "name" is an expression, kept apart from `variableNames`, whose
+// values are identifiers.
+struct RecordMember {
+    let buffer: String
+    let field: String
+    let index: IrBinding
+
+    init(_ buffer: String, _ field: String, _ index: IrBinding) {
+        self.buffer = buffer
+        self.field = field
+        self.index = index
+    }
+}
+
+/// Emits one Vulkan-flavoured GLSL translation unit for one entry point.
+///
+/// The IR is SSA with structured control flow, so emission is close to a
+/// transcription: each instruction becomes one statement declaring one
+/// local. Constants are pure, so they are inlined at every use rather than
+/// named.
+///
+/// Vulkan GLSL rather than desktop GLSL (`#version 450`, an explicit `set`
+/// and `binding` on every descriptor, `location` on every stage in/out,
+/// explicit `std140`, separate `texture2D`/`sampler`): what lets `shaderc`
+/// compile it back to SPIR-V that binds as Raven's own SPIR-V does. A
+/// uniform cannot carry an initializer, so a binding's default stays
+/// host-side metadata (`IrShader.initializer`).
+///
+/// ```sable
+/// let shader = IrShader("S")
+/// let function = IrFunction("Fragment", IrType.Vector(.Float, 4))
+/// let one = function.newValue(IrType.float)
+/// function.body.add(IrInstruction.Constant(IrConstantInstruction(one, .Float(1))))
+/// let colour = function.newValue(IrType.Vector(.Float, 4))
+/// function.body.add(IrInstruction.Convert(IrConvertInstruction(colour, .Splat, one)))
+/// function.body.add(IrStatement.Return(colour))
+/// shader.add(function)
+/// let entry = IrEntryPoint(.Fragment, function, [], [IrStageIo("result", function.returnType, "SV_Target")])
+/// shader.add(entry)
+/// let irModule = IrModule("Test")
+/// irModule.add(shader)
+/// let code = GlslEmitter(irModule, shader, entry, GlslOptions(), DiagnosticBag()).emit()
+/// assert(code.contains("    vec4 _1 = vec4(1.0);\n") && code.contains("out_result = Fragment();"))
+/// ```
+public final class GlslEmitter {
+    let diagnostics: DiagnosticBag
+    let entryPoint: IrEntryPoint
+    let irModule: IrModule
+    let options: GlslOptions
+    let shader: IrShader
+    let writer: GlslWriter = GlslWriter()
+    // What this stage does to each storage image: one walk of its call graph,
+    // before the declarations are emitted in one pass over the plan.
+    let imageAccess: ImageAccessResult
+
+    var functionNames: [IrFunction: String] = [:]
+    var globalNames: Set<String> = Set<String>()
+    var inputNames: String[>..] = []
+    // The declared `out` variables, in the order of the entry point's
+    // outputs.
+    var outputNames: String[>..] = []
+    var variableNames: [IrVariable: String] = [:]
+    var values: [Int: String] = [:]
+    // The `in` and `out` a stream resolves to, by direction: GLSL splits
+    // what the IR does not (an `in` is read-only, an `out` write-only), and a
+    // stream a stage both reads and writes has both.
+    var streamReads: [IrVariable: String] = [:]
+    var streamWrites: [IrVariable: String] = [:]
+    var recordMembers: [IrVariable: RecordMember] = [:]
+    // The function being emitted, for naming a by-reference argument's
+    // variable: a name is unique only within one function.
+    var currentFunction: IrFunction? = none
+
+    var loopCounter: Int = 0
+    var discardCounter: Int = 0
+    var samplerlessFetch: Bool = false
+    var nonUniformIndexing: Bool = false
+    // Two extensions, separately optional as the two SPIR-V capabilities
+    // are: the 64-bit types, and the atomics on them. Declaring one a unit
+    // does not use is something a driver may reject.
+    var wideIntegers: Bool = false
+    var wideAtomics: Bool = false
+    // Declaring an acceleration structure needs only the extension; tracing
+    // also needs the helper and GLSL 4.60, where glslang first admits
+    // `rayQueryEXT`.
+    var rayQueryDeclared: Bool = false
+    var rayQueryTraced: Bool = false
+
+    public init(_ irModule: IrModule, _ shader: IrShader, _ entryPoint: IrEntryPoint, _ options: GlslOptions, _ diagnostics: DiagnosticBag) {
+        self.irModule = irModule
+        self.shader = shader
+        self.entryPoint = entryPoint
+        self.options = options
+        self.diagnostics = diagnostics
+        self.imageAccess = ImageAccess.of(entryPoint)
+    }
+
+    /// The whole unit. The body is emitted first and the prologue put before
+    /// it, as which extensions the unit needs is known only once the body
+    /// has been walked.
+    public fn emit() -> String {
+        emitStructs()
+        emitBindings()
+        emitStageInterface()
+        emitFunctions()
+        emitMain()
+        return prologue() + writer.text()
+    }
+
+    // --- Declarations ---
+
+    fn emitStructs() {
+        for structType in irModule.structs {
+            // GLSL has no empty struct, and a field-less struct is how Raven
+            // spells a namespace of free functions; nothing can reference it
+            // as a value, so dropping it loses nothing.
+            if structType.fields.isEmpty {
+                continue
+            }
+            writer.line("struct \(GlslTypes.identifier(structType.name)) {")
+            writer.indent()
+            for field in structType.fields {
+                writer.line(declare(field.type, GlslTypes.identifier(field.name), field.name) + ";")
+            }
+            writer.outdent()
+            writer.line("};")
+            writer.blank()
+        }
+    }
+
+    // A storage buffer: a block of its own holding one unsized array, std430
+    // (an array of float costs four bytes an element, not sixteen). The
+    // unsized array is legal exactly here, as a storage block's last member.
+    fn emitStorageBuffer(_ buffer: IrBinding, _ layout: String) {
+        let name = reserveVariable(buffer.variable)
+        let access = buffer.isWritable ? "" : "readonly "
+        // The block needs a name of its own: two unnamed blocks would collide.
+        writer.line("layout(std430, \(layout)) \(access)buffer \(reserve(buffer.name + "Block")) {")
+        writer.indent()
+        writer.line(declareRuntime(buffer.type, name, buffer.name) + ";" + GlslEmitter.comment(buffer.semantic))
+        writer.outdent()
+        writer.line("};")
+        writer.blank()
+    }
+
+    // The per-material block as one record of a readonly buffer, std430. The
+    // members are not reserved as names: each is recorded as an access
+    // through the array, so a read spells `materials.records[index].member`.
+    fn emitMaterialRecords(_ planned: PlannedBinding, _ layout: String) {
+        let structName = reserve(planned.name)
+        let blockName = reserve(planned.name + "Buffer")
+        let instance = GlslTypes.identifier(lowerFirst(planned.name))
+        writer.line("struct \(structName) {")
+        writer.indent()
+        var fields: String[>..] = []
+        for uniform in planned.members {
+            let field = GlslTypes.identifier(uniform.name)
+            fields.append(field)
+            writer.line(declare(uniform.type, field, uniform.name) + ";" + GlslEmitter.comment(uniform.semantic))
+        }
+        writer.outdent()
+        writer.line("};")
+        writer.blank()
+        writer.line("layout(std430, \(layout)) readonly buffer \(blockName) {")
+        writer.indent()
+        writer.line("\(structName) records[];")
+        writer.outdent()
+        writer.line("} \(instance);")
+        writer.blank()
+        // The index is a binding of its own, named by the time the body is
+        // emitted, so the accessor is built at the read.
+        for (i, uniform) in planned.members.enumerated() {
+            recordMembers[uniform.variable] = RecordMember(instance, fields[i], planned.recordIndex!)
+        }
+    }
+
+    // The push-constant block: std430 stated, as the SPIR-V side decorates
+    // it, and no set or binding (a push constant has no descriptor).
+    fn emitPushConstants() {
+        let constants = BindingPlan.pushConstants(shader)
+        if constants.isEmpty {
+            return
+        }
+        writer.line("layout(push_constant, std430) uniform \(reserve(BindingPlan.pushConstantBlockName(shader))) {")
+        writer.indent()
+        for constant in constants {
+            let name = reserveVariable(constant.variable)
+            writer.line(declare(constant.type, name, constant.name) + ";" + GlslEmitter.comment(constant.semantic))
+        }
+        writer.outdent()
+        writer.line("};")
+        writer.blank()
+    }
+
+    static fn setNumber(_ resourceSet: ResourceSet) -> Int {
+        return match resourceSet {
+            case .PerFrame    => 0
+            case .PerView     => 1
+            case .PerMaterial => 2
+            case .PerDraw     => 3
+            case .Bindless    => 4
+        }
+    }
+
+    // The bindings, each with the set and binding BindingPlan assigned: the
+    // plan the SPIR-V backend and the reflection read too.
+    fn emitBindings() {
+        var opaque = false
+        emitPushConstants()
+        for planned in BindingPlan.of(shader) {
+            let layout = "set = \(GlslEmitter.setNumber(planned.resourceSet)), binding = \(planned.binding)"
+            if planned.kind == .StorageBuffer {
+                if let buffer = planned.resource {
+                    emitStorageBuffer(buffer, layout)
+                    opaque = false
+                    continue
+                }
+            }
+            if let resource = planned.resource {
+                let name = reserveVariable(resource.variable)
+                // A shared binding is one declaration, and each feature that
+                // named it refers to its own variable: every one spells the
+                // same identifier.
+                for aliased in planned.aliases {
+                    variableNames[aliased.variable] = name
+                }
+                var format = ""
+                var access = ""
+                if case .StorageImage(_, _, let imageFormat) = resource.type {
+                    // GLSL requires the format on an image that is read.
+                    format = imageFormat + ", "
+                    // And the access qualifier, which GLSL ES does not take as
+                    // advice: an image both read and written is legal there
+                    // only at r32f/r32i/r32ui. ImageAccess reports nothing
+                    // rather than guess when a receiver cannot be traced.
+                    let group = planned.declarations.map({ $0.variable })
+                    if imageAccess.isWriteOnly(group) {
+                        access = "writeonly "
+                    } else if imageAccess.isReadOnly(group) {
+                        access = "readonly "
+                    }
+                }
+                // The declaration alone needs the extension.
+                if case .AccelerationStructure = resource.type {
+                    rayQueryDeclared = true
+                }
+                // A descriptor array has an empty extent, the one place
+                // outside a storage block GLSL allows one.
+                let declaration = GlslEmitter.isDescriptorArray(resource.type) ? declareRuntime(resource.type, name, resource.name) : declare(resource.type, name, resource.name)
+                writer.line("layout(\(format)\(layout)) \(access)uniform \(declaration);" + GlslEmitter.comment(resource.semantic))
+                opaque = true
+                continue
+            }
+            if opaque {
+                // A set's block comes before its resources, so this is between
+                // sets; the blank line keeps them apart.
+                writer.blank()
+                opaque = false
+            }
+            if planned.isRecord {
+                emitMaterialRecords(planned, layout)
+                continue
+            }
+            writer.line("layout(std140, \(layout)) uniform \(reserve(planned.name)) {")
+            writer.indent()
+            for uniform in planned.members {
+                let name = reserveVariable(uniform.variable)
+                writer.line(declare(uniform.type, name, uniform.name) + ";" + GlslEmitter.comment(uniform.semantic))
+            }
+            writer.outdent()
+            writer.line("};")
+            writer.blank()
+        }
+        if opaque {
+            writer.blank()
+        }
+        if !shader.initializer.statements.isEmpty {
+            writer.line("// Binding defaults are host-side data: a GLSL uniform cannot be initialized here.")
+            writer.blank()
+        }
+    }
+
+    // The stage interface: the streams, then the stage's own parameters and
+    // result. Every location is StreamPlan's, so the vertex stage's outputs
+    // meet the fragment stage's inputs.
+    fn emitStageInterface() {
+        if entryPoint.stage == .Compute {
+            emitComputeInterface()
+            return
+        }
+        emitStreamInterface()
+        let locations = StreamPlan.inputLocations(shader, entryPoint)
+        var declared = 0
+        for (i, input) in entryPoint.inputs.enumerated() {
+            // A built-in GLSL declares: `main` passes it through.
+            if let builtIn = StageBuiltIns.of(input.semantic, entryPoint.stage) {
+                inputNames.append(builtIn.glslName)
+                continue
+            }
+            // Before the skip below: a type Vulkan cannot carry is wrong in
+            // every variant, and RVN4001 should not come and go with a
+            // permutation.
+            requireCarryable(input, true)
+            // Declared but never read: `main` hands the function a zero,
+            // which nothing in the folded body looks at.
+            if !entryPoint.readsInput(i) {
+                inputNames.append(GlslEmitter.zero(input.type))
+                continue
+            }
+            let name = reserve("in_" + input.name)
+            inputNames.append(name)
+            declared += 1
+            // An integer varying is `flat` whether it arrived as a stream or
+            // as a parameter of the fragment entry point.
+            let flat = entryPoint.stage == .Fragment ? GlslEmitter.qualifier(input.type, input.interpolation) : ""
+            writer.line("layout(location = \(locations[i]!)) \(flat)in \(declare(input.type, name, input.name));" + GlslEmitter.comment(input.semantic))
+        }
+        if declared > 0 {
+            writer.blank()
+        }
+        if outputGoesToBuiltIn() {
+            return
+        }
+        let outputBase = StreamPlan.outputBase(shader, entryPoint.stage)
+        for (i, output) in entryPoint.outputs.enumerated() {
+            requireCarryable(output, false)
+            let name = reserve("out_" + output.name)
+            outputNames.append(name)
+            // A fragment stage's outputs are render targets and take no
+            // qualifier; anything else is a varying a fragment stage declares
+            // `flat`, and a linked GL program's halves must agree.
+            let flat = entryPoint.stage != .Fragment ? GlslEmitter.qualifier(output.type, output.interpolation) : ""
+            // The member index, not the position: a target lowering pruned
+            // leaves a hole rather than renumbering its neighbours.
+            let location = outputBase + (output.member ?? i)
+            writer.line("layout(location = \(location)) \(flat)out \(declare(output.type, name, output.name));" + GlslEmitter.comment(output.semantic))
+        }
+        if !entryPoint.outputs.isEmpty {
+            writer.blank()
+        }
+    }
+
+    // The interpolation qualifier a varying takes, with its space, or "". The
+    // caller decides whether the side takes one at all. Both ends carry it,
+    // unlike SPIR-V: GLSL is linked as one program, and halves that disagree
+    // are a link error. `smooth` is GLSL's default and written as nothing.
+    // `noperspective` has no GLSL ES spelling; it reaches ES through
+    // SPIRV-Cross, not this text.
+    static fn qualifier(_ type: IrType, _ declared: InterpolationMode) -> String {
+        return match StageInterface.interpolation(type, declared) {
+            case .Flat          => "flat "
+            case .NoPerspective => "noperspective "
+            case .Centroid      => "centroid "
+            default             => ""
+        }
+    }
+
+    // Refuses a stage input or output GLSL cannot declare, through the
+    // predicate the SPIR-V backend reads too: this check was once missing
+    // here, and `out SomeStruct` reached glslc while SPIR-V reported RVN4001.
+    fn requireCarryable(_ io: IrStageIo, _ isInput: Bool) {
+        if !StageInterface.canCarry(io.type) {
+            diagnostics.add(BackendDiagnostics.notExpressible, Location.nowhere, [StageInterface.describe(io.type, io.name, isInput), "GLSL"])
+        }
+    }
+
+    // The workgroup size, and each parameter resolved to its built-in: a
+    // compute stage has no locations, nothing in or out to declare.
+    fn emitComputeInterface() {
+        // The verifier checked it: a missing size is a compiler bug.
+        let size = entryPoint.workgroupSize!
+        writer.line("layout(local_size_x = \(size.x), local_size_y = \(size.y), local_size_z = \(size.z)) in;")
+        writer.blank()
+        emitSharedVariables()
+        for input in entryPoint.inputs {
+            inputNames.append(StageBuiltIns.of(input.semantic, .Compute)!.glslName)
+        }
+    }
+
+    // The `groupshared` variables this stage reaches, as GLSL `shared`, with
+    // no initializer (GLSL has none; RVN2134 refuses the source).
+    fn emitSharedVariables() {
+        if entryPoint.sharedVariables.isEmpty {
+            return
+        }
+        for shared in entryPoint.sharedVariables {
+            let name = reserveVariable(shared.variable)
+            writer.line("shared \(declare(shared.type, name, shared.name));" + GlslEmitter.comment("groupshared"))
+        }
+        writer.blank()
+    }
+
+    fn emitStreamInterface() {
+        if entryPoint.streamInputs.isEmpty && entryPoint.streamOutputs.isEmpty && entryPoint.privateStreams.isEmpty {
+            return
+        }
+        for stream in entryPoint.streamInputs {
+            let name = reserve("in_" + stream.name)
+            streamReads[stream.variable] = name
+            // An integer has no interpolation: GLSL requires `flat` here.
+            let flat = entryPoint.stage == .Fragment ? GlslEmitter.qualifier(stream.type, stream.interpolation) : ""
+            writer.line("layout(location = \(StreamPlan.locationOf(shader, stream))) \(flat)in \(declare(stream.type, name, stream.name));" + GlslEmitter.comment("stream"))
+        }
+        for stream in entryPoint.streamOutputs {
+            let name = reserve("out_" + stream.name)
+            streamWrites[stream.variable] = name
+            // And on the producing side, where GLSL and SPIR-V part: SPIR-V's
+            // decoration is on the receiving input only, but a GL program is
+            // linked from both strings and its halves must agree. `!=
+            // Fragment`: a fragment stage's outputs are render targets.
+            let flat = entryPoint.stage != .Fragment ? GlslEmitter.qualifier(stream.type, stream.interpolation) : ""
+            writer.line("layout(location = \(StreamPlan.locationOf(shader, stream))) \(flat)out \(declare(stream.type, name, stream.name));" + GlslEmitter.comment("stream"))
+        }
+        // A stream nothing reads: a plain module-scope global with no location.
+        // Both the read and the write name, as one variable serves a stage that
+        // writes a stream and reads its own value back.
+        for stream in entryPoint.privateStreams {
+            let name = reserve("out_" + stream.name)
+            streamWrites[stream.variable] = name
+            streamReads[stream.variable] = name
+            writer.line("\(declare(stream.type, name, stream.name));" + GlslEmitter.comment("stream, unread"))
+        }
+        writer.blank()
+    }
+
+    // Whether the stage's result is a built-in rather than an `out`: a vertex
+    // position, in practice.
+    fn outputGoesToBuiltIn() -> Bool {
+        if entryPoint.stage != .Vertex {
+            return false
+        }
+        guard let output = entryPoint.output else {
+            return false
+        }
+        if let semantic = output.semantic {
+            let lower = semantic.lowercased()
+            if lower != "sv_position" && lower != "position" {
+                return false
+            }
+        }
+        return output.type == IrType.Vector(.Float, 4)
+    }
+
+    // --- Functions ---
+
+    fn emitFunctions() {
+        let functions = reachable()
+        // Decided before emitting: the helper must be in the text before the
+        // first call to it.
+        if functions.contains(where: { GlslEmitter.traces($0.body) }) {
+            rayQueryDeclared = true
+            rayQueryTraced = true
+            emitTraceHelper()
+        }
+        for function in functions {
+            functionNames[function] = reserve(function.name)
+        }
+        // Everything declared first, so call order never matters.
+        if functions.count > 1 {
+            for function in functions {
+                writer.line(signature(function) + ";")
+            }
+            writer.blank()
+        }
+        for function in functions {
+            emitFunction(function)
+        }
+    }
+
+    // The entry point and what it calls, in module order. Reachability, not
+    // membership, excludes the other stages: a `compose` slot puts the
+    // implementation's functions in another shader.
+    fn reachable() -> IrFunction[>..] {
+        var reached = Set<IrFunction>()
+        for function in CallGraph.reachable(entryPoint.function) {
+            _ = reached.insert(function)
+        }
+        return irModule.allFunctions.filter({ reached.contains($0) })
+    }
+
+    // Whether a body runs a ray query anywhere, however deeply nested.
+    static fn traces(_ block: IrBlock) -> Bool {
+        for statement in block.statements {
+            if case .Instruction(let instruction) = statement {
+                if case .Intrinsic(let intrinsic) = instruction {
+                    if intrinsic.intrinsic == .TraceRayQuery {
+                        return true
+                    }
+                }
+                continue
+            }
+            for nested in statement.blocks {
+                if GlslEmitter.traces(nested) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    // The one function that owns a `rayQueryEXT`, before anything calls it:
+    // the query is a mutable opaque local, which this SSA transcription
+    // never otherwise makes, and one copy keeps two traces from declaring two
+    // queries. The contract (opaque flags, mask 0xFF, the float4 packing) is
+    // IrIntrinsic.TraceRayQuery's.
+    fn emitTraceHelper() {
+        _ = globalNames.insert("vx_traceRayQuery")
+        writer.line("vec4 vx_traceRayQuery(accelerationStructureEXT structure, vec3 origin, float minDistance, vec3 direction, float maxDistance) {")
+        writer.indent()
+        writer.line("rayQueryEXT query;")
+        writer.line("rayQueryInitializeEXT(query, structure, gl_RayFlagsOpaqueEXT, 0xffu, origin, minDistance, direction, maxDistance);")
+        writer.line("while (rayQueryProceedEXT(query)) { }")
+        writer.line("if (rayQueryGetIntersectionTypeEXT(query, true) == gl_RayQueryCommittedIntersectionTriangleEXT) {")
+        writer.indent()
+        writer.line("return vec4(rayQueryGetIntersectionTEXT(query, true), float(rayQueryGetIntersectionPrimitiveIndexEXT(query, true)), float(rayQueryGetIntersectionInstanceIdEXT(query, true)), 1.0);")
+        writer.outdent()
+        writer.line("}")
+        writer.line("return vec4(maxDistance, -1.0, -1.0, 0.0);")
+        writer.outdent()
+        writer.line("}")
+        writer.blank()
+    }
+
+    fn signature(_ function: IrFunction) -> String {
+        var parameters: String[>..] = []
+        for parameter in function.parameters {
+            parameters.append(GlslEmitter.direction(parameter) + declare(parameter.type, localName(function, parameter), parameter.name))
+        }
+        let returnType = GlslTypes.name(function.returnType) ?? unsupported(function.returnType, function.name)
+        return "\(returnType) \(functionNames[function]!)(\(parameters.joined(separator: ", ")))"
+    }
+
+    // GLSL's `inout` is copy-in/copy-out, as the IR's is.
+    static fn direction(_ parameter: IrVariable) -> String {
+        return parameter.isByReference ? "inout " : ""
+    }
+
+    fn emitFunction(_ function: IrFunction) {
+        values.removeAll()
+        currentFunction = function
+        // Said out loud rather than dropped in silence (RVN4003). GLSL's
+        // `precise` propagates backwards from a marked output through all
+        // that fed it, where `[NoContraction]` is one body's arithmetic: a
+        // different request under the same name (Vixen #1190).
+        if function.noContraction {
+            report(BackendDiagnostics.dropped, "'\(function.name)' is [NoContraction], which the GLSL backend does not emit: GLSL expresses it as 'precise' on the values an expression contributes to, which is a different rule, so this body's arithmetic may be fused on this target")
+        }
+        writer.line(signature(function) + " {")
+        writer.indent()
+        for local in function.locals {
+            writer.line(declare(local.type, localName(function, local), local.name) + ";")
+        }
+        if !function.locals.isEmpty {
+            writer.blank()
+        }
+        emitBlock(function.body)
+        emitUnreachableReturn(function)
+        writer.outdent()
+        writer.line("}")
+        writer.blank()
+    }
+
+    fn emitMain() {
+        writer.line("void main() {")
+        writer.indent()
+        // The stage inputs are globals; `main` threads them into the function.
+        let call = "\(functionNames[entryPoint.function]!)(\(inputNames.joined(separator: ", ")))"
+        let outputs = entryPoint.outputs
+        if outputs.isEmpty {
+            writer.line(call + ";")
+        } else if outputGoesToBuiltIn() {
+            writer.line("gl_Position = \(call);")
+        } else if outputs.count == 1 && outputs[0].member == none {
+            writer.line("\(outputNames[0]) = \(call);")
+        } else {
+            // Several render targets: the struct lands in a local once and
+            // each target takes its member, rather than running the body per
+            // target.
+            let result = reserve("_targets")
+            writer.line("\(typeName(entryPoint.function.returnType)) \(result) = \(call);")
+            let count = outputs.count < outputNames.count ? outputs.count : outputNames.count
+            for i in 0..<count {
+                writer.line("\(outputNames[i]) = \(result).\(GlslTypes.identifier(outputs[i].name));")
+            }
+        }
+        writer.outdent()
+        writer.line("}")
+    }
+
+    // --- Statements ---
+
+    fn emitBlock(_ block: IrBlock) {
+        for statement in block.statements {
+            emitStatement(statement)
+        }
+    }
+
+    fn emitStatement(_ statement: IrStatement) {
+        match statement {
+            case .Block(let block)             => emitBlock(block)
+            case .Instruction(let instruction) => emitInstruction(instruction)
+            case .If(let conditional) => {
+                writer.line("if (\(value(conditional.condition))) {")
+                writer.indent()
+                emitBlock(conditional.then)
+                writer.outdent()
+                if let otherwise = conditional.otherwise {
+                    writer.line("} else {")
+                    writer.indent()
+                    emitBlock(otherwise)
+                    writer.outdent()
+                }
+                writer.line("}")
+            }
+            case .Loop(let loop) => emitLoop(loop)
+            case .Return(let returned) => {
+                if let v = returned {
+                    writer.line("return \(value(v));")
+                } else {
+                    writer.line("return;")
+                }
+            }
+            case .Break    => writer.line("break;")
+            case .Continue => writer.line("continue;")
+            case .Discard  => writer.line("discard;")
+            default        => { }
+        }
+    }
+
+    // The `return` glslang insists on for a path only a `discard` ends.
+    // SPIR-V's OpKill is a terminator; GLSL's `discard` is a statement, and
+    // glslang rejects a value-returning function whose end its own analysis
+    // can reach. An uninitialised local is right for every type and as
+    // unreadable as the line is unreachable; only where the function can
+    // discard, so the rest stay quiet.
+    fn emitUnreachableReturn(_ function: IrFunction) {
+        if function.returnType.isVoid || !function.discards {
+            return
+        }
+        let name = reserve("_discarded\(discardCounter)")
+        discardCounter += 1
+        writer.line(declare(function.returnType, name, name) + ";")
+        writer.line("return \(name);")
+    }
+
+    // A structured loop as `while (true)` with an explicit exit. A step, or a
+    // test after the body, moves to the top of the turn behind a first-time
+    // flag: GLSL's `continue` jumps to the top of the body, so what must run
+    // before the next test lives there.
+    fn emitLoop(_ loop: IrLoopStatement) {
+        let needsFlag = loop.step != none || !loop.testBeforeBody
+        var flag = ""
+        if needsFlag {
+            flag = reserve("_loop\(loopCounter)_first")
+            loopCounter += 1
+            writer.line("bool \(flag) = true;")
+        }
+        writer.line("while (true) {")
+        writer.indent()
+        if needsFlag {
+            writer.line("if (\(flag)) {")
+            writer.indent()
+            writer.line("\(flag) = false;")
+            writer.outdent()
+            writer.line("} else {")
+            writer.indent()
+            if let step = loop.step {
+                emitBlock(step)
+            }
+            if !loop.testBeforeBody {
+                emitCondition(loop)
+            }
+            writer.outdent()
+            writer.line("}")
+        }
+        if loop.testBeforeBody {
+            emitCondition(loop)
+        }
+        emitBlock(loop.body)
+        writer.outdent()
+        writer.line("}")
+    }
+
+    fn emitCondition(_ loop: IrLoopStatement) {
+        emitBlock(loop.condition)
+        writer.line("if (!(\(value(loop.conditionValue)))) {")
+        writer.indent()
+        writer.line("break;")
+        writer.outdent()
+        writer.line("}")
+    }
+
+    // --- Instructions ---
+
+    fn emitInstruction(_ instruction: IrInstruction) {
+        match instruction {
+            // Constants are pure: inlined at every use, never named.
+            case .Constant(let constant) => {
+                values[constant.result.id] = GlslEmitter.formatConstant(constant.value, constant.result.type)
+                return
+            }
+            case .Store(let store) => {
+                writer.line("\(place(store.place, true)) = \(value(store.value));")
+                return
+            }
+            case .Call(let call) => {
+                if call.result == none {
+                    writer.line("\(functionNames[call.function]!)(\(callArguments(call.arguments)));")
+                    return
+                }
+            }
+            // A texel store produces nothing: a statement.
+            case .Intrinsic(let statementCall) => {
+                if statementCall.result == none {
+                    writer.line(intrinsicCall(statementCall) + ";")
+                    return
+                }
+            }
+            default => { }
+        }
+        guard let result = instruction.result else {
+            return
+        }
+        // GLSL forbids locals of opaque type, so such a value is never
+        // materialised: uses name the uniform. Every opaque type, which is
+        // why this is IrType.isOpaque, the list the SPIR-V emitter's
+        // opaque-parameter arm reads too (they once disagreed by one).
+        if result.type.isOpaque {
+            if case .Load(let load) = instruction {
+                values[result.id] = place(load.place)
+            } else {
+                values[result.id] = "/* opaque */"
+            }
+            return
+        }
+        let text = expression(instruction)
+        let declaration = declare(result.type, GlslEmitter.valueName(result), "%\(result.id)")
+        writer.line("\(declaration) = \(text);")
+    }
+
+    // One intrinsic call, with or without a value: a texel store is a
+    // statement, the one intrinsic with no result.
+    fn intrinsicCall(_ intrinsic: IrIntrinsicInstruction) -> String {
+        if intrinsic.intrinsic == .LoadTexture || intrinsic.intrinsic == .TextureSize {
+            // texelFetch and textureSize on a separate texture are what the
+            // extension adds; the prologue declares it where it is used.
+            samplerlessFetch = true
+        }
+        let resultType = intrinsic.result?.type ?? IrType.void
+        let arguments = intrinsic.arguments.map({ value($0) })
+        let types = intrinsic.arguments.map({ $0.type })
+        if let call = GlslIntrinsics.call(intrinsic.intrinsic, arguments, types, typeName(resultType), resultType) {
+            return call
+        }
+        report(BackendDiagnostics.notImplemented, "The '\(intrinsic.intrinsic)' intrinsic")
+        return "0"
+    }
+
+    fn expression(_ instruction: IrInstruction) -> String {
+        return match instruction {
+            case .Load(let load) => place(load.place)
+            // `.length()` on a storage block's runtime array, the only array
+            // GLSL answers for at run time.
+            case .ArrayLength(let length) => "\(place(length.place)).length()"
+            case .Atomic(let atomic)      => atomicExpression(atomic)
+            case .Unary(let unary)        => unaryExpression(unary)
+            case .Binary(let binary)      => binaryExpression(binary)
+            // A GLSL constructor is both the numeric conversion and the splat.
+            case .Convert(let convert)     => "\(typeName(convert.result.type))(\(value(convert.operand)))"
+            case .Intrinsic(let intrinsic) => intrinsicCall(intrinsic)
+            case .Call(let call)           => "\(functionNames[call.function]!)(\(callArguments(call.arguments)))"
+            case .Construct(let construct) => "\(typeName(construct.result.type))(\(arguments(construct.arguments)))"
+            case .Extract(let extract)     => value(extract.source) + chain(extract.source.type, extract.chain)
+            case .Select(let select)       => "\(value(select.condition)) ? \(value(select.whenTrue)) : \(value(select.whenFalse))"
+            case .Constant(_)              => notImplemented("IrConstantInstruction")
+            case .Store(_)                 => notImplemented("IrStoreInstruction")
+            default                        => notImplemented("IrInstruction")
+        }
+    }
+
+    fn notImplemented(_ what: String) -> String {
+        report(BackendDiagnostics.notImplemented, what)
+        return "0"
+    }
+
+    // The place, not a loaded value: GLSL's atomics take an l-value.
+    fn atomicExpression(_ atomic: IrAtomicInstruction) -> String {
+        // The atomics on a 64-bit word are their own extension: a device may
+        // have `uint64_t` and no atomic on it.
+        if atomic.place.type.is64Bit {
+            wideAtomics = true
+        }
+        if let comparand = atomic.comparand {
+            return "atomicCompSwap(\(place(atomic.place)), \(value(comparand)), \(value(atomic.value)))"
+        }
+        return "\(GlslEmitter.atomicName(atomic.op))(\(place(atomic.place)), \(value(atomic.value)))"
+    }
+
+    fn unaryExpression(_ unary: IrUnaryInstruction) -> String {
+        let operand = value(unary.operand)
+        let isVector = unary.operand.type.kind == .Vector
+        return match unary.op {
+            case .Negate => "-\(operand)"
+            // GLSL spells a vector's boolean negation as a function.
+            case .Not        => isVector ? "not(\(operand))" : "!\(operand)"
+            case .BitwiseNot => "~\(operand)"
+        }
+    }
+
+    fn binaryExpression(_ binary: IrBinaryInstruction) -> String {
+        let left = value(binary.left)
+        let right = value(binary.right)
+        // Comparing vectors is a function in GLSL, and yields a bvec.
+        if case .Vector(_, _) = binary.result.type {
+            if let function = GlslEmitter.comparisonFunction(binary.op) {
+                return "\(function)(\(left), \(right))"
+            }
+        }
+        let op = match binary.op {
+            case .Add                                => "+"
+            case .Subtract                           => "-"
+            case .Multiply, .MatrixMultiply          => "*"
+            case .Divide                             => "/"
+            case .Modulo                             => "%"
+            case .ShiftLeft                          => "<<"
+            case .ShiftRight, .UnsignedShiftRight    => ">>"
+            case .BitwiseAnd                         => "&"
+            case .BitwiseOr                          => "|"
+            case .BitwiseXor                         => "^"
+            case .LogicalAnd                         => "&&"
+            case .LogicalOr                          => "||"
+            case .Equal                              => "=="
+            case .NotEqual                           => "!="
+            case .LessThan                           => "<"
+            case .LessThanOrEqual                    => "<="
+            case .GreaterThan                        => ">"
+            case .GreaterThanOrEqual                 => ">="
+        }
+        return "(\(left) \(op) \(right))"
+    }
+
+    // One name per operation whatever the signedness, where SPIR-V has
+    // OpAtomicSMin and OpAtomicUMin. Compare-exchange is spelled whole by
+    // its caller, as its argument order differs too.
+    static fn atomicName(_ op: IrAtomicOp) -> String {
+        return match op {
+            case .Add => "atomicAdd"
+            case .Min => "atomicMin"
+            case .Max => "atomicMax"
+            case .And => "atomicAnd"
+            case .Or  => "atomicOr"
+            case .Xor => "atomicXor"
+            default   => "atomicExchange"
+        }
+    }
+
+    static fn comparisonFunction(_ op: IrBinaryOp) -> String? {
+        return match op {
+            case .Equal              => "equal"
+            case .NotEqual           => "notEqual"
+            case .LessThan           => "lessThan"
+            case .LessThanOrEqual    => "lessThanEqual"
+            case .GreaterThan        => "greaterThan"
+            case .GreaterThanOrEqual => "greaterThanEqual"
+            default                  => none
+        }
+    }
+
+    fn arguments(_ list: IrValue[:]) -> String {
+        return list.map({ value($0) }).joined(separator: ", ")
+    }
+
+    // A by-reference argument names its variable, the l-value GLSL's `inout`
+    // needs: the temporary the lowerer made, copied in and out exactly as
+    // the IR means.
+    fn callArguments(_ list: IrArgument[:]) -> String {
+        var parts: String[>..] = []
+        for argument in list {
+            if let reference = argument.reference {
+                parts.append(localName(currentFunction!, reference))
+            } else {
+                parts.append(value(argument.value!))
+            }
+        }
+        return parts.joined(separator: ", ")
+    }
+
+    // --- Places, values and names ---
+
+    // A place; `write` picks the direction a stream resolves in (every
+    // other root has one name).
+    fn place(_ target: IrPlace, _ write: Bool = false) -> String {
+        return streamName(target.root, write) + chain(target.root.type, target.chain)
+    }
+
+    fn streamName(_ root: IrVariable, _ write: Bool) -> String {
+        let names = write ? streamWrites : streamReads
+        if let name = names[root] {
+            return name
+        }
+        // A missing name in this direction is a stream used one way only;
+        // the other direction's variable is the one.
+        let other = write ? streamReads : streamWrites
+        if let fallback = other[root] {
+            return fallback
+        }
+        return variableName(root)
+    }
+
+    fn chain(_ rootType: IrType, _ steps: IrAccess[:]) -> String {
+        let builder = TextBuilder()
+        var type = rootType
+        for access in steps {
+            match access {
+                case .Field(let index) => {
+                    if let structType = type.structType {
+                        if index < structType.fields.count {
+                            builder.append(".")
+                            builder.append(GlslTypes.identifier(structType.fields[index].name))
+                        }
+                    }
+                }
+                // Indexing a descriptor array says the number is not uniform
+                // across the subgroup: without `nonuniformEXT` the driver may
+                // hoist the descriptor read.
+                case .Index(let index) => {
+                    if GlslEmitter.isDescriptorArray(type) {
+                        nonUniformIndexing = true
+                        builder.append("[nonuniformEXT(\(value(index)))]")
+                    } else {
+                        builder.append("[\(value(index))]")
+                    }
+                }
+                case .Swizzle(let components) => {
+                    builder.append(".")
+                    for component in components {
+                        builder.append(GlslEmitter.lane(component))
+                    }
+                }
+                default => { }
+            }
+            type = access.resultType(type)
+        }
+        return builder.build()
+    }
+
+    static fn lane(_ component: Int) -> String {
+        return match component {
+            case 0  => "x"
+            case 1  => "y"
+            case 2  => "z"
+            default => "w"
+        }
+    }
+
+    fn value(_ v: IrValue) -> String {
+        return values[v.id] ?? GlslEmitter.valueName(v)
+    }
+
+    static fn valueName(_ v: IrValue) -> String {
+        return "_\(v.id)"
+    }
+
+    fn variableName(_ variable: IrVariable) -> String {
+        if let record = recordMembers[variable] {
+            return "\(record.buffer).records[\(variableName(record.index.variable))].\(record.field)"
+        }
+        return variableNames[variable] ?? variable.name
+    }
+
+    // The mangled form of a global name, kept unique.
+    fn reserve(_ name: String) -> String {
+        let base = GlslTypes.identifier(name)
+        var candidate = base
+        var suffix = 1
+        while !globalNames.insert(candidate) {
+            candidate = base + "\(suffix)"
+            suffix += 1
+        }
+        return candidate
+    }
+
+    fn reserveVariable(_ variable: IrVariable) -> String {
+        let name = reserve(variable.name)
+        variableNames[variable] = name
+        return name
+    }
+
+    // A function-scoped variable's name. Mangling can make two IR names
+    // collide, so uniqueness is made again per function.
+    fn localName(_ function: IrFunction, _ variable: IrVariable) -> String {
+        if let existing = variableNames[variable] {
+            return existing
+        }
+        var taken = Set<String>()
+        var all = function.parameters
+        all.append(contentsOf: function.locals)
+        for other in all {
+            if other === variable {
+                break
+            }
+            _ = taken.insert(variableNames[other] ?? GlslTypes.identifier(other.name))
+        }
+        let base = GlslTypes.identifier(variable.name)
+        var candidate = base
+        var suffix = 1
+        while taken.contains(candidate) || globalNames.contains(candidate) {
+            candidate = base + "\(suffix)"
+            suffix += 1
+        }
+        variableNames[variable] = candidate
+        return candidate
+    }
+
+    // --- Types and constants ---
+
+    fn typeName(_ type: IrType) -> String {
+        note(type)
+        return GlslTypes.name(type) ?? unsupported(type, type.name)
+    }
+
+    fn declare(_ type: IrType, _ name: String, _ what: String) -> String {
+        note(type)
+        return GlslTypes.declare(type, name) ?? "\(unsupported(type, what)) \(name)"
+    }
+
+    // As `declare`, but an unsized outer extent is legal here.
+    fn declareRuntime(_ type: IrType, _ name: String, _ what: String) -> String {
+        note(type)
+        return GlslTypes.declare(type, name, allowUnsizedOuter: true) ?? "\(unsupported(type, what)) \(name)"
+    }
+
+    // Records that the unit spells a 64-bit integer, so the prologue asks
+    // for the extension: asked in the three places a type is written, as a
+    // `uint64_t` without it is a unit glslc rejects.
+    fn note(_ type: IrType) {
+        let wide = match type {
+            case .Scalar(let scalar)    => scalar.isInteger && scalar.is64Bit
+            case .Vector(let scalar, _) => scalar.isInteger && scalar.is64Bit
+            case .Array(let element, _) => element.isInteger && element.is64Bit
+            default                     => false
+        }
+        if wide {
+            wideIntegers = true
+        }
+    }
+
+    // A descriptor array rather than a laid-out one: an unsized array of
+    // textures. Asked here and in SpirvTypes separately on purpose, so the
+    // two backends share a rule (the IR's) rather than a bug.
+    static fn isDescriptorArray(_ type: IrType) -> Bool {
+        if case .Array(let element, let length) = type {
+            if length == none {
+                if case .Texture(_, _) = element {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    fn unsupported(_ type: IrType, _ what: String) -> String {
+        var unsized = false
+        if case .Array(_, let length) = type {
+            unsized = length == none
+        }
+        report(BackendDiagnostics.notExpressible, unsized ? "The unsized array type of '\(what)'" : "The type '\(type.name)' of '\(what)'")
+        return "float"
+    }
+
+    fn report(_ descriptor: DiagnosticDescriptor, _ subject: String) {
+        diagnostics.add(descriptor, Location.nowhere, [subject, "GLSL"])
+    }
+
+    static fn comment(_ semantic: String?) -> String {
+        guard let text = semantic else {
+            return ""
+        }
+        return "  // \(text)"
+    }
+
+    // A constant in GLSL's syntax, with its suffixes: `u`; `L` and `UL`, as
+    // GL_EXT_shader_explicit_arithmetic_types_int64 spells 64-bit literals
+    // (unsuffixed, the literal is 32 bits); `lf` for a double. A real is
+    // written as .NET's "R" format writes it (ConstantValue's format).
+    static fn formatConstant(_ constant: ConstantValue?, _ type: IrType) -> String {
+        guard let value = constant else {
+            return GlslEmitter.zero(type)
+        }
+        return match value {
+            case .Bool(let flag)    => flag ? "true" : "false"
+            case .Int(let number)   => "\(number)"
+            case .UInt(let number)  => "\(number)u"
+            case .Int64(let number) => "\(number)L"
+            case .UInt64(let number) => "\(number)UL"
+            case .Float(_)          => GlslEmitter.real("\(value)")
+            case .Double(_)         => GlslEmitter.real("\(value)") + "lf"
+            default                 => GlslEmitter.zero(type)
+        }
+    }
+
+    // GLSL needs a decimal point to read a literal as floating point.
+    static fn real(_ text: String) -> String {
+        return text.contains(".") || text.contains("e") || text.contains("E") || text.contains("Infinity") ? text : text + ".0"
+    }
+
+    static fn zero(_ type: IrType) -> String {
+        return match type.kind {
+            case .Bool   => "false"
+            case .Int    => "0"
+            case .UInt   => "0u"
+            case .Int64  => "0L"
+            case .UInt64 => "0UL"
+            case .Float  => "0.0"
+            case .Double => "0.0lf"
+            default      => "\(GlslTypes.name(type) ?? "float")(0.0)"
+        }
+    }
+
+    // The version, the extensions the body turned out to need, and where
+    // the unit came from.
+    fn prologue() -> String {
+        let prologue = GlslWriter()
+        // glslang admits `rayQueryEXT` only from 4.60; a unit that merely
+        // declares the structure keeps the configured version.
+        let version = rayQueryTraced && options.version < 460 ? 460 : options.version
+        prologue.line("#version \(version)")
+        if samplerlessFetch {
+            prologue.line("#extension GL_EXT_samplerless_texture_functions : require")
+        }
+        if rayQueryDeclared {
+            prologue.line("#extension GL_EXT_ray_query : require")
+        }
+        // Only where something indexed a descriptor array.
+        if nonUniformIndexing {
+            prologue.line("#extension GL_EXT_nonuniform_qualifier : require")
+        }
+        // The types, then the atomics on them.
+        if wideIntegers {
+            prologue.line("#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require")
+        }
+        if wideAtomics {
+            prologue.line("#extension GL_EXT_shader_atomic_int64 : require")
+        }
+        prologue.blank()
+        prologue.line("// Generated by Raven from shader '\(shader.name)' (\(entryPoint.stage) stage).")
+        prologue.line("// Vulkan GLSL: explicit sets and bindings, separate textures and samplers.")
+        prologue.blank()
+        return prologue.text()
+    }
+}
