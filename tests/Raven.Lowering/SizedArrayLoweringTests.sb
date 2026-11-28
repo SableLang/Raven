@@ -1,0 +1,55 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module SizedArrayLoweringTests
+
+// The lowering half of Vixen's SizedArrayTests (the binding half is
+// tests/Raven.Binding/SizedArrayTests.sb).
+
+import Raven.Binding
+import Raven.Diagnostics
+import Raven.IR
+import Raven.Lowering
+import LoweringTestSupport
+import SemanticTestSupport
+import Sable.Testing
+
+let probe = """
+    package A
+
+    shader Blur {
+        const val Taps = 4
+
+        var offsets: float4[Taps]
+        var weights: float[8]
+
+        [FragmentShader]
+        [Semantic("SV_Target")]
+        func Fragment(): float4 {
+            var sum = float4(0f, 0f, 0f, 0f)
+            for (i in 0 .. Taps - 1) {
+                sum = sum + offsets[i] * weights[i]
+            }
+
+            return sum
+        }
+    }
+
+    """
+
+/// The length, a folded constant, is the IR type's.
+@test
+fn theLengthReachesTheIr() {
+    var found: IrBinding[>..] = []
+    for shader in lower(probe).shaders {
+        found.append(contentsOf: shader.bindings.filter({ $0.name == "offsets" }))
+    }
+    let offsets = single(found)
+
+    if case .Array(_, let length) = offsets.type {
+        expect(length == 4)
+    } else {
+        fail("'offsets' is \(offsets.type), not an array")
+    }
+    assertEqual(offsets.type.name, "array<vec<f32,4>,4>")
+}

@@ -1,0 +1,199 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module GroupSharedLoweringTests
+
+// The lowering half of Vixen's GroupSharedTests (the binding half is
+// tests/Raven.Binding/GroupSharedTests.sb).
+
+import Raven.Binding
+import Raven.Diagnostics
+import Raven.IR
+import Raven.Lowering
+import Raven.Parsing
+import LoweringTestSupport
+import SemanticTestSupport
+import Sable.Testing
+
+// A workgroup reduction: the shape everything this feature exists for is
+// made of.
+let reduce = """
+    package A
+
+    shader Reduce {
+        const val GroupSize: int = 64
+
+        groupshared var tile: float[GroupSize]
+
+        var input: Buffer<float>
+        var output: RWBuffer<float>
+
+        [ComputeShader(64)]
+        func Main([Semantic("SV_DispatchThreadID")] id: uint3, [Semantic("SV_GroupIndex")] local: uint) {
+            tile[int(local)] = input[int(id.x)]
+            barrier()
+
+            if (local == 0u) {
+                var sum = 0f
+
+                for (i in 0 .. GroupSize - 1) {
+                    sum = sum + tile[i]
+                }
+
+                output[int(id.x)] = sum
+            }
+        }
+    }
+
+    """
+
+// A workgroup-local allocator: the atomic case, which a local could not serve.
+let allocate = """
+    package A
+
+    shader Allocate {
+        groupshared var head: uint
+
+        var output: RWBuffer<uint>
+
+        [ComputeShader(64)]
+        func Main([Semantic("SV_DispatchThreadID")] id: uint3) {
+            val slot = atomicAdd(head, 1u)
+            barrier()
+            output[int(slot)] = id.x
+        }
+    }
+
+    """
+
+/// The declaration is not a binding, which is the fact everything downstream
+/// rests on.
+///
+/// A group-shared field reaching the binding plan would take a (set, binding)
+/// pair from the resources after it and shift every one of them: a shader that
+/// renumbers its own descriptors by declaring a scratch tile.
+@test
+fn groupSharedStorageIsNotABinding() {
+    let shader = single(lower(reduce).shaders)
+
+    expect(!shader.bindings.contains(where: { $0.name == "tile" }))
+    assertEqual(shader.bindings.map({ $0.name }), ["input", "output"])
+
+    let shared = single(shader.sharedVariables)
+    assertEqual(shared.name, "tile")
+}
+
+/// An atomic may operate on it: the rule the atomics live under is "memory
+/// more than one invocation reaches", and a workgroup is more than one
+/// invocation. A local is still refused (`AtomicTests.anAtomicOnALocalIsRefused`).
+@test
+fn anAtomicMayOperateOnGroupSharedStorage() {
+    expectEmpty(compileSource(allocate))
+
+    let irModule = lower(allocate)
+    let main = findFunction(irModule, "Main")
+    var atomicPlaces: String[>..] = []
+    var loadedRoots: String[>..] = []
+    for instruction in instructions(main) {
+        if case .Atomic(let atomic) = instruction {
+            atomicPlaces.append(atomic.place.root.name)
+        }
+        if case .Load(let load) = instruction {
+            loadedRoots.append(load.place.root.name)
+        }
+    }
+
+    // A place, not a loaded value: the same invariant a resource atomic has,
+    // and for the same reason: nothing done to a copy is indivisible.
+    assertEqual(single(atomicPlaces), "head")
+    expectDoesNotContain("head", loadedRoots)
+}
+
+/// A stage with no workgroups may not reach either the storage or a barrier.
+///
+/// Reported here rather than left to the backends, for the reason RVN3008
+/// gives about `discard`: `Workgroup` storage and a workgroup-scoped
+/// `OpControlBarrier` are legal only under the `GLCompute` execution model.
+@test(arguments: ["        tile[0] = 1u\n        return float4(0, 0, 0, 1)", "        barrier()\n        return float4(0, 0, 0, 1)"])
+fn aFragmentStageMayNotReachWorkgroupStorage(_ body: String) {
+    let diagnostics = lowerDiagnostics("package A\n\nshader S {\n    groupshared var tile: uint[64]\n\n    [FragmentShader]\n    func Fragment(): float4 {\n\(body)\n    }\n}\n")
+
+    expectContains(diagnostics, { $0.id == "RVN3012" && $0.isError })
+}
+
+/// Reachability, not where the call is written: a helper belongs to whichever
+/// stages call it.
+@test
+fn theStageRuleFollowsTheCallGraph() {
+    let diagnostics = lowerDiagnostics(
+        """
+        package A
+
+        shader S {
+            func Sync() {
+                barrier()
+            }
+
+            [FragmentShader]
+            func Fragment(): float4 {
+                Sync()
+                return float4(0, 0, 0, 1)
+            }
+        }
+
+        """
+    )
+
+    expectContains(diagnostics, { $0.id == "RVN3012" && $0.isError })
+}
+
+/// Only what the stage actually reaches is declared: workgroup memory is a
+/// budget, and a device only has to offer 16 KB of it.
+@test
+fn aStageDeclaresOnlyTheSharedStorageItReaches() {
+    let irModule = lower(
+        """
+        package A
+
+        shader S {
+            groupshared var used: uint
+            groupshared var unused: uint[1024]
+
+            var output: RWBuffer<uint>
+
+            [ComputeShader(64)]
+            func Main([Semantic("SV_DispatchThreadID")] id: uint3) {
+                used = id.x
+                output[int(id.x)] = used
+            }
+        }
+
+        """
+    )
+
+    let shader = single(irModule.shaders)
+    assertEqual(shader.sharedVariables.map({ $0.name }), ["used", "unused"])
+
+    let entryPoint = single(shader.entryPoints)
+    assertEqual(entryPoint.sharedVariables.map({ $0.name }), ["used"])
+}
+
+// The diagnostics of the source's compilation.
+fn compileSource(_ source: String) -> Diagnostic[>..] {
+    return Compilation.create("Test", [RavenSyntaxTree.parse(source, path: "Test.rvn")]).getDiagnostics()
+}
+
+// What binding and then lowering said; lowering only if binding found no
+// error.
+fn lowerDiagnostics(_ source: String) -> Diagnostic[>..] {
+    let compilation = Compilation.create("Test", [RavenSyntaxTree.parse(source, path: "Test.rvn")])
+    let semantic = compilation.getDiagnostics()
+    if semantic.contains(where: { $0.isError }) {
+        return semantic
+    }
+    let bag = DiagnosticBag()
+    _ = Lowerer.lower(compilation, bag)
+    var all = semantic
+    all.append(contentsOf: bag.toArray())
+    return all
+}

@@ -1,0 +1,159 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module WritableResourceLoweringTests
+
+// The lowering half of Vixen's WritableResourceTests (the binding half is
+// tests/Raven.Binding/WritableResourceTests.sb).
+
+import Raven.Binding
+import Raven.Diagnostics
+import Raven.IR
+import Raven.Lowering
+import Raven.Reflection
+import LoweringTestSupport
+import SemanticTestSupport
+import Sable.Testing
+
+let simulate = """
+    package A
+
+    struct Particle {
+        var position: float3
+        var life: float
+        var velocity: float3
+        var size: float
+    }
+
+    shader Simulate {
+        var deltaTime: float = 0.016f
+        var gravity: float3
+
+        var particles: RWBuffer<Particle>
+        var spawn: Buffer<Particle>
+
+        [ComputeShader(64)]
+        func Main([Semantic("SV_DispatchThreadID")] id: uint3) {
+            val i = int(id.x)
+            if (i >= particles.Length) {
+                return
+            }
+
+            var p = particles[i]
+
+            if (p.life <= 0f) {
+                p = spawn[i]
+            }
+
+            p.velocity = p.velocity + gravity * deltaTime
+            p.position = p.position + p.velocity * deltaTime
+            p.life = p.life - deltaTime
+
+            particles[i] = p
+        }
+    }
+
+    """
+
+@test
+fn aBufferLowersToARuntimeArray() {
+    let irModule = lower(simulate)
+    let particles = findBinding(irModule, "particles")
+
+    assertEqual(particles.kind, IrBindingKind.StorageBuffer)
+    expect(particles.isWritable)
+
+    if case .Array(let element, let length) = particles.type {
+        expect(length == none)
+        assertEqual(element.name, "Particle")
+    } else {
+        fail("'particles' is \(particles.type), not an array")
+    }
+
+    expect(!findBinding(irModule, "spawn").isWritable)
+}
+
+/// `buffer.Length` is an operation on the place, not on a value.
+///
+/// Forced rather than chosen: an unsized array cannot be loaded, so there is
+/// nothing to hand an intrinsic. This was the defect the first probe found:
+/// the length silently folded to 0 because the fold only matched a sized
+/// array.
+@test
+fn lengthLowersToAPlaceOperation() {
+    let irModule = lower(simulate)
+    var lengths: IrArrayLengthInstruction[>..] = []
+    for instruction in instructions(findFunction(irModule, "Main")) {
+        if case .ArrayLength(let length) = instruction {
+            lengths.append(length)
+        }
+    }
+    let length = single(lengths)
+
+    assertEqual(length.place.root.name, "particles")
+    expect(length.result.type == IrType.int, "\(length.result.type)")
+    expectContains("length @particles", IrPrinter.print(irModule))
+}
+
+/// A buffer a shader *inherits* is as writable as the one that declared it.
+///
+/// Merging a base's interface rebuilds each `IrBinding` onto the derived
+/// shader, and the rebuild used to omit the writable flag, so every inherited
+/// `RWBuffer` arrived read-only (and a composed feature's too). Partial: the
+/// C# test also checks the GLSL's `readonly` (phase 4).
+@test
+fn anInheritedBufferKeepsItsWritability() {
+    let source = """
+        package A
+
+        shader Storage {
+            var particles: RWBuffer<float4>
+            var spawn: Buffer<float4>
+            var count: int
+        }
+
+        shader Step : Storage {
+            [ComputeShader(64)]
+            func Main([Semantic("SV_DispatchThreadID")] id: uint3) {
+                val index = int(id.x)
+
+                if (index >= count) {
+                    return
+                }
+
+                particles[index] = spawn[index]
+            }
+        }
+
+        """
+
+    let shader = findShader(lower(source), "Step")
+
+    expect(single(shader.bindings.filter({ $0.name == "particles" })).isWritable)
+    expect(!single(shader.bindings.filter({ $0.name == "spawn" })).isWritable)
+}
+
+/// The same struct laid out both ways gets two sets of offsets, not one.
+///
+/// A `float[4]` member has a 16-byte stride in a uniform block and a 4-byte
+/// one in a storage buffer; one "laid out" variant would have given the buffer
+/// the block's offsets and nothing would have said so.
+@test
+fn std140AndStd430DisagreeAboutAnArrayMember() {
+    let array = IrType.Array(IrType.float, 4)
+
+    assertEqual(ShaderLayout.arrayStride(array), 16)
+    assertEqual(ShaderLayout.arrayStride(array, LayoutRule.Std430), 4)
+
+    assertEqual(ShaderLayout.size(array), 64)
+    assertEqual(ShaderLayout.size(array, LayoutRule.Std430), 16)
+}
+
+// The one binding of that name, in any shader.
+fn findBinding(_ irModule: IrModule, _ name: String) -> IrBinding {
+    var found: IrBinding[>..] = []
+    for shader in irModule.shaders {
+        found.append(contentsOf: shader.bindings.filter({ $0.name == name }))
+    }
+    return single(found)
+}

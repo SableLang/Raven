@@ -1,0 +1,104 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module AtomicLoweringTests
+
+// The lowering half of Vixen's AtomicTests (the binding half is
+// tests/Raven.Binding/AtomicTests.sb).
+
+import Raven.Binding
+import Raven.Diagnostics
+import Raven.IR
+import Raven.Lowering
+import LoweringTestSupport
+import SemanticTestSupport
+import Sable.Testing
+
+let compact = """
+    package A
+
+    shader Compact {
+        var alive: Buffer<uint>
+        var indices: RWBuffer<uint>
+        var counter: RWBuffer<uint>
+        var count: int
+
+        [ComputeShader(64)]
+        func Main([Semantic("SV_DispatchThreadID")] id: uint3) {
+            val index = int(id.x)
+
+            if (index >= count) {
+                return
+            }
+
+            if (alive[index] == 0u) {
+                return
+            }
+
+            val slot = atomicAdd(counter[0], 1u)
+            indices[int(slot)] = uint(index)
+        }
+    }
+
+    """
+
+/// The IR carries a *place*, and that is the whole correctness argument.
+///
+/// A load followed by an intrinsic would compile, validate and run, and would
+/// be an ordinary add on a copy: a race with no symptom but a wrong answer
+/// under contention. So the check that matters is that nothing loaded the
+/// target.
+@test
+fn theTargetIsAPlaceAndIsNeverLoaded() {
+    let irModule = lower(compact)
+    let main = findFunction(irModule, "Main")
+    let atomic = single(atomics(main))
+
+    assertEqual(atomic.op, IrAtomicOp.Add)
+    assertEqual(atomic.place.root.name, "counter")
+    expect(atomic.comparand == none)
+
+    expect(!loads(main).contains(where: { $0.place.root.name == "counter" }))
+
+    expectContains("atomic.add @counter", IrPrinter.print(irModule))
+}
+
+/// The comparand is the middle argument here and the last operand in SPIR-V,
+/// so the IR has to say which is which rather than leave it to position.
+@test
+fn compareExchangeKeepsItsComparandApartFromItsValue() {
+    let irModule = lower(kernel("        val old = atomicCompareExchange(data[i], 4u, 9u)"))
+    let atomic = single(atomics(findFunction(irModule, "Main")))
+
+    assertEqual(atomic.op, IrAtomicOp.CompareExchange)
+    expect(atomic.comparand != none)
+
+    expectContains("atomic.compareExchange", IrPrinter.print(irModule))
+}
+
+// The atomics of a function's body, nested ones too.
+fn atomics(_ function: IrFunction) -> IrAtomicInstruction[>..] {
+    var found: IrAtomicInstruction[>..] = []
+    for instruction in instructions(function) {
+        if case .Atomic(let atomic) = instruction {
+            found.append(atomic)
+        }
+    }
+    return found
+}
+
+// The loads of a function's body, nested ones too.
+fn loads(_ function: IrFunction) -> IrLoadInstruction[>..] {
+    var found: IrLoadInstruction[>..] = []
+    for instruction in instructions(function) {
+        if case .Load(let load) = instruction {
+            found.append(load)
+        }
+    }
+    return found
+}
+
+// A compute shader with one atomic in it, around whatever body is given.
+fn kernel(_ body: String, _ members: String = "") -> String {
+    return "package A\n\nshader S {\n    var data: RWBuffer<uint>\n    var signed: RWBuffer<int>\n    var readOnly: Buffer<uint>\n    var scale: uint\n\(members)\n    [ComputeShader(64)]\n    func Main([Semantic(\"SV_DispatchThreadID\")] id: uint3) {\n        val i = int(id.x)\n\(body)\n    }\n}\n"
+}

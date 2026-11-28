@@ -1,0 +1,168 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module InOutLoweringTests
+
+// The lowering half of Vixen's InOutTests (the binding half is
+// tests/Raven.Binding/InOutTests.sb): copy-in/copy-out through a local
+// temporary at the call site, a by-reference parameter in the callee.
+
+import Raven.Binding
+import Raven.Diagnostics
+import Raven.IR
+import Raven.Lowering
+import LoweringTestSupport
+import SemanticTestSupport
+import Sable.Testing
+
+let surface = """
+    package A
+
+    struct Surface {
+        var color: float3
+        var roughness: float
+    }
+
+    struct Feature {
+        static func Apply(inout s: Surface, tint: float3) {
+            s.color = s.color * tint
+            s.roughness = saturate(s.roughness + 0.25f)
+        }
+    }
+
+    shader Lit {
+        var baseColor: float3
+
+        [FragmentShader]
+        [Semantic("SV_Target")]
+        func Fragment(): float4 {
+            var s: Surface
+            s.color = baseColor
+            s.roughness = 0.5f
+
+            Feature.Apply(s, float3(0.5f, 1f, 2f))
+
+            return float4(s.color, s.roughness)
+        }
+    }
+
+    """
+
+@test
+fn theCallSiteCopiesThroughALocalTemp() {
+    let irModule = lower(surface)
+    let fragment = functionEndingWith(irModule, "Fragment")
+
+    let temp = single(fragment.locals.filter({ $0.name.contains("#inout") }))
+
+    let call = single(calls(fragment))
+    let reference = single(call.arguments.filter({ $0.isByReference }))
+    expect(reference.reference! === temp)
+
+    // The other argument stays by value: direction is per parameter, not per
+    // call.
+    expect(call.arguments.contains(where: { !$0.isByReference }))
+}
+
+/// The callee's parameter is marked by-reference, and prints as one.
+@test
+fn theCalleeParameterIsByReference() {
+    let irModule = lower(surface)
+    let apply = functionEndingWith(irModule, "Apply")
+
+    expect(apply.parameters[0].isByReference)
+    expect(!apply.parameters[1].isByReference)
+
+    // `&` in a dump, so which parameters the caller sees writes through is
+    // readable.
+    expectContains("&s", IrPrinter.print(irModule))
+}
+
+/// The verifier refuses a call whose direction disagrees with the callee's.
+///
+/// A value where a reference belongs loses the callee's write; a reference
+/// where a value belongs is a pointer SPIR-V would reject. Both are caught
+/// before a backend sees them.
+@test
+fn theVerifierRefusesMismatchedDirection() {
+    let shader = IrShader("S")
+
+    let callee = IrFunction("Callee", IrType.void)
+    _ = callee.addParameter("x", IrType.float, byReference: true)
+    callee.body.add(IrStatement.Return(none))
+
+    let caller = IrFunction("Caller", IrType.void)
+    let value = IrValue(0, IrType.float)
+    caller.body.add(IrInstruction.Constant(IrConstantInstruction(value, ConstantValue.Float(1))))
+
+    // By value, where the callee wants a reference.
+    caller.body.add(IrInstruction.Call(IrCallInstruction(none, callee, [IrArgument.of(value)])))
+    caller.body.add(IrStatement.Return(none))
+
+    shader.add(callee)
+    shader.add(caller)
+
+    let irModule = IrModule("Test")
+    irModule.add(shader)
+
+    let bag = DiagnosticBag()
+    expect(!IrVerifier.verify(irModule, bag))
+    expectContains(bag.toArray(), { $0.message.contains("by value") })
+}
+
+@test
+fn theCopyOutStoresIntoTheCallersStorage() {
+    let irModule = lower(surface)
+    let fragment = functionEndingWith(irModule, "Fragment")
+
+    let body = instructions(fragment)
+    var callIndex: Int? = none
+    for (index, instruction) in body.enumerated() {
+        if case .Call(_) = instruction {
+            callIndex = index
+            break
+        }
+    }
+    let afterCall = require(callIndex) + 1
+
+    let temp = single(fragment.locals.filter({ $0.name.contains("#inout") }))
+    let target = single(fragment.locals.filter({ $0.name == "s" }))
+
+    // After the call: a load of the temp, then a store into the caller's own
+    // local.
+    var copyOut: IrStoreInstruction? = none
+    var loaded: IrLoadInstruction? = none
+    for index in afterCall..<body.count {
+        let instruction = body[index]
+        if case .Store(let store) = instruction, copyOut == none, store.place.root === target {
+            copyOut = store
+        }
+        if case .Load(let load) = instruction, loaded == none, load.place.root === temp {
+            loaded = load
+        }
+    }
+
+    assertEqual(require(loaded).result.id, require(copyOut).value.id)
+}
+
+// The one function, a shader's or the module's, whose name ends so: C#'s
+// FindFunction here, which matched on the end of a qualified name.
+fn functionEndingWith(_ irModule: IrModule, _ name: String) -> IrFunction {
+    var found: IrFunction[>..] = []
+    for shader in irModule.shaders {
+        found.append(contentsOf: shader.functions.filter({ $0.name.hasSuffix(name) }))
+    }
+    found.append(contentsOf: irModule.functions.filter({ $0.name.hasSuffix(name) }))
+    return single(found)
+}
+
+// The calls of a function's body, nested ones too.
+fn calls(_ function: IrFunction) -> IrCallInstruction[>..] {
+    var found: IrCallInstruction[>..] = []
+    for instruction in instructions(function) {
+        if case .Call(let call) = instruction {
+            found.append(call)
+        }
+    }
+    return found
+}

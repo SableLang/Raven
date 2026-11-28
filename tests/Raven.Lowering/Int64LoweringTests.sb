@@ -1,0 +1,136 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Int64LoweringTests
+
+// The lowering half of Vixen's Int64Tests (the binding half is
+// tests/Raven.Binding/Int64Tests.sb): the layout, the lowered atomic and the
+// capabilities a shader that uses a wide integer reports.
+
+import Raven.Binding
+import Raven.Diagnostics
+import Raven.IR
+import Raven.Lowering
+import Raven.Reflection
+import LoweringTestSupport
+import SemanticTestSupport
+import Sable.Testing
+
+// The visibility-buffer resolve, which is the reason the type exists.
+let visibility = """
+    package A
+
+    shader VisBuffer {
+        var visibility: RWBuffer<uint64>
+        var width: uint
+
+        [ComputeShader(64)]
+        func Main([Semantic("SV_DispatchThreadID")] id: uint3) {
+            val packed = (uint64(id.z) << 32) | uint64(id.y)
+            val pixel = int(id.y * width + id.x)
+
+            val previous = atomicMax(visibility[pixel], packed)
+        }
+    }
+
+    """
+
+/// Eight bytes, and the alignment follows, which is what leaves a hole behind
+/// a uint.
+@test
+fn aWideIntegerIsEightBytes() {
+    assertEqual(ShaderLayout.size(IrType.uint64), 8)
+    assertEqual(ShaderLayout.alignment(IrType.uint64), 8)
+    assertEqual(ShaderLayout.size(IrType.int64), 8)
+
+    // uint at 0, then four bytes of padding, then the wide one at 8.
+    let (offsets, size) = ShaderLayout.members([IrType.uint, IrType.uint64], LayoutRule.Std430)
+
+    assertEqual(offsets, [0, 8])
+    assertEqual(size, 16)
+}
+
+@test
+fn theLoweredAtomicIsAPlaceAtTheWideType() {
+    let irModule = lower(visibility)
+    var found: IrAtomicInstruction[>..] = []
+    for instruction in instructions(findFunction(irModule, "Main")) {
+        if case .Atomic(let atomic) = instruction {
+            found.append(atomic)
+        }
+    }
+    let atomic = single(found)
+
+    assertEqual(atomic.op, IrAtomicOp.Max)
+    assertEqual(atomic.place.root.name, "visibility")
+    expect(atomic.result.type == IrType.uint64, "\(atomic.result.type)")
+}
+
+/// Two capabilities, not one, because they are two device features.
+///
+/// Reporting only `Int64` for a shader that atomically maxes a 64-bit word is
+/// a pipeline that creates on a device whose `shaderBufferInt64Atomics` is
+/// false, and a dispatch that then does not do what the shader says.
+@test
+fn aWideAtomicRequiresBothTheTypeAndTheAtomic() {
+    let shader = single(lower(visibility).shaders)
+    let capabilities = IrCapabilities.of(shader)
+
+    expectContains(IrCapability.int64, capabilities)
+    expectContains(IrCapability.int64Atomics, capabilities)
+}
+
+/// And a shader that packs a word without an atomic asks only for the type,
+/// which is what makes the split worth having.
+@test
+fn packingWithoutAnAtomicAsksOnlyForTheType() {
+    let shader = single(
+        lower(
+            """
+            package A
+
+            shader S {
+                var packed: RWBuffer<uint64>
+
+                [ComputeShader(64)]
+                func Main([Semantic("SV_DispatchThreadID")] id: uint3) {
+                    packed[int(id.x)] = (uint64(id.z) << 32) | uint64(id.y)
+                }
+            }
+
+            """
+        ).shaders
+    )
+
+    let capabilities = IrCapabilities.of(shader)
+
+    expectContains(IrCapability.int64, capabilities)
+    expectDoesNotContain(IrCapability.int64Atomics, capabilities)
+}
+
+/// A shader with no wide integer in it asks for neither.
+@test
+fn aShaderWithoutOneAsksForNeither() {
+    let shader = single(
+        lower(
+            """
+            package A
+
+            shader S {
+                var counts: RWBuffer<uint>
+
+                [ComputeShader(64)]
+                func Main([Semantic("SV_DispatchThreadID")] id: uint3) {
+                    val old = atomicAdd(counts[int(id.x)], 1u)
+                }
+            }
+
+            """
+        ).shaders
+    )
+
+    let capabilities = IrCapabilities.of(shader)
+
+    expectDoesNotContain(IrCapability.int64, capabilities)
+    expectDoesNotContain(IrCapability.int64Atomics, capabilities)
+}

@@ -1,0 +1,55 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module ComputeLoweringTests
+
+// The lowering half of Vixen's ComputeTests (the binding half is
+// tests/Raven.Binding/ComputeTests.sb).
+
+import Raven.Binding
+import Raven.Diagnostics
+import Raven.IR
+import Raven.Lowering
+import LoweringTestSupport
+import SemanticTestSupport
+import Sable.Testing
+
+/// A compute invocation has no previous or next stage, so a stream it writes
+/// goes nowhere: lowering refuses it.
+@test
+fn aStreamUsedByAComputeStageIsRefused() {
+    let source = """
+        package A
+
+        shader S {
+            stream var v: float3
+
+            [ComputeShader(64)]
+            func Main([Semantic("SV_DispatchThreadID")] id: uint3) {
+                v = float3(float(id.x), 0f, 0f)
+            }
+        }
+
+        """
+    expectEmpty(diagnose(source))
+
+    expectContains(loweringDiagnosticsOf(source), { $0.id == "RVN3006" && $0.isError })
+}
+
+/// The IR verifier is the backstop: a compute entry point that reached
+/// lowering without a size would have emitted `local_size_x = 0`, which fails
+/// to link rather than saying why.
+@test
+fn theVerifierRefusesAComputeEntryPointWithoutASize() {
+    let shader = IrShader("S")
+    let function = IrFunction("Main", IrType.void)
+    shader.add(function)
+    shader.add(IrEntryPoint(ShaderStage.Compute, function, [], []))
+
+    let irModule = IrModule("Test")
+    irModule.add(shader)
+
+    let bag = DiagnosticBag()
+    expect(!IrVerifier.verify(irModule, bag))
+    expectContains(bag.toArray(), { $0.id == "RVN3010" })
+}
