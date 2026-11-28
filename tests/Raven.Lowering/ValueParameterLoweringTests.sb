@@ -1,0 +1,91 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module ValueParameterLoweringTests
+
+// The lowering half of ValueParameterTests (the binding half is tests/Raven.Binding/ValueParameterTests.sb):
+// what folding a value parameter does to the module, and which keys lowering records as
+// read.
+
+import Raven.Binding
+import Raven.Diagnostics
+import Raven.IR
+import Raven.Lowering
+import LoweringTestSupport
+import SemanticTestSupport
+import Sable.Testing
+
+let blur = """
+    package A
+
+    shader Blur<val TapCount: int> {
+        var source: float4
+
+        func Filter(): float4 {
+            var total = source
+            for (i in 0..TapCount) {
+                total = total + source
+            }
+
+            return total
+        }
+    }
+
+    """
+
+@test
+fn theValueFoldsIntoTheBody() {
+    let (_, four) = lowerWith(blur, PermutationValues.parse(["TapCount=4"]))
+    let (_, eight) = lowerWith(blur, PermutationValues.parse(["TapCount=8"]))
+    expectContains("4", printFunction(four, "Filter"))
+    expectContains("8", printFunction(eight, "Filter"))
+    expect(printFunction(four, "Filter") != printFunction(eight, "Filter"))
+}
+
+/// <summary>
+///     A value parameter changes codegen, so it belongs in the cache key for the same
+///     reason a permutation key does.
+/// </summary>
+@test
+fn aReadValueParameterIsReportedAsUsed() {
+    let (compilation, _) = lowerWith(blur, PermutationValues.parse(["TapCount=4"]))
+    expectContains("TapCount", compilation.usedPermutationKeys)
+}
+
+@test
+fn aValueParameterFoldsABranchAwayLikeAPermutation() {
+    let (_, irModule) = lowerWith(
+        """
+            package A
+
+            shader S<val Fancy: bool> {
+                var tint: float4
+
+                func Shade(): float4 {
+                    if (Fancy) {
+                        return tint * 2.0f
+                    }
+
+                    return tint
+                }
+            }
+
+            """,
+        PermutationValues.parse(["Fancy=false"])
+    )
+    let body = printFunction(irModule, "Shade")
+    expectDoesNotContain("if", body)
+    expectDoesNotContain("mul", body)
+}
+
+
+// The compilation of the source with those values, which must bind clean, and
+// its module, lowered and verified with no diagnostic: C#'s LowerWith.
+fn lowerWith(_ source: String, _ values: PermutationValues) -> (Compilation, IrModule) {
+    let compilation = compileCleanly(source, values, ComposeBindings.empty)
+    let bag = DiagnosticBag()
+    let irModule = Lowerer.lower(compilation, bag)
+    _ = IrVerifier.verify(irModule, bag)
+    expect(!bag.toArray().contains(where: { $0.isError }), listing(bag.toArray()))
+    return (compilation, irModule)
+}

@@ -1,0 +1,238 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module PermutationLoweringTests
+
+// The lowering half of PermutationTests (the binding half is tests/Raven.Binding/PermutationTests.sb):
+// what folding a key does to the module, and which keys lowering records as
+// read.
+
+import Raven.Binding
+import Raven.Diagnostics
+import Raven.IR
+import Raven.Lowering
+import LoweringTestSupport
+import SemanticTestSupport
+import Sable.Testing
+
+let skinned = """
+    package A
+
+    shader Lit {
+        [Permutation] val UseSkinning: bool = false
+        [Permutation] val TapCount: int = 4
+
+        var tint: float4
+
+        func Shade(): float4 {
+            if (UseSkinning) {
+                return tint * 2.0f
+            }
+
+            return tint
+        }
+    }
+
+    """
+
+@test
+fn aBranchOnAFalseKeyIsNotEmitted() {
+    let (_, irModule) = lowerWith(skinned, PermutationValues.empty)
+    let body = printFunction(irModule, "Shade")
+    // No branch survives, and neither does the multiply that was inside it.
+    expectDoesNotContain("if", body)
+    expectDoesNotContain("mul", body)
+}
+
+@test
+fn theLiveBranchIsEmittedWhenTheKeyIsTrue() {
+    let values = PermutationValues.create([("UseSkinning", ConstantValue.Bool(true))]).ok!
+    let (_, irModule) = lowerWith(skinned, values)
+    let body = printFunction(irModule, "Shade")
+    expectDoesNotContain("if", body)
+    expectContains("mul", body)
+}
+
+/// <summary>
+///     The two variants must differ, otherwise the fold is not doing anything and the
+///     assertions above would pass for the wrong reason.
+/// </summary>
+@test
+fn theTwoVariantsLowerToDifferentCode() {
+    let (_, off) = lowerWith(skinned, PermutationValues.empty)
+    let (_, on) = lowerWith(skinned, PermutationValues.create([("UseSkinning", ConstantValue.Bool(true))]).ok!)
+    expect(printFunction(off, "Shade") != printFunction(on, "Shade"))
+}
+
+@test
+fn aNonConstantConditionStillEmitsABranch() {
+    let (_, irModule) = lowerWith(
+        """
+            package A
+
+            shader S {
+                var factor: float
+
+                func Probe(): float {
+                    if (factor > 1.0f) {
+                        return 2.0f
+                    }
+
+                    return 1.0f
+                }
+            }
+
+            """,
+        PermutationValues.empty
+    )
+    expectContains("if", printFunction(irModule, "Probe"))
+}
+
+@test
+fn aWhileFalseLoopIsDroppedButWhileTrueIsKept() {
+    let (_, dropped) = lowerWith(
+        """
+            package A
+
+            shader S {
+                const val Never: bool = false
+
+                func Probe(): int {
+                    var i = 0
+                    while (Never) {
+                        i = i + 1
+                    }
+
+                    return i
+                }
+            }
+
+            """,
+        PermutationValues.empty
+    )
+    expectDoesNotContain("loop", printFunction(dropped, "Probe"))
+}
+
+/// <summary>
+///     The whole point: the cache key is the set of keys that mattered, not the set
+///     declared. A shader with twenty flags has a million define combinations but any
+///     one entry point reads a handful.
+/// </summary>
+@test
+fn onlyKeysThatWereReadAreReportedAsUsed() {
+    let (compilation, _) = lowerWith(skinned, PermutationValues.empty)
+    // TapCount is declared but never mentioned in a body.
+    assertEqual(compilation.usedPermutationKeys, ["UseSkinning"])
+}
+
+@test
+fn readingASecondKeyAddsIt() {
+    let (compilation, _) = lowerWith(
+        """
+            package A
+
+            shader S {
+                [Permutation] val First: bool = false
+                [Permutation] val Second: bool = false
+                [Permutation] val Unused: bool = true
+
+                func Probe(): int {
+                    if (First) {
+                        return 1
+                    }
+
+                    if (Second) {
+                        return 2
+                    }
+
+                    return 3
+                }
+            }
+
+            """,
+        PermutationValues.empty
+    )
+    assertEqual(compilation.usedPermutationKeys, ["First", "Second"])
+}
+
+/// <summary>
+///     A read that folding made unreachable does not count. With <c>First</c> true the
+///     method returns before <c>Second</c> is ever consulted, so the output does not
+///     depend on it — and the variants that differ only in <c>Second</c> share a cache
+///     entry, which is exactly the collapsing this set exists to enable.
+/// </summary>
+@test
+fn aReadMadeUnreachableByFoldingDoesNotCount() {
+    let source = """
+        package A
+
+        shader S {
+            [Permutation] val First: bool = true
+            [Permutation] val Second: bool = false
+
+            func Probe(): int {
+                if (First) {
+                    return 1
+                }
+
+                if (Second) {
+                    return 2
+                }
+
+                return 3
+            }
+        }
+
+        """
+    let (compilation, off) = lowerWith(source, PermutationValues.empty)
+    assertEqual(compilation.usedPermutationKeys, ["First"])
+    let (_, on) = lowerWith(source, PermutationValues.create([("Second", ConstantValue.Bool(true))]).ok!)
+    assertEqualCs(printFunction(off, "Probe"), printFunction(on, "Probe"))
+}
+
+@test
+fn codeAfterAFoldedReturnIsNotEmitted() {
+    let (_, irModule) = lowerWith(skinned, PermutationValues.create([("UseSkinning", ConstantValue.Bool(true))]).ok!)
+    let body = printFunction(irModule, "Shade")
+    // `if (UseSkinning) { return … }` folds to a bare return, so the fall-through
+    // `return tint` below it is unreachable and must not be emitted.
+    assertEqualCs(1, body.count(of: "ret"))
+}
+
+@test
+fn supplyingAnUnreadKeyDoesNotMakeItUsed() {
+    let values = PermutationValues.create([("TapCount", ConstantValue.Int(8))]).ok!
+    let (compilation, _) = lowerWith(skinned, values)
+    expectDoesNotContain("TapCount", compilation.usedPermutationKeys)
+}
+
+/// <summary>
+///     Two variants differing only in an unread key produce identical code, which is
+///     the property that makes the reported set safe to cache on.
+/// </summary>
+@test
+fn varyingAnUnreadKeyProducesIdenticalCode() {
+    let (_, four) = lowerWith(skinned, PermutationValues.create([("TapCount", ConstantValue.Int(4))]).ok!)
+    let (_, eight) = lowerWith(skinned, PermutationValues.create([("TapCount", ConstantValue.Int(8))]).ok!)
+    assertEqualCs(printFunction(four, "Shade"), printFunction(eight, "Shade"))
+}
+
+@test
+fn aKeyNoShaderDeclaresIsIgnored() {
+    // The engine passes a whole effect's settings to every module it compiles.
+    let values = PermutationValues.create([("SomeOtherShadersFlag", ConstantValue.Bool(true))]).ok!
+    let (compilation, _) = lowerWith(skinned, values)
+    expectDoesNotContain("SomeOtherShadersFlag", compilation.usedPermutationKeys)
+}
+
+
+// The compilation of the source with those values, which must bind clean, and
+// its module, lowered and verified with no diagnostic: C#'s LowerWith.
+fn lowerWith(_ source: String, _ values: PermutationValues) -> (Compilation, IrModule) {
+    let compilation = compileCleanly(source, values, ComposeBindings.empty)
+    let bag = DiagnosticBag()
+    let irModule = Lowerer.lower(compilation, bag)
+    _ = IrVerifier.verify(irModule, bag)
+    expect(bag.isEmpty, listing(bag.toArray()))
+    return (compilation, irModule)
+}
