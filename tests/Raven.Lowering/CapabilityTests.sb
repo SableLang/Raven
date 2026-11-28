@@ -1,0 +1,214 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module CapabilityTests
+
+// Vixen's CapabilityTests: which target features a module needs, so the host
+// can gate a pipeline on them. Every test lowers; none was ported in phase 2.
+
+import Raven.Binding
+import Raven.Diagnostics
+import Raven.IR
+import Raven.Lowering
+import Raven.Parsing
+import LoweringTestSupport
+import SemanticTestSupport
+import Sable.Testing
+
+/// The source bound with these values (cleanly), lowered and verified, with
+/// no error.
+fn lowerWith(_ source: String, _ values: PermutationValues) -> IrModule {
+    let tree = RavenSyntaxTree.parse(source, path: "Test.rvn")
+    expectEmpty(tree.diagnostics)
+
+    let compilation = Compilation.create("Test", values, [tree])
+    let semantic = compilation.getDiagnostics()
+    expect(semantic.isEmpty, "Expected no semantic diagnostics, got:\n\(listing(semantic))")
+
+    let bag = DiagnosticBag()
+    let irModule = Lowerer.lower(compilation, bag)
+    _ = IrVerifier.verify(irModule, bag)
+    expectDoesNotContain(bag.toArray(), { $0.isError })
+
+    return irModule
+}
+
+fn capabilities(_ source: String) -> String[>..] {
+    return IrCapabilities.of(lowerWith(source, PermutationValues.empty))
+}
+
+@test
+fn aPlainFloatShaderRequiresNothing() {
+    expectEmpty(capabilities("""
+        package A
+
+        shader S {
+            var tint: float4
+
+            [FragmentShader]
+            func Fragment(): float4 {
+                return tint
+            }
+        }
+
+        """))
+}
+
+@test
+fn doubleMathsRequiresFloat64() {
+    expectContains(IrCapability.float64, capabilities("""
+        package A
+
+        shader S {
+            var scale: double
+
+            [FragmentShader]
+            func Fragment(): float4 {
+                var doubled = scale * 2.0
+                return float4(0.0f, 0.0f, 0.0f, 0.0f)
+            }
+        }
+
+        """))
+}
+
+@test(arguments: [("Texture3D", IrCapability.texture3D), ("TextureCube", IrCapability.textureCube)])
+fn anExoticTextureRequiresItsCapability(_ type: String, _ capability: String) {
+    expectContains(capability, capabilities("""
+        package A
+
+        shader S {
+            var map: \(type)
+            var tint: float4
+
+            [FragmentShader]
+            func Fragment(): float4 {
+                return tint
+            }
+        }
+
+        """))
+}
+
+@test
+fn aPlain2DTextureRequiresNothing() {
+    expectEmpty(capabilities("""
+        package A
+
+        shader S {
+            var map: Texture2D
+            var tint: float4
+
+            [FragmentShader]
+            func Fragment(): float4 {
+                return tint
+            }
+        }
+
+        """))
+}
+
+@test
+fn aComputeStageRequiresCompute() {
+    expectContains(IrCapability.compute, capabilities("""
+        package A
+
+        shader S {
+            var tint: float4
+
+            [ComputeShader(8, 8, 1)]
+            func Main() {
+            }
+        }
+
+        """))
+}
+
+/// Why this is collected from the lowered IR rather than from the symbols: a
+/// variant that folds away its `double` maths must not ask the host for
+/// Float64 it will never use.
+@test
+fn aCapabilityBehindAFalsePermutationIsNotRequired() {
+    let source = """
+        package A
+
+        shader S {
+            [Permutation] val HighPrecision: bool = false
+
+            var tint: float4
+            var scale: float
+
+            [FragmentShader]
+            func Fragment(): float4 {
+                if (HighPrecision) {
+                    var precise = 2.0
+                    return tint * float(precise)
+                }
+
+                return tint * scale
+            }
+        }
+
+        """
+
+    expectDoesNotContain(IrCapability.float64, IrCapabilities.of(lowerWith(source, PermutationValues.empty)))
+    expectContains(IrCapability.float64, IrCapabilities.of(lowerWith(source, PermutationValues.parse(["HighPrecision=true"]))))
+}
+
+/// A pipeline is gated per shader, so one shader needing a feature must not
+/// make another look as though it does.
+@test
+fn capabilitiesAreReportedPerShaderAsWellAsPerModule() {
+    let irModule = lowerWith("""
+        package A
+
+        shader Plain {
+            var tint: float4
+
+            [FragmentShader]
+            func Fragment(): float4 {
+                return tint
+            }
+        }
+
+        shader Precise {
+            var scale: double
+            var tint: float4
+
+            [FragmentShader]
+            func Fragment(): float4 {
+                var doubled = scale * 2.0
+                return tint
+            }
+        }
+
+        """, PermutationValues.empty)
+
+    expectEmpty(IrCapabilities.of(findShader(irModule, "Plain")))
+    expectContains(IrCapability.float64, IrCapabilities.of(findShader(irModule, "Precise")))
+
+    // The module needs whatever any of its shaders needs.
+    expectContains(IrCapability.float64, IrCapabilities.of(irModule))
+}
+
+@test
+fn theReportedSetIsSortedAndFreeOfDuplicates() {
+    let found = capabilities("""
+        package A
+
+        shader S {
+            var volume: Texture3D
+            var sky: TextureCube
+            var other: Texture3D
+            var tint: float4
+
+            [FragmentShader]
+            func Fragment(): float4 {
+                return tint
+            }
+        }
+
+        """)
+
+    assertEqual(found, [IrCapability.texture3D, IrCapability.textureCube])
+}

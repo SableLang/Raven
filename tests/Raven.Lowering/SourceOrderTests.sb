@@ -1,0 +1,89 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module SourceOrderTests
+
+// Vixen's SourceOrderTests: the order the files arrive in is not part of the
+// program. Lowering used to declare a shader's storage and lower its code in
+// one pass, so a derived shader lowered before its base found no global for
+// the base's buffer and reported RVN3002 on `buffer.Length`. And a list read
+// from a directory is in the file system's order (APFS on one machine, ext4
+// on CI), so both orders are asserted, not only the one that worked.
+
+import Raven.Binding
+import Raven.Diagnostics
+import Raven.IR
+import Raven.Lowering
+import Raven.Parsing
+import SemanticTestSupport
+import Sable.Testing
+
+/// A base shader whose buffer a derived shader's inherited code reads the
+/// length of.
+let base = """
+    package A
+
+    struct Item {
+        var value: float
+    }
+
+    shader Storage {
+        var items: Buffer<Item>
+
+        func Count(): int => items.Length
+    }
+
+    """
+
+/// The shader that inherits it, and so lowers a copy of `Count` against its
+/// storage.
+let derived = """
+    package A
+
+    shader Reader : Storage {
+        [FragmentShader]
+        [Semantic("SV_Target")]
+        func Fragment(): float4 => float4(float(Count()))
+    }
+
+    """
+
+@test
+fn aBaseDeclaredAfterItsDerivedShaderStillHasStorage() {
+    // The order that used to fail: the derived shader is lowered first, so
+    // the base's `items` was not yet a global when the inherited copy of
+    // `Count` asked where it lived.
+    assertLowersCleanly([derived, base])
+}
+
+@test
+fn aBaseDeclaredBeforeItsDerivedShaderStillHasStorage() {
+    assertLowersCleanly([base, derived])
+}
+
+/// The trees lowered in the order given, with no error reported.
+fn assertLowersCleanly(_ sources: String[:]) {
+    var trees: RavenSyntaxTree[>..] = []
+    var index = 0
+    for source in sources {
+        trees.append(RavenSyntaxTree.parse(source, path: "Source\(index).rvn"))
+        index += 1
+    }
+
+    for tree in trees {
+        expectEmpty(tree.diagnostics)
+    }
+
+    let compilation = Compilation.create("Test", trees)
+
+    expectDoesNotContain(compilation.getDiagnostics(), { $0.isError })
+
+    let bag = DiagnosticBag()
+    let irModule = Lowerer.lower(compilation, bag)
+
+    _ = IrVerifier.verify(irModule, bag)
+
+    let errors = bag.toArray().filter({ $0.isError })
+
+    expect(errors.isEmpty, "Lowering reported:\n\(listing(errors))")
+}

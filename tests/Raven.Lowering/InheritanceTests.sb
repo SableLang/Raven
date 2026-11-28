@@ -1,0 +1,251 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module InheritanceTests
+
+// Vixen's InheritanceTests: what `shader Derived : Base` does. Lowering
+// flattens inheritance, monomorphisation over another axis: a derived type
+// is a context in which `self` has the derived layout and a call to an
+// overridden member reaches the override, so a copy of each inherited body
+// is emitted per derived type. That is what makes `override` mean something
+// in a language with no dynamic dispatch.
+//
+// The first five tests are partial: each C# test also generates GLSL and
+// SPIR-V from the source with no diagnostic (CodeGenTestBase.GenerateClean),
+// which waits for phase 4. What is here is the IR half.
+
+import Raven.Binding
+import Raven.IR
+import LoweringTestSupport
+import SemanticTestSupport
+import Sable.Testing
+
+/// An inherited uniform is a binding of the derived shader. It used to emit
+/// GLSL naming an identifier the unit never declared; a shader's storage is
+/// module-scope globals, so the derived shader lists the variable the base
+/// declared, the merge `compose` uses.
+@test
+fn anInheritedUniformBecomesABindingOfTheDerivedShader() {
+    let shader = findShader(lower("""
+        package A
+
+        shader Base {
+            var tint: float4
+
+            func Shade(): float4 => tint
+        }
+
+        shader Derived : Base {
+            var extra: float
+
+            [FragmentShader]
+            [Semantic("SV_Target")]
+            func Fragment(): float4 {
+                return Shade() * tint * extra
+            }
+        }
+
+        """), "Derived")
+
+    // The shader's own first, then what it pulls in, so a shader's own
+    // layout does not move when a base gains a field.
+    assertEqual(shader.bindings.map({ $0.name }), ["extra", "tint"])
+}
+
+/// An inherited struct field is in the derived layout, at the derived
+/// layout's index. Reading the inherited `a` used to read `b`: type-correct,
+/// accepted by glslc, and wrong. Base-first order makes a derived value's
+/// prefix the base's layout.
+@test
+fn anInheritedStructFieldIsInTheDerivedLayout() {
+    let irModule = lower("""
+        package A
+
+        struct Base {
+            var a: float
+        }
+
+        struct Derived : Base {
+            var b: float
+        }
+
+        shader S {
+            [FragmentShader]
+            [Semantic("SV_Target")]
+            func Fragment(): float4 {
+                var d: Derived
+                d.a = 2f
+                d.b = 1f
+                return float4(d.a, d.b, 0, 1)
+            }
+        }
+
+        """)
+
+    let derived = findStruct(irModule, "Derived")
+
+    assertEqual(derived.fields.map({ $0.name }), ["a", "b"])
+
+    // The read of `a` is index 0 of the derived struct, which used to be `b`'s.
+    expectContains("load !d.0 : f32", printFunction(irModule, "Fragment"))
+}
+
+/// An `override` replaces the base's member, in the base's own calls too: the
+/// derived type gets its own copy of `Compute`, in which `Shade` resolves to
+/// the override.
+@test
+fn anOverrideReplacesTheBaseMemberInTheBasesOwnCalls() {
+    let irModule = lower("""
+        package A
+
+        shader Base {
+            func Shade(): float3 => float3(1, 0, 0)
+
+            func Compute(): float3 {
+                return Shade()
+            }
+        }
+
+        shader Derived : Base {
+            override func Shade(): float3 => float3(0, 1, 0)
+
+            [FragmentShader]
+            [Semantic("SV_Target")]
+            func Fragment(): float4 {
+                return float4(Compute(), 1)
+            }
+        }
+
+        """)
+
+    let derived = findShader(irModule, "Derived")
+
+    // Derived's copy of Compute calls Derived's Shade, not the base's.
+    let compute = single(derived.functions.filter({ $0.name == "Derived_Compute" }))
+    expectContains("call Derived_Shade", IrPrinter.print(compute))
+
+    // And the base's own copy is untouched: it is still a shader of its own.
+    let baseShader = findShader(irModule, "Base")
+    expectContains("call Shade", IrPrinter.print(single(baseShader.functions.filter({ $0.name == "Compute" }))))
+}
+
+/// A chain of three flattens once per type, nearest declaration winning.
+@test
+fn aChainFlattensAtEveryLevel() {
+    let irModule = lower("""
+        package A
+
+        struct A1 {
+            var a: float
+
+            func Value(): float => a
+            func Twice(): float => Value() * 2f
+        }
+
+        struct B1 : A1 {
+            var b: float
+
+            override func Value(): float => a + b
+        }
+
+        struct C1 : B1 {
+            var c: float
+
+            override func Value(): float => a + b + c
+        }
+
+        shader S {
+            [FragmentShader]
+            [Semantic("SV_Target")]
+            func Fragment(): float4 {
+                var v: C1
+                v.a = 1f
+                v.b = 2f
+                v.c = 3f
+                return float4(v.Twice(), 0, 0, 1)
+            }
+        }
+
+        """)
+
+    // Base to derived, so a value's prefix is its base's layout.
+    assertEqual(findStruct(irModule, "C1").fields.map({ $0.name }), ["a", "b", "c"])
+
+    // `Twice` is inherited twice over and copied once per type, and C1's
+    // copy reaches C1's override, two levels down from where the call is.
+    expectContains("call C1_Value", IrPrinter.print(findFunction(irModule, "C1_Twice")))
+    expectContains("call B1_Value", IrPrinter.print(findFunction(irModule, "B1_Twice")))
+}
+
+/// A derived shader inherits its base's streams as well as its bindings, and
+/// its entry point can read one the base declared.
+@test
+fn aDerivedShaderInheritsStreams() {
+    let shader = findShader(lower("""
+        package A
+
+        shader Base {
+            stream var uv: float2
+
+            var albedo: Texture2D
+            var linear: Sampler
+
+            func Sample(): float4 => albedo.Sample(linear, uv)
+        }
+
+        shader Derived : Base {
+            var tint: float4
+
+            [VertexShader]
+            [Semantic("SV_Position")]
+            func Vertex(position: float2, texcoord: float2): float4 {
+                uv = texcoord
+                return float4(position.x, position.y, 0f, 1f)
+            }
+
+            [FragmentShader]
+            [Semantic("SV_Target")]
+            func Fragment(): float4 => Sample() * tint
+        }
+
+        """), "Derived")
+
+    assertEqual(shader.streams.map({ $0.name }), ["uv"])
+    expect(shader.bindings.contains(where: { $0.name == "albedo" }))
+}
+
+/// The case the checks must not catch: a stateless base supplying a method
+/// that satisfies a protocol lowers correctly (`compose` resolves through the
+/// base chain and calls the base's function directly), and lowering stays
+/// quiet about it.
+@test
+fn inheritingOnlyAMethodForAComposeSlotStaysLegal() {
+    let diagnostics = loweringDiagnosticsOf("""
+        package A
+
+        protocol IDiffuse {
+            func Diffuse(albedo: float4): float4
+        }
+
+        shader BaseModel {
+            func Diffuse(albedo: float4): float4 => albedo * 0.75f
+        }
+
+        shader Derived : BaseModel, IDiffuse {
+        }
+
+        shader Lit {
+            compose val diffuse: IDiffuse
+
+            var tint: float4
+
+            [FragmentShader]
+            func Fragment(): float4 {
+                return diffuse.Diffuse(tint)
+            }
+        }
+
+        """, ComposeBindings.parse(["diffuse=Derived"]))
+
+    expectDoesNotContain(diagnostics, { $0.id == "RVN3002" })
+}

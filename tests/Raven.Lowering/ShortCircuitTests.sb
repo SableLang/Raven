@@ -1,0 +1,250 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module ShortCircuitTests
+
+// Vixen's ShortCircuitTests: `&&`, `||` and `?:` evaluate their guarded
+// operand only when control flow reaches it. The rule is conditional, and
+// both halves are pinned: an operand that can index, call or assign goes
+// behind a branch, and everything else keeps the branch-free form (a GPU pays
+// for a branch with the whole warp, and an implicit-LOD sample under one
+// would have undefined derivatives).
+
+import LoweringTestSupport
+import SemanticTestSupport
+import Sable.Testing
+
+let guarded = """
+    package A
+
+    shader S {
+        var data: Buffer<float>
+        var count: int
+
+        func Read(i: int): bool {
+            return i < count && data[i] > 0f
+        }
+    }
+
+    """
+
+@test
+fn anIndexingRightOperandOfAndRunsOnlyWhenTheLeftOneHeld() {
+    let irModule = lower(guarded)
+
+    // The index is inside the `if`: `data[i]` never runs for an `i` the
+    // bound rejected.
+    assertEqualText(printFunction(irModule, "Read"), """
+        func Read($i : i32) : bool
+          local !and : bool
+          %0 = load $i : i32
+          %1 = load @count : i32
+          %2 = lessThan %0, %1 : bool
+          store !and, %2
+          %3 = load !and : bool
+          if %3
+            %4 = load $i : i32
+            %5 = load @data[%4] : f32
+            %6 = const 0f : f32
+            %7 = greaterThan %5, %6 : bool
+            store !and, %7
+          end
+          %8 = load !and : bool
+          return %8
+        end
+
+        """)
+}
+
+@test
+fn anIndexingRightOperandOfOrRunsOnlyWhenTheLeftOneDidNotHold() {
+    let irModule = lower("""
+        package A
+
+        shader S {
+            var data: Buffer<float>
+            var count: int
+
+            func Read(i: int): bool {
+                return i >= count || data[i] > 0f
+            }
+        }
+
+        """)
+
+    let body = printFunction(irModule, "Read")
+
+    // `||` runs its right operand when the left one was false, so the test
+    // is negated rather than the branches swapped.
+    expectContains("%4 = not %3 : bool", body)
+    expectContains("if %4", body)
+    require(body.firstRange(of: "if %4") != none, "no 'if %4' in:\n\(body)")
+    let afterIf = String(body[body.firstRange(of: "if %4")!.lowerBound...])
+    expectContains("load @data", afterIf)
+    expectDoesNotContain("logicalOr", body)
+}
+
+@test
+fn aCallOnTheRightIsGuardedBecauseItMayStore() {
+    let irModule = lower("""
+        package A
+
+        shader S {
+            var results: RWBuffer<float>
+
+            func Record(i: int): bool {
+                results[i] = 1f
+                return true
+            }
+
+            func Run(enabled: bool, i: int): bool {
+                return enabled && Record(i)
+            }
+        }
+
+        """)
+
+    let body = printFunction(irModule, "Run")
+    expectContains("if ", body)
+    expectDoesNotContain("logicalAnd", body)
+}
+
+@test
+fn anAssignmentOnTheRightIsGuardedBecauseItsEffectIsThePoint() {
+    let irModule = lower("""
+        package A
+
+        shader S {
+            func Run(a: bool): bool {
+                var seen = false
+                if (a && (seen = true)) {
+                    return seen
+                }
+
+                return seen
+            }
+        }
+
+        """)
+
+    expectDoesNotContain("logicalAnd", printFunction(irModule, "Run"))
+}
+
+@test
+fn aPureRightOperandKeepsTheBranchFreeForm() {
+    let irModule = lower("""
+        package A
+
+        shader S {
+            var albedo: Texture2D
+            var linear: Sampler
+
+            func Run(a: float, b: float, uv: float2): bool {
+                return a > 0f && b < 1f || dot(albedo.Sample(linear, uv).rgb, float3(1, 1, 1)) > 2f
+            }
+        }
+
+        """)
+
+    let body = printFunction(irModule, "Run")
+
+    // Arithmetic, swizzles and the intrinsic library are pure, and a sample
+    // must stay in uniform control flow for its derivatives to be defined.
+    expectContains("logicalAnd", body)
+    expectContains("logicalOr", body)
+    expectDoesNotContain("if ", body)
+}
+
+@test
+fn chainedOperatorsNestOneBranchPerGuardedOperand() {
+    let irModule = lower("""
+        package A
+
+        shader S {
+            var data: Buffer<float>
+            var count: int
+
+            func Read(i: int): bool {
+                return i >= 0 && i < count && data[i] > 0f
+            }
+        }
+
+        """)
+
+    let body = printFunction(irModule, "Read")
+
+    // `(i >= 0 && i < count) && data[i] > 0f`: only the outer operator has a
+    // guarded right operand, so the inner one still folds into one
+    // logicalAnd.
+    assertEqual(body.count(of: "if "), 1)
+    expectContains("logicalAnd", body)
+}
+
+@test
+fn aGuardedConditionalBecomesABranchRatherThanASelect() {
+    let irModule = lower("""
+        package A
+
+        shader S {
+            var data: Buffer<float>
+            var count: int
+
+            func Read(i: int): float {
+                return i < count ? data[i] : 0f
+            }
+        }
+
+        """)
+
+    let body = printFunction(irModule, "Read")
+    expectContains("if ", body)
+    expectDoesNotContain("select", body)
+}
+
+@test
+fn aPureConditionalStaysASelect() {
+    let irModule = lower("""
+        package A
+
+        shader S {
+            func Pick(a: float, b: float, c: bool): float {
+                return c ? a * 2f : b - 1f
+            }
+        }
+
+        """)
+
+    let body = printFunction(irModule, "Pick")
+    expectContains("select", body)
+    expectDoesNotContain("if ", body)
+}
+
+@test
+fn aGuardInsideALoopConditionLowersIntoTheConditionBlock() {
+    // The condition of a loop is its own block, so an operator that has to
+    // emit a branch has somewhere to put it; `lower` runs the verifier.
+    let irModule = lower("""
+        package A
+
+        shader S {
+            var data: Buffer<float>
+            var count: int
+
+            func Sum(): float {
+                var total = 0f
+                var i = 0
+                while (i < count && data[i] > 0f) {
+                    total += data[i]
+                    i += 1
+                }
+
+                return total
+            }
+        }
+
+        """)
+
+    let body = printFunction(irModule, "Sum")
+    expectContains("cond", body)
+    expectDoesNotContain("logicalAnd", body)
+}

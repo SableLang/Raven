@@ -1,0 +1,272 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module MonomorphisationTests
+
+// Vixen's MonomorphisationTests: generics reach the backends as one concrete
+// struct or function per instantiation (`Box<float4>` is a struct
+// `Box_float4`; `Box<T>` is emitted nowhere). The bodies are bound once,
+// against the open definition, and lowered once per instantiation through a
+// substitution.
+//
+// Not here, waiting for code generation (phase 4): Both_backends_take_the_instantiations
+// (GLSL and SPIR-V), and the backend half of
+// A_generic_over_a_generic_argument_reaches_both_backends.
+
+import Raven.IR
+import LoweringTestSupport
+import SemanticTestSupport
+import Sable.Testing
+
+let twoBoxes = """
+    package A
+
+    struct Box<T> {
+        var value: T
+
+        func Get(): T {
+            return value
+        }
+    }
+
+    shader S {
+        var tint: float4
+
+        [FragmentShader]
+        [Semantic("SV_Target")]
+        func Fragment(): float4 {
+            var a: Box<float4>
+            a.value = tint
+            var b: Box<float>
+            b.value = 0.5f
+            return a.Get() * b.Get()
+        }
+    }
+
+    """
+
+@test
+fn oneStructAndOneFunctionPerInstantiation() {
+    let irModule = lower(twoBoxes)
+
+    assertEqual(irModule.structs.map({ $0.name }), ["Box_float4", "Box_float"])
+    assertEqual(irModule.structs.map({ single($0.fields).type.name }), ["vec<f32,4>", "f32"])
+
+    // The open definition is emitted nowhere: there is no `Box` and no `Get`.
+    expect(!irModule.structs.contains(where: { $0.name == "Box" }))
+    assertEqual(irModule.functions.map({ $0.name }), ["Box_float4_Get", "Box_float_Get"])
+}
+
+@test
+fn aMembersBodyIsLoweredThroughTheInstantiationsTypes() {
+    let irModule = lower(twoBoxes)
+
+    // The body says `return value`, bound against `Box<T>.value`. Each copy
+    // resolves it to its own struct's member 0, at its own type.
+    assertEqualText(printFunction(irModule, "Box_float4_Get"), """
+        func Box_float4_Get($self : Box_float4) : vec<f32,4>
+          %0 = load $self.0 : vec<f32,4>
+          return %0
+        end
+
+        """)
+
+    expectContains("load $self.0 : f32", printFunction(irModule, "Box_float_Get"))
+}
+
+@test
+fn anUninstantiatedGenericCostsNothing() {
+    let irModule = lower("""
+        package A
+
+        struct Unused<T> {
+            var value: T
+        }
+
+        shader S {
+            [FragmentShader]
+            func Fragment(): float4 => float4(1, 1, 1, 1)
+        }
+
+        """)
+
+    expectEmpty(irModule.structs)
+}
+
+@test
+fn twoUsesOfOneInstantiationShareOneStruct() {
+    let irModule = lower("""
+        package A
+
+        struct Box<T> {
+            var value: T
+        }
+
+        shader S {
+            func First(b: Box<float>): float => b.value
+            func Second(b: Box<float>): float => b.value
+
+            [FragmentShader]
+            func Fragment(): float4 {
+                var b: Box<float>
+                b.value = 1f
+                return float4(First(b), Second(b), 0, 1)
+            }
+        }
+
+        """)
+
+    _ = single(irModule.structs)
+}
+
+@test
+fn anInstantiationNamedOnlyByAnotherInstantiationIsStillEmitted() {
+    let irModule = lower("""
+        package A
+
+        struct Pair<T> {
+            var first: T
+            var second: T
+        }
+
+        struct Holder<T> {
+            var pair: Pair<T>
+        }
+
+        shader S {
+            [FragmentShader]
+            func Fragment(): float4 {
+                var h: Holder<float>
+                h.pair.first = 1f
+                return float4(h.pair.first, h.pair.second, 0, 1)
+            }
+        }
+
+        """)
+
+    // `Pair<float>` appears nowhere in the shader; it is reached only by
+    // reading `Holder<T>`'s members through its map, which is why discovery
+    // is a worklist rather than one pass.
+    assertEqual(irModule.structs.map({ $0.name }).sorted(), ["Holder_float", "Pair_float"])
+    assertEqual(single(findStruct(irModule, "Holder_float").fields).type.name, "Pair_float")
+}
+
+// ---- Generic methods -------------------------------------------------------
+
+let pick = """
+    package A
+
+    struct Util {
+        static func Pick<T>(useFirst: bool, a: T, b: T): T {
+            if (useFirst) {
+                return a
+            }
+
+            return b
+        }
+    }
+
+    shader S {
+        var tint: float4
+        var flag: int
+
+        [FragmentShader]
+        [Semantic("SV_Target")]
+        func Fragment(): float4 {
+            val c = Util.Pick<float4>(flag > 0, tint, float4(1, 0, 0, 1))
+            val s = Util.Pick<float>(flag > 1, 0.5f, 1f)
+            val t = Util.Pick<float4>(flag > 2, c, tint)
+            return c * s + t
+        }
+    }
+
+    """
+
+@test
+fn aGenericMethodBecomesOneFunctionPerArgumentList() {
+    let irModule = lower(pick)
+
+    assertEqual(irModule.functions.map({ $0.name }), ["Pick_float4", "Pick_float"])
+
+    // Two call sites, one function: a constructed method symbol is built
+    // fresh at each use, so without canonicalisation this would be
+    // `Pick_float4` twice.
+    assertEqual(printFunction(irModule, "Fragment").count(of: "call Pick_float4"), 2)
+}
+
+@test
+fn theOpenDefinitionOfAGenericMethodIsNeverEmitted() {
+    let irModule = lower(pick)
+
+    expect(!irModule.functions.contains(where: { $0.name == "Pick" }))
+    expectEmpty(single(irModule.structs).fields)
+}
+
+// Partial: the IR half of C#'s A_generic_over_a_generic_argument_reaches_both_backends;
+// the GLSL and SPIR-V half waits for phase 4.
+@test
+fn aGenericOverAGenericArgumentIsNamedThroughItsArgument() {
+    let irModule = lower("""
+        package A
+
+        struct Pair<T> {
+            var first: T
+            var second: T
+        }
+
+        struct Box<T> {
+            var value: T
+
+            func Get(): T => value
+        }
+
+        shader S {
+            [FragmentShader]
+            [Semantic("SV_Target")]
+            func Fragment(): float4 {
+                var b: Box<Pair<float>>
+                b.value.first = 1f
+                b.value.second = 0f
+                val p = b.Get()
+                return float4(p.first, p.second, 0, 1)
+            }
+        }
+
+        """)
+
+    // A nested argument recurses through the same rule rather than having
+    // its punctuation beaten out, so the name still reads.
+    expect(irModule.structs.contains(where: { $0.name == "Box_Pair_float" }))
+    expect(irModule.structs.contains(where: { $0.name == "Pair_float" }))
+}
+
+// The boundary: an instantiation with a type argument that is still open
+// cannot be emitted. It is only reachable from inside another generic that
+// the compilation never instantiates, so it is silently absent; a shader
+// that does instantiate the outer one gets both.
+@test
+fn anInstantiationReachedOnlyThroughAnOpenArgumentFollowsItsOuterOne() {
+    let irModule = lower("""
+        package A
+
+        struct Inner<T> {
+            var value: T
+        }
+
+        struct Outer<T> {
+            var inner: Inner<T>
+        }
+
+        shader S {
+            [FragmentShader]
+            func Fragment(): float4 {
+                var o: Outer<float4>
+                o.inner.value = float4(1, 1, 1, 1)
+                return o.inner.value
+            }
+        }
+
+        """)
+
+    assertEqual(irModule.structs.map({ $0.name }).sorted(), ["Inner_float4", "Outer_float4"])
+}

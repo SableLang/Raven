@@ -1,0 +1,98 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module NoContractionTests
+
+// Vixen's NoContractionTests: `[NoContraction]`, the author saying this
+// body's arithmetic is a comparison rather than a picture (a target may fuse
+// a multiply and an add into one rounding, or not; #1190).
+//
+// Not here, waiting for code generation (phase 4): SpirvDecoratesTheMarkedBodysArithmetic,
+// SpirvDecoratesNothingThatIsNotArithmetic, ItDoesNotReachACallee,
+// TheGlslBackendSaysItDroppedIt, TheGlslBackendIsSilentWithoutTheAttribute;
+// and for the artefacts (phase 5): ALibraryCarriesTheFlagAcross.
+
+import Raven.IR
+import LoweringTestSupport
+import SemanticTestSupport
+import Sable.Testing
+
+/// Two functions of the same shape, one marked and one not.
+let source = """
+    package A
+
+    shader Edge {
+        [NoContraction]
+        func Fused(a: float, b: float, c: float): float {
+            return a * b + c
+        }
+
+        func Free(a: float, b: float, c: float): float {
+            return a * b + c
+        }
+
+        [FragmentShader]
+        func Shade(): float4 {
+            return float4(Fused(1f, 2f, 3f), Free(1f, 2f, 3f), 0f, 1f)
+        }
+    }
+
+    """
+
+/// The attribute arrives on the function, and a function without it says
+/// false: asserted before either backend, so a flag that never left the
+/// binder is not mistaken for an emitter dropping it.
+@test
+fn theDeclaredFlagReachesTheIr() {
+    let functions = findShader(lower(source), "Edge").functions
+
+    expect(single(functions.filter({ $0.name == "Fused" })).noContraction)
+    expect(!single(functions.filter({ $0.name == "Free" })).noContraction)
+    expect(!single(functions.filter({ $0.name == "Shade" })).noContraction)
+}
+
+// Partial: the IR half of C#'s AnInstantiationKeepsTheDeclarationsFlag, whose
+// SPIR-V half (the instantiation's arithmetic decorated, its neighbour's not)
+// waits for phase 4. A generic's body is bound once and lowered per
+// instantiation through a substitution, so the symbol lowering reads is a
+// substituted one; the C# checks the names, and this also checks the flag
+// the substituted symbol forwards.
+@test
+fn anInstantiationOfAMarkedMethodIsAModuleFunctionThatKeepsTheFlag() {
+    let irModule = lower("""
+        package A
+
+        struct Box<T> {
+            var value: T
+
+            [NoContraction]
+            func Fused(a: float, b: float): float {
+                return a * b + a
+            }
+
+            func Free(a: float, b: float): float {
+                return a * b + a
+            }
+        }
+
+        shader Edge {
+            [FragmentShader]
+            func Shade(): float4 {
+                var box: Box<float>
+                box.value = 2f
+                return float4(box.Fused(1f, 3f), box.Free(1f, 3f), 0f, 1f)
+            }
+        }
+
+        """)
+
+    // The open definition is emitted nowhere, and an instantiation of a
+    // struct's method is a module-level function, not the shader's.
+    let names = irModule.functions.map({ $0.name })
+
+    expectContains("Box_float_Fused", names)
+    expectDoesNotContain("Fused", names)
+
+    expect(findFunction(irModule, "Box_float_Fused").noContraction)
+    expect(!findFunction(irModule, "Box_float_Free").noContraction)
+}

@@ -1,0 +1,326 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module IrVerifierTests
+
+// Vixen's IrVerifierTests: the verifier rejects malformed IR, so a backend can
+// assume what it is given is well formed. The modules here are built by hand
+// to be wrong in one way each.
+//
+// Not here, waiting for the artefacts (phase 5): A_library_whose_struct_table_holds_a_cycle_is_refused
+// (it decodes the struct table through LibraryIrDecoder).
+
+import Raven.Binding
+import Raven.Diagnostics
+import Raven.IR
+import LoweringTestSupport
+import SemanticTestSupport
+import Sable.Testing
+
+fn verify(_ irModule: IrModule) -> Diagnostic[>..] {
+    let bag = DiagnosticBag()
+    _ = IrVerifier.verify(irModule, bag)
+    return bag.toArray()
+}
+
+fn moduleWith(_ function: IrFunction) -> IrModule {
+    let irModule = IrModule("Test")
+    irModule.add(function)
+    return irModule
+}
+
+fn moduleWith(structs: IrStructType[:]) -> IrModule {
+    let irModule = IrModule("Test")
+    for structType in structs {
+        irModule.add(structType)
+    }
+    return irModule
+}
+
+/// A function that loads its one parameter and returns it.
+fn identity() -> IrFunction {
+    let function = IrFunction("Identity", IrType.float)
+    let parameter = function.addParameter("x", IrType.float)
+
+    let loaded = function.newValue(IrType.float)
+    function.body.add(IrInstruction.Load(IrLoadInstruction(loaded, IrPlace(parameter))))
+    function.body.add(IrStatement.Return(loaded))
+
+    return function
+}
+
+@test
+fn aWellFormedFunctionVerifies() {
+    expectEmpty(verify(moduleWith(identity())))
+}
+
+@test
+fn usingAValueThatWasNeverDefinedIsRejected() {
+    let function = IrFunction("Bad", IrType.float)
+    let stray = IrValue(7, IrType.float)
+    function.body.add(IrStatement.Return(stray))
+
+    let diagnostic = single(verify(moduleWith(function)))
+    assertEqual(diagnostic.id, "RVN3010")
+    expectContains("%7", diagnostic.message)
+}
+
+@test
+fn aValueDefinedInsideABranchDoesNotEscapeIt() {
+    let function = IrFunction("Bad", IrType.float)
+
+    let condition = function.newValue(IrType.bool)
+    function.body.add(IrInstruction.Constant(IrConstantInstruction(condition, .Bool(true))))
+
+    // %1 is defined in the `then` branch, which does not dominate the return.
+    let inner = function.newValue(IrType.float)
+    let then = IrBlock()
+    then.add(IrInstruction.Constant(IrConstantInstruction(inner, .Float(1))))
+
+    function.body.add(IrStatement.If(IrIfStatement(condition, then, none)))
+    function.body.add(IrStatement.Return(inner))
+
+    expectContains(verify(moduleWith(function)), { $0.message.contains("%1") })
+}
+
+@test
+fn definingTheSameValueTwiceIsRejected() {
+    let function = IrFunction("Bad", IrType.void)
+    let value = IrValue(0, IrType.int)
+
+    function.body.add(IrInstruction.Constant(IrConstantInstruction(value, .Int(1))))
+    function.body.add(IrInstruction.Constant(IrConstantInstruction(value, .Int(2))))
+
+    expectContains(verify(moduleWith(function)), { $0.message.contains("defined more than once") })
+}
+
+@test
+fn mismatchedOperandTypesAreRejected() {
+    let function = IrFunction("Bad", IrType.float)
+
+    let left = function.newValue(IrType.float)
+    let right = function.newValue(IrType.int)
+    let sum = function.newValue(IrType.float)
+
+    function.body.add(IrInstruction.Constant(IrConstantInstruction(left, .Float(1))))
+    function.body.add(IrInstruction.Constant(IrConstantInstruction(right, .Int(1))))
+    function.body.add(IrInstruction.Binary(IrBinaryInstruction(sum, .Add, left, right)))
+    function.body.add(IrStatement.Return(sum))
+
+    expectContains(verify(moduleWith(function)), { $0.message.contains("does not match") })
+}
+
+@test
+fn storingTheWrongTypeIsRejected() {
+    let function = IrFunction("Bad", IrType.void)
+    let local = function.addLocal("x", IrType.float)
+
+    let value = function.newValue(IrType.int)
+    function.body.add(IrInstruction.Constant(IrConstantInstruction(value, .Int(1))))
+    function.body.add(IrInstruction.Store(IrStoreInstruction(IrPlace(local), value)))
+
+    expectContains(verify(moduleWith(function)), { $0.message.contains("store") })
+}
+
+@test
+fn aNonBooleanConditionIsRejected() {
+    let function = IrFunction("Bad", IrType.void)
+
+    let condition = function.newValue(IrType.int)
+    function.body.add(IrInstruction.Constant(IrConstantInstruction(condition, .Int(1))))
+    function.body.add(IrStatement.If(IrIfStatement(condition, IrBlock(), none)))
+
+    expectContains(verify(moduleWith(function)), { $0.message.contains("expected bool") })
+}
+
+@test
+fn anAccessChainThatDoesNotFitItsRootIsRejected() {
+    let function = IrFunction("Bad", IrType.void)
+    let local = function.addLocal("scalar", IrType.float)
+
+    // A field access into a scalar is meaningless.
+    let value = function.newValue(IrType.float)
+    function.body.add(IrInstruction.Load(IrLoadInstruction(value, IrPlace(local, [IrAccess.Field(0)]))))
+
+    expectContains(verify(moduleWith(function)), { $0.message.contains("is not valid on") })
+}
+
+@test
+fn aCallWithTheWrongArgumentCountIsRejected() {
+    let callee = identity()
+    let caller = IrFunction("Caller", IrType.void)
+    caller.body.add(IrInstruction.Call(IrCallInstruction(none, callee, [])))
+
+    let irModule = IrModule("Test")
+    irModule.add(callee)
+    irModule.add(caller)
+
+    expectContains(verify(irModule), { $0.message.contains("passes 0 arguments") })
+}
+
+@test
+fn breakOutsideALoopIsRejected() {
+    let function = IrFunction("Bad", IrType.void)
+    function.body.add(IrStatement.Break)
+
+    expectContains(verify(moduleWith(function)), { $0.message.contains("'break' outside a loop") })
+}
+
+@test
+fn breakInsideALoopIsAccepted() {
+    let function = IrFunction("Loop", IrType.void)
+
+    let condition = IrBlock()
+    let flag = function.newValue(IrType.bool)
+    condition.add(IrInstruction.Constant(IrConstantInstruction(flag, .Bool(true))))
+
+    let body = IrBlock()
+    body.add(IrStatement.Break)
+
+    function.body.add(IrStatement.Loop(IrLoopStatement(condition, flag, body, none, true)))
+
+    expectEmpty(verify(moduleWith(function)))
+}
+
+@test
+fn aValueReturningFunctionThatCanFallOffTheEndIsRejected() {
+    let function = IrFunction("Bad", IrType.float)
+
+    expectContains(verify(moduleWith(function)), { $0.message.contains("can finish without returning") })
+}
+
+@test
+fn anEntryPointMustBelongToItsShader() {
+    let stray = identity()
+    let shader = IrShader("S")
+    shader.add(IrEntryPoint(.Vertex, stray, [IrStageIo("x", IrType.float, none)], []))
+
+    let irModule = IrModule("Test")
+    irModule.add(shader)
+
+    expectContains(verify(irModule), { $0.message.contains("is not a function of shader") })
+}
+
+@test
+fn twoBindingsMayNotShareASlot() {
+    let shader = IrShader("S")
+    let first = IrVariable("a", IrType.float, .Global)
+    let second = IrVariable("b", IrType.float, .Global)
+
+    shader.add(IrBinding(first, .Uniform, 0, none))
+    shader.add(IrBinding(second, .Uniform, 0, none))
+
+    let irModule = IrModule("Test")
+    irModule.add(shader)
+
+    expectContains(verify(irModule), { $0.message.contains("reuses Uniform slot 0") })
+}
+
+@test
+fn everythingTheLowererProducesVerifies() {
+    // The lowering tests run the verifier on every module they build; this
+    // pins the contract for a realistic shader.
+    let irModule = lower("""
+        package A
+
+        shader Lit {
+            var world: mat4
+            var albedo: Texture2D
+            var linear: Sampler
+
+            func Shade(normal: float3): float {
+                return saturate(dot(normalize(normal), float3(0, 1, 0)))
+            }
+
+            [VertexShader]
+            func Vertex(position: float3): float4 {
+                return world * float4(position, 1)
+            }
+
+            [FragmentShader]
+            func Fragment(normal: float3, uv: float2): float4 {
+                val sampled = albedo.Sample(linear, uv)
+                return float4(sampled.rgb * Shade(normal), sampled.a)
+            }
+        }
+
+        """)
+
+    expectEmpty(verify(irModule))
+}
+
+// ---- Struct layout terminates ------------------------------------------------
+//
+// RVN2008 is a source rule (the binder, over syntax), so it cannot see a
+// struct that arrived through a `.rvnlib`, whose reader rebuilds a graph that
+// may hold cycles (#1153). These modules are built as the decoder builds one:
+// shells first, fields second.
+
+/// Two structs that hold each other never lay out, and the verifier says so.
+@test
+fn twoStructsThatHoldEachOtherDoNotVerify() {
+    let a = IrStructType("A")
+    let b = IrStructType("B")
+
+    a.setFields([IrField("b", .Struct(b))])
+    b.setFields([IrField("a", .Struct(a))])
+
+    let diagnostic = single(verify(moduleWith(structs: [a, b])))
+
+    assertEqual(diagnostic.id, "RVN3010")
+
+    // The route rather than the type: naming one end sends the reader to the
+    // file where nothing is wrong.
+    assertEqual(diagnostic.message, "laying out struct 'A' never terminates: A.b: B → B.a: A")
+}
+
+/// A struct that holds itself directly is the degenerate case of the same.
+@test
+fn aStructThatHoldsItselfDoesNotVerify() {
+    let node = IrStructType("Node")
+    node.setFields([IrField("next", .Struct(node))])
+
+    expectContains(verify(moduleWith(structs: [node])), { $0.message.contains("Node.next: Node") })
+}
+
+/// An array of the type is the same infinity: `T[4]` is `T` laid out four
+/// times, so the walk goes through its element.
+@test
+fn aStructThatHoldsAnArrayOfItselfDoesNotVerify() {
+    let cell = IrStructType("Cell")
+    cell.setFields([IrField("children", .Array(.Struct(cell), 4))])
+
+    expectContains(verify(moduleWith(structs: [cell])), { $0.message.contains("never terminates") })
+}
+
+/// And the positive half: a deep, shared, acyclic graph still verifies. The
+/// diamond matters: a walk that read a second visit as a cycle would reject
+/// every real module.
+@test
+fn aDeepAcyclicStructGraphVerifies() {
+    let leaf = IrStructType("Leaf")
+    let left = IrStructType("Left")
+    let right = IrStructType("Right")
+    let root = IrStructType("Root")
+
+    leaf.setFields([IrField("x", IrType.float)])
+    left.setFields([IrField("leaf", .Struct(leaf))])
+    right.setFields([IrField("leaf", .Struct(leaf)), IrField("leaves", .Array(.Struct(leaf), 8))])
+    root.setFields([IrField("left", .Struct(left)), IrField("right", .Struct(right)), IrField("also", .Struct(leaf))])
+
+    expectEmpty(verify(moduleWith(structs: [root, left, right, leaf])))
+}
+
+/// Identity and not the name: two distinct structs that share a name are two
+/// types (a tuple and a monomorphised generic keep a bare artefact key on
+/// purpose, so two libraries' unrelated `Shape` must not look like a cycle).
+@test
+fn twoStructsThatOnlyShareANameAreNotACycle() {
+    let outer = IrStructType("Shape")
+    let inner = IrStructType("Shape")
+
+    inner.setFields([IrField("radius", IrType.float)])
+    outer.setFields([IrField("inner", .Struct(inner))])
+
+    expectEmpty(verify(moduleWith(structs: [outer, inner])))
+}

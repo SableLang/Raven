@@ -1,0 +1,113 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module ImplicitLodTests
+
+// Vixen's ImplicitLodTests: RVN3013, a derivative-implied `Sample` reached
+// from a stage with no derivatives. The one stage rule of its family that is
+// a warning: the emitters substitute level 0 and the module is valid, so the
+// failure is silent, in the direction of looking like it worked. It found
+// one in the shipped library the day it was written (`VisibilityResolve`, a
+// compute dispatch reaching `Lighting.ShadowTap`).
+
+import LoweringTestSupport
+import SemanticTestSupport
+import Sable.Testing
+
+@test(arguments: [
+    ("[ComputeShader(64)]\n    func Main(id: uint3)", "compute"),
+    ("[VertexShader]\n    func Vertex(uv: float2)", "vertex"),
+])
+fn aStageWithoutDerivativesIsWarnedAbout(_ entry: String, _ stage: String) {
+    let diagnostics = loweringDiagnosticsOf("""
+        package A
+
+        shader S {
+            var albedo: Texture2D
+            var linear: Sampler
+            var output: RWBuffer<float>
+
+            \(entry) {
+                output[0] = albedo.Sample(linear, float2(0f, 0f)).r
+            }
+        }
+
+        """)
+
+    let warning = single(diagnostics, { $0.id == "RVN3013" })
+
+    expect(!warning.isError)
+    expectContains("\(stage) entry point", warning.message)
+}
+
+/// A fragment stage is the one that has them, so it is the one not warned.
+@test
+fn aFragmentStageIsLeftAlone() {
+    let diagnostics = loweringDiagnosticsOf("""
+        package A
+
+        shader S {
+            var albedo: Texture2D
+            var linear: Sampler
+
+            [FragmentShader]
+            [Semantic("SV_Target")]
+            func Fragment(uv: float2): float4 {
+                return albedo.Sample(linear, uv)
+            }
+        }
+
+        """)
+
+    expectDoesNotContain(diagnostics, { $0.id == "RVN3013" })
+}
+
+/// Stating the level is the fix, and it is one word.
+@test
+fn anExplicitLevelSaysWhatTheAuthorMeant() {
+    let diagnostics = loweringDiagnosticsOf("""
+        package A
+
+        shader S {
+            var albedo: Texture2D
+            var linear: Sampler
+            var output: RWBuffer<float>
+
+            [ComputeShader(64)]
+            func Main(id: uint3) {
+                output[0] = albedo.SampleLevel(linear, float2(0f, 0f), 0f).r
+            }
+        }
+
+        """)
+
+    expectDoesNotContain(diagnostics, { $0.id == "RVN3013" })
+}
+
+/// Reachability, not where the call is written (RVN3008's rule), which is why
+/// the library case was invisible: the sample and the stage were three files
+/// apart.
+@test
+fn theStageRuleFollowsTheCallGraph() {
+    let diagnostics = loweringDiagnosticsOf("""
+        package A
+
+        shader S {
+            var albedo: Texture2D
+            var linear: Sampler
+            var output: RWBuffer<float>
+
+            func Tap(uv: float2): float {
+                return albedo.Sample(linear, uv).r
+            }
+
+            [ComputeShader(64)]
+            func Main(id: uint3) {
+                output[0] = Tap(float2(0f, 0f))
+            }
+        }
+
+        """)
+
+    expectContains(diagnostics, { $0.id == "RVN3013" })
+}

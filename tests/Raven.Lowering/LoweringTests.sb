@@ -1,0 +1,446 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module LoweringTests
+
+// Vixen's LoweringTests: the bound tree lowers to a verifiable,
+// target-independent IR.
+
+import Raven.Binding
+import Raven.IR
+import Raven.Lowering
+import LoweringTestSupport
+import SemanticTestSupport
+import Sable.Testing
+
+/// A method body wrapped in a shader, lowered, and its function printed.
+fn lowerBody(_ body: String, members: String = "", signature: String = "func Probe()") -> String {
+    let irModule = lower("""
+        package A
+
+        shader S {
+        \(members)
+            \(signature) {
+        \(body)
+            }
+        }
+
+        """)
+    return printFunction(irModule, "Probe")
+}
+
+@test
+fn shaderFieldsBecomeBindingsWithPerKindSlots() {
+    let irModule = lower("""
+        package A
+
+        shader S {
+            var tint: float4
+            var scale: float
+            var albedo: Texture2D
+            var normalMap: Texture2D
+            var linear: Sampler
+        }
+
+        """)
+
+    let shader = findShader(irModule, "S")
+
+    assertEqual(shader.bindings.map({ $0.name }), ["tint", "scale", "albedo", "normalMap", "linear"])
+    let kinds: IrBindingKind[>..] = [.Uniform, .Uniform, .Texture, .Texture, .Sampler]
+    assertEqual(shader.bindings.map({ $0.kind }), kinds)
+    assertEqual(shader.bindings.map({ $0.slot }), [0, 1, 0, 1, 0])
+
+    assertEqual(shader.bindings[0].type.name, "vec<f32,4>")
+    assertEqual(shader.bindings[2].type.name, "texture2d")
+}
+
+@test
+fn aConstFieldGetsNoBindingAndIsFoldedAtItsUse() {
+    let irModule = lower("""
+        package A
+
+        shader S {
+            const val Bias = 0.5
+
+            func Read(): float {
+                return Bias
+            }
+        }
+
+        """)
+
+    expectEmpty(findShader(irModule, "S").bindings)
+
+    assertEqualText(printFunction(irModule, "Read"), """
+        func Read() : f32
+          %0 = const 0.5f : f32
+          return %0
+        end
+
+        """)
+}
+
+@test
+fn aFieldInitializerBecomesTheShaderInitializer() {
+    let irModule = lower("""
+        package A
+
+        shader S {
+            var scale: float = 2
+        }
+
+        """)
+
+    let shader = findShader(irModule, "S")
+    var stores: IrStoreInstruction[>..] = []
+    for statement in shader.initializer.statements {
+        if case .Instruction(let instruction) = statement {
+            if case .Store(let store) = instruction {
+                stores.append(store)
+            }
+        }
+    }
+
+    assertEqual("\(single(stores).place)", "@scale")
+}
+
+@test
+fn accessingAShaderFieldErasesTheReceiverIntoAGlobal() {
+    assertEqualText(lowerBody("        return scale", members: "    var scale: float\n", signature: "func Probe(): float"), """
+        func Probe() : f32
+          %0 = load @scale : f32
+          return %0
+        end
+
+        """)
+}
+
+@test
+fn conversionsAreExplicitInstructions() {
+    let printed = lowerBody("""
+                val whole: int = 2
+                return whole
+        """, signature: "func Probe(): float")
+
+    assertEqualText(printed, """
+        func Probe() : f32
+          local !whole : i32
+          %0 = const 2 : i32
+          store !whole, %0
+          %1 = load !whole : i32
+          %2 = convert.numeric %1 : f32
+          return %2
+        end
+
+        """)
+}
+
+@test
+fn aScalarUsedAtAVectorTypeBecomesASplat() {
+    assertEqualText(lowerBody("        return v * 2f", signature: "func Probe(v: float3): float3"), """
+        func Probe($v : vec<f32,3>) : vec<f32,3>
+          %0 = load $v : vec<f32,3>
+          %1 = const 2f : f32
+          %2 = convert.splat %1 : vec<f32,3>
+          %3 = multiply %0, %2 : vec<f32,3>
+          return %3
+        end
+
+        """)
+}
+
+@test
+fn swizzlesBecomeAccessChainSteps() {
+    let printed = lowerBody("        return v.xy", signature: "func Probe(v: float4): float2")
+
+    expectContains("load $v.xy : vec<f32,2>", printed)
+}
+
+@test
+fn compoundAssignmentAndIncrementAreDesugared() {
+    let printed = lowerBody("""
+                var x = 1
+                x += 2
+                x++
+                return x
+        """, signature: "func Probe(): int")
+
+    assertEqualText(printed, """
+        func Probe() : i32
+          local !x : i32
+          %0 = const 1 : i32
+          store !x, %0
+          %1 = load !x : i32
+          %2 = const 2 : i32
+          %3 = add %1, %2 : i32
+          store !x, %3
+          %4 = load !x : i32
+          %5 = const 1 : i32
+          %6 = add %4, %5 : i32
+          store !x, %6
+          %7 = load !x : i32
+          return %7
+        end
+
+        """)
+}
+
+@test
+fn aRangeForLoopBecomesACountedLoop() {
+    let printed = lowerBody("""
+                var total = 0
+                for (i in 1 .. 4) {
+                    total = total + i
+                }
+        """)
+
+    // The bound is hoisted into its own local rather than re-evaluated.
+    expectContains("local !i#limit : i32", printed)
+    expectContains("test %", printed)
+    expectContains("before-body", printed)
+    expectContains("step", printed)
+}
+
+@test
+fn anArrayForLoopIndexesTheSequence() {
+    let printed = lowerBody("""
+                var total = 0
+                for (n in numbers) {
+                    total = total + n
+                }
+        """, members: "    var numbers: int[4]\n")
+
+    expectContains("local !n#index : i32", printed)
+    expectContains("intrinsic.arrayLength", printed)
+    expectContains("load @numbers[%", printed)
+}
+
+@test
+fn whileAndRepeatDifferOnlyInWhenTheTestRuns() {
+    let whileLoop = lowerBody("""
+                while (flag) {
+                }
+        """, members: "    groupshared var flag: bool\n")
+
+    let repeatLoop = lowerBody("""
+                repeat {
+                } while (flag)
+        """, members: "    groupshared var flag: bool\n")
+
+    expectContains("before-body", whileLoop)
+    expectContains("after-body", repeatLoop)
+}
+
+@test
+fn anIfStatementKeepsItsStructure() {
+    let printed = lowerBody("""
+                var other: float
+                if (flag) {
+                    other = 1f
+                } else {
+                    other = 2f
+                }
+        """, members: "    groupshared var flag: bool\n")
+
+    expectContains("if %0", printed)
+    expectContains("else", printed)
+    expectContains("end", printed)
+}
+
+@test
+fn intrinsicsResolveToOpcodesAndMulBecomesAnOperator() {
+    let printed = lowerBody("        return dot(normalize(a), b)", signature: "func Probe(a: float3, b: float3): float")
+
+    expectContains("intrinsic.normalize", printed)
+    expectContains("intrinsic.dot", printed)
+
+    let matrix = lowerBody("        return mul(m, v)", signature: "func Probe(m: mat3, v: float3): float3")
+
+    expectContains("matrixMultiply", matrix)
+    expectDoesNotContain("intrinsic.mul", matrix)
+}
+
+@test
+fn textureSamplingEvaluatesTheReceiverFirst() {
+    let printed = lowerBody(
+        "        return albedo.Sample(linear, uv)",
+        members: "    var albedo: Texture2D\n    var linear: Sampler\n",
+        signature: "func Probe(uv: float2): float4"
+    )
+
+    assertEqualText(printed, """
+        func Probe($uv : vec<f32,2>) : vec<f32,4>
+          %0 = load @albedo : texture2d
+          %1 = load @linear : sampler
+          %2 = load $uv : vec<f32,2>
+          %3 = intrinsic.sampleTexture %0, %1, %2 : vec<f32,4>
+          return %3
+        end
+
+        """)
+}
+
+@test
+fn vectorConstructionBecomesACompositeConstruct() {
+    let printed = lowerBody("        return float4(v, 1)", signature: "func Probe(v: float3): float4")
+
+    expectContains("construct %0, %1 : vec<f32,4>", printed)
+
+    // A single scalar broadcasts instead of building from parts.
+    let splat = lowerBody("        return float3(0)", signature: "func Probe(): float3")
+    expectContains("convert.splat", splat)
+}
+
+@test
+fn aConditionalExpressionBecomesASelect() {
+    let printed = lowerBody("        return flag ? 1f : 2f", members: "    groupshared var flag: bool\n", signature: "func Probe(): float")
+
+    expectContains("select %0, %1, %2 : f32", printed)
+}
+
+@test
+fn callsBetweenShaderFunctionsTakeNoReceiver() {
+    let irModule = lower("""
+        package A
+
+        shader S {
+            func Helper(x: float): float {
+                return x
+            }
+
+            func Probe(): float {
+                return Helper(1f)
+            }
+        }
+
+        """)
+
+    expectContains("call Helper(%0) : f32", printFunction(irModule, "Probe"))
+}
+
+@test
+fn aStructBecomesAnIrStructAndItsMethodsTakeSelf() {
+    let irModule = lower("""
+        package A
+
+        struct Ray {
+            var origin: float3
+            var direction: float3
+
+            func At(t: float): float3 {
+                return origin + direction * t
+            }
+        }
+
+        """)
+
+    let structType = single(irModule.structs)
+    assertEqual(structType.name, "Ray")
+    assertEqual(structType.fields.map({ $0.name }), ["origin", "direction"])
+
+    let method = findFunction(irModule, "At")
+    assertEqual(method.parameters.map({ $0.name }), ["self", "t"])
+    require(method.parameters[0].type.structType != none, "self is not a struct")
+    expect(method.parameters[0].type.structType! === structType)
+
+    // The receiver is explicit, and fields are reached through it.
+    expectContains("load $self.0", IrPrinter.print(method))
+}
+
+@test
+fn aConstructorLowersToAFunctionReturningTheStruct() {
+    let irModule = lower("""
+        package A
+
+        struct Point {
+            var x: float
+
+            init(value: float) {
+                x = value
+            }
+        }
+
+        """)
+
+    let constructor = findFunction(irModule, "Point.init")
+    assertEqual(constructor.returnType.name, "Point")
+    assertEqual(constructor.parameters.map({ $0.name }), ["value"])
+}
+
+@test
+fn propertiesLowerToGetterAndSetterFunctions() {
+    let irModule = lower("""
+        package A
+
+        struct S {
+            var backing: float
+
+            var scaled: float {
+                get => backing
+                set => backing = value
+            }
+
+            func Probe() {
+                scaled = scaled
+            }
+        }
+
+        """)
+
+    _ = findFunction(irModule, "get_scaled")
+    _ = findFunction(irModule, "set_scaled")
+
+    // On a struct, so both accessors take the receiver: a property is two
+    // ordinary functions once it is lowered.
+    let printed = printFunction(irModule, "Probe")
+    expectContains("call get_scaled(%", printed)
+    expectContains("call set_scaled(%", printed)
+}
+
+@test
+fn entryPointsCarryTheirStageAndInterface() {
+    let irModule = lower("""
+        package A
+
+        shader S {
+            [VertexShader]
+            [Semantic("SV_Position")]
+            func Vertex(position: float3): float4 {
+                return float4(position, 1)
+            }
+        }
+
+        """)
+
+    let entryPoint = single(findShader(irModule, "S").entryPoints)
+
+    assertEqual(entryPoint.stage, ShaderStage.Vertex)
+    assertEqual(entryPoint.function.name, "Vertex")
+    assertEqual(single(entryPoint.inputs).name, "position")
+    assertEqual(entryPoint.inputs[0].type.name, "vec<f32,3>")
+    require(entryPoint.output != none, "no output")
+    assertEqualCs("SV_Position", entryPoint.output!.semantic)
+}
+
+@test
+fn valueNumberingIsPerFunction() {
+    let irModule = lower("""
+        package A
+
+        shader S {
+            func First(): int {
+                return 1
+            }
+
+            func Second(): int {
+                return 2
+            }
+        }
+
+        """)
+
+    // Both start at %0: ids mean nothing outside their function.
+    expectContains("%0 = const 1", printFunction(irModule, "First"))
+    expectContains("%0 = const 2", printFunction(irModule, "Second"))
+}
