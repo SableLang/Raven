@@ -30,6 +30,61 @@ sable test SnapshotTests                # the parser against the C# parser's tre
 tools/snapshots/make-snapshots.sh       # write the C# trees again (needs dotnet and Vixen)
 ```
 
+## The command line
+
+The compiler's command line is the executable `raven` (`src/bin/raven.sb`, the package's
+executable target; the library is every module under `src/`, and `Raven.Cli` is the command).
+
+```sh
+sable build                             # target/dev/raven, unoptimised, with debug information
+sable build --release                   # target/release/raven, optimised
+sable test                              # every test; the CLI's are tests/Raven.Cli/
+sable test --filter 'file:*Raven.Cli*'  # only those
+```
+
+`sable test` does not build the executable: the one test that runs it as a child process
+(`CliTests.theBuiltExecutableRunsTheCommand`) skips, saying so, unless `sable build` has made a
+`target/dev/raven` or `target/release/raven` newer than the sources. Every other CLI test runs the
+command in process.
+
+```sh
+target/release/raven compile --target glsl tests/fixtures/lambert.rvn out
+# out/Lambert.vert.glsl, out/Lambert.frag.glsl
+
+target/release/raven compile -t spirv tests/fixtures/lambert.rvn out \
+    --emit-listing --emit-reflection --emit-effect -v
+# out/Lambert.vert.spv and .spvasm, the same for .frag, Lambert.rvnfx, Lambert.reflect.json
+
+target/release/raven compile Library/Core/Math.rvn libs --emit-library
+# libs/Math.rvnlib, which another compilation takes with --reference libs/Math.rvnlib
+```
+
+`raven compile <input> <output> [options]`: the input is a `.rvn` file; the output is a file when
+it has an extension (and then the shader must make exactly one unit) and a directory otherwise,
+created if it is missing.
+
+| Option | |
+|---|---|
+| `-t`, `--target <name>` | the backend: `glsl` (the default), `spirv`, or `essl` (GLSL ES 3.00 through SPIRV-Cross's C library, found at run time: `RAVEN_SPIRV_CROSS` names the file, else `libspirv-cross-c-shared` through the system loader) |
+| `-D`, `--define <Name[=Value]>` | a `[Permutation]` key's value; a bare name means `true` |
+| `-C`, `--compose <slot=Shader>` | fill a `compose` slot; `Lit.diffuse=Lambert` names the shader too |
+| `-r`, `--reference <file.rvnlib>` | bind against a compiled library, linking in only what is reached |
+| `-s`, `--source <file.rvn>` | another source file of the same compilation |
+| `--shader <Name>` | write only this shader (the compilation is still every input) |
+| `--emit-library` | write a `.rvnlib` of the inputs instead of generating for a target |
+| `--emit-ir` | also write the IR dump |
+| `--emit-listing` | for SPIR-V, also write the readable listing (`.spvasm`) |
+| `--emit-reflection` | also write each shader's reflection as JSON (`.reflect.json`) |
+| `--emit-effect` | also write each shader's compiled effect (`.rvnfx`) |
+| `--capabilities` | print the target features each shader requires |
+| `-v`, `--verbose` | name every file as it is written |
+| `--no-color` | never colour the diagnostics (they are coloured only on a terminal, and not with `NO_COLOR` set or `TERM=dumb`) |
+| `-h`, `--help` | the help |
+
+The options that take a value may be given more than once (`-D A -D B=2`). The exit code is 0 when
+everything was written, 1 when the shader has errors, and 2 when the command line, an input, a
+reference or the output path is wrong.
+
 ## Overview
 
 - The language is inspired by TypeScript, C#, Kotlin and the Stride shading language.

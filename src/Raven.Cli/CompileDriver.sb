@@ -1,0 +1,444 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.Cli
+
+import Raven.Artefacts
+import Raven.Binding
+import Raven.CodeGen
+import Raven.CodeGen.Targets
+import Raven.Diagnostics
+import Raven.IR
+import Raven.Lowering
+import Raven.Parsing
+import Raven.Reflection
+import Sable.Collections
+import Sable.IO
+
+/// Runs a compilation front to back (parse, bind, lower, verify, generate,
+/// write) and reports what happened. Console-free on purpose: it takes the
+/// two writers, so a test drives it exactly as the command does. Each stage
+/// reports its diagnostics and stops if any of them was an error, so a parse
+/// failure never cascades into a wall of semantic noise.
+///
+/// ```sable
+/// var output = ""
+/// var errors = ""
+/// let request = CompileRequest(inputs: ["lambert.rvn"], output: "out", target: "hlsl")
+/// let code = CompileDriver.run(request, &output, &errors)
+/// assert(code == .UsageError && output.isEmpty)
+/// assert(errors == "error: unknown target 'hlsl'. Available: glsl, spirv\n")
+/// ```
+public enum CompileDriver {
+    /// Compiles what the request names and writes what it asks for:
+    /// diagnostics and errors to `errors`, the files written (with `verbose`)
+    /// and the capabilities to `output`.
+    // GAP: textwriter-name-clash
+    public static fn run<Output: Sable.Core.TextWriter, Failure: Sable.Core.TextWriter>(_ request: CompileRequest, _ output: inout Output, _ errors: inout Failure) -> ExitCode {
+        let formatting = DiagnosticFormatterOptions(useColor: request.useColor)
+
+        guard let backend = TargetBackends.create(request.target) else {
+            errors.writeLine("error: unknown target '\(request.target)'. Available: \(TargetBackends.names.joined(separator: ", "))")
+            return .UsageError
+        }
+
+        if request.inputs.isEmpty {
+            errors.writeLine("error: no input files")
+            return .UsageError
+        }
+
+        var trees: RavenSyntaxTree[>..] = []
+        for input in request.inputs {
+            if !File.exists(input) {
+                errors.writeLine("error: input file not found: \(input)")
+                return .UsageError
+            }
+            do {
+                trees.append(RavenSyntaxTree.parse(CompileDriver.withoutByteOrderMark(try File.read(input)), path: input))
+            } catch {
+                errors.writeLine("error: could not read \(input): \(error.description())")
+                return .UsageError
+            }
+        }
+
+        var parsed: Diagnostic[>..] = []
+        for tree in trees {
+            parsed.append(contentsOf: tree.diagnostics)
+        }
+        if CompileDriver.report(parsed, &errors, formatting) {
+            return .CompilationFailed
+        }
+
+        // A malformed define is the caller's mistake, not the shader's, so it
+        // is a usage error rather than a compilation failure.
+        let (permutations, defineError) = PermutationValues.tryParse(request.defines)
+        if let message = defineError {
+            errors.writeLine("error: \(message)")
+            return .UsageError
+        }
+
+        let (composes, composeError) = ComposeBindings.tryParse(request.composes)
+        if let message = composeError {
+            errors.writeLine("error: \(message)")
+            return .UsageError
+        }
+
+        var references: RavenReference[>..] = []
+        for path in request.references {
+            do {
+                references.append(try RavenReference.fromFile(path))
+            } catch {
+                errors.writeLine("error: could not read reference \(path): \(error.message)")
+                return .UsageError
+            }
+        }
+
+        let compilation = Compilation.create(CompileDriver.assemblyName(request), permutations, composes, references: references, trees)
+
+        if CompileDriver.report(compilation.getDiagnostics(), &errors, formatting) {
+            return .CompilationFailed
+        }
+
+        // Lowering and code generation share one bag, so only the part each
+        // stage added is reported: an info from lowering is not said twice.
+        let bag = DiagnosticBag()
+        var seen = 0
+
+        let lowered = Lowerer.lowerWithLinks(compilation, bag)
+        let irModule = lowered.irModule
+        _ = IrVerifier.verify(irModule, bag)
+
+        if CompileDriver.reportNew(bag, &seen, &errors, formatting) {
+            return .CompilationFailed
+        }
+
+        // A library instead of a target, not as well as: it has no target and
+        // no entry points, so the two are different jobs and would be sharing
+        // one output path.
+        if request.emitLibrary {
+            return CompileDriver.writeLibrary(request, compilation, lowered, bag, &seen, &output, &errors, formatting)
+        }
+
+        if request.showCapabilities {
+            // Per shader, because a host gates a pipeline, not a compilation.
+            for shader in irModule.shaders {
+                let needed = IrCapabilities.of(shader)
+                output.writeLine(needed.isEmpty ? "\(shader.name): no capabilities required" : "\(shader.name): \(needed.joined(separator: ", "))")
+            }
+        }
+
+        var generated = backend.generate(irModule, bag)
+
+        if CompileDriver.reportNew(bag, &seen, &errors, formatting) {
+            return .CompilationFailed
+        }
+
+        if generated.isEmpty {
+            errors.writeLine("error: nothing to generate — the input declares no entry points")
+            return .CompilationFailed
+        }
+
+        if !request.shaders.isEmpty {
+            let wanted = Set<String>(request.shaders)
+            let kept = generated.filter({ wanted.contains(CompileDriver.shaderOf($0.name)) })
+
+            if kept.isEmpty {
+                var names: String[>..] = []
+                for unit in generated {
+                    let name = CompileDriver.shaderOf(unit.name)
+                    if !names.contains(name) {
+                        names.append(name)
+                    }
+                }
+                names.sort(by: { CompileDriver.ordinalLess($0, $1) })
+                errors.writeLine("error: --shader named \(request.shaders.joined(separator: ", ")), and this compilation generates \(names.joined(separator: ", ")). Nothing was written.")
+                return .UsageError
+            }
+
+            generated = kept
+        }
+
+        return CompileDriver.write(request, backend, irModule, generated, compilation, permutations, &output, &errors)
+    }
+
+    /// Which shader a translation unit belongs to: the segment before the
+    /// first dot. A unit is named `Shader.stage` for a shader with more than
+    /// one stage (the file it becomes is `Terrain.vert.spv`), so matching
+    /// the whole name against `--shader Terrain` would find nothing.
+    ///
+    /// ```sable
+    /// assert(CompileDriver.shaderOf("Terrain.vert") == "Terrain")
+    /// assert(CompileDriver.shaderOf("Blit") == "Blit")
+    /// ```
+    public static fn shaderOf(_ unit: String) -> String {
+        if let dot = unit.firstIndex(of: '.') {
+            return String(unit[..<dot])
+        }
+        return unit
+    }
+
+    // Builds and writes the `.rvnlib` for a compilation. The export checks
+    // report here, and an error among them fails the build: a body that
+    // cannot be linked is fixed in the library, not rediscovered in every
+    // consumer.
+    // GAP: textwriter-name-clash
+    static fn writeLibrary<Output: Sable.Core.TextWriter, Failure: Sable.Core.TextWriter>(
+        _ request: CompileRequest,
+        _ compilation: Compilation,
+        _ lowered: LoweringResult,
+        _ bag: DiagnosticBag,
+        _ seen: inout Int,
+        _ output: inout Output,
+        _ errors: inout Failure,
+        _ formatting: DiagnosticFormatterOptions
+    ) -> ExitCode {
+        let library = LibraryBuilder.build(compilation, lowered, bag)
+
+        if CompileDriver.reportNew(bag, &seen, &errors, formatting) {
+            return .CompilationFailed
+        }
+
+        // An output path with no extension names a directory, as for a
+        // target; the file in it is named after the library.
+        let path = CompileDriver.namesFile(request.output) ? request.output : Path.join(request.output, library.name + CompiledLibraryFormat.fileExtension)
+
+        do {
+            try CompileDriver.createDirectory(CompileDriver.directoryOf(path))
+            try CompileDriver.attempt({ try CompiledLibraryWriter.writeFile(path, library) })
+        } catch {
+            errors.writeLine("error: could not write output: \(error.message)")
+            return .UsageError
+        }
+
+        if request.verbose {
+            output.writeLine(path)
+        }
+
+        return .Success
+    }
+
+    // GAP: textwriter-name-clash
+    static fn write<Output: Sable.Core.TextWriter, Failure: Sable.Core.TextWriter>(
+        _ request: CompileRequest,
+        _ backend: any TargetBackend,
+        _ irModule: IrModule,
+        _ generated: GeneratedSource[>..],
+        _ compilation: Compilation,
+        _ permutations: PermutationValues,
+        _ output: inout Output,
+        _ errors: inout Failure
+    ) -> ExitCode {
+        // An output path that names a file can only take one unit; a shader
+        // with both a vertex and a fragment stage needs somewhere for both.
+        let single = CompileDriver.namesFile(request.output)
+
+        if single && generated.count > 1 {
+            let names = generated.map({ $0.name }).joined(separator: ", ")
+            errors.writeLine("error: \(generated.count) translation units were generated (\(names)), but '\(request.output)' names a single file. Pass a directory instead.")
+            return .UsageError
+        }
+
+        let directory = single ? CompileDriver.directoryOf(request.output) : request.output
+
+        do {
+            try CompileDriver.createDirectory(directory)
+
+            for unit in generated {
+                let path = single ? request.output : Path.join(request.output, unit.name + backend.fileExtension)
+
+                if let binary = unit.binary {
+                    try CompileDriver.writeBytes(path, binary)
+                } else {
+                    try CompileDriver.writeText(path, unit.code)
+                }
+
+                if request.verbose {
+                    output.writeLine(path)
+                }
+
+                // A binary target's readable form is worth keeping around;
+                // there is nothing to look at in the .spv itself.
+                if request.emitListing && unit.isBinary {
+                    let listing = CompileDriver.changeExtension(path, ".spvasm")
+                    try CompileDriver.writeText(listing, unit.code)
+
+                    if request.verbose {
+                        output.writeLine(listing)
+                    }
+                }
+            }
+
+            if request.emitEffect {
+                let sources = compilation.syntaxTrees.map({ $0.text?.text ?? "" })
+
+                for shader in irModule.shaders {
+                    let path = single ? CompileDriver.changeExtension(request.output, ".rvnfx") : Path.join(request.output, shader.name + ".rvnfx")
+
+                    // The backend names each unit "<shader>.<stage>", which is
+                    // how a unit is attributed back to its shader.
+                    let units = generated.filter({ $0.name.hasPrefix(shader.name + ".") })
+
+                    let compiled = CompiledEffect.create(shader.name, request.target, units, ReflectionBuilder.describe(shader, compilation.usedPermutationKeys), permutations, sources)
+
+                    try CompileDriver.attempt({ try CompiledEffectWriter.writeFile(path, compiled) })
+
+                    if request.verbose {
+                        output.writeLine(path)
+                    }
+                }
+            }
+
+            if request.emitReflection {
+                for shader in irModule.shaders {
+                    let path = single ? CompileDriver.changeExtension(request.output, ".reflect.json") : Path.join(request.output, shader.name + ".reflect.json")
+
+                    // Indented, with enums as names, nulls written, and LF on
+                    // every host: C#'s options for this file. A `.reflect.json`
+                    // is committed and compared byte for byte, so the line
+                    // ending is load-bearing.
+                    let reflection = ReflectionBuilder.describe(shader, compilation.usedPermutationKeys)
+                    try CompileDriver.writeText(path, ReflectionJson.text(reflection, indented: true))
+
+                    if request.verbose {
+                        output.writeLine(path)
+                    }
+                }
+            }
+
+            if request.emitIr {
+                let path = single ? CompileDriver.changeExtension(request.output, ".ir") : Path.join(request.output, CompileDriver.assemblyName(request) + ".ir")
+
+                try CompileDriver.writeText(path, IrPrinter.print(irModule))
+
+                if request.verbose {
+                    output.writeLine(path)
+                }
+            }
+        } catch {
+            errors.writeLine("error: could not write output: \(error.message)")
+            return .UsageError
+        }
+
+        return .Success
+    }
+
+    // Reports the diagnostics a bag has grown since it was last read.
+    // GAP: textwriter-name-clash
+    static fn reportNew<Failure: Sable.Core.TextWriter>(_ bag: DiagnosticBag, _ seen: inout Int, _ errors: inout Failure, _ formatting: DiagnosticFormatterOptions) -> Bool {
+        let all = bag.toArray()
+        let fresh = all[seen...].toArray()
+        seen = all.count
+        return CompileDriver.report(fresh, &errors, formatting)
+    }
+
+    // Reports every diagnostic above hidden and answers whether any was an
+    // error.
+    // GAP: textwriter-name-clash
+    static fn report<Failure: Sable.Core.TextWriter>(_ diagnostics: Diagnostic[:], _ errors: inout Failure, _ formatting: DiagnosticFormatterOptions) -> Bool {
+        var count = 0
+        for diagnostic in diagnostics {
+            if diagnostic.severity > .Hidden {
+                errors.write(DiagnosticFormatter.format(diagnostic, formatting))
+                errors.write("\n")
+                if diagnostic.isError {
+                    count += 1
+                }
+            }
+        }
+
+        if count > 0 {
+            errors.writeLine("error: compilation failed with \(count) error\(count == 1 ? "" : "s")")
+        }
+
+        return count > 0
+    }
+
+    // The compilation's name, taken from the first input file.
+    static fn assemblyName(_ request: CompileRequest) -> String {
+        let name = Path.fileName(Path.withoutExtension(request.inputs[0]))
+        return name.isEmpty ? "Shaders" : name
+    }
+
+    // Whether the path names a file: it has an extension (C#'s
+    // `Path.GetExtension(path).Length > 0`).
+    static fn namesFile(_ path: String) -> Bool {
+        return !(Path.extension(path) ?? "").isEmpty
+    }
+
+    // The directory a file's path is in, "" for a bare name (C#'s
+    // `Path.GetDirectoryName`).
+    static fn directoryOf(_ path: String) -> String {
+        if let parent = FilePath(path).parent {
+            return "\(parent)"
+        }
+        return ""
+    }
+
+    // The path with its last extension replaced (C#'s `Path.ChangeExtension`).
+    static fn changeExtension(_ path: String, _ newExtension: String) -> String {
+        return Path.withoutExtension(path) + newExtension
+    }
+
+    // File.ReadAllText's: a UTF-8 byte order mark is not part of the text.
+    static fn withoutByteOrderMark(_ text: String) -> String {
+        return text.hasPrefix("\u{FEFF}") ? text.trimmingPrefix("\u{FEFF}") : text
+    }
+
+    static fn ordinalLess(_ a: String, _ b: String) -> Bool {
+        let x = a.utf8
+        let y = b.utf8
+        var i = 0
+        while i < x.count && i < y.count {
+            if x[i] != y[i] {
+                return x[i] < y[i]
+            }
+            i += 1
+        }
+        return x.count < y.count
+    }
+
+    static fn createDirectory(_ directory: String) throws(WriteFailure) {
+        if directory.isEmpty || Directory.exists(directory) {
+            return
+        }
+        do {
+            try Directory.create(directory, recursive: true)
+        } catch {
+            throw WriteFailure(error.description())
+        }
+    }
+
+    static fn writeText(_ path: String, _ text: String) throws(WriteFailure) {
+        do {
+            try File.write(path, text)
+        } catch {
+            throw WriteFailure(error.description())
+        }
+    }
+
+    static fn writeBytes(_ path: String, _ bytes: U8[:]) throws(WriteFailure) {
+        do {
+            try File.writeBytes(path, bytes)
+        } catch {
+            throw WriteFailure(error.description())
+        }
+    }
+
+    static fn attempt(_ body: () throws(ArtefactError) -> Void) throws(WriteFailure) {
+        do {
+            try body()
+        } catch {
+            throw WriteFailure(error.message)
+        }
+    }
+}
+
+// Why an output could not be written: C#'s IOException, its message.
+@derive(Debug)
+struct WriteFailure: Error {
+    let message: String
+
+    init(_ message: String) {
+        self.message = message
+    }
+}

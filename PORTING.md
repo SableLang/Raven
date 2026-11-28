@@ -11,7 +11,7 @@ conventions, the state of every C# file, and what Sable lacks. Each phase extend
 | 3 | IR and lowering (`IR/`, `Lowering/`, `CodeGen/CallGraph`, `Reflection/ShaderLayout`) | done (linking referenced libraries came with phase 5; the tests that generate code, reflect or link were ported in their phases) |
 | 4 | SPIR-V and GLSL code generation (`CodeGen/`), and the reflection plans they read (`BindingPlan`, `StreamPlan`, `StageInterface`) | done (the tests that also reflect, build or reference a library were ported in phase 5) |
 | 5 | Reflection and artefacts (`Reflection/`, `Artefacts/`), references (`RavenReference`, `Symbols/Metadata/`, linking) | done |
-| 6 | Command line and transpiler (`Vixen.Raven.Cli`, `Vixen.Raven.Transpile`) | the transpiler done (`Raven.Transpile`, the `essl` target); the command line in progress |
+| 6 | Command line and transpiler (`Vixen.Raven.Cli`, `Vixen.Raven.Transpile`) | the command line done (`Raven.Cli`, the `raven` executable); the transpiler (the `essl` target) ported apart, and merged with it |
 
 The C# source is the Vixen checkout at commit `7d70c4fc` (2026-11-16); the snapshots in
 `tests/snapshots/` were written from it.
@@ -28,6 +28,7 @@ Raven.Text  ←  Raven.Diagnostics  ←  Raven.Syntax  ←  Raven.Parsing  ←  
                                                                                   Raven.IR, Raven.Reflection  ←  Raven.CodeGen  ←  Raven.CodeGen.Glsl, Raven.CodeGen.Spirv  ←  Raven.CodeGen.Targets
 Raven.Json  ←  Raven.Binding                               Raven.Lowering, Raven.Reflection, Raven.CodeGen  ←  Raven.Artefacts
                                                                                   Raven.CodeGen.Targets, Raven.IR  ←  Raven.Transpile
+                                                          Raven.Artefacts, Raven.CodeGen.Targets  ←  Raven.Cli  ←  src/bin/raven.sb (the executable)
 ```
 
 | Module | What | C# |
@@ -46,6 +47,7 @@ Raven.Json  ←  Raven.Binding                               Raven.Lowering, Rav
 | `Raven.CodeGen.Targets` | `TargetBackends`, the table of backends by name: a module of its own, as it names both backends and each imports `Raven.CodeGen` | `ITargetBackend.cs`'s `TargetBackends` |
 | `Raven.Transpile` | `EsslBackend` (the `essl` target, registered into `TargetBackends` by `EsslBackend.register()`), `SpirvCrossTranspiler` (SPIRV-Cross's C API bound at run time with Sable.Interop's `DynamicLibrary`) and `SpirvCrossError`, `GlslDialect`, `CombinedSampler`, `TranspiledShader` (phase 6). No module before it names it, as no C# project before `Vixen.Raven.Transpile` did | `Vixen.Raven.Transpile` |
 | `Raven.Lowering` | `Lowerer` (in parts: `+Types`, `+Statements`, `+Expressions`, `+Inheritance`, `+Stages`, `+Linking`), `Monomorphiser`, `ImportPruner`, `LoweringResult`, `LibraryIrCodec` (`LibraryIrEncoder`, `LibraryIrDecoder`, `IrNames`), and the compilation's entry points (`Compilation+Lowering.sb`) | `Lowering/`, `Artefacts/LibraryIrCodec.cs` |
+| `Raven.Cli` | `ExitCode`, `CompileRequest`, `CompileDriver` (console-free: it writes to two `TextWriter`s), `RavenCommand` (the `raven compile` command line on Sable.CommandLine's `ArgumentParser`) (phase 6) | `Vixen.Raven.Cli` |
 | `Raven.Binding` | The symbols (`Symbols/`: the hierarchy, built-in types, intrinsics, conversions, source symbols and their checks in `Symbols/Source/`, the symbols read from a library in `Symbols/Metadata/`), the binder and bound trees (`Binding/`), `Compilation` (with its references), `RavenReference`, `SemanticModel`, `SymbolInfo`/`TypeInfo`, `PermutationValues`, `ComposeBindings`, `GlslBuiltIns`'s names, and the library artefact's model and format (`Artefacts/`: `CompiledLibrary`, `LibraryIr`, `CompiledLibraryFormat`, `ArtefactError`) | `Vixen.Raven/Symbols`, `Binding`, `Compilation.cs`, `SemanticModel.cs`, `SymbolInfo.cs`, `PermutationValues.cs`, `ComposeBindings.cs`, `CodeGen/Glsl/GlslBuiltIns.cs` (the set) |
 
 C#'s `Artefacts/` is split over three modules by the cycle it was in: `Symbols/Metadata/` (in
@@ -56,12 +58,11 @@ codec that maps them to the IR is in Raven.Lowering, which links with it; `Libra
 the lowering and `CompiledEffect` the reflection and the backends' units, so they are in a module
 after both, Raven.Artefacts.
 
-The plan for phase 6:
-
-| Module | C# |
-|---|---|
-| executable target | `Vixen.Raven.Cli` (an `.executable` in `package.sb`), which calls `EsslBackend.register()` at its start |
-| `Raven.Transpile` | `Vixen.Raven.Transpile` (done) |
+The executable is `src/bin/raven.sb` (`module Main`), the target `.executable("raven", path:
+"src/bin/raven.sb")` in `package.sb`; a package's library leaves `src/bin/` out, so the library is
+still every module under `src/`. Its `main` runs `RavenCommand.run` on the process's arguments,
+environment and standard streams and exits with the status. `sable build` writes
+`target/dev/raven`, `sable build --release` `target/release/raven`.
 
 Data:
 
@@ -99,6 +100,7 @@ SABLE_CHECK_SHARED=1 nice $SABLE test
 RAVEN_SPIRV_CROSS=.../libspirv-cross.dylib nice $SABLE test   # the essl tests need SPIRV-Cross's C library (else they skip)
 nice $SABLE test --coverage   # lines and branches of src/
 nice $SABLE fmt src tests     # format; --check to check
+nice $SABLE build             # the raven executable: target/dev/raven (--release: target/release/raven)
 tools/snapshots/make-snapshots.sh   # write tests/snapshots/ again from the C# compiler (trees, IR, GLSL, SPIR-V, artefacts)
 ```
 
@@ -350,6 +352,28 @@ Deliberate, and each tested:
   `glslangValidator` a test that runs it skips with the reason, as phase 4's do; C# failed
   (`theOracleIsInstalledSoThisFileMeansSomething` skips too).
 - `CombinedSampler.isFetch` (the pair has no sampler) is new; C# compared `Sampler.Length == 0`.
+- **Phase 6.** The command line is parsed by Sable.CommandLine's `ArgumentParser`, not
+  System.CommandLine, so what is said of a bad command line is its: `error: '<input>' is
+  required`, `error: 'metal' is not a value of '--target': it is one of glsl, spirv`, then the
+  usage and `For more information, try '--help'.`, all to the error writer, and the status 2 as in
+  C# (`CliTests.aBadCommandLineIsAUsageError`); `--help` is ArgumentParser's help, written to the
+  output, status 0 (`helpIsWrittenToTheOutputAndSucceeds`). Everything `CompileDriver` says, and
+  every status, is C#'s: checked by running both executables on 21 command lines (every option,
+  every error path) and comparing the statuses, both streams and every file written, byte for
+  byte; all the same, but for the directory in .NET's full path of a missing reference (below).
+- An option given more than once is given as `-D A -D B`; System.CommandLine's
+  `AllowMultipleArgumentsPerToken` also took `-D A B`, which ArgumentParser does not (it would make
+  the positionals ambiguous). `--target`'s values are checked by ArgumentParser's `choices`, read
+  from `TargetBackends.names` as the parser is made, as C#'s `AcceptOnlyFromAmong` was.
+- The writers are Sable.Core's `TextWriter` (a `String` in the tests, `StandardOutput` and
+  `StandardError` in `main`), passed `inout`, where C# took `TextWriter` objects.
+  `RavenCommand.run` takes the environment and whether the error stream is a terminal, so the
+  colour rule (`colorIsWelcome`: a terminal, NO_COLOR unset or empty, TERM not `dumb`; never with
+  `--no-color`) is tested without a terminal (`colourIsUsedOnlyWhereItIsWelcome`).
+- A file that cannot be read or written is reported with Sable.IO's description of the error
+  (`'<path>' may not be used so`), where C# printed .NET's exception message; a missing reference
+  is .NET's `Could not find file '<full path>'.` (phase 5's message now names the full path, as
+  .NET's does). An input's UTF-8 byte order mark is dropped, as `File.ReadAllText` dropped it.
 
 - **Phase 5.** `LibraryIr` (in Raven.Binding, by the cycle above) holds Raven.IR's
   `IrTypeKind`, `IrTextureDimension`, `IrUnaryOp`, `IrBinaryOp`, `IrConversionKind` and
@@ -519,6 +543,13 @@ command line and the transpiler.
 | `CrossCompilerRequirement` | `tests/Raven.Transpile/CrossCompilerRequirement.sb` (`requireSpirvCross()`) | ported |
 | `EsslOracle` | `tests/Raven.Transpile/EsslOracle.sb` (`validator()`, `validate`), over `ReferenceTools` | ported |
 | — | `tests/Raven.Transpile/EsslSnapshotTests.sb` | new: the C# essl target as oracle (the essl snapshots) |
+### Vixen.Raven.Cli
+
+| C# file | Sable | State |
+|---|---|---|
+| `ExitCode.cs`, `CompileRequest.cs`, `CompileDriver.cs`, `RavenCommand.cs` | `src/Raven.Cli/` of the same names | ported (phase 6; the ESSL registration waits for the transpiler: one marked line in `RavenCommand.create`) |
+| `Program.cs` | `src/bin/raven.sb` | ported |
+| `Vixen.Raven.Cli.csproj` | `package.sb`'s `targets:` | ported |
 
 ### Vixen.Core.Syntax
 
@@ -576,7 +607,8 @@ command line and the transpiler.
 | `ReflectionTests`, `LibraryReflectionTests` | `tests/Raven.Reflection/` of the same names (`ReflectionTestSupport.sb` what they share) | ported, every test (29, 5); LibraryReflectionTests compares every `Library/**/*.reflect.json` |
 | `CompiledEffectTests`, `CompiledLibraryTests` | `tests/Raven.Artefacts/` of the same names (`ArtefactTestSupport.sb` what they share) | ported, every test (18 and 2 new; 24 and 4 new, of the departures) |
 | — | `tests/Raven.Artefacts/ReflectionSnapshotTests.sb`, `LibrarySnapshotTests.sb` | new: the C# reflection and artefact writers as oracle (the artefact snapshots) |
-| `CliTests`, `LibraryCompileWorkTests` | — | not yet (phase 6: the command line; LibraryCompileWorkTests counts the library's lowering work against its parse, with the command-line tests) |
+| `CliTests` | `tests/Raven.Cli/CliTests.sb` | ported (phase 6), every test but `The_essl_target_is_registered_and_writes_gles`, which comes with the transpiler; in process through `RavenCommand.run` and `CompileDriver.run` with strings for the writers, each in its own temporary directory; and 7 new: the colour rule, every option reaching the request, `--help`, `--shader`, `--capabilities` and a bad define, a named file's effect, reflection and IR, and `theBuiltExecutableRunsTheCommand`, which runs `target/<profile>/raven` as a child process and skips, saying so, when it is not built or is older than `src/` (`sable test` does not build it) |
+| `LibraryCompileWorkTests` | `tests/Raven.Cli/LibraryCompileWorkTests.sb` | ported (phase 6), both tests: SSA values against green nodes (each counted once, by identity), never time. The library here is 28 485 values against 210 379 nodes, 0.135 a node (C#'s comment said 28 276 against 184 915 when it was written; the trees here have more nodes for the same text, a list slot always being a list, conventions above) |
 
 The C# tests use `Vixen.Fuzz`'s raven target, which is not ported; its findings are rows of the
 tests above.
@@ -1006,6 +1038,39 @@ error[S7000]: SIL lowering does not handle an error of type Main.Inner converted
 Used: `src/Raven.Transpile/SpirvCrossTranspiler.sb`, `SpirvCross.load()` (marked): `catch`, with
 the implicit `error`. Undo: `catch let error`.
 
+### `textwriter-name-clash`
+
+Sable.IO declares a struct `TextWriter<Inner: Writer>` (text over a byte `Writer`), and Sable.Core
+the protocol `TextWriter` that `String`, `StandardOutput` and `StandardError` conform to. With
+Sable.IO imported, `TextWriter` is the struct, and the protocol must be named by its module: two
+spellings for one name, and the commoner one hidden.
+
+```sable
+module Main
+
+import Sable.IO
+
+fn log<W: TextWriter>(_ w: inout W) {
+    w.write("x")
+}
+
+fn main() {
+    var s = ""
+    log(&s)
+    print(s)
+}
+```
+
+```
+error[S3002]: 'TextWriter' takes 1 type argument(s)
+error[S2002]: 'W' has no member named 'write'
+```
+
+Used (phase 6): `Sable.Core.TextWriter`, written out, in every generic signature that takes the
+writers: `src/Raven.Cli/CompileDriver.sb` (`run`, `writeLibrary`, `write`, `reportNew`, `report`)
+and `src/Raven.Cli/RavenCommand.sb` (`run`), each marked. Undo: `TextWriter` once Sable.IO's struct
+has another name.
+
 ### Not gaps
 
 - `T[>..]` has no `insert(_:at:)` or `remove(at:)` by design: a grow-only array grows
@@ -1032,6 +1097,14 @@ the implicit `error`. Undo: `catch let error`.
   (`Vixen.Raven.Cli`, `CliTests`' `The_essl_target_is_registered_and_writes_gles`) is another
   agent's; it calls `EsslBackend.register()`.
 - Phase 1 has no executable: the command line is phase 6.
+- Phase 6, the command line: ported apart from the transpiler, whose `essl` target is registered
+  in `RavenCommand.create` at the line marked `// phase 6 merge: EsslBackend.register()`, with
+  CliTests' `The_essl_target_is_registered_and_writes_gles`, at the merge. Tested on macOS only, in
+  the three modes and with `--doc`; the colour output was checked by `colourIsUsedOnlyWhereItIsWelcome`
+  (in process) and not on a real terminal; the Windows path of the executable (`raven.exe`) was not
+  run. The comparison with the C# executable was run by hand (the C# CLI built with
+  `--artifacts-path` outside the Vixen checkout), not as a test: it needs `dotnet` and Vixen.
+  `CliTests.theBuiltExecutableRunsTheCommand` runs only after a `sable build`.
 - Phase 5: the reflection and effect half and the library half were ported by two agents in
   parallel from a common brief and merged; checked by running the tests and against the C#
   compiler by the artefact snapshots (all match), not each test read against its C# by a second

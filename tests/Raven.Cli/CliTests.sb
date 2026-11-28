@@ -1,0 +1,598 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module CliTests
+
+// Vixen's CliTests: the compiler as a command line. Each test has its own
+// scratch directory, removed with it, so the files written are real files,
+// as they are in anger; the command runs in process through RavenCommand
+// and CompileDriver with strings for its two writers, as C# ran it with
+// StringWriters. The last test runs the built `raven` executable itself.
+
+import CrossCompilerRequirement
+import Raven.Cli
+import Sable.CommandLine
+import Sable.IO
+import Sable.Process
+import Sable.Testing
+import Sable.Time
+
+// The fixture, by its path from the package's root, where the tests run.
+let lambert = "tests/fixtures/lambert.rvn"
+
+// A test's directory and what the command wrote to its two writers.
+final class Scratch {
+    let directory: TempDirectory
+    var output: String = ""
+    var errors: String = ""
+
+    init() {
+        directory = try! Temp.directory(startingWith: "raven-cli-")
+    }
+
+    // The directory's path.
+    var root: String => "\(directory.path)"
+
+    // A path inside the directory; "" is the directory itself.
+    fn at(_ relative: String) -> String {
+        return relative.isEmpty ? root : Path.join(root, relative)
+    }
+
+    // Writes a source file into the directory, and answers its path.
+    fn write(_ name: String, _ source: String) -> String {
+        let path = at(name)
+        try! File.write(path, source)
+        return path
+    }
+
+    // The command line run as `raven` runs it; a bad one is 2.
+    fn invoke(_ arguments: String[>..]) -> Int {
+        return RavenCommand.run(arguments, &output, &errors)
+    }
+
+    fn read(_ relative: String) -> String {
+        return try! File.read(at(relative))
+    }
+
+    // The files directly in the directory whose names end so.
+    fn files(endingWith suffix: String) -> String[>..] {
+        return (try! Directory.list(root)).filter({ $0.hasSuffix(suffix) })
+    }
+
+    fn remove() {
+        try! directory.remove()
+    }
+}
+
+fn occurrences(_ text: String, _ value: String) -> Int {
+    return text.split(value).count - 1
+}
+
+fn expectContains(_ text: String, _ piece: String, file: String = #file, line: Int = #line) {
+    expect(text.contains(piece), "expected to find \(piece) in:\n\(text)", file: file, line: line)
+}
+
+// Whether the command line is refused by the parser, before anything runs.
+fn refused(_ arguments: String[>..]) -> Bool {
+    do {
+        _ = try RavenCommand.create().parse(arguments)
+        return false
+    } catch {
+        return error.exitCode == 2
+    }
+}
+
+@test
+fn theDocumentedInvocationWorksFrontToBack() {
+    // Exactly what the README says: raven compile --target glsl <input> <output>
+    let scratch = Scratch()
+    let exitCode = scratch.invoke(["compile", "--target", "glsl", lambert, scratch.at("")])
+
+    assertEqual(exitCode, 0)
+    expect(File.exists(scratch.at("Lambert.vert.glsl")))
+    expect(File.exists(scratch.at("Lambert.frag.glsl")))
+    expect(scratch.read("Lambert.vert.glsl").hasPrefix("#version 450"))
+    scratch.remove()
+}
+
+// `--target essl` reaches Raven.Transpile and writes GLSL ES. The only test
+// that proves the ESSL backend is reachable at all: it is in TargetBackends
+// only because RavenCommand.create registers it. The version line is the
+// assertion, as essl and glsl both write `.glsl`. Skipped, with the loader's
+// reason, where SPIRV-Cross's library does not load (CrossCompilerRequirement).
+@test
+fn theEsslTargetIsRegisteredAndWritesGles() throws {
+    try requireSpirvCross()
+    let scratch = Scratch()
+    assertEqual(scratch.invoke(["compile", "--target", "essl", lambert, scratch.at("")]), 0)
+
+    expect(scratch.read("Lambert.vert.glsl").hasPrefix("#version 300 es"))
+    expect(scratch.read("Lambert.frag.glsl").hasPrefix("#version 300 es"))
+    scratch.remove()
+}
+
+@test
+fn glslIsTheDefaultTarget() {
+    let scratch = Scratch()
+    assertEqual(scratch.invoke(["compile", lambert, scratch.at("")]), 0)
+    expect(File.exists(scratch.at("Lambert.frag.glsl")))
+    scratch.remove()
+}
+
+@test
+fn nothingIsSaidOnSuccessUnlessAsked() {
+    let scratch = Scratch()
+    _ = scratch.invoke(["compile", lambert, scratch.at("")])
+    assertEqual(scratch.output, "")
+
+    var verbose = ""
+    var errors = ""
+    _ = RavenCommand.run(["compile", lambert, scratch.at("verbose"), "--verbose"], &verbose, &errors)
+
+    expectContains(verbose, "Lambert.vert.glsl")
+    expectContains(verbose, "Lambert.frag.glsl")
+    scratch.remove()
+}
+
+@test
+fn aSingleStageShaderCanBeWrittenToANamedFile() {
+    let scratch = Scratch()
+    let input = scratch.write("one.rvn", """
+        package A
+
+        shader One {
+            [FragmentShader]
+            func Fragment(): float4 {
+                return float4(1, 1, 1, 1)
+            }
+        }
+
+        """)
+
+    assertEqual(scratch.invoke(["compile", input, scratch.at("one.frag.glsl")]), 0)
+    expectContains(scratch.read("one.frag.glsl"), "#version 450")
+    scratch.remove()
+}
+
+@test
+fn aNamedFileCannotHoldMoreThanOneStage() {
+    // Two stages need two files, and guessing a second name would be worse
+    // than saying so.
+    let scratch = Scratch()
+    assertEqual(scratch.invoke(["compile", lambert, scratch.at("everything.glsl")]), 2)
+    expectContains(scratch.errors, "names a single file")
+    expect(!File.exists(scratch.at("everything.glsl")))
+    scratch.remove()
+}
+
+@test
+fn theOutputDirectoryIsCreatedIfItIsMissing() {
+    let scratch = Scratch()
+    assertEqual(scratch.invoke(["compile", lambert, scratch.at("nested/deeper")]), 0)
+    expect(File.exists(scratch.at("nested/deeper/Lambert.vert.glsl")))
+    scratch.remove()
+}
+
+@test
+fn emitIrWritesTheDumpAlongside() {
+    let scratch = Scratch()
+    assertEqual(scratch.invoke(["compile", lambert, scratch.at(""), "--emit-ir"]), 0)
+
+    let ir = scratch.read("lambert.ir")
+    expectContains(ir, "shader Lambert")
+    scratch.remove()
+}
+
+@test
+fn aSemanticErrorIsRenderedWithItsSourceAndFailsTheRun() {
+    let scratch = Scratch()
+    let input = scratch.write("bad.rvn", """
+        package A
+
+        shader S {
+            [FragmentShader]
+            func Fragment(): float4 {
+                return float4(missing, 0, 0, 1)
+            }
+        }
+
+        """)
+
+    assertEqual(scratch.invoke(["compile", input, scratch.at("")]), 1)
+
+    let reported = scratch.errors
+    expectContains(reported, "bad.rvn(6,23): error RVN2010")
+    expectContains(reported, "return float4(missing, 0, 0, 1)")
+    expectContains(reported, "^^^^^^^")
+    expectContains(reported, "compilation failed with 1 error")
+
+    // Nothing half-written.
+    expect(scratch.files(endingWith: ".glsl").isEmpty)
+    scratch.remove()
+}
+
+@test
+fn aSyntaxErrorStopsBeforeTheBinderCanPileOn() {
+    let scratch = Scratch()
+    let input = scratch.write("syntax.rvn", "package A\n\nshader S {\n    func F(: float {\n}\n")
+
+    assertEqual(scratch.invoke(["compile", input, scratch.at("")]), 1)
+
+    let reported = scratch.errors
+    expectContains(reported, "RVN1001")
+    expect(!reported.contains("RVN2"), reported)
+    scratch.remove()
+}
+
+@test
+fn anInformationalDiagnosticIsReportedOnceAndDoesNotFailTheRun() {
+    // The shader gives a binding a default; a descriptor-backed variable
+    // cannot carry one, so it stays host-side data and SPIR-V says so, once,
+    // however many stages come out of the shader.
+    let scratch = Scratch()
+    assertEqual(scratch.invoke(["compile", "-t", "spirv", lambert, scratch.at("")]), 0)
+
+    let reported = scratch.errors
+    expectContains(reported, "info RVN4003")
+    assertEqual(occurrences(reported, "RVN4003"), 1)
+    scratch.remove()
+}
+
+@test
+fn aBinaryTargetWritesBytesAndCanWriteItsListingToo() {
+    let scratch = Scratch()
+    assertEqual(scratch.invoke(["compile", "-t", "spirv", lambert, scratch.at(""), "--emit-listing"]), 0)
+
+    let binary = try! File.readBytes(scratch.at("Lambert.frag.spv"))
+    assertEqual(binary[0], 0x03)
+    assertEqual(binary[1], 0x02)
+    assertEqual(binary[2], 0x23)
+    assertEqual(binary[3], 0x07)
+
+    // The listing is a separate file, because the .spv itself is unreadable.
+    expect(scratch.read("Lambert.frag.spvasm").hasPrefix("; SPIR-V"))
+    scratch.remove()
+}
+
+@test
+fn aMissingInputIsAUsageErrorNotACompilationFailure() {
+    let scratch = Scratch()
+    assertEqual(scratch.invoke(["compile", scratch.at("nothing.rvn"), scratch.at("")]), 2)
+    expectContains(scratch.errors, "input file not found")
+    scratch.remove()
+}
+
+@test
+fn anUnknownTargetIsRejectedAndTheKnownOnesAreListed() {
+    let scratch = Scratch()
+    let code = CompileDriver.run(CompileRequest(inputs: [lambert], output: scratch.at(""), target: "hlsl"), &scratch.output, &scratch.errors)
+
+    assertEqual(code, ExitCode.UsageError)
+    expectContains(scratch.errors, "unknown target 'hlsl'")
+    expectContains(scratch.errors, "glsl")
+    scratch.remove()
+}
+
+@test
+fn aBadCommandLineIsAUsageError() {
+    // No arguments, a missing output, and a target that does not exist:
+    // each is caught by the parser, so `raven` never starts compiling.
+    let scratch = Scratch()
+    expect(refused(["compile"]))
+    expect(refused(["compile", lambert]))
+    expect(refused(["compile", "-t", "metal", lambert, scratch.at("")]))
+
+    assertEqual(scratch.invoke(["compile", "-t", "metal", lambert, scratch.at("")]), 2)
+    // The error, then the usage, as System.CommandLine said both.
+    expect(scratch.errors.hasPrefix("error: 'metal' is not a value of '--target'"), scratch.errors)
+    expectContains(scratch.errors, "Usage: raven compile [options] <input> <output>")
+    expect(scratch.files(endingWith: ".glsl").isEmpty)
+    scratch.remove()
+}
+
+@test
+fn aShaderWithNoEntryPointGeneratesNothingAndSaysSo() {
+    let scratch = Scratch()
+    let input = scratch.write("empty.rvn", """
+        package A
+
+        shader S {
+            var tint: float4
+        }
+
+        """)
+
+    assertEqual(scratch.invoke(["compile", input, scratch.at("")]), 1)
+    expectContains(scratch.errors, "no entry points")
+    scratch.remove()
+}
+
+/// A library is written, then referenced: the two halves of `.rvnlib`
+/// driven the way a build does it.
+@test
+fn aLibraryIsWrittenAndThenReferenced() {
+    let scratch = Scratch()
+    let library = scratch.write("math.rvn", """
+        package Core
+
+        struct MathHelpers {
+            static func Saturate(x: float): float {
+                return min(max(x, 0f), 1f)
+            }
+        }
+
+        """)
+
+    assertEqual(scratch.invoke(["compile", library, scratch.at("Math.rvnlib"), "--emit-library"]), 0)
+    expect(File.exists(scratch.at("Math.rvnlib")))
+
+    let consumer = scratch.write("lit.rvn", """
+        package App
+
+        import Core
+
+        shader Lit {
+            var amount: float
+
+            [FragmentShader]
+            func Shade(): float4 {
+                val c = MathHelpers.Saturate(amount)
+                return float4(c, c, c, 1f)
+            }
+        }
+
+        """)
+
+    assertEqual(scratch.invoke(["compile", consumer, scratch.at("out"), "--reference", scratch.at("Math.rvnlib")]), 0)
+
+    // The library's body, linked in and emitted as an ordinary function.
+    let glsl = scratch.read(Path.join("out", "Lit.frag.glsl"))
+    expectContains(glsl, "float Saturate(float x)")
+    expectContains(glsl, "Saturate(_0)")
+    scratch.remove()
+}
+
+/// An output path with no extension is a directory, and the file is named
+/// after the library.
+@test
+fn aLibraryOutputDirectoryIsNamedAfterTheLibrary() {
+    let scratch = Scratch()
+    let library = scratch.write("math.rvn", """
+        package Core
+
+        struct M {
+            static func Twice(x: float): float {
+                return x * 2f
+            }
+        }
+
+        """)
+
+    assertEqual(scratch.invoke(["compile", library, scratch.at("libs"), "--emit-library"]), 0)
+    expect(File.exists(scratch.at(Path.join("libs", "math.rvnlib"))))
+    scratch.remove()
+}
+
+/// A reference that is not a library is a usage error, named for what was
+/// wrong with it.
+@test
+fn aReferenceThatIsNotALibraryIsRejected() {
+    let scratch = Scratch()
+    assertEqual(scratch.invoke(["compile", lambert, scratch.at(""), "--reference", lambert]), 2)
+    expectContains(scratch.errors, "magic number does not match")
+    scratch.remove()
+}
+
+/// A library whose body reads a shader binding fails the build, where the
+/// library's author can see it, rather than being exported to fail in every
+/// consumer.
+@test
+fn aLibraryThatCannotExportABodyFails() {
+    let scratch = Scratch()
+    let library = scratch.write("leaky.rvn", """
+        package Leaky
+
+        shader Fog {
+            var density: float
+
+            func Density(): float {
+                return density
+            }
+        }
+
+        """)
+
+    assertEqual(scratch.invoke(["compile", library, scratch.at("Leaky.rvnlib"), "--emit-library"]), 1)
+    expectContains(scratch.errors, "RVN5001")
+    expect(!File.exists(scratch.at("Leaky.rvnlib")))
+    scratch.remove()
+}
+
+/// A `.reflect.json` is LF on every host, because a check compares the
+/// committed file to this output byte for byte and git stores it as LF.
+/// (C#'s could only go red on Windows; DotNetJson writes `\n` everywhere.)
+@test
+fn emittedReflectionHasNoCarriageReturnOnAnyHost() {
+    let scratch = Scratch()
+    assertEqual(scratch.invoke(["compile", lambert, scratch.at(""), "--emit-reflection"]), 0)
+
+    let reflections = scratch.files(endingWith: ".reflect.json")
+    require(!reflections.isEmpty)
+
+    for reflection in reflections {
+        let bytes = try! File.readBytes(scratch.at(reflection))
+
+        // Indented, so a file with no line break at all would pass
+        // vacuously; it must have some.
+        expect(bytes.contains(0x0A))
+        expect(!bytes.contains(0x0D))
+    }
+    scratch.remove()
+}
+
+// ---- Not in the C# ---------------------------------------------------------
+
+/// The colour rule: only for a terminal, never with NO_COLOR set or
+/// TERM=dumb, and never with `--no-color`.
+@test
+fn colourIsUsedOnlyWhereItIsWelcome() {
+    expect(RavenCommand.colorIsWelcome(errorIsTerminal: true, environment: ["TERM": "xterm-256color"]))
+    expect(!RavenCommand.colorIsWelcome(errorIsTerminal: false, environment: ["TERM": "xterm-256color"]))
+    expect(!RavenCommand.colorIsWelcome(errorIsTerminal: true, environment: ["NO_COLOR": "1"]))
+    expect(!RavenCommand.colorIsWelcome(errorIsTerminal: true, environment: ["TERM": "dumb"]))
+
+    let scratch = Scratch()
+    let input = scratch.write("bad.rvn", "package A\n\nshader S {\n    [FragmentShader]\n    func Fragment(): float4 {\n        return float4(missing, 0, 0, 1)\n    }\n}\n")
+
+    _ = RavenCommand.run(["compile", input, scratch.at("")], &scratch.output, &scratch.errors, environment: ["TERM": "xterm"], errorIsTerminal: true)
+    expectContains(scratch.errors, "\u{1B}[")
+
+    var plain = ""
+    _ = RavenCommand.run(["compile", input, scratch.at(""), "--no-color"], &scratch.output, &plain, environment: ["TERM": "xterm"], errorIsTerminal: true)
+    expect(!plain.contains("\u{1B}["), plain)
+    expectContains(plain, "error RVN2010")
+    scratch.remove()
+}
+
+/// Every option of the C# command reaches the request.
+@test
+fn everyOptionReachesTheRequest() throws {
+    let parsed = try RavenCommand.create().parse([
+        "compile", "lit.rvn", "out", "-t", "spirv", "-D", "A", "--define", "B=2", "-C", "diffuse=Lambert", "--compose", "Lit.specular=Phong",
+        "-r", "a.rvnlib", "--reference", "b.rvnlib", "-s", "math.rvn", "--source", "color.rvn", "--shader", "Lit", "--shader", "Sky",
+        "--emit-library", "--emit-ir", "--emit-listing", "--emit-reflection", "--emit-effect", "--capabilities", "-v", "--no-color",
+    ])
+    let request = RavenCommand.request(parsed, useColor: true)
+
+    assertEqual(request.inputs, ["lit.rvn", "math.rvn", "color.rvn"])
+    assertEqual(request.output, "out")
+    assertEqual(request.target, "spirv")
+    assertEqual(request.defines, ["A", "B=2"])
+    assertEqual(request.composes, ["diffuse=Lambert", "Lit.specular=Phong"])
+    assertEqual(request.references, ["a.rvnlib", "b.rvnlib"])
+    assertEqual(request.shaders, ["Lit", "Sky"])
+    expect(request.emitLibrary && request.emitIr && request.emitListing && request.emitReflection && request.emitEffect)
+    expect(request.showCapabilities && request.verbose && !request.useColor)
+
+    let bare = RavenCommand.request(try RavenCommand.create().parse(["compile", "lit.rvn", "out"]), useColor: true)
+    expect(bare.target == "glsl" && bare.useColor && !bare.emitLibrary && !bare.verbose && bare.defines.isEmpty)
+}
+
+/// `--help` is help, not a bad command line: it is written to the output
+/// and the run ends with 0.
+@test
+fn helpIsWrittenToTheOutputAndSucceeds() {
+    let scratch = Scratch()
+    assertEqual(scratch.invoke(["compile", "--help"]), 0)
+    expectContains(scratch.output, "Compile shaders to a target language.")
+    for option in ["--target", "--define", "--compose", "--reference", "--source", "--shader", "--emit-library", "--emit-ir", "--emit-listing", "--emit-reflection", "--emit-effect", "--capabilities", "--verbose", "--no-color"] {
+        expectContains(scratch.output, option)
+    }
+    assertEqual(scratch.errors, "")
+
+    assertEqual(scratch.invoke([]), 2)
+    expectContains(scratch.errors, "Usage: raven [options] <command>")
+    scratch.remove()
+}
+
+/// `--shader` writes only the shaders it names, and one the compilation
+/// does not generate writes nothing and names those it does.
+@test
+fn shaderPicksWhatIsWritten() {
+    let scratch = Scratch()
+    assertEqual(scratch.invoke(["compile", lambert, scratch.at("kept"), "--shader", "Lambert"]), 0)
+    expect(File.exists(scratch.at("kept/Lambert.frag.glsl")))
+
+    assertEqual(scratch.invoke(["compile", lambert, scratch.at("none"), "--shader", "Sky"]), 2)
+    expectContains(scratch.errors, "error: --shader named Sky, and this compilation generates Lambert. Nothing was written.")
+    expect(!Directory.exists(scratch.at("none")))
+    scratch.remove()
+}
+
+/// `--capabilities` names what each shader requires, and a malformed
+/// `--define` is the caller's mistake.
+@test
+fn capabilitiesAreSaidAndAMalformedDefineIsAUsageError() {
+    let scratch = Scratch()
+    assertEqual(scratch.invoke(["compile", lambert, scratch.at(""), "--capabilities"]), 0)
+    assertEqual(scratch.output, "Lambert: no capabilities required\n")
+
+    assertEqual(scratch.invoke(["compile", lambert, scratch.at(""), "--define", "=1"]), 2)
+    expect(scratch.errors.hasPrefix("error: "), scratch.errors)
+    scratch.remove()
+}
+
+/// The effect and the reflection beside a named file take its name.
+@test
+fn aNamedFileNamesItsEffectReflectionAndIr() {
+    let scratch = Scratch()
+    let input = scratch.write("one.rvn", "package A\n\nshader One {\n    [FragmentShader]\n    func Fragment(): float4 {\n        return float4(1, 1, 1, 1)\n    }\n}\n")
+
+    assertEqual(scratch.invoke(["compile", "-t", "spirv", input, scratch.at("sub/one.frag.spv"), "--emit-effect", "--emit-reflection", "--emit-ir", "--emit-listing", "-v"]), 0)
+    for name in ["one.frag.spv", "one.frag.spvasm", "one.frag.rvnfx", "one.frag.reflect.json", "one.frag.ir"] {
+        expect(File.exists(scratch.at("sub/\(name)")), name)
+        expectContains(scratch.output, name)
+    }
+    scratch.remove()
+}
+
+/// The built `raven` executable, run as a child process: its arguments,
+/// its status and its streams. It is the package's executable target, which
+/// `sable test` does not build: a runner that has not run `sable build` (or
+/// whose build is older than the sources) skips, with the reason.
+@test
+fn theBuiltExecutableRunsTheCommand() async throws {
+    let executable = builtExecutable()
+    try skip(if: executable == none, "the raven executable is not built, or is older than src/: run `sable build` first")
+
+    let scratch = Scratch()
+    let fixture = "\(FilePath(lambert).absolute())"
+
+    let done = try await Command(executable!).arguments(["compile", "-t", "spirv", fixture, scratch.at("out"), "-v"]).output()
+    assertEqual(done.status.code, 0)
+    expectContains(done.output, "Lambert.frag.spv")
+    // Its error stream is not a terminal, so no colour.
+    expectContains(done.errors, "info RVN4003")
+    expect(!done.errors.contains("\u{1B}["), done.errors)
+    expect(File.exists(scratch.at("out/Lambert.vert.spv")))
+
+    let bad = try await Command(executable!).arguments(["compile", "-t", "metal", fixture, scratch.at("out")]).output()
+    assertEqual(bad.status.code, 2)
+    expectContains(bad.errors, "Usage: raven compile")
+    scratch.remove()
+}
+
+// The newest of target/<profile>/raven, if it is newer than every source
+// file of the package: by the files' times, never the clock.
+fn builtExecutable() -> String? {
+    var best: String? = none
+    var bestTime: UtcDateTime? = none
+    for profile in ["dev", "release"] {
+        for name in ["raven", "raven.exe"] {
+            let path = "target/\(profile)/\(name)"
+            if let metadata = try? File.metadata(path) {
+                if bestTime == none || bestTime < metadata.modified {
+                    best = path
+                    bestTime = metadata.modified
+                }
+            }
+        }
+    }
+    guard let found = best else {
+        return none
+    }
+    var options = WalkOptions()
+    options.sorted = true
+    do {
+        for try entry in try Directory.walk("src", options: options) {
+            if entry.isFile && entry.name.hasSuffix(".sb") {
+                if bestTime! < (try File.metadata(entry.path)).modified {
+                    return none
+                }
+            }
+        }
+    } catch {
+        return none
+    }
+    return "\(FilePath(found).absolute())"
+}
