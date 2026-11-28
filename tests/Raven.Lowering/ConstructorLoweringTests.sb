@@ -1,0 +1,115 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module ConstructorLoweringTests
+
+// The lowering half of ConstructorTests (the binding half is
+// tests/Raven.Binding/ConstructorTests.sb). A constructor is a function that
+// builds a value and returns it, with `self` as a local.
+//
+// C# asserted on the GLSL; what a constructor lowers to is lowering's, so
+// these assert the same on the IR (partial: the GLSL half, its names
+// (`Ray_init`) and aBindingDefaultIsTheWayToGiveAUniformAValue, which reads a
+// comment the GLSL backend writes, wait for phase 4).
+
+import Raven.IR
+import LoweringTestSupport
+import SemanticTestSupport
+import Sable.Testing
+
+let ray = """
+    struct Ray {
+        var origin: float3
+        var direction: float3
+    }
+    """
+
+/// <summary>
+///     It becomes an ordinary function returning the value it built — no allocation, and
+///     nothing that needs a lifetime.
+/// </summary>
+@test
+fn aDeclaredConstructorLowersToAFunctionReturningTheValue() {
+    let irModule = lower(
+        fragment(
+            """
+            struct Ray {
+                var origin: float3
+
+                init(o: float3) {
+                    origin = o
+                }
+            }
+            """,
+            "        val r = Ray(colour)\n        return float4(r.origin, 1)"
+        )
+    )
+
+    let initializer = printFunction(irModule, "Ray.init")
+    expectContains("func Ray.init($o : vec<f32,3>) : Ray", initializer)
+    expectContains("local !self : Ray", initializer)
+    expectContains("call Ray.init(", printFunction(irModule, "Fragment"))
+}
+
+/// <summary>
+///     A struct with no <c>init</c> is still constructible from its fields, which is what every
+///     target already does — GLSL generates the constructor, HLSL and WGSL spell it as an
+///     aggregate initialiser. Raven used to be stricter than all three.
+/// </summary>
+@test
+fn aStructWithNoConstructorIsBuiltFromItsFields() {
+    let irModule = lower(fragment(ray, "        val r = Ray(colour, colour)\n        return float4(r.origin, 1)"))
+
+    // Straight to a construct of the struct: no generated function in between.
+    let body = printFunction(irModule, "Fragment")
+    expectContains(": Ray", body)
+    expectContains("construct", body)
+    expectDoesNotContain("call", body)
+    expectEmpty(irModule.functions.filter({ $0.name.contains("init") }))
+}
+
+@test
+fn thePositionalFormConvertsEachArgumentToItsFieldType() {
+    let irModule = lower(
+        fragment(
+            "struct Weights {\n    var scale: float\n    var count: float\n}",
+            "        val w = Weights(1, 2)\n        return float4(w.scale, w.count, 0, 1)"
+        )
+    )
+
+    // `1` and `2` are int literals widened to the fields' float.
+    let body = printFunction(irModule, "Fragment")
+    expectContains("%0 = const 1f : f32\n  %1 = const 2f : f32\n  %2 = construct %0, %1 : Weights", body)
+}
+
+@test
+fn aZeroArgumentBuildStillZeroInitializes() {
+    let body = printFunction(lower(fragment(ray, "        val r = Ray()\n        return float4(r.origin, 1)")), "Fragment")
+
+    expectContains("const zero : vec<f32,3>", body)
+    expectContains("construct", body)
+}
+
+@test
+fn declaringAValueAndFillingItByFieldCompiles() {
+    let irModule = lower(
+        fragment(
+            """
+            struct Ray {
+                var origin: float3
+
+                init(o: float3) {
+                    origin = o
+                }
+            }
+            """,
+            "        var r: Ray\n        r.origin = colour\n        return float4(r.origin, 1)"
+        )
+    )
+
+    expectNotEmpty(instructions(findFunction(irModule, "Fragment")))
+}
+
+fn fragment(_ types: String, _ body: String) -> String {
+    return "package A\n\n\(types)\n\nshader S {\n    var colour: float3\n\n    [FragmentShader]\n    func Fragment(): float4 {\n\(body)\n    }\n}\n"
+}

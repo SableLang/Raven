@@ -1,0 +1,223 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module SwitchTests
+
+// The `switch` statement, which used to parse and bind and then be rejected by
+// lowering. It desugars into an if/else chain over equality tests, so neither
+// backend needed anything new: both already emit structured `if`.
+//
+// C# asserted each on the GLSL; the desugaring is lowering's, so these assert
+// the same on the IR (partial: the GLSL half, and bothBackendsEmitASwitch,
+// which puts the module through spirv-val and glslc, wait for phase 4).
+
+import Raven.IR
+import LoweringTestSupport
+import Sable.Testing
+
+/// <summary>
+///     The governing expression is evaluated once, into a local. Testing it per section would
+///     re-run whatever produced it, and it may be a call.
+/// </summary>
+@test
+fn theGoverningExpressionIsEvaluatedOnce() {
+    let ir = fragment(
+        """
+                switch (mode) {
+                    case 0:
+                        return tint
+                    default:
+                        return tint * 2f
+                }
+        """
+    )
+
+    // One read of `mode`, stored to a local that the tests then read.
+    assertEqual(ir.count(of: "load @mode"), 1)
+    expectContains("local !switch : i32", ir)
+}
+
+@test
+fn aCaseBecomesAnEqualityTestAndDefaultBecomesTheFinalElse() {
+    let ir = fragment(
+        """
+                var result = tint
+                switch (mode) {
+                    case 0:
+                        result = tint * 2f
+                        break
+                    default:
+                        result = tint * 3f
+                }
+
+                return result
+        """
+    )
+
+    expectContains("const 0 : i32", ir)
+    expectContains("equal", ir)
+    expectContains("else", ir)
+}
+
+/// <summary>Several labels on one section become a disjunction of the tests.</summary>
+@test
+fn labelsSharingASectionAreTestedTogether() {
+    let ir = fragment(
+        """
+                var result = tint
+                switch (mode) {
+                    case 1:
+                    case 2:
+                        result = tint * 3f
+                        break
+                    default:
+                        result = tint
+                }
+
+                return result
+        """
+    )
+
+    expectContains("const 1 : i32", ir)
+    expectContains("const 2 : i32", ir)
+    expectContains("logicalOr", ir)
+}
+
+/// <summary>
+///     Sections do not fall through, so a trailing <c>break</c> is redundant and dropped.
+///     Reaching the end of the block is what leaving the switch already means.
+/// </summary>
+@test
+fn aTrailingBreakIsDroppedRatherThanEmitted() {
+    let ir = fragment(
+        """
+                var result = tint
+                switch (mode) {
+                    case 0:
+                        result = tint * 2f
+                        break
+                }
+
+                return result
+        """
+    )
+
+    expectDoesNotContain("break", ir)
+}
+
+/// <summary>
+///     Only a <em>trailing</em> break is the switch's. One inside a loop in the section still
+///     belongs to the loop, and has to survive.
+/// </summary>
+/// <remarks>
+///     Counted as a difference rather than an absolute, because a counted loop's own desugaring
+///     may emit a <c>break</c> for its exit test — so the absolute number says nothing on its own.
+/// </remarks>
+@test
+fn aBreakInsideALoopInASectionStillBelongsToTheLoop() {
+    let withBreak = """
+                var result = tint
+                switch (mode) {
+                    case 0:
+                        for (i in 0 .. 4) {
+                            if (i == 2) {
+                                break
+                            }
+
+                            result = result * 2f
+                        }
+
+                        break
+                }
+
+                return result
+        """
+
+    let withoutBreak = """
+                var result = tint
+                switch (mode) {
+                    case 0:
+                        for (i in 0 .. 4) {
+                            result = result * 2f
+                        }
+
+                        break
+                }
+
+                return result
+        """
+
+    assertEqual(fragment(withBreak).count(of: "break"), fragment(withoutBreak).count(of: "break") + 1)
+}
+
+/// <summary>A switch with no default simply has no final else.</summary>
+@test
+fn aSwitchWithoutADefaultLeavesTheValueAlone() {
+    let ir = fragment(
+        """
+                var result = tint
+                switch (mode) {
+                    case 0:
+                        result = tint * 2f
+                }
+
+                return result
+        """
+    )
+
+    expectContains("equal", ir)
+    expectDoesNotContain("else", ir)
+}
+
+/// <summary>
+///     Each section is its own scope, so a local in one case does not leak into the next.
+/// </summary>
+@test
+fn aLocalInOneSectionDoesNotLeakIntoTheNext() {
+    let ir = fragment(
+        """
+                var result = tint
+                switch (mode) {
+                    case 0:
+                        val scale = 2f
+                        result = tint * scale
+                        break
+                    case 1:
+                        val scale = 3f
+                        result = tint * scale
+                        break
+                }
+
+                return result
+        """
+    )
+
+    expectContains("return", ir)
+}
+
+// The fragment stage's body, lowered with no diagnostic, printed.
+fn fragment(_ body: String) -> String {
+    let source = """
+        package A
+
+        shader S {
+            var mode: int
+            var tint: float4
+
+            [FragmentShader]
+            func Fragment(): float4 {
+        \(body)
+            }
+        }
+
+        """
+    return printFunction(lower(source), "Fragment")
+}
+
+fn expectContains(_ piece: String, _ text: String) {
+    expect(text.contains(piece), "'\(piece)' is not in:\n\(text)")
+}
+
+fn expectDoesNotContain(_ piece: String, _ text: String) {
+    expect(!text.contains(piece), "'\(piece)' is in:\n\(text)")
+}

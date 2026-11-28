@@ -1,0 +1,420 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module UnprovenDiagnosticTests
+
+// The diagnostics that nothing in the suite had ever made fire: a rule
+// nothing proves fires at all is a claim about the compiler with no evidence.
+// Each test here is the positive the id lacked.
+//
+// aConstructOnlyOneBackendLacksIsReportedByThatBackend (RVN4002, SPIR-V and
+// GLSL) waits for phase 4.
+
+import Raven.Binding
+import Raven.Diagnostics
+import Raven.Lowering
+import Raven.Parsing
+import RavenTestSupport
+import SemanticTestSupport
+import Sable.IO
+import Sable.Testing
+
+/// <summary>
+///     The only lexer diagnostic there is, and the only one of the thirteen that never reaches
+///     the binder.
+/// </summary>
+@test
+fn anInvalidCharacterIsReportedByTheLexer() {
+    let reported = fires(
+        "RVN1002",
+        parsed(
+            """
+                package A
+
+                shader S {
+                    func F(): int {
+                        val x = 1 # 2
+                        return x
+                    }
+                }
+
+                """
+        )
+    )
+    expect(reported.isError)
+    expectContains("'#'", reported.message)
+}
+
+/// <summary>
+///     A cast written explicitly between two types that have no conversion at all — distinct
+///     from <c>RVN2020</c>, which is the implicit one being missing.
+/// </summary>
+@test
+fn anExplicitCastWithNoConversionBehindItIsReported() {
+    let reported = fires(
+        "RVN2021",
+        semantic(
+            """
+                package A
+
+                struct P {
+                    var a: float
+                }
+
+                shader S {
+                    func F(p: P): int {
+                        return (int)p
+                    }
+                }
+
+                """
+        )
+    )
+    expect(reported.isError)
+    expectContains("A.P", reported.message)
+}
+
+/// <summary>
+///     Negation of a struct. The binary sibling <c>RVN2022</c> had a test and this one did not,
+///     which is the shape most of these gaps have: one arm of a pair gets written.
+/// </summary>
+@test
+fn aUnaryOperatorWithNoDefinitionIsReported() {
+    let reported = fires(
+        "RVN2023",
+        semantic(
+            """
+                package A
+
+                struct P {
+                    var a: float
+                }
+
+                shader S {
+                    func F(p: P): float {
+                        val q = -p
+                        return q.a
+                    }
+                }
+
+                """
+        )
+    )
+    expect(reported.isError)
+    expectContains("'-'", reported.message)
+}
+
+/// <summary>
+///     A call that could go either way. <c>RVN2031</c> — nothing fits — was covered; this is
+///     the opposite failure, where too much does.
+/// </summary>
+@test
+fn anInvocationNoOverloadWinsIsReported() {
+    let reported = fires(
+        "RVN2032",
+        semantic(
+            """
+                package A
+
+                shader S {
+                    func G(a: int, b: float): int {
+                        return a
+                    }
+
+                    func G(a: float, b: int): int {
+                        return b
+                    }
+
+                    func F(): int {
+                        return G(1, 1)
+                    }
+                }
+
+                """
+        )
+    )
+    expect(reported.isError)
+    expectContains("ambiguous", reported.message)
+}
+
+/// <summary>
+///     Assigning to a call's result. <c>RVN2040</c> — assignable but not by this shader — was
+///     covered; this is the target having nowhere to be at all.
+/// </summary>
+@test
+fn anAssignmentToSomethingThatIsNotAPlaceIsReported() {
+    let reported = fires(
+        "RVN2041",
+        semantic(
+            """
+                package A
+
+                shader S {
+                    func G(): int {
+                        return 1
+                    }
+
+                    func F(): int {
+                        G() = 2
+                        return 0
+                    }
+                }
+
+                """
+        )
+    )
+    expect(reported.isError)
+}
+
+/// <summary>
+///     A protocol as a parameter type. A protocol is how a <c>compose</c> slot is declared and
+///     the composition is resolved before lowering — so one that survives to lowering is a value
+///     of an interface type, which has no representation on either target.
+/// </summary>
+@test
+fn aTypeWithNoRepresentationIsReportedAtLowering() {
+    let reported = fires(
+        "RVN3001",
+        lowered(
+            """
+                package A
+
+                protocol ISurface {
+                    func Compute(inout value: float4)
+                }
+
+                shader Base : ISurface {
+                    func Compute(inout value: float4) {
+                        value += float4(1f, 1f, 1f, 1f)
+                    }
+                }
+
+                shader S {
+                    func Take(s: ISurface): float {
+                        return 0f
+                    }
+
+                    [FragmentShader]
+                    [Semantic("SV_Target")]
+                    func Fragment(): float4 {
+                        return float4(0f, 0f, 0f, 1f)
+                    }
+                }
+
+                """
+        )
+    )
+    expect(reported.isError)
+    expectContains("A.ISurface", reported.message)
+}
+
+/// <summary>
+///     A method declared with no body: <c>RVN3004</c> for the declaration and <c>RVN3002</c> for
+///     the call that cannot reach it.
+/// </summary>
+/// <remarks>
+///     One fixture for both because they are one mistake seen twice, and because the pairing is
+///     the interesting fact: lowering reports the hole where it is and again where it is stepped
+///     in, which is what makes the second message worth having.
+/// </remarks>
+@test
+fn aDeclarationWithNoBodyIsReportedWhereItIsAndWhereItIsCalled() {
+    let diagnostics = lowered(
+        """
+            package A
+
+            shader S {
+                func Declared(): float
+
+                [FragmentShader]
+                [Semantic("SV_Target")]
+                func Fragment(): float4 {
+                    return float4(Declared(), 0f, 0f, 1f)
+                }
+            }
+
+            """
+    )
+    let missing = fires("RVN3004", diagnostics)
+    expect(missing.isError)
+    expectContains("A.S.Declared", missing.message)
+    let call = fires("RVN3002", diagnostics)
+    expect(call.isError)
+    expectContains("Declared", call.message)
+}
+
+/// <summary>
+///     The lowering half of <c>RVN2041</c>. The binder refuses the source first, so this is
+///     defence in depth against an IR that arrives from anywhere else — but it does fire, and
+///     the two ids together are what says which layer caught it.
+/// </summary>
+@test
+fn anAssignmentWithNoStorageBehindItIsReportedAtLowering() {
+    let reported = fires(
+        "RVN3003",
+        lowered(
+            """
+                package A
+
+                shader S {
+                    func G(): int {
+                        return 1
+                    }
+
+                    func F(): int {
+                        G() = 2
+                        return 0
+                    }
+                }
+
+                """
+        )
+    )
+    expect(reported.isError)
+}
+
+/// <summary>
+///     <c>RVN2003</c> and <c>RVN2014</c>, and why no fixture above pins them.
+/// </summary>
+/// <remarks>
+///     <para>
+///         Both are the <em>defensive</em> kind of unreachable rather than the dead kind: they
+///         have raise sites, those sites are correct, and no input gets to them. That is worth
+///         keeping and worth writing down, because the alternative — deleting the arm — is how a
+///         closed hierarchy silently grows a case nobody handles.
+///     </para>
+///     <para>
+///         <c>RVN2003</c> — <c>NotAType</c> — has two raise sites and both are the
+///         <c>default:</c> arm of a switch over a closed hierarchy whose other arms are
+///         exhaustive. <c>TypeSyntax</c> has exactly six concrete forms — identifier, generic,
+///         qualified, predefined, array, tuple — and <c>Binder.BindTypeCore</c> handles all six;
+///         <c>BindNamespaceOrTypeQualifier</c> takes a <c>NameSyntax</c>, of which there are
+///         exactly three, and handles all three. A name that is found but is not a type is
+///         <c>RVN2002</c>, from a different arm.
+///     </para>
+///     <para>
+///         <c>RVN2014</c> — <c>SelfOutsideType</c> — fires when a binder has no containing type,
+///         and no binder ever has none. <c>Compilation.EnsureDeclarations</c> keeps only the
+///         top-level members <c>TypeDeclarationInfo.From</c> yields a declaration for, so every
+///         body that is bound belongs to a type. ⚠ A package-level <c>func</c> or
+///         <c>const val</c> used to be <em>dropped</em> here, silently, which is what made this
+///         paragraph's claim true and was a bug of its own: the body was never bound, so an
+///         undefined name inside it was never reported and the file compiled clean around a
+///         function that did not exist. It is now <c>RVN2054</c>, and still not bound — a
+///         namespace holds namespaces and types and nothing else, so nothing could name one. So
+///         this stays unreachable, for a stated reason instead of an accident, and becomes
+///         reachable the day a namespace can hold a member.
+///     </para>
+///     <para>
+///         ⚠ A third — <c>RVN2012</c>, <c>AmbiguousName</c> — was neither: it had no raise site
+///         anywhere in the repository, only a declaration and a <c>PublicAPI</c> entry. It has
+///         been deleted rather than left as a slot, and <c>SemanticDiagnostics</c> carries the
+///         note saying so. Colliding declarations are <c>RVN2001</c>; a call two overloads fit
+///         equally is <c>RVN2032</c>, which is pinned above.
+///     </para>
+///     <para>
+///         What is left to pin for the two survivors is their message, so that is what this
+///         does: an id that cannot be reached from source can still be reached from a decoded
+///         <c>.rvnlib</c> or a future parser, and a descriptor whose format string outnumbers
+///         its arguments would then throw instead of reporting.
+///     </para>
+/// </remarks>
+@test
+fn theTwoThatCannotFireStillCarryAUsableMessage() {
+    for descriptor in [SemanticDiagnostics.notAType, SemanticDiagnostics.selfOutsideType] {
+        let reported = Diagnostic(descriptor, Location.nowhere, ["x"])
+
+        expect(reported.isError)
+        expect(!reported.message.isEmpty)
+        expectDoesNotContain("{0}", reported.message)
+    }
+}
+
+/// <summary>
+///     Every descriptor the compiler declares is raised somewhere — the guard that stops a
+///     rule with no raise site from coming back.
+/// </summary>
+/// <remarks>
+///     A text search of the compiler's sources, outside <c>Raven.Diagnostics</c>, for the
+///     descriptor's name after a dot (C# reflected over the descriptor classes; here they are
+///     read as text). Partial: <c>BackendDiagnostics</c> (phase 4) and
+///     <c>LibraryDiagnostics</c> (phase 5) are not ported yet, so only the syntax, semantic and
+///     lowering descriptors are checked.
+/// </remarks>
+@test
+fn everyDeclaredDescriptorHasARaiseSite() {
+    var sources: String[>..] = []
+    var options = WalkOptions()
+    options.sorted = true
+    do {
+        for try entry in try Directory.walk("src", options: options) {
+            let path = entry.path.string!
+            if entry.isFile && path.hasSuffix(".sb") && !path.contains("Raven.Diagnostics") {
+                sources.append(readFile(path))
+            }
+        }
+    } catch {
+        fatalError("could not read src/")
+    }
+    require(!sources.isEmpty, "The compiler's sources are not under src/.")
+
+    var unraised: String[>..] = []
+    var semanticIds: String[>..] = []
+    for owner in ["SyntaxDiagnostics", "SemanticDiagnostics", "LoweringDiagnostics"] {
+        let declared = descriptors(readFile("src/Raven.Diagnostics/\(owner).sb"))
+        require(!declared.isEmpty, "No descriptor is declared in \(owner).")
+        for (name, id) in declared {
+            if !sources.contains(where: { $0.contains(".\(name)") }) {
+                unraised.append("\(id) (\(owner).\(name))")
+            }
+            if owner == "SemanticDiagnostics" {
+                semanticIds.append(id)
+            }
+        }
+    }
+
+    expect(unraised.isEmpty, "These descriptors are declared and never raised, so nothing can make them fire:\n\(unraised.joined(separator: "\n"))")
+    expectDoesNotContain("RVN2012", semanticIds)
+}
+
+// The descriptors a file declares: each `public static let name: DiagnosticDescriptor`
+// line's name and id.
+fn descriptors(_ text: String) -> (String, String)[>..] {
+    var found: (String, String)[>..] = []
+    for line in text.split("\n") {
+        let declaration = line.split("public static let ")
+        let construction = line.split("DiagnosticDescriptor(\"")
+        if declaration.count == 2 && construction.count == 2 && line.contains(": DiagnosticDescriptor") {
+            found.append(("\(declaration[1].split(":")[0])", "\(construction[1].split("\"")[0])"))
+        }
+    }
+    return found
+}
+
+// ---- Plumbing ---------------------------------------------------------------
+
+// What the lexer and parser said.
+fn parsed(_ source: String) -> Diagnostic[>..] {
+    return RavenSyntaxTree.parse(source, path: "Test.rvn").diagnostics
+}
+
+// What the binder said, of a source that parses.
+fn semantic(_ source: String) -> Diagnostic[>..] {
+    let tree = RavenSyntaxTree.parse(source, path: "Test.rvn")
+    expect(tree.diagnostics.isEmpty, listing(tree.diagnostics))
+    return Compilation.create("Test", PermutationValues.empty, [tree]).getDiagnostics()
+}
+
+// Only what lowering said, with the binder's report kept separate.
+fn lowered(_ source: String) -> Diagnostic[>..] {
+    let tree = RavenSyntaxTree.parse(source, path: "Test.rvn")
+    expect(tree.diagnostics.isEmpty, listing(tree.diagnostics))
+    let bag = DiagnosticBag()
+    _ = Lowerer.lower(Compilation.create("Test", PermutationValues.empty, [tree]), bag)
+    return bag.toArray()
+}
+
+// The one diagnostic of that id.
+fn fires(_ id: String, _ diagnostics: Diagnostic[:]) -> Diagnostic {
+    return single(diagnostics, { $0.id == id })
+}

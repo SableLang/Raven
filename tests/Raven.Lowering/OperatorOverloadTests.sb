@@ -1,0 +1,181 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module OperatorOverloadTests
+
+// User-defined operators, which used to fail at binding, so declaring one
+// compiled and then no call site could reach it. Vector maths on a user type
+// is the reason to have them: it resolves statically to one call.
+//
+// C# asserted on the GLSL; the function an operator becomes, its name and its
+// parameters are lowering's, so these assert the same on the IR (partial: the
+// GLSL half, and bothBackendsEmitAnOperatorCall, which puts the module through
+// spirv-val and glslc, wait for phase 4).
+
+import Raven.IR
+import LoweringTestSupport
+import SemanticTestSupport
+import Sable.Testing
+
+let spectrum = """
+    struct Spectrum {
+        var r: float
+        var g: float
+
+        Spectrum operator +(a: Spectrum, b: Spectrum) => Spectrum(a.r + b.r, a.g + b.g)
+
+        Spectrum operator *(a: Spectrum, s: float) => Spectrum(a.r * s, a.g * s)
+
+        Spectrum operator -(a: Spectrum) => Spectrum(-a.r, -a.g)
+    }
+    """
+
+/// <summary>
+///     Named for the operator rather than mangled. <c>operator+</c> is not an identifier in
+///     either target, and letting the GLSL mangler have it would turn every operator on a type
+///     into <c>operator_</c>, <c>operator_1</c>, … — unreadable in a frame debugger.
+/// </summary>
+@test
+fn aBinaryOperatorBecomesACallNamedForTheOperator() {
+    let irModule = fragment(
+        """
+                val x = Spectrum(1f, 2f)
+                val sum = x + x
+                return float4(sum.r, sum.g, 0, 1)
+        """
+    )
+
+    expectContains("func Spectrum_Add($a : Spectrum, $b : Spectrum) : Spectrum", printFunction(irModule, "Spectrum_Add"))
+    expectContains("call Spectrum_Add(", printFunction(irModule, "Fragment"))
+}
+
+/// <summary>
+///     No receiver is passed and none is declared: both operands are explicit parameters. Getting
+///     this wrong was the first failure — the signature took a <c>self</c> the call did not pass.
+/// </summary>
+@test
+fn anOperatorTakesItsOperandsAndNoReceiver() {
+    let irModule = fragment(
+        """
+                val x = Spectrum(1f, 2f)
+                val sum = x + x
+                return float4(sum.r, sum.g, 0, 1)
+        """
+    )
+
+    let add = findFunction(irModule, "Spectrum_Add")
+    assertEqual(add.parameters.map({ $0.name }), ["a", "b"])
+    expectDoesNotContain("self", printFunction(irModule, "Spectrum_Add"))
+}
+
+@test
+fn aUnaryOperatorResolvesToo() {
+    let irModule = fragment(
+        """
+                val x = Spectrum(1f, 2f)
+                val negated = -x
+                return float4(negated.r, negated.g, 0, 1)
+        """
+    )
+
+    expectContains("func Spectrum_Subtract($a : Spectrum) : Spectrum", printFunction(irModule, "Spectrum_Subtract"))
+}
+
+/// <summary>Mixed operand types resolve against the type that declares the operator.</summary>
+@test
+fn anOperatorWithAScalarOperandResolves() {
+    let irModule = fragment(
+        """
+                val x = Spectrum(1f, 2f)
+                val scaled = x * 2f
+                return float4(scaled.r, scaled.g, 0, 1)
+        """
+    )
+
+    expectContains("call Spectrum_Multiply(", printFunction(irModule, "Fragment"))
+}
+
+/// <summary>
+///     Built-ins win. A user-defined operator is only looked for once the built-in resolution
+///     has failed, so no declaration can change what the primitives mean.
+/// </summary>
+@test
+fn aDeclarationCannotChangeWhatThePrimitivesMean() {
+    let irModule = lower(
+        """
+        package A
+
+        struct Odd {
+            var v: float
+
+            float operator +(a: float, b: float) => 0f
+        }
+
+        shader S {
+            [FragmentShader]
+            func Fragment(): float4 {
+                val sum = 1f + 2f
+                return float4(sum, 0, 0, 1)
+            }
+        }
+
+        """
+    )
+
+    // Still ordinary addition, not a call.
+    expectDoesNotContain("Odd_Add", printFunction(irModule, "Fragment"))
+    expectDoesNotContain("call", printFunction(irModule, "Fragment"))
+}
+
+@test
+fn anOperatorThatDoesNotApplyStillReports() {
+    _ = assertDiagnostics(
+        """
+        package A
+
+        struct Spectrum {
+            var r: float
+
+            Spectrum operator +(a: Spectrum, b: Spectrum) => a
+        }
+
+        struct Other {
+            var v: float
+        }
+
+        shader S {
+            [FragmentShader]
+            func Fragment(): float4 {
+                var a: Other
+                a.v = 1f
+                var b: Other
+                b.v = 2f
+                val sum = a + b
+                return float4(1, 1, 1, 1)
+            }
+        }
+
+        """,
+        ["RVN2022"]
+    )
+}
+
+// The source with the Spectrum and a fragment stage of this body, lowered
+// with no diagnostic.
+fn fragment(_ body: String) -> IrModule {
+    return lower(
+        """
+        package A
+
+        \(spectrum)
+
+        shader S {
+            [FragmentShader]
+            func Fragment(): float4 {
+        \(body)
+            }
+        }
+
+        """
+    )
+}
