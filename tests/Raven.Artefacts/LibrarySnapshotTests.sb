@@ -1,0 +1,212 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module LibrarySnapshotTests
+
+// The C# artefact writers are the oracle, as the C# lowerer is for
+// IrSnapshotTests: tools/snapshots/ wrote (tests/snapshots/artefacts/), for
+// each corpus file whose IR it wrote, LibraryBuilder's library of it named
+// Test (<file>.library: the SHA-256 of its .rvnlib bytes, each diagnostic
+// after a `!`, then the library's indented JSON); the whole library's in the
+// first variant (Library.library: the hash and the diagnostics); the library
+// of the exported packages (Core, Shading, Geometry) named Exported, its
+// bytes (Exported.rvnlib) and its indented JSON (Exported.json); the hash of
+// that library named for each exported file (Exported.hashes); and
+// tests/artefacts/Consumer.rvn linked against those libraries, each written
+// to a .rvnlib file and read back as a reference (Consumer.ir, .glsl,
+// .spirv, in the forms of tests/snapshots/ir and codegen). Every case is
+// compared byte for byte.
+
+import IrSnapshotTests
+import Raven.Artefacts
+import Raven.Binding
+import Raven.CodeGen
+import Raven.CodeGen.Targets
+import Raven.Diagnostics
+import Raven.IR
+import Raven.Lowering
+import Raven.Parsing
+import RavenTestSupport
+import Sable.Crypto
+import Sable.IO
+import Sable.Testing
+import Sable.Text
+
+// A compilation's library as the C# tool writes it: the hash of its bytes,
+// each diagnostic, and (when asked) its indented JSON.
+fn libraryText(_ compilation: Compilation, _ withJson: Bool) -> String {
+    let bag = DiagnosticBag()
+    let lowered = Lowerer.lowerWithLinks(compilation, bag)
+    let library = LibraryBuilder.build(compilation, lowered, bag)
+    let builder = TextBuilder("\(Sha256.hash(CompiledLibraryWriter.write(library)))\n")
+    for diagnostic in bag.toArray() {
+        builder.append("!\(diagnostic)\n")
+    }
+    if withJson {
+        builder.append(CompiledLibraryWriter.writeJson(library))
+        builder.append("\n")
+    }
+    return builder.build()
+}
+
+@test(arguments: corpusOutsideTheLibrary())
+fn aFileThatLowersExportsAsTheCSharpCompilerExportsIt(_ path: String) {
+    let tree = RavenSyntaxTree.parse(readFile(path), path: path)
+    let compilation = Compilation.create("Test", [tree])
+    let snapshot = "tests/snapshots/artefacts/\(path).library"
+    if !compilation.getDiagnostics().isEmpty {
+        expect(!File.exists(snapshot), "\(path) does not bind here, but the C# compiler exported it")
+        return
+    }
+    require(File.exists(snapshot), "\(path) binds here, but the C# compiler did not export it: run tools/snapshots/make-snapshots.sh")
+    assertEqualText(libraryText(compilation, true), readFile(snapshot))
+}
+
+@test
+fn theLibraryExportsAsTheCSharpCompilerExportsIt() {
+    let variant = variants()[0]
+    let compilation = Compilation.create("Library", PermutationValues.parse(variant.permutations), composition(variant.composition), libraryTrees())
+    let diagnostics = compilation.getDiagnostics()
+    require(diagnostics.isEmpty, "the library does not bind:\n\(diagnostics.map({ "\($0)" }).joined(separator: "\n"))")
+    assertEqualText(libraryText(compilation, false), readFile("tests/snapshots/artefacts/Library.library"))
+}
+
+// The exported packages' files, in the order of their paths.
+fn exportedFiles() -> String[>..] {
+    var paths: String[>..] = []
+    for directory in ["Core", "Shading", "Geometry"] {
+        paths.append(contentsOf: sources(under: "Library/\(directory)"))
+    }
+    paths.sort(by: { $0 < $1 })
+    return paths
+}
+
+// The library of the exported packages, named as asked, which must bind
+// and export with no error.
+fn exported(_ name: String) -> CompiledLibrary {
+    let trees = exportedFiles().map({ RavenSyntaxTree.parse(readFile($0), path: $0.split(separator: '/').last!) })
+    let compilation = Compilation.create(name, trees)
+    let diagnostics = compilation.getDiagnostics()
+    require(diagnostics.isEmpty, "the exported packages do not bind:\n\(diagnostics.map({ "\($0)" }).joined(separator: "\n"))")
+    let bag = DiagnosticBag()
+    let library = LibraryBuilder.build(compilation, Lowerer.lowerWithLinks(compilation, bag), bag)
+    require(!bag.hasErrors, "\(name) does not export:\n\(bag.toArray().map({ "\($0)" }).joined(separator: "\n"))")
+    return library
+}
+
+fn expectedBytes() -> U8[>..] {
+    return try! File.readBytes("tests/snapshots/artefacts/Exported.rvnlib")
+}
+
+@test
+fn theExportedLibraryIsTheCSharpCompilersByteForByte() {
+    let bytes = CompiledLibraryWriter.write(exported("Exported"))
+    let expected = expectedBytes()
+    if bytes == expected {
+        return
+    }
+    _ = try? Directory.create("target/artefacts", recursive: true)
+    _ = try? File.writeBytes("target/artefacts/Exported.rvnlib", bytes)
+    var at = 0
+    while at < bytes.count && at < expected.count && bytes[at] == expected[at] {
+        at += 1
+    }
+    expect(false, "the exported library's bytes differ from byte \(at) (of \(bytes.count), the C# compiler's \(expected.count)): the Sable bytes are target/artefacts/Exported.rvnlib")
+}
+
+@test
+fn theExportedLibraryWritesTheCSharpCompilersJson() {
+    assertEqualText(CompiledLibraryWriter.writeJson(exported("Exported")) + "\n", readFile("tests/snapshots/artefacts/Exported.json"))
+}
+
+@test
+fn theCSharpCompilersBytesReadAndWriteBackUnchanged() throws {
+    let expected = expectedBytes()
+    let library = try CompiledLibraryReader.read(expected)
+    expect(library.name == "Exported" && library.types.count == 47)
+    expect(CompiledLibraryWriter.write(library) == expected, "the C# compiler's .rvnlib does not write back as it was read")
+}
+
+fn exportedHashes() -> (String, String)[>..] {
+    var hashes: (String, String)[>..] = []
+    for line in readFile("tests/snapshots/artefacts/Exported.hashes").split(separator: '\n') {
+        let parts = line.split(separator: ' ')
+        if parts.count == 2 {
+            hashes.append((parts[0], parts[1]))
+        }
+    }
+    return hashes
+}
+
+@test(arguments: exportedHashes().map({ $0.0 }))
+fn theLibraryNamedForAnExportedFileIsTheCSharpCompilers(_ name: String) {
+    let expected = exportedHashes().filter({ $0.0 == name })[0].1
+    assertEqual("\(Sha256.hash(CompiledLibraryWriter.write(exported(name))))", expected)
+}
+
+// The dump of a compilation's lowered module and what lowering and the
+// verifier reported (IrSnapshotTests' form).
+fn dump(_ compilation: Compilation) -> String {
+    let bag = DiagnosticBag()
+    let irModule = Lowerer.lower(compilation, bag)
+    _ = IrVerifier.verify(irModule, bag)
+    let builder = TextBuilder(IrPrinter.print(irModule))
+    for diagnostic in bag.toArray() {
+        builder.append("!\(diagnostic)\n")
+    }
+    return builder.build()
+}
+
+// What a backend generates from a compilation, as the C# tool writes it
+// (CodeGenSnapshotTests' form); none when lowering or the verifier reported
+// an error.
+fn generated(_ compilation: Compilation, _ target: String) -> String? {
+    let bag = DiagnosticBag()
+    let irModule = Lowerer.lower(compilation, bag)
+    _ = IrVerifier.verify(irModule, bag)
+    if bag.hasErrors {
+        return none
+    }
+    let backendBag = DiagnosticBag()
+    let units = TargetBackends.create(target)!.generate(irModule, backendBag)
+    let builder = TextBuilder()
+    for unit in units {
+        builder.append("== \(unit.name) \(unit.stage)")
+        if let binary = unit.binary {
+            builder.append(" \(Sha256.hash(binary))")
+        }
+        builder.append("\n")
+        builder.append(unit.code)
+        if !unit.code.hasSuffix("\n") {
+            builder.append("\n")
+        }
+    }
+    for diagnostic in backendBag.toArray() {
+        builder.append("!\(diagnostic)\n")
+    }
+    return builder.build()
+}
+
+@test
+fn theConsumerLinksAgainstTheLibraryFilesAsTheCSharpCompilerLinksIt() throws {
+    let directory = try Temp.directory(startingWith: "raven-artefacts-")
+    var references: RavenReference[>..] = []
+    for (name, _) in exportedHashes() {
+        let path = "\(directory.path.string!)/\(name)\(CompiledLibraryFormat.fileExtension)"
+        try CompiledLibraryWriter.writeFile(path, exported(name))
+        references.append(try RavenReference.fromFile(path))
+    }
+    let consumer = RavenSyntaxTree.parse(readFile("tests/artefacts/Consumer.rvn"), path: "Consumer.rvn")
+    let linked = Compilation.create("Consumer", references: references, [consumer])
+    let diagnostics = linked.getDiagnostics()
+    require(diagnostics.isEmpty, "the consumer does not bind:\n\(diagnostics.map({ "\($0)" }).joined(separator: "\n"))")
+    assertEqualText(dump(linked), readFile("tests/snapshots/artefacts/Consumer.ir"))
+    for target in ["glsl", "spirv"] {
+        guard let code = generated(linked, target) else {
+            require(false, "the consumer does not lower cleanly")
+            return
+        }
+        assertEqualText(code, readFile("tests/snapshots/artefacts/Consumer.\(target)"))
+    }
+    try directory.remove()
+}

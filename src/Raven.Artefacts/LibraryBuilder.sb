@@ -1,0 +1,427 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.Artefacts
+
+import Raven.Binding
+import Raven.Diagnostics
+import Raven.IR
+import Raven.Lowering
+import Sable.Collections
+import Sable.Crypto
+
+/// Builds a `CompiledLibrary` from a bound and lowered compilation. A
+/// library exports what its own compilation declared: every type, and the
+/// body of every member that can stand on its own. What was linked in from
+/// another library is not exported again: a call into it travels as the key
+/// that library published, which keeps one struct from having two
+/// identities in a module that references both.
+///
+/// The checks run here, where they can be fixed: a body that reads a shader
+/// binding is refused (RVN5001), one that touches a `stream` (RVN5007) or
+/// `groupshared` storage (RVN5008) too, for their neighbouring reasons; an
+/// entry point is said not to be exported (RVN5002); a permutation key read
+/// is said to be baked in (RVN5006).
+///
+/// ```sable
+/// let tree = RavenSyntaxTree.parse("package Core\n\nstruct M {\n    static func Twice(x: float): float {\n        return x * 2f\n    }\n}\n", path: "Math.rvn")
+/// let compilation = Compilation.create("Math", [tree])
+/// let bag = DiagnosticBag()
+/// let library = LibraryBuilder.build(compilation, Lowerer.lowerWithLinks(compilation, bag), bag)
+/// assert(bag.isEmpty && library.name == "Math" && library.sourceHash.count == 64)
+/// assert(library.find("Core.M")!.methods[0].irFunction! == "Core.M.Twice(x: float): float")
+/// assert(library.ir.functions[0].name == "Twice")
+/// ```
+public enum LibraryBuilder {
+    /// The library of the compilation, already bound; `lowered` is its
+    /// `Lowerer.lowerWithLinks`, and the export checks report into
+    /// `diagnostics`.
+    public static fn build(_ compilation: Compilation, _ lowered: LoweringResult, _ diagnostics: DiagnosticBag) -> CompiledLibrary {
+        let types = compilation.getAllTypes()
+        let builder = LibraryTypeBuilder(compilation, lowered, LibraryBuilder.findUnexportable(lowered), diagnostics)
+        // A key read while building is folded into the exported bodies, and
+        // no consumer's define reaches back in: said, as the symptom is
+        // otherwise a define that appears to be ignored.
+        for key in compilation.usedPermutationKeys {
+            diagnostics.add(LibraryDiagnostics.permutationBakedIn, Location.nowhere, [key])
+        }
+        var exported: LibraryType[>..] = []
+        for type in types {
+            exported.append(builder.buildType(type))
+        }
+        // Every struct the compilation lowered, not only those a declared
+        // type maps to: a function returning a tuple names a struct lowering
+        // made, which would otherwise decode as an empty aggregate.
+        var ownStructs: IrStructType[>..] = []
+        for structType in lowered.irModule.structs {
+            if !lowered.importedStructs.contains(structType) {
+                ownStructs.append(structType)
+            }
+        }
+        let ir = LibraryIrEncoder.encode(ownStructs, builder.functions, { lowered.artefactKey($0) }, { $0.name }, { builder.key($0) })
+        return CompiledLibrary(name: compilation.assemblyName, types: exported, ir: ir, sourceHash: LibraryBuilder.hashSources(compilation))
+    }
+
+    // The functions that cannot be exported: those that touch shader-level
+    // state, and, transitively, everything that calls one (linking a caller
+    // would drag the helper along).
+    static fn findUnexportable(_ lowered: LoweringResult) -> [IrFunction: Unexportable] {
+        var streams = Set<IrVariable>()
+        var shared = Set<IrVariable>()
+        for shader in lowered.irModule.shaders {
+            for stream in shader.streams {
+                _ = streams.insert(stream.variable)
+            }
+            for variable in shader.sharedVariables {
+                _ = shared.insert(variable.variable)
+            }
+        }
+        var unexportable: [IrFunction: Unexportable] = [:]
+        let functions = lowered.irModule.allFunctions
+        for function in functions {
+            if let root = LibraryBuilder.firstGlobal(function.body) {
+                var kind = UnexportableKind.Binding
+                if streams.contains(root) {
+                    kind = .Stream
+                } else if shared.contains(root) {
+                    kind = .GroupShared
+                }
+                unexportable[function] = Unexportable(name: root.name, kind: kind)
+            }
+        }
+        // To a fixed point, so the pass does not depend on the order the
+        // functions come in.
+        var changed = true
+        while changed {
+            changed = false
+            for function in functions {
+                if unexportable[function] != none {
+                    continue
+                }
+                for callee in CallGraph.calls(function.body) {
+                    if let reason = unexportable[callee] {
+                        unexportable[function] = reason
+                        changed = true
+                        break
+                    }
+                }
+            }
+        }
+        return unexportable
+    }
+
+    // The first shader-level variable a body reaches: a binding, a stream or
+    // workgroup storage. An atomic and a length query reach their storage
+    // without loading it, so they count as well.
+    static fn firstGlobal(_ block: IrBlock) -> IrVariable? {
+        for statement in block.statements {
+            if let root = LibraryBuilder.firstGlobal(statement) {
+                return root
+            }
+        }
+        return none
+    }
+
+    static fn firstGlobal(_ statement: IrStatement) -> IrVariable? {
+        match statement {
+            case .Block(let block) => return LibraryBuilder.firstGlobal(block)
+            case .Instruction(let instruction) => {
+                var place: IrPlace? = none
+                if case .Load(let i) = instruction {
+                    place = i.place
+                } else if case .Store(let i) = instruction {
+                    place = i.place
+                } else if case .Atomic(let i) = instruction {
+                    place = i.place
+                } else if case .ArrayLength(let i) = instruction {
+                    place = i.place
+                }
+                if let place = place, place.root.kind == .Global {
+                    return place.root
+                }
+                return none
+            }
+            case .If(let conditional) => {
+                if let root = LibraryBuilder.firstGlobal(conditional.then) {
+                    return root
+                }
+                if let otherwise = conditional.otherwise {
+                    return LibraryBuilder.firstGlobal(otherwise)
+                }
+                return none
+            }
+            case .Loop(let loop) => {
+                if let root = LibraryBuilder.firstGlobal(loop.condition) {
+                    return root
+                }
+                if let root = LibraryBuilder.firstGlobal(loop.body) {
+                    return root
+                }
+                if let step = loop.step {
+                    return LibraryBuilder.firstGlobal(step)
+                }
+                return none
+            }
+            default => return none
+        }
+    }
+
+    // SHA-256 over the compilation's sources joined by a line feed, so a
+    // stale library is found without recompiling: `CompiledEffect`'s
+    // construction. Empty when there is no source text.
+    static fn hashSources(_ compilation: Compilation) -> String {
+        var texts: String[>..] = []
+        for tree in compilation.syntaxTrees {
+            texts.append(tree.text?.text ?? "")
+        }
+        let joined = texts.joined(separator: "\n")
+        if joined.isEmpty {
+            return ""
+        }
+        return "\(Sha256.hash(utf8: joined))"
+    }
+}
+
+// Why a body cannot travel, which tells its author what to do: a binding's
+// descriptor, a stream's location and workgroup storage all belong to the
+// consuming shader.
+enum UnexportableKind {
+    Binding
+    Stream
+    GroupShared
+}
+
+// What stops a body from being exported: the shader-level name it reaches.
+struct Unexportable {
+    let name: String
+    let kind: UnexportableKind
+}
+
+// The per-build state of the type walk.
+final class LibraryTypeBuilder {
+    let compilation: Compilation
+    let lowered: LoweringResult
+    let unexportable: [IrFunction: Unexportable]
+    let diagnostics: DiagnosticBag
+    // The IR functions to put in the artefact, in the order the types named
+    // them, and the key each was given.
+    var functions: IrFunction[>..] = []
+    var keys: [IrFunction: String] = [:]
+
+    init(_ compilation: Compilation, _ lowered: LoweringResult, _ unexportable: [IrFunction: Unexportable], _ diagnostics: DiagnosticBag) {
+        self.compilation = compilation
+        self.lowered = lowered
+        self.unexportable = unexportable
+        self.diagnostics = diagnostics
+    }
+
+    // A function's artefact key: the one this build gives it, or the one the
+    // library it was linked from gave it (a callee this library calls but
+    // does not export).
+    fn key(_ function: IrFunction) -> String {
+        return keys[function] ?? lowered.artefactName(function)
+    }
+
+    fn buildType(_ type: NamedTypeSymbol) -> LibraryType {
+        // None for what has no storage, and for a struct whose IR came from a
+        // referenced library, which that library exports. The key, not the
+        // name: a consumer resolves it against every library's structs.
+        var irStruct: String? = none
+        if let structType = lowered.structOf(type), !lowered.importedStructs.contains(structType) {
+            irStruct = lowered.artefactKey(structType)
+        }
+        var containing: String? = none
+        if let outer = type.containingType {
+            containing = LibraryTypeBuilder.qualifiedName(outer)
+        }
+        var base: LibraryTypeReference? = none
+        if let baseType = type.baseType() {
+            base = LibraryTypeBuilder.reference(baseType)
+        }
+        var interfaces: LibraryTypeReference[>..] = []
+        for proto in type.interfaces() {
+            interfaces.append(LibraryTypeBuilder.reference(proto))
+        }
+        var typeParameters: LibraryTypeParameter[>..] = []
+        for parameter in type.typeParameters() {
+            typeParameters.append(LibraryTypeBuilder.typeParameter(parameter))
+        }
+        let members = type.getMembers()
+        var fields: LibraryField[>..] = []
+        for member in members {
+            if let field = member as? FieldSymbol {
+                fields.append(LibraryTypeBuilder.field(field))
+            }
+        }
+        // Properties before methods, as C#'s initializer made them: the
+        // order the bodies are exported in.
+        var properties: LibraryProperty[>..] = []
+        for member in members {
+            if let property = member as? PropertySymbol {
+                properties.append(self.property(property))
+            }
+        }
+        var methods: LibraryMethod[>..] = []
+        for member in members {
+            if let method = member as? MethodSymbol {
+                methods.append(self.method(type, method))
+            }
+        }
+        return LibraryType(namespace: type.containingNamespace?.qualifiedName ?? "", name: type.name, containingType: containing, kind: type.typeKind, baseType: base, interfaces: interfaces, typeParameters: typeParameters, fields: fields, methods: methods, properties: properties, irStruct: irStruct)
+    }
+
+    static fn field(_ field: FieldSymbol) -> LibraryField {
+        // The declared value, not the constant one: that answers with this
+        // compilation's value of a permutation key, which is per variant, and
+        // reading it would record a use.
+        return LibraryField(name: field.name, type: reference(field.type()), isStatic: field.isStatic(), isReadOnly: field.isReadOnly(), isConst: field.isConst(), isPermutation: field.isPermutation(), isValueParameter: field.isValueParameter(), isCompose: field.isCompose(), isStream: field.isStream(), declaredValue: LibraryValue.from(field.declaredValue()), resourceKind: field.resourceKind(), resourceSet: field.resourceSet(), semanticName: field.semanticName())
+    }
+
+    fn property(_ property: PropertySymbol) -> LibraryProperty {
+        let getter = export(property, .PropertyGetter, "\(property.toDisplayString()):get", "get_\(property.name)")
+        let setter = export(property, .PropertySetter, "\(property.toDisplayString()):set", "set_\(property.name)")
+        return LibraryProperty(name: property.name, type: LibraryTypeBuilder.reference(property.type()), hasGetter: property.hasGetter(), hasSetter: property.hasSetter(), isStatic: property.isStatic(), irGetter: getter, irSetter: setter)
+    }
+
+    fn method(_ declaringType: NamedTypeSymbol, _ method: MethodSymbol) -> LibraryMethod {
+        // A stage is generated per effect from the shader that declares it:
+        // said rather than dropped.
+        let stage = method.stage()
+        if stage != .None {
+            diagnostics.add(LibraryDiagnostics.entryPointNotExported, Location.nowhere, ["\(declaringType.name).\(method.name)", "\(stage)"])
+        }
+        let kind = method.isConstructor ? BoundBodyKind.Constructor : BoundBodyKind.Method
+        // The qualified signature is both the key and the diagnostic's
+        // subject: it names one declaration and no other.
+        let signature = method.toDisplayString()
+        var parameters: LibraryParameter[>..] = []
+        for parameter in method.parameters() {
+            parameters.append(LibraryTypeBuilder.parameter(parameter))
+        }
+        var typeParameters: LibraryTypeParameter[>..] = []
+        for parameter in method.typeParameters() {
+            typeParameters.append(LibraryTypeBuilder.typeParameter(parameter))
+        }
+        let function = stage != .None ? none : export(method, kind, signature, signature)
+        return LibraryMethod(name: method.name, methodKind: method.methodKind, returnType: LibraryTypeBuilder.reference(method.returnType()), parameters: parameters, typeParameters: typeParameters, isStatic: method.isStatic(), stage: stage, semanticName: method.semanticName(), irFunction: function)
+    }
+
+    // The key to record for a member's body, or none when there is nothing
+    // to export. The key comes from the declaration, not the IR function's
+    // name, which is unique only in the module that made it: two packages'
+    // `static func Of` both offered `Of`, and one lost silently.
+    fn export(_ member: Symbol, _ kind: BoundBodyKind, _ key: String, _ description: String) -> String? {
+        // No body: a protocol's declaration, which a compose slot binds
+        // against.
+        guard let function = lowered.function(member, kind) else {
+            return none
+        }
+        // Already an import, a member of a referenced library a compose slot
+        // reached: its own artefact exports it, and a call to it travels by
+        // that artefact's key (`key`).
+        if lowered.importedFunctions.contains(function) {
+            return none
+        }
+        if let reason = unexportable[function] {
+            let descriptor = match reason.kind {
+                case .Stream      => LibraryDiagnostics.streamNotExportable
+                case .GroupShared => LibraryDiagnostics.groupSharedNotExportable
+                case .Binding     => LibraryDiagnostics.bindingNotExportable
+            }
+            var location = Location.nowhere
+            if let syntax = member.declaringSyntax() {
+                location = compilation.location(of: syntax)
+            }
+            diagnostics.add(descriptor, location, [description, reason.name])
+            return none
+        }
+        // Once, however many types name it: a member reached through an
+        // inheriting type as well as its own is one body.
+        if keys[function] == none {
+            keys[function] = key
+            functions.append(function)
+        }
+        return keys[function]
+    }
+
+    static fn parameter(_ parameter: ParameterSymbol) -> LibraryParameter {
+        return LibraryParameter(name: parameter.name, type: reference(parameter.type()), ordinal: parameter.ordinal(), hasDefaultValue: parameter.hasDefaultValue(), defaultValue: LibraryValue.from(parameter.defaultValue()), semanticName: parameter.semanticName(), refKind: parameter.refKind())
+    }
+
+    static fn typeParameter(_ parameter: TypeParameterSymbol) -> LibraryTypeParameter {
+        var constraints: LibraryTypeReference[>..] = []
+        for constraint in parameter.constraintTypes {
+            constraints.append(reference(constraint))
+        }
+        return LibraryTypeParameter(name: parameter.name, ordinal: parameter.ordinal, constraints: constraints)
+    }
+
+    // A reference to a type: a primitive by its special type, a declared
+    // type by qualified name; only arrays, buffers and tuples carry their
+    // shape, as they have no name to be resolved by.
+    static fn reference(_ type: TypeSymbol) -> LibraryTypeReference {
+        if let primitive = type as? PrimitiveTypeSymbol {
+            return LibraryTypeReference.primitive(primitive.specialType)
+        }
+        if let builtIn = type as? BuiltInNamedTypeSymbol {
+            return LibraryTypeReference(kind: .BuiltIn, special: builtIn.specialType)
+        }
+        if let parameter = type as? TypeParameterSymbol {
+            return LibraryTypeReference(kind: .TypeParameter, name: parameter.name)
+        }
+        if let array = type as? ArrayTypeSymbol {
+            return LibraryTypeReference(kind: .Array, element: reference(array.elementType), rank: array.rank, length: array.length)
+        }
+        if let buffer = type as? BufferTypeSymbol {
+            return LibraryTypeReference(kind: .Buffer, element: reference(buffer.elementType), writable: buffer.isWritable)
+        }
+        if let tuple = type as? TupleTypeSymbol {
+            var elements: LibraryTypeReference[>..] = []
+            for element in tuple.elementTypes {
+                elements.append(reference(element))
+            }
+            return LibraryTypeReference(kind: .Tuple, elements: elements, elementNames: tuple.elementNames)
+        }
+        if let named = type as? NamedTypeSymbol {
+            if named.isErrorType {
+                return LibraryTypeReference.errorType
+            }
+            if named.isConstructed {
+                var arguments: LibraryTypeReference[>..] = []
+                for argument in named.typeArguments() {
+                    arguments.append(reference(argument))
+                }
+                return LibraryTypeReference(kind: .Named, name: qualifiedName(named.originalDefinition()), typeArguments: arguments)
+            }
+            return LibraryTypeReference(kind: .Named, name: qualifiedName(named))
+        }
+        return LibraryTypeReference.errorType
+    }
+
+    // Namespace, declaring types and name, dotted: what a type reference
+    // resolves by, as `LibraryType.qualifiedName` makes it. Not
+    // `toDisplayString`, which adds type arguments: a reference names the
+    // definition, its arguments travel apart.
+    static fn qualifiedName(_ type: NamedTypeSymbol) -> String {
+        // Outermost last, then reversed.
+        var parts: String[>..] = [type.name]
+        var symbol = type.containingSymbol
+        while let current = symbol {
+            if let outer = current as? NamedTypeSymbol {
+                parts.append(outer.name)
+            } else if let ns = current as? NamespaceSymbol {
+                if !ns.isGlobalNamespace {
+                    parts.append(ns.name)
+                }
+            }
+            symbol = current.containingSymbol
+        }
+        var ordered: String[>..] = []
+        var i = parts.count - 1
+        while i >= 0 {
+            ordered.append(parts[i])
+            i -= 1
+        }
+        return ordered.joined(separator: ".")
+    }
+}
