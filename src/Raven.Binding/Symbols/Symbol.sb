@@ -9,6 +9,7 @@ module Raven.Binding
 // (`kind`, `name`, `typeKind`): an overriding property is not dispatched
 // through a class in between. PORTING.md lists the hierarchies.
 
+import Sable.Collections
 import Sable.Syntax
 
 /// What kind of entity a `Symbol` denotes.
@@ -80,7 +81,7 @@ extension TypeKind {
 /// assert(a.equals(b) && !(a === b))
 /// assert(a.toDisplayString() == "int[4]")
 /// ```
-public open class Symbol: Equatable, Hashable, Formattable {
+public open class Symbol: Formattable {
     /// What kind of entity it is.
     public let kind: SymbolKind
     /// Its name; empty for a symbol nobody declared (an array type).
@@ -152,16 +153,37 @@ public open class Symbol: Equatable, Hashable, Formattable {
         hasher.combine(name)
     }
 
-    public operator == (lhs: Symbol, rhs: Symbol) -> Bool {
-        return lhs.equals(rhs)
+    public fn format(_ spec: FormatSpec) -> String {
+        return spec.padded(toDisplayString())
+    }
+}
+
+/// A symbol as a dictionary's or a set's key: equal as `equals` says, hashed
+/// as `hashInto` does.
+///
+/// ```sable
+/// var seen = Set<SymbolKey>()
+/// assert(seen.insert(SymbolKey(ArrayTypeSymbol(BuiltInTypes.int))))
+/// assert(!seen.insert(SymbolKey(ArrayTypeSymbol(BuiltInTypes.int))))
+/// ```
+// GAP: subclass-key. A symbol is not itself Equatable or Hashable: a generic
+// (`Optional`'s `==`, a dictionary) instantiated with a subclass calls the
+// base's `==` with the subclass's values, which SIL verification refuses
+// under SABLE_GENERICS=unspecialised. Keys are this wrapper instead.
+public struct SymbolKey: Equatable, Hashable {
+    /// The symbol.
+    public let symbol: Symbol
+
+    public init(_ symbol: Symbol) {
+        self.symbol = symbol
+    }
+
+    public operator == (lhs: SymbolKey, rhs: SymbolKey) -> Bool {
+        return lhs.symbol.equals(rhs.symbol)
     }
 
     public fn hash(into hasher: inout Hasher) {
-        hashInto(&hasher)
-    }
-
-    public fn format(_ spec: FormatSpec) -> String {
-        return spec.padded(toDisplayString())
+        symbol.hashInto(&hasher)
     }
 }
 
@@ -237,17 +259,16 @@ public open class TypeSymbol: Symbol {
     /// It, then its base types and protocols, nearest first. Member lookup
     /// walks these and stops at the first type with a match.
     public fn typeAndBases() -> TypeSymbol[>..] {
-        var seen: [Symbol: Bool] = [:]
+        var seen = Set<SymbolKey>()
         var queue: TypeSymbol[>..] = [self]
         var result: TypeSymbol[>..] = []
         var next = 0
         while next < queue.count {
             let current = queue[next]
             next += 1
-            if seen[current] != none {
+            if !seen.insert(SymbolKey(current)) {
                 continue
             }
-            seen[current] = true
             result.append(current)
             if let base = current.baseType() {
                 queue.append(base)

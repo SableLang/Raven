@@ -8,10 +8,32 @@ import Sable.Collections
 import Sable.Syntax
 
 // A body: a member and which of its bodies (a property has two).
-@derive(Equatable, Hashable)
-struct CallNode {
+struct CallNode: Equatable, Hashable {
     let member: Symbol
     let kind: BoundBodyKind
+
+    operator == (lhs: CallNode, rhs: CallNode) -> Bool {
+        return lhs.member.equals(rhs.member) && lhs.kind == rhs.kind
+    }
+
+    fn hash(into hasher: inout Hasher) {
+        member.hashInto(&hasher)
+        hasher.combine(kind)
+    }
+}
+
+// A bound node as a set's key: itself and no other (GAP: subclass-key).
+struct BoundNodeKey: Equatable, Hashable {
+    let node: BoundNode
+
+    operator == (lhs: BoundNodeKey, rhs: BoundNodeKey) -> Bool {
+        return lhs.node === rhs.node
+    }
+
+    fn hash(into hasher: inout Hasher) {
+        node.syntax.hash(into: &hasher)
+        hasher.combine(node.kind)
+    }
 }
 
 // A call from one body to another, where it is written.
@@ -122,19 +144,19 @@ public enum RecursionCheck {
 
     static fn callees(_ body: BoundBody) -> CallEdge[>..] {
         var edges: CallEdge[>..] = []
-        var written = Set<BoundNode>()
-        var read = Set<BoundNode>()
+        var written = Set<BoundNodeKey>()
+        var read = Set<BoundNodeKey>()
         let all = body.body.descendantsAndSelf()
         // The assignments first: whether a property reference runs the getter
         // or the setter is decided by the node above it.
         for node in all {
             if let assignment = node as? BoundAssignmentExpression {
                 if let target = assignment.target as? BoundPropertyExpression {
-                    _ = written.insert(target)
+                    _ = written.insert(BoundNodeKey(node: target))
                     // `P += 1` reads P and writes it back; `P = 1` never runs the
                     // getter.
                     if assignment.operatorKind != none {
-                        _ = read.insert(target)
+                        _ = read.insert(BoundNodeKey(node: target))
                     }
                 }
             } else if let unary = node as? BoundUnaryExpression {
@@ -142,8 +164,8 @@ public enum RecursionCheck {
                 let stepping = unary.operatorKind == .PreIncrement || unary.operatorKind == .PreDecrement || unary.operatorKind == .PostIncrement || unary.operatorKind == .PostDecrement
                 if stepping {
                     if let operand = unary.operand as? BoundPropertyExpression {
-                        _ = written.insert(operand)
-                        _ = read.insert(operand)
+                        _ = written.insert(BoundNodeKey(node: operand))
+                        _ = read.insert(BoundNodeKey(node: operand))
                     }
                 }
             }
@@ -157,10 +179,10 @@ public enum RecursionCheck {
                 }
             } else if let property = node as? BoundPropertyExpression {
                 let member = definition(property.property)
-                if !written.contains(property) || read.contains(property) {
+                if !written.contains(BoundNodeKey(node: property)) || read.contains(BoundNodeKey(node: property)) {
                     edges.append(CallEdge(to: CallNode(member: member, kind: .PropertyGetter), syntax: property.syntax))
                 }
-                if written.contains(property) {
+                if written.contains(BoundNodeKey(node: property)) {
                     edges.append(CallEdge(to: CallNode(member: member, kind: .PropertySetter), syntax: property.syntax))
                 }
             }

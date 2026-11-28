@@ -29,7 +29,7 @@ public enum FlowAnalysis {
         let state = FlowState(diagnostics, compilation)
         // Every parameter arrives assigned, a setter's `value` too.
         for parameter in body.parameters {
-            _ = state.assigned.insert(parameter)
+            _ = state.assigned.insert(SymbolKey(parameter))
         }
         let exit = state.walk(body.body)
         // A value-returning function whose end is reachable returns whatever
@@ -44,7 +44,7 @@ public enum FlowAnalysis {
 final class FlowState {
     let diagnostics: DiagnosticBag
     let compilation: Compilation
-    var assigned: Set<Symbol> = Set<Symbol>()
+    var assigned: Set<SymbolKey> = Set<SymbolKey>()
 
     init(_ diagnostics: DiagnosticBag, _ compilation: Compilation) {
         self.diagnostics = diagnostics
@@ -58,7 +58,7 @@ final class FlowState {
         if let declaration = statement as? BoundLocalDeclarationStatement {
             if let initializer = declaration.initializer {
                 read(initializer)
-                _ = assigned.insert(declaration.local)
+                _ = assigned.insert(SymbolKey(declaration.local))
             }
             return .FallsThrough
         }
@@ -83,7 +83,7 @@ final class FlowState {
         }
         if let loop = statement as? BoundForStatement {
             read(loop.sequence)
-            _ = assigned.insert(loop.iterationVariable)
+            _ = assigned.insert(SymbolKey(loop.iterationVariable))
             walkMaybe(loop.body)
             return .FallsThrough
         }
@@ -152,7 +152,7 @@ final class FlowState {
     fn walkSwitch(_ switchStatement: BoundSwitchStatement) -> Exit {
         read(switchStatement.governingExpression)
         let entry = assigned
-        var common: Set<Symbol>? = none
+        var common: Set<SymbolKey>? = none
         let hasDefault = switchStatement.sections.contains(where: { $0.isDefault })
         var everySectionLeaves = !switchStatement.sections.isEmpty
         var anySectionReturns = false
@@ -261,14 +261,14 @@ final class FlowState {
 
     fn assign(_ target: BoundExpression) {
         if let local = FlowState.root(target) as? BoundLocalExpression {
-            _ = assigned.insert(local.local)
+            _ = assigned.insert(SymbolKey(local.local))
         }
     }
 
     // Added rather than tested, so one unassigned local is one diagnostic
     // however often it is read.
     fn require(_ symbol: Symbol, _ at: BoundExpression) {
-        if assigned.insert(symbol) {
+        if assigned.insert(SymbolKey(symbol)) {
             diagnostics.add(SemanticDiagnostics.useOfUnassignedLocal, compilation.location(of: at.syntax), [symbol.name])
         }
     }
@@ -286,7 +286,7 @@ final class FlowState {
         return expression
     }
 
-    fn merge(_ thenState: Set<Symbol>, _ thenExit: Exit, _ elseExit: Exit) {
+    fn merge(_ thenState: Set<SymbolKey>, _ thenExit: Exit, _ elseExit: Exit) {
         if thenExit != .FallsThrough {
             return
         }
