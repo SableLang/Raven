@@ -1,0 +1,116 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module FloatComparisonTests
+
+// Vixen's FloatComparisonTests: `!=` on floats is unordered and `==` ordered,
+// in both backends, so a NaN takes the `!=` branch and `a != b` is `!(a == b)`
+// for every `a` and `b`, NaN included. GLSL's `!=` is the unordered one
+// (GLSL 5.9), which is what glslang lowers it to.
+
+import CodeGenTestSupport
+import Raven.CodeGen
+import ReferenceTools
+import SemanticTestSupport
+import SpirvTestSupport
+import Sable.Testing
+
+let inequality = """
+    package A
+
+    shader S {
+        stream var value: float4
+
+        [FragmentShader]
+        [Semantic("SV_Target")]
+        func Fragment(): float4 {
+            if (value.z != 0f) {
+                return float4(1, 1, 1, 1)
+            }
+
+            return float4(0, 0, 0, 1)
+        }
+    }
+
+    """
+
+let equality = """
+    package A
+
+    shader S {
+        stream var value: float4
+
+        [FragmentShader]
+        [Semantic("SV_Target")]
+        func Fragment(): float4 {
+            if (value.z == 0f) {
+                return float4(1, 1, 1, 1)
+            }
+
+            return float4(0, 0, 0, 1)
+        }
+    }
+
+    """
+
+let vectorInequality = """
+    package A
+
+    shader S {
+        stream var value: float4
+
+        [FragmentShader]
+        [Semantic("SV_Target")]
+        func Fragment(): float4 {
+            if (any(value.xy != float2(0f, 0f))) {
+                return float4(1, 1, 1, 1)
+            }
+
+            return float4(0, 0, 0, 1)
+        }
+    }
+
+    """
+
+@test
+fn theSpirvBackendReadsNotEqualOnFloatsAsUnorderedSoANaNTakesTheTrueBranch() async throws {
+    try skip(if: !validatorAvailable(), validatorMissing)
+    let listing = (await one(inequality)).code
+
+    expectContains("OpFUnordNotEqual", listing)
+    expectDoesNotContain("OpFOrdNotEqual", listing)
+}
+
+@test
+fn theSpirvBackendReadsNotEqualOnVectorsAsUnorderedToo() async throws {
+    try skip(if: !validatorAvailable(), validatorMissing)
+    let listing = (await one(vectorInequality)).code
+
+    expectContains("OpFUnordNotEqual", listing)
+    expectDoesNotContain("OpFOrdNotEqual", listing)
+}
+
+/// The operator reaches the GLSL unqualified, which GLSL makes the unordered
+/// comparison: glslang lowers it to `OpFUnordNotEqual`, what the SPIR-V
+/// backend emits for the same line.
+@test
+fn theGlslBackendSpellsNotEqualThroughSoANaNTakesTheTrueBranch() {
+    let unit = generateOne(inequality)
+
+    expectContains("!=", unit)
+    expectDoesNotContain("lessThan", unit)
+    expectDoesNotContain("greaterThan", unit)
+}
+
+/// The half that always agreed, and the reason the other had to move: with
+/// `==` ordered and `!=` unordered, `a != b` is `!(a == b)`.
+@test
+fn bothBackendsReadEqualOnFloatsAsOrdered() async throws {
+    try skip(if: !validatorAvailable(), validatorMissing)
+    let listing = (await one(equality)).code
+
+    expectContains("OpFOrdEqual", listing)
+    expectDoesNotContain("OpFUnordEqual", listing)
+
+    expectContains("==", generateOne(equality))
+}
