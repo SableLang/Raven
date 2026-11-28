@@ -1,0 +1,112 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module CodeGenTestSupport
+
+// What the tests of the backends share: Vixen's CodeGenTestBase. A source
+// is parsed, bound, lowered and verified with no diagnostic, and a backend
+// (by name, as TargetBackends knows it) generates its units; a test asks the
+// units, or what the backend reported.
+
+import Raven.Binding
+import Raven.CodeGen
+import Raven.CodeGen.Targets
+import Raven.Diagnostics
+import Raven.IR
+import Raven.Lowering
+import Raven.Parsing
+import SemanticTestSupport
+import Sable.Testing
+
+/// What a generation made: the units, what lowering and the verifier
+/// reported, and what the backend reported on top.
+public struct Generation {
+    public let units: GeneratedSource[>..]
+    public let lowering: Diagnostic[>..]
+    public let diagnostics: Diagnostic[>..]
+}
+
+/// The whole pipeline with what lowering said handed back rather than
+/// asserted away: for the tests whose subject is a construct lowering warns
+/// about (RVN3013). The source must parse and bind cleanly.
+public fn generateWithLowering(_ source: String, _ target: String = "glsl", _ values: PermutationValues = PermutationValues.empty, _ compose: ComposeBindings = ComposeBindings.empty) -> Generation {
+    let tree = RavenSyntaxTree.parse(source, path: "Test.rvn")
+    require(tree.diagnostics.isEmpty, "syntax errors: \(listing(tree.diagnostics))")
+    let compilation = Compilation.create("Test", values, compose, [tree])
+    let semantic = compilation.getDiagnostics()
+    require(semantic.isEmpty, "Expected no semantic diagnostics, got:\n\(listing(semantic))")
+    let bag = DiagnosticBag()
+    let irModule = Lowerer.lower(compilation, bag)
+    _ = IrVerifier.verify(irModule, bag)
+    let lowering = bag.toArray()
+    guard let backend = TargetBackends.create(target) else {
+        require(false, "no backend '\(target)'")
+        return Generation(units: [], lowering: lowering, diagnostics: [])
+    }
+    let units = backend.generate(irModule, bag)
+    let all = bag.toArray()
+    var diagnostics: Diagnostic[>..] = []
+    for i in lowering.count..<all.count {
+        diagnostics.append(all[i])
+    }
+    return Generation(units: units, lowering: lowering, diagnostics: diagnostics)
+}
+
+/// The whole pipeline, asserting lowering was clean: C#'s `Generate`. The
+/// backend's own diagnostics are in the result.
+public fn generate(_ source: String, _ target: String = "glsl", _ values: PermutationValues = PermutationValues.empty, _ compose: ComposeBindings = ComposeBindings.empty) -> Generation {
+    let generation = generateWithLowering(source, target, values, compose)
+    require(generation.lowering.isEmpty, "Expected clean lowering, got:\n\(listing(generation.lowering))")
+    return generation
+}
+
+/// Generates, requires that the backend reported no error, and refuses an
+/// empty result: a test that only asserts inside a loop over the units would
+/// pass on a backend that generated nothing.
+public fn generateClean(_ source: String, _ target: String = "glsl", _ values: PermutationValues = PermutationValues.empty, _ compose: ComposeBindings = ComposeBindings.empty) -> GeneratedSource[>..] {
+    let generation = generate(source, target, values, compose)
+    let errors = generation.diagnostics.filter({ $0.isError })
+    require(errors.isEmpty, "Expected no code generation errors, got:\n\(listing(errors))")
+    require(!generation.units.isEmpty, emptyResult(target))
+    return generation.units
+}
+
+/// The message a generation that made nothing fails with.
+public fn emptyResult(_ target: String) -> String {
+    return "The '\(target)' backend reported no errors and generated no units. A loop over the result asserts nothing and the test reports a pass, so an empty result is the failure this assertion exists to name."
+}
+
+/// The code of the one unit, for a shader of one entry point.
+public fn generateOne(_ source: String, _ target: String = "glsl") -> String {
+    let units = generateClean(source, target)
+    require(units.count == 1, "expected one unit, got \(units.count)")
+    return units[0].code
+}
+
+/// A body wrapped in a fragment shader, and its GLSL.
+public fn generatePixel(_ body: String, members: String = "", signature: String = "func Fragment(): float4") -> String {
+    return generateOne(pixelShader(body, members: members, signature: signature))
+}
+
+/// A body wrapped in a fragment shader: C#'s `GeneratePixel`'s source.
+public fn pixelShader(_ body: String, members: String = "", signature: String = "func Fragment(): float4") -> String {
+    return "package A\n\nshader S {\n\(members)\n    [FragmentShader]\n    \(signature) {\n\(body)\n    }\n}\n"
+}
+
+/// What a backend reports of a module holding an unsized array, which no
+/// source can make any more (RVN2126 refuses the declaration; a library
+/// decoded into the IR still could): built by hand as such a library
+/// would arrive.
+public fn unsizedArrayDiagnostics(_ target: String) -> Diagnostic[>..] {
+    let shader = IrShader("S")
+    let lookup = IrVariable("lookup", IrType.Array(IrType.int, none), .Global)
+    shader.add(IrBinding(lookup, .Uniform, 0, none))
+    let function = IrFunction("Fragment", IrType.Vector(.Float, 4))
+    shader.add(function)
+    shader.add(IrEntryPoint(.Fragment, function, [], [IrStageIo("result", function.returnType, none)]))
+    let irModule = IrModule("Test")
+    irModule.add(shader)
+    let bag = DiagnosticBag()
+    _ = TargetBackends.create(target)!.generate(irModule, bag)
+    return bag.toArray()
+}

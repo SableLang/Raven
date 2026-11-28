@@ -1,0 +1,61 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.CodeGen.Targets
+
+// A module of its own: the table names both backends, and each backend's
+// module imports Raven.CodeGen, so the table cannot be in Raven.CodeGen.
+
+import Raven.CodeGen
+import Raven.CodeGen.Glsl
+import Raven.CodeGen.Spirv
+
+/// The backends this compiler knows: two built in, and more registered from
+/// outside (Vixen's transpiler adds `essl`). Names are matched ignoring
+/// case. The table is the process's: a caller that lists `names` registers
+/// first.
+///
+/// ```sable
+/// assert(TargetBackends.names.starts(with: ["glsl", "spirv"]))
+/// assert(TargetBackends.create("SPIRV")?.name == "spirv")
+/// assert(TargetBackends.create("hlsl") == none)
+/// ```
+public enum TargetBackends {
+    static var factories: [String: () -> any TargetBackend] = TargetBackends.builtIn()
+
+    static fn builtIn() -> [String: () -> any TargetBackend] {
+        var table: [String: () -> any TargetBackend] = [:]
+        table["glsl"] = { GlslBackend() }
+        table["spirv"] = { SpirvBackend() }
+        return table
+    }
+
+    /// The names `create` answers to, in order.
+    public static var names: String[>..] {
+        get {
+            var all: String[>..] = []
+            for (name, _) in TargetBackends.factories {
+                all.append(name)
+            }
+            all.sort(by: { $0 < $1 })
+            return all
+        }
+    }
+
+    /// A backend of that name, or none when there is no such target.
+    public static fn create(_ name: String) -> (any TargetBackend)? {
+        guard let factory = TargetBackends.factories[name.lowercased()] else {
+            return none
+        }
+        return factory()
+    }
+
+    /// Adds a backend this module cannot name. The last registration wins,
+    /// and registering a name twice is not an error (a host that registers on
+    /// every compile works), so a name may replace `glsl` or `spirv`. The
+    /// factory is called per compilation.
+    public static fn register(_ name: String, _ factory: @escaping () -> any TargetBackend) {
+        precondition(!name.trimmed().isEmpty, "a backend needs a name")
+        TargetBackends.factories[name.lowercased()] = factory
+    }
+}

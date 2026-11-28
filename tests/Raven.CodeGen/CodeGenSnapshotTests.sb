@@ -1,0 +1,143 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module CodeGenSnapshotTests
+
+// The C# backends are the oracle, as the C# lowerer is for IrSnapshotTests:
+// tools/snapshots/ wrote what each generates (tests/snapshots/codegen/) of
+// each file of the corpus that binds alone and lowers with no error
+// (<file>.glsl, <file>.spirv), and of the whole library in each variant
+// (the first in full, Library.glsl and Library.spirv; each hashed,
+// Library.hashes). A target's text is each unit, "== <name> <stage>" (for
+// SPIR-V, and the SHA-256 of its bytes) and then its code, and then each
+// backend diagnostic after a `!`. So the SPIR-V is compared byte for byte,
+// by the hash, and its listing line for line. A variant that differs is
+// written to target/codegen/ to be compared whole.
+
+import IrSnapshotTests
+import Raven.Binding
+import Raven.CodeGen
+import Raven.CodeGen.Targets
+import Raven.Diagnostics
+import Raven.IR
+import Raven.Lowering
+import Raven.Parsing
+import RavenTestSupport
+import Sable.Crypto
+import Sable.IO
+import Sable.Testing
+import Sable.Text
+
+let targets: String[>..] = ["glsl", "spirv"]
+
+// What a backend generates from a compilation, as the C# tool writes it;
+// none when lowering or the verifier reported an error, as the tool then
+// writes nothing.
+fn generated(_ compilation: Compilation, _ target: String) -> String? {
+    let bag = DiagnosticBag()
+    let irModule = Lowerer.lower(compilation, bag)
+    _ = IrVerifier.verify(irModule, bag)
+    if bag.hasErrors {
+        return none
+    }
+    let backendBag = DiagnosticBag()
+    let units = TargetBackends.create(target)!.generate(irModule, backendBag)
+    let builder = TextBuilder()
+    for unit in units {
+        builder.append("== \(unit.name) \(unit.stage)")
+        if let binary = unit.binary {
+            builder.append(" \(Sha256.hash(binary))")
+        }
+        builder.append("\n")
+        builder.append(unit.code)
+        if !unit.code.hasSuffix("\n") {
+            builder.append("\n")
+        }
+    }
+    for diagnostic in backendBag.toArray() {
+        builder.append("!\(diagnostic)\n")
+    }
+    return builder.build()
+}
+
+// A corpus file and a target, a case each.
+fn corpusCases() -> String[>..] {
+    var cases: String[>..] = []
+    for path in corpusOutsideTheLibrary() {
+        for target in targets {
+            cases.append("\(path) \(target)")
+        }
+    }
+    return cases
+}
+
+@test(arguments: corpusCases())
+fn aFileThatLowersGeneratesAsTheCSharpCompilerGeneratesIt(_ which: String) {
+    let parts = which.split(separator: ' ')
+    let path = parts[0]
+    let target = parts[1]
+    let tree = RavenSyntaxTree.parse(readFile(path), path: path)
+    let compilation = Compilation.create("Test", [tree])
+    let snapshot = "tests/snapshots/codegen/\(path).\(target)"
+    if !compilation.getDiagnostics().isEmpty {
+        expect(!File.exists(snapshot), "\(path) does not bind here, but the C# compiler generated code for it")
+        return
+    }
+    guard let text = generated(compilation, target) else {
+        expect(!File.exists(snapshot), "\(path) does not lower cleanly here, but the C# compiler generated code for it")
+        return
+    }
+    require(File.exists(snapshot), "\(path) lowers here, but the C# compiler generated nothing: run tools/snapshots/make-snapshots.sh")
+    assertEqualText(text, readFile(snapshot))
+}
+
+fn expectedHash(_ name: String, _ target: String) -> String? {
+    for line in readFile("tests/snapshots/codegen/Library.hashes").split(separator: '\n') {
+        let parts = line.split(separator: ' ')
+        if parts.count == 3 && parts[0] == name && parts[1] == target {
+            return parts[2]
+        }
+    }
+    return none
+}
+
+// A variant and a target, a case each.
+fn libraryCases() -> String[>..] {
+    var cases: String[>..] = []
+    for name in variantNames() {
+        for target in targets {
+            cases.append("\(name) \(target)")
+        }
+    }
+    return cases
+}
+
+@test(arguments: libraryCases())
+fn theLibraryGeneratesAsTheCSharpCompilerGeneratesIt(_ which: String) {
+    let parts = which.split(separator: ' ')
+    let name = parts[0]
+    let target = parts[1]
+    let variant = variants().filter({ $0.name == name })[0]
+    let compilation = Compilation.create("Library", PermutationValues.parse(variant.permutations), composition(variant.composition), libraryTrees())
+    let diagnostics = compilation.getDiagnostics()
+    require(diagnostics.isEmpty, "the library does not bind in \(name):\n\(diagnostics.map({ "\($0)" }).joined(separator: "\n"))")
+    guard let text = generated(compilation, target) else {
+        require(false, "the library does not lower cleanly in \(name)")
+        return
+    }
+    guard let expected = expectedHash(name, target) else {
+        require(false, "no hash for the variant \(name) and \(target): run tools/snapshots/make-snapshots.sh")
+        return
+    }
+    let actual = "\(Sha256.hash(utf8: text))"
+    if actual == expected {
+        return
+    }
+    _ = try? Directory.create("target/codegen", recursive: true)
+    _ = try? File.write("target/codegen/Library.\(name).\(target)", text)
+    var at = ""
+    if name == variants()[0].name {
+        at = firstDifference(text, readFile("tests/snapshots/codegen/Library.\(target)"))
+    }
+    expect(false, "the library generates otherwise in \(name): the Sable \(target) is target/codegen/Library.\(name).\(target)\(at)")
+}

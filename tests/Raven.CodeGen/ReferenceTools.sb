@@ -1,0 +1,195 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module ReferenceTools
+
+// The reference GLSL and SPIR-V tools, used as oracles: Vixen's
+// SpirvTestBase.Validate and FindTool, and ReferenceCompiler. None is a
+// build dependency, and none is ever downloaded: each is found on PATH (and
+// in /opt/homebrew/bin and /usr/local/bin, as the C# looked), and a test
+// that needs one it cannot find is skipped with the reason, never passed.
+//
+// The GLSL oracle is `glslc` (shaderc), as in C#, or where only glslang is
+// installed, `glslangValidator`, which is the front end glslc wraps: the
+// same compiler of the same GLSL to the same target environment
+// (PORTING.md, departures).
+
+import Raven.Binding
+import Raven.CodeGen
+import Sable.IO
+import Sable.Process
+import Sable.Testing
+
+/// The path of a tool, or none when it is not installed. With Windows'
+/// `.exe` as well as without, or a validator on PATH as `spirv-val.exe`
+/// would read as not installed.
+public fn findTool(_ name: String) -> String? {
+    let separator: Char = Platform.os == "windows" ? ';' : ':'
+    var directories: String[>..] = []
+    if let path = Environment.variable("PATH") {
+        for directory in path.split(separator: separator) {
+            directories.append(directory)
+        }
+    }
+    directories.append("/opt/homebrew/bin")
+    directories.append("/usr/local/bin")
+    for directory in directories {
+        if directory.trimmed().isEmpty {
+            continue
+        }
+        var candidates: String[>..] = []
+        if Platform.os == "windows" {
+            candidates.append("\(directory)\\\(name).exe")
+            candidates.append("\(directory)\\\(name)")
+        } else {
+            candidates.append("\(directory)/\(name)")
+        }
+        for candidate in candidates {
+            if File.exists(candidate) {
+                return candidate
+            }
+        }
+    }
+    return none
+}
+
+/// Whether `spirv-val` is installed.
+public var validatorAvailable: Bool => findTool("spirv-val") != none
+
+/// Why a test that validates was skipped.
+public let validatorMissing: String = "spirv-val (brew install spirv-tools, apt-get install spirv-tools) is not on PATH; it is not a build dependency, so the validation was skipped"
+
+/// The GLSL oracle: `glslc`, or else `glslangValidator`.
+public fn glslCompiler() -> String? {
+    // GAP: optional-coalesce
+    if let glslc = findTool("glslc") {
+        return glslc
+    }
+    return findTool("glslangValidator")
+}
+
+/// Whether both halves of the differential oracle are installed: a GLSL
+/// compiler and `spirv-dis`.
+public var oracleAvailable: Bool => glslCompiler() != none && findTool("spirv-dis") != none
+
+/// Why a test that needs the oracle was skipped.
+public let oracleMissing: String = "glslc (brew install shaderc) or glslangValidator (brew install glslang), and spirv-dis (brew install spirv-tools), are needed to run the differential oracle; neither is a build dependency, so this check was skipped"
+
+/// What a tool exited with and wrote, both streams.
+public struct ToolRun {
+    public let exitCode: Int
+    public let log: String
+}
+
+/// Runs a tool to its end. Both streams are read as they come, so a tool
+/// that writes much to either does not wait.
+public fn run(_ tool: String, _ arguments: String[>..]) async -> ToolRun {
+    do {
+        let done = try await Command(tool).arguments(arguments).output()
+        return ToolRun(exitCode: done.status.code ?? -1, log: done.output + done.errors)
+    } catch let error {
+        return ToolRun(exitCode: -1, log: "\(tool) could not be run: \(error)")
+    }
+}
+
+// A fresh directory for a tool's files; removed by the caller.
+fn scratch() -> TempDirectory {
+    return try! Temp.directory(startingWith: "raven-")
+}
+
+/// The SPIR-V version a module's header says, its second word.
+public fn versionWord(_ binary: U8[:]) -> U32 {
+    return U32(binary[4]) | (U32(binary[5]) << 8) | (U32(binary[6]) << 16) | (U32(binary[7]) << 24)
+}
+
+/// Runs `spirv-val` over a unit, failing the test if it objects; a unit
+/// with no binary fails too. The target environment is the module's own: a
+/// unit that traces rays is SPIR-V 1.4 (the floor `SPV_KHR_ray_query` sets),
+/// and validating it as Vulkan 1.0 would report the version, not the module.
+/// Does nothing when the validator is not installed: a test that must
+/// validate says `try skip(if: !validatorAvailable, validatorMissing)`.
+public fn validate(_ unit: GeneratedSource) async {
+    guard let binary = unit.binary else {
+        require(false, "\(unit.name) has no binary")
+        return
+    }
+    guard let validator = findTool("spirv-val") else {
+        return
+    }
+    let environment = versionWord(binary) >= 0x00010400 ? "vulkan1.1spv1.4" : "vulkan1.0"
+    let directory = scratch()
+    let path = directory.path.appending("module.spv")
+    try! File.writeBytes(path, binary)
+    let result = await run(validator, ["--target-env", environment, "\(path)"])
+    _ = try? directory.remove()
+    expect(result.exitCode == 0, "spirv-val rejected \(unit.name):\n\(result.log)\n\n\(unit.code)")
+}
+
+/// The stage name glslc's `-fshader-stage` and glslangValidator's `-S`
+/// take.
+public fn stageFlag(_ stage: ShaderStage) -> String {
+    return match stage {
+        case .Vertex   => "vert"
+        case .Fragment => "frag"
+        case .Geometry => "geom"
+        case .Compute  => "comp"
+        default        => "frag"
+    }
+}
+
+/// GLSL compiled to SPIR-V by the oracle, for Vulkan 1.0, as Raven's own
+/// backend targets; a unit that declares `GL_EXT_ray_query` for Vulkan 1.2,
+/// as glslang refuses the extension below it. A refusal fails the test with
+/// the compiler's message and the numbered source, and gives none: it is a
+/// failure of Raven's GLSL.
+public fn glslToSpirv(_ glsl: String, _ stage: ShaderStage) async -> U8[>..]? {
+    guard let compiler = glslCompiler() else {
+        require(false, oracleMissing)
+        return none
+    }
+    let rayQuery = glsl.contains("GL_EXT_ray_query")
+    let directory = scratch()
+    let source = directory.path.appending("shader.\(stageFlag(stage))")
+    let output = directory.path.appending("shader.spv")
+    try! File.write(source, glsl)
+    var arguments: String[>..] = []
+    if compiler.hasSuffix("glslc") || compiler.hasSuffix("glslc.exe") {
+        arguments = [rayQuery ? "--target-env=vulkan1.2" : "--target-env=vulkan1.0", "-fshader-stage=\(stageFlag(stage))", "\(source)", "-o", "\(output)"]
+    } else {
+        arguments = ["-V", "--target-env", rayQuery ? "vulkan1.2" : "vulkan1.0", "-S", stageFlag(stage), "\(source)", "-o", "\(output)"]
+    }
+    let result = await run(compiler, arguments)
+    let bytes = result.exitCode == 0 ? try? File.readBytes(output) : none
+    _ = try? directory.remove()
+    expect(result.exitCode == 0, "\(compiler) rejected Raven's GLSL:\n\(result.log)\n\n\(numberedLines(glsl))")
+    return bytes
+}
+
+/// A module disassembled by `spirv-dis`, with its friendly names (which let
+/// a variable of one module be matched with the same of another, whatever
+/// ids each compiler gave).
+public fn disassemble(_ binary: U8[:]) async -> String {
+    guard let tool = findTool("spirv-dis") else {
+        require(false, oracleMissing)
+        return ""
+    }
+    let directory = scratch()
+    let path = directory.path.appending("module.spv")
+    try! File.writeBytes(path, binary)
+    let result = await run(tool, ["\(path)"])
+    _ = try? directory.remove()
+    expect(result.exitCode == 0, "spirv-dis failed:\n\(result.log)")
+    return result.log
+}
+
+fn numberedLines(_ text: String) -> String {
+    var lines: String[>..] = []
+    for (i, line) in text.split("\n", omittingEmpty: false).enumerated() {
+        var number = "\(i + 1)"
+        while number.count < 4 {
+            number = " \(number)"
+        }
+        lines.append("\(number)  \(line)")
+    }
+    return lines.joined(separator: "\n")
+}
