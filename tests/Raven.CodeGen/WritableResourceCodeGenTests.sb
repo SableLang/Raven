@@ -1,0 +1,113 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module WritableResourceCodeGenTests
+
+// The code-generation half of Vixen's WritableResourceTests (the binding half
+// is tests/Raven.Binding/WritableResourceTests.sb, the lowering half
+// tests/Raven.Lowering/WritableResourceLoweringTests.sb): `Buffer<T>` and
+// `RWBuffer<T>` as GLSL's std430 blocks and SPIR-V's runtime arrays.
+//
+// Not here: TheReflectionReportsStd430AndTheHostsCount (reflection, phase 5),
+// ABufferTypeCrossesALibraryBoundary (LibraryBuilder and `.rvnlib`, phase 5).
+
+import CodeGenTestSupport
+import Raven.CodeGen
+import ReferenceTools
+import SemanticTestSupport
+import Sable.Testing
+
+let simulate = """
+    package A
+
+    struct Particle {
+        var position: float3
+        var life: float
+        var velocity: float3
+        var size: float
+    }
+
+    shader Simulate {
+        var deltaTime: float = 0.016f
+        var gravity: float3
+
+        var particles: RWBuffer<Particle>
+        var spawn: Buffer<Particle>
+
+        [ComputeShader(64)]
+        func Main([Semantic("SV_DispatchThreadID")] id: uint3) {
+            val i = int(id.x)
+            if (i >= particles.Length) {
+                return
+            }
+
+            var p = particles[i]
+
+            if (p.life <= 0f) {
+                p = spawn[i]
+            }
+
+            p.velocity = p.velocity + gravity * deltaTime
+            p.position = p.position + p.velocity * deltaTime
+            p.life = p.life - deltaTime
+
+            particles[i] = p
+        }
+    }
+
+    """
+
+@test
+fn glslDeclaresAStd430BlockAndMarksTheReadOnlyOne() {
+    let glsl = single(generateClean(simulate)).code
+
+    expectContains("layout(std430, set = 2, binding = 1) buffer particlesBlock {", glsl)
+    expectContains("Particle particles[];", glsl)
+
+    // `readonly` on the buffer the shader never stores into, which lets a
+    // driver hoist a load out of a loop.
+    expectContains("readonly buffer spawnBlock {", glsl)
+
+    expectContains("particles.length()", glsl)
+    expectContains("particles[", glsl)
+}
+
+@test
+fn spirvDeclaresABufferBlockWithARuntimeArray() async throws {
+    try skip(if: !validatorAvailable(), validatorMissing)
+    let unit = single(generateClean(simulate, "spirv"))
+
+    expectContains("OpTypeRuntimeArray", unit.code)
+    expectContains("BufferBlock", unit.code)
+    expectContains("ArrayStride 32", unit.code)
+    expectContains("NonWritable", unit.code)
+    expectContains("OpArrayLength", unit.code)
+
+    await validate(unit)
+}
+
+/// Four leaves in `Particle`, so a whole-struct write is four stores through
+/// four chains.
+@test
+fn spirvStoresAStructMemberByMember() async throws {
+    try skip(if: !validatorAvailable(), validatorMissing)
+    let unit = single(generateClean(simulate, "spirv"))
+
+    expect(unit.code.count(of: "OpStore") >= 4, "Expected a member-by-member store:\n\(unit.code)")
+
+    await validate(unit)
+}
+
+@test
+fn referenceToolsAcceptBothTargets() async throws {
+    try skip(if: !oracleAvailable(), oracleMissing)
+    try skip(if: !validatorAvailable(), validatorMissing)
+
+    for unit in generateClean(simulate) {
+        let spirv = await glslToSpirv(unit.code, unit.stage)
+        expect((spirv?.count ?? 0) > 0, "\(unit.name) compiled to no SPIR-V")
+    }
+    for unit in generateClean(simulate, "spirv") {
+        await validate(unit)
+    }
+}

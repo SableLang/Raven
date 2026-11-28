@@ -8,16 +8,19 @@ module StreamTests
 // a stage's call graph does, so a helper can contribute a stream no signature
 // mentions.
 //
-// Not here (their phases): TheTwoStagesAgreeOnEveryLocation,
-// ParametersAreLocatedAfterTheStreams, AFragmentOutputStaysAtLocationZero
-// (StreamPlan and GLSL), AVertexStreamReadIsAVertexAttribute (reflection),
-// SpirvDecoratesTheSameLocations, AnIntegerStreamIsFlat,
-// GlslQualifiesTheSameStreamFlatAtBothEnds,
-// SpirvGivesAnUnreadStreamPrivateStorageAndNoLocation (code generation),
-// ALibraryCannotExportABodyThatUsesAStream (LibraryBuilder). The tests marked
-// partial keep the IR half and leave the GLSL or reflection half for later.
+// The tests that check only the generated code are in
+// tests/Raven.CodeGen/StreamCodeGenTests.sb. Not ported (phase 5):
+// TheTwoStagesAgreeOnEveryLocation (StreamPlan),
+// AVertexStreamReadIsAVertexAttribute (reflection),
+// ALibraryCannotExportABodyThatUsesAStream (LibraryBuilder); the StreamPlan
+// and reflection halves of ParametersAreLocatedAfterTheStreams and
+// AFragmentOutputStaysAtLocationZero (their GLSL halves are in
+// StreamCodeGenTests, partial). AStreamIsNotABinding is partial: its
+// reflection half waits for phase 5.
 
 import Raven.Binding
+import Raven.CodeGen
+import Raven.CodeGen.Glsl
 import Raven.Diagnostics
 import Raven.IR
 import Raven.Lowering
@@ -67,6 +70,19 @@ fn names(_ streams: IrStream[:]) -> String[>..] {
     return streams.map({ $0.name })
 }
 
+// The GLSL of one stage, the backend having reported no error.
+fn glslFor(_ irModule: IrModule, _ stage: ShaderStage) -> String {
+    return single(glsl(irModule).filter({ $0.stage == stage })).code
+}
+
+// Every GLSL unit of a module, the backend having reported no error.
+fn glsl(_ irModule: IrModule) -> GeneratedSource[>..] {
+    let bag = DiagnosticBag()
+    let generated = GlslBackend().generate(irModule, bag)
+    expectDoesNotContain(bag.toArray(), { $0.isError })
+    return generated
+}
+
 // --- Direction ---------------------------------------------------------------
 
 /// A stream a stage writes is an output; one it reads is an input. Neither is
@@ -100,8 +116,8 @@ fn aHelperCanContributeAStream() {
 }
 
 /// Reading a stream the same stage produced is not an input: the value wanted
-/// is the one just written. Partial: the GLSL half (the read resolves to the
-/// out variable) waits for code generation.
+/// is the one just written, and the read resolves to the out variable rather
+/// than to an attribute nobody binds.
 @test
 fn readingBackWhatTheStageWroteIsNotAnInput() {
     let irModule = lower(
@@ -125,6 +141,12 @@ fn readingBackWhatTheStageWroteIsNotAnInput() {
     let vertex = stage(irModule, .Vertex)
     _ = single(vertex.streamOutputs)
     expectEmpty(vertex.streamInputs)
+
+    // And the read resolves to the out variable rather than to an attribute
+    // nobody binds.
+    let code = glslFor(irModule, .Vertex)
+    expectDoesNotContain("in vec3 in_normalWS", code)
+    expectContains("= out_normalWS;", code)
 }
 
 /// Writing part of a stream keeps the rest, so it reads before it writes: the
@@ -328,9 +350,8 @@ let split = """
 
 /// A stream the folded variant's fragment stage never reads costs the vertex
 /// stage no varying: it is written to a private global instead. Decided per
-/// variant, as a permutation value makes the read dead. Partial: the GLSL
-/// half (the declaration loses its `out`, the store stays) waits for code
-/// generation.
+/// variant, as a permutation value makes the read dead: the declaration
+/// loses its `out`, the store stays.
 @test
 fn aStreamTheFoldedVariantNeverReadsTakesNoVaryingSlot() {
     let irModule = lower(gated, PermutationValues.empty)
@@ -340,24 +361,34 @@ fn aStreamTheFoldedVariantNeverReadsTakesNoVaryingSlot() {
     expectEmpty(vertex.streamOutputs)
     assertEqual(names(vertex.privateStreams), ["uv"])
     expectEmpty(fragment.streamInputs)
+
+    let code = single(glsl(irModule).filter({ $0.stage == .Vertex })).code
+
+    // The store survives: it is the declaration's qualifier that goes.
+    expectContains("vec2 out_uv;", code)
+    expectContains("out_uv = ", code)
+    expectDoesNotContain("out vec2 out_uv", code)
 }
 
 /// And the other value of the same permutation keeps it: a variant's answer,
-/// not the shader's. Partial, as above.
+/// not the shader's.
 @test
 fn theVariantThatReadsTheStreamStillGetsAVarying() {
     let values = PermutationValues.create([("AlphaTested", ConstantValue.Bool(true))]).ok!
-    let vertex = stage(lower(gated, values), .Vertex, "Prepass")
+    let irModule = lower(gated, values)
+    let vertex = stage(irModule, .Vertex, "Prepass")
 
     assertEqual(names(vertex.streamOutputs), ["uv"])
     expectEmpty(vertex.privateStreams)
+
+    expectContains("layout(location = 0) out vec2 out_uv;", single(glsl(irModule).filter({ $0.stage == .Vertex })).code)
 }
 
 /// A shader with no stage after the writer keeps every stream it writes, as
 /// its reader is in another `shader` declaration this compilation cannot see
 /// (Ui.rvn, Line.rvn: drop them and the fragment module reads locations
-/// nothing writes). Partial, as above: the two halves' matching locations
-/// wait for code generation.
+/// nothing writes). The two halves agree on location 0, or the host's
+/// program does not link.
 @test
 fn aVertexOnlyShaderKeepsEveryStreamItWrites() {
     let irModule = lower(split, PermutationValues.empty)
@@ -365,4 +396,8 @@ fn aVertexOnlyShaderKeepsEveryStreamItWrites() {
 
     assertEqual(names(vertex.streamOutputs), ["colour"])
     expectEmpty(vertex.privateStreams)
+
+    let generated = glsl(irModule)
+    expectContains("layout(location = 0) out vec4 out_colour;", single(generated.filter({ $0.name.hasPrefix("Blit.") })).code)
+    expectContains("layout(location = 0) in vec4 in_colour;", single(generated.filter({ $0.name.hasPrefix("Tint.") })).code)
 }

@@ -171,6 +171,32 @@ public fn glslToSpirv(_ glsl: String, _ stage: ShaderStage) async -> U8[>..]? {
     return bytes
 }
 
+/// GLSL compiled by the oracle as `glslToSpirv` does, but a refusal is
+/// handed back rather than failed: for a test whose subject is that the
+/// compiler refuses (C#'s `Record.Exception` around `GlslToSpirv`). The
+/// binary is none and the log says why where the compiler refused.
+public fn tryGlslToSpirv(_ glsl: String, _ stage: ShaderStage) async -> (binary: U8[>..]?, log: String) {
+    guard let compiler = glslCompiler() else {
+        require(false, oracleMissing)
+        return (binary: none, log: oracleMissing)
+    }
+    let rayQuery = glsl.contains("GL_EXT_ray_query")
+    let directory = scratch()
+    let source = directory.path.appending("shader.\(stageFlag(stage))")
+    let output = directory.path.appending("shader.spv")
+    try! File.write(source, glsl)
+    var arguments: String[>..] = []
+    if compiler.hasSuffix("glslc") || compiler.hasSuffix("glslc.exe") {
+        arguments = [rayQuery ? "--target-env=vulkan1.2" : "--target-env=vulkan1.0", "-fshader-stage=\(stageFlag(stage))", "\(source)", "-o", "\(output)"]
+    } else {
+        arguments = ["-V", "--target-env", rayQuery ? "vulkan1.2" : "vulkan1.0", "-S", stageFlag(stage), "\(source)", "-o", "\(output)"]
+    }
+    let result = await run(compiler, arguments)
+    let bytes = result.exitCode == 0 ? try? File.readBytes(output) : none
+    _ = try? directory.remove()
+    return (binary: bytes, log: result.log)
+}
+
 /// A module disassembled by `spirv-dis`, with its friendly names (which let
 /// a variable of one module be matched with the same of another, whatever
 /// ids each compiler gave).

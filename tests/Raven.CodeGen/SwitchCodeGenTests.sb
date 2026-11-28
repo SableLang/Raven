@@ -1,0 +1,55 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module SwitchCodeGenTests
+
+// The test of Vixen's SwitchTests that puts a switch through both reference
+// tools (the rest, on the IR and the GLSL, is
+// tests/Raven.Lowering/SwitchTests.sb).
+
+import CodeGenTestSupport
+import Raven.CodeGen
+import ReferenceTools
+import SemanticTestSupport
+import SpirvTestSupport
+import Sable.Testing
+
+/// Both backends emit a switch a reference tool accepts: `one` puts the
+/// module through spirv-val, and the GLSL goes through the GLSL compiler
+/// where one is installed.
+@test
+fn bothBackendsEmitASwitch() async throws {
+    try skip(if: !validatorAvailable(), validatorMissing)
+    let source = """
+        package A
+
+        shader S {
+            var mode: int
+            var tint: float4
+
+            [FragmentShader]
+            func Fragment(): float4 {
+                var result = tint
+                switch (mode) {
+                    case 0:
+                    case 1:
+                        result = tint * 2f
+                        break
+                    default:
+                        result = tint * 3f
+                }
+
+                return result
+            }
+        }
+
+        """
+
+    expect(!(await one(source)).code.isEmpty)
+
+    try skip(if: glslCompiler() == none, oracleMissing)
+
+    let unit = single(generateClean(source))
+    let spirv = await glslToSpirv(unit.code, unit.stage)
+    expect((spirv?.count ?? 0) > 0, "\(unit.name) compiled to no SPIR-V")
+}
