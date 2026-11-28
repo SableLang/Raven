@@ -1,0 +1,536 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module SpirvDifferentialTests
+
+// Vixen's SpirvDifferentialTests: the differential oracle, two independent
+// paths from one source to one target, diffed. `.rvn -> IR -> Raven's SPIR-V`
+// is what the engine consumes; `.rvn -> IR -> Raven's GLSL -> glslang ->
+// SPIR-V` is the oracle. Both start from the same IR, so what this compares is
+// the two emitters: a disagreement means one is wrong.
+//
+// What it compares is the host-visible interface (descriptors, member offsets
+// and strides, stage locations, execution model), and that a full GLSL front
+// end accepts Raven's GLSL at all; not instruction streams, which glslang
+// structures differently for the same meaning.
+//
+// The C# oracle is glslc; here it is glslc or, where only glslang is
+// installed, glslangValidator (ReferenceTools.glslToSpirv). C#'s
+// The_oracle_is_installed_so_this_file_means_something failed where the tools
+// were missing; here every test that needs them is skipped with the reason
+// instead, and theOracleIsInstalledSoThisFileMeansSomething is such a skip.
+
+import CodeGenTestSupport
+import Raven.Binding
+import Raven.CodeGen
+import ReferenceTools
+import SemanticTestSupport
+import SpirvInterface
+import Sable.Testing
+
+// Realistic shading: two stages, a texture and a matrix in one block, and a
+// struct built in the body.
+let lambert = """
+    package A
+
+    struct Light {
+        var direction: float3
+        var colour: float3
+    }
+
+    shader S {
+        var world: mat4
+        var baseColor: float4
+        var albedo: Texture2D
+        var albedoSampler: Sampler
+
+        [VertexShader]
+        [Semantic("SV_Position")]
+        func Vertex(position: float3): float4 {
+            return world * float4(position, 1)
+        }
+
+        [FragmentShader]
+        func Fragment(normal: float3, uv: float2): float4 {
+            val light = Light(float3(0, 1, 0), float3(1, 1, 1))
+            val shade = max(dot(normalize(normal), light.direction), 0.1f)
+            val tint = float4(light.colour, 1)
+            return albedo.Sample(albedoSampler, uv) * baseColor * shade * tint
+        }
+    }
+
+    """
+
+// One binding in each of the four descriptor sets.
+let fourSets = """
+    package A
+
+    shader S {
+        [PerFrame] var time: float
+        [PerView] var viewProjection: mat4
+        var tint: float4
+        var albedo: Texture2D
+        var linear: Sampler
+        [PerDraw] var world: mat4
+
+        [FragmentShader]
+        func Fragment(uv: float2): float4 {
+            return albedo.Sample(linear, uv) * tint * time + viewProjection * world * tint
+        }
+    }
+
+    """
+
+// std140's packing: a float after a vec4, a vec3 after it, a matrix last.
+let packing = """
+    package A
+
+    shader S {
+        var tint: float4
+        var roughness: float
+        var direction: float3
+        var transform: mat4
+
+        [FragmentShader]
+        func Fragment(): float4 {
+            return transform * tint * roughness + float4(direction, 1)
+        }
+    }
+
+    """
+
+// std430 in a storage buffer.
+let storage = """
+    package A
+
+    struct Sample {
+        var position: float3
+        var age: float
+        var weights: float[3]
+        var tint: float4
+        var seed: float
+    }
+
+    shader S {
+        var samples: RWBuffer<Sample>
+
+        [ComputeShader(64)]
+        func Main([Semantic("SV_DispatchThreadID")] id: uint3) {
+            val index = int(id.x)
+            var s = samples[index]
+            s.age = s.age + s.weights[0] + s.weights[1] + s.weights[2]
+            s.tint = s.tint + float4(s.position, s.seed)
+            samples[index] = s
+        }
+    }
+
+    """
+
+let fetch = """
+    package A
+
+    shader S {
+        var albedo: Texture2D
+
+        [FragmentShader]
+        func Fragment(): float4 {
+            return albedo.Load(int3(1, 2, 0))
+        }
+    }
+
+    """
+
+let matrices = """
+    package A
+
+    shader S {
+        var oblique: mat2x3
+        var world: mat4
+
+        [FragmentShader]
+        func Fragment(): float4 {
+            val column = oblique[0]
+            return world * float4(column, 0, 1)
+        }
+    }
+
+    """
+
+let finished = """
+    package A
+
+    struct Spectrum {
+        var r: float
+        var g: float
+
+        Spectrum operator +(a: Spectrum, b: Spectrum) => Spectrum(a.r + b.r, a.g + b.g)
+    }
+
+    shader S {
+        var mode: int
+        var tint: float4
+
+        func Split(v: float4): (rgb: float3, a: float) {
+            return (float3(v.x, v.y, v.z), v.w)
+        }
+
+        [FragmentShader]
+        func Fragment(): float4 {
+            val parts = Split(tint)
+            var scale = 1f
+            switch (mode) {
+                case 0:
+                case 1:
+                    scale = 2f
+                    break
+                default:
+                    scale = 3f
+            }
+
+            val sum = Spectrum(parts.rgb.x, parts.a) + Spectrum(1f, 2f)
+            return float4(sum.r * scale, sum.g, 0, 1)
+        }
+    }
+
+    """
+
+let shortCircuit = """
+    package A
+
+    shader S {
+        var weights: float[4]
+        var count: int
+
+        [FragmentShader]
+        func Fragment(): float4 {
+            var total = 0f
+            for (i in 0 .. 3) {
+                if (i < count && weights[i] > 0f) {
+                    total += weights[i]
+                }
+            }
+
+            return float4(total, 0, 0, 1)
+        }
+    }
+
+    """
+
+let interfaces = """
+    package A
+
+    struct Targets {
+        var albedo: float4
+        var normal: float4
+    }
+
+    shader S {
+        [PushConstant] var jitter: float2
+
+        var albedoMap: Texture2D
+        var linear: Sampler
+
+        [FragmentShader]
+        func Fragment(uv: float2): Targets {
+            var t: Targets
+            t.albedo = albedoMap.Sample(linear, uv + jitter)
+            t.normal = float4(0, 0, 1, 0)
+            return t
+        }
+    }
+
+    """
+
+let generics = """
+    package A
+
+    struct Box<T> {
+        var value: T
+
+        func Get(): T => value
+    }
+
+    struct Util {
+        static func Pick<T>(useFirst: bool, a: T, b: T): T {
+            if (useFirst) {
+                return a
+            }
+
+            return b
+        }
+    }
+
+    shader S {
+        var tint: float4
+        var flag: int
+
+        [FragmentShader]
+        func Fragment(): float4 {
+            var wide: Box<float4>
+            wide.value = tint
+            var narrow: Box<float>
+            narrow.value = 0.5f
+
+            val c = Util.Pick<float4>(flag > 0, wide.Get(), float4(1, 0, 0, 1))
+            return c * Util.Pick<float>(flag > 1, narrow.Get(), 1f)
+        }
+    }
+
+    """
+
+let inheritance = """
+    package A
+
+    struct Base {
+        var scale: float
+
+        func Scaled(v: float3): float3 => v * scale
+        func Describe(v: float3): float3 => Scaled(v)
+    }
+
+    struct Derived : Base {
+        var bias: float3
+
+        override func Scaled(v: float3): float3 => v * scale + bias
+    }
+
+    shader S {
+        var tint: float4
+
+        [FragmentShader]
+        func Fragment(): float4 {
+            var d: Derived
+            d.scale = 2f
+            d.bias = float3(1, 0, 0)
+            return float4(d.Describe(tint.rgb), 1)
+        }
+    }
+
+    """
+
+let postProcess = """
+    package A
+
+    shader S {
+        var source: Texture2D
+        var linear: Sampler
+
+        [Format("rgba16f")] var target: RWTexture2D<float4>
+
+        [ComputeShader(8, 8, 1)]
+        func Main([Semantic("SV_DispatchThreadID")] id: uint3) {
+            val size = target.GetDimensions()
+            val coord = int2(int(id.x), int(id.y))
+            val uv = float2(float(coord.x) / float(size.x), float(coord.y) / float(size.y))
+            target.Store(coord, source.SampleLevel(linear, uv, 0f))
+        }
+    }
+
+    """
+
+let queries = """
+    package A
+
+    shader S {
+        var albedo: Texture2D
+        var linear: Sampler
+        var packed: Buffer<uint>
+
+        [FragmentShader]
+        func Fragment(uv: float2): float4 {
+            val size = albedo.GetDimensions(0)
+            val texel = float2(1f / float(size.x), 1f / float(size.y))
+            val tint = asfloat(packed[0])
+            return albedo.SampleLevel(linear, uv + texel, 0f) * tint
+        }
+    }
+
+    """
+
+let cutout = """
+    package A
+
+    shader S {
+        var opacityMap: Texture2D
+        var opacitySampler: Sampler
+        var alphaCutoff: float = 0.5f
+        var tint: float4
+
+        [FragmentShader]
+        [Semantic("SV_Target")]
+        func Fragment(uv: float2): float4 {
+            Cut(uv)
+            return Shade(uv)
+        }
+
+        func Cut(uv: float2) {
+            if (opacityMap.Sample(opacitySampler, uv).a < alphaCutoff) {
+                discard
+            }
+        }
+
+        func Shade(uv: float2): float4 {
+            if (uv.x > 0f) {
+                return tint
+            }
+
+            discard
+        }
+    }
+
+    """
+
+// The cases both paths are compared on, each named so a failure says which.
+fn interfaceCases() -> (String, String)[>..] {
+    return [
+        ("lambert", lambert),
+        ("four sets", fourSets),
+        ("std140 packing", packing),
+        ("texel fetch", fetch),
+        ("non-square matrices", matrices),
+        ("switch, operators, tuples", finished),
+        ("short-circuit guard", shortCircuit),
+        ("texture queries and bit casts", queries),
+        ("render targets and push constants", interfaces),
+        ("compute post-process", postProcess),
+        ("monomorphised generics", generics),
+        ("flattened inheritance", inheritance),
+        ("cutout by discard", cutout),
+    ]
+}
+
+// The same, and the storage buffer, for the reference compile alone.
+fn compileCases() -> (String, String)[>..] {
+    var cases = interfaceCases()
+    cases.append(("std430 storage buffer", storage))
+    return cases
+}
+
+// The interface of Raven's SPIR-V for a unit.
+fn ravens(_ unit: GeneratedSource) async -> String {
+    return await disassemble(unit.binary!)
+}
+
+// The interface of glslang's SPIR-V for Raven's GLSL of a unit.
+fn oracles(_ unit: GeneratedSource) async -> String {
+    guard let binary = await glslToSpirv(unit.code, unit.stage) else {
+        return ""
+    }
+    return await disassemble(binary)
+}
+
+/// The two paths agree on descriptors, locations, member decorations and the
+/// execution model, stage by stage. Skipped, never passed, without the
+/// oracle: a green result from a case that never ran is the one report this
+/// file must not give.
+@test(arguments: interfaceCases())
+fn theTwoPathsAgreeOnTheInterface(_ what: String, _ source: String) async throws {
+    try skip(if: !oracleAvailable(), "\(what): \(oracleMissing)")
+
+    let glsl = generateClean(source)
+    let spirv = generateClean(source, "spirv")
+
+    assertEqual(spirv.map({ "\($0.stage)" }).sorted(), glsl.map({ "\($0.stage)" }).sorted())
+
+    for mine in spirv {
+        let theirs = single(glsl.filter({ $0.stage == mine.stage }))
+        let raven = SpirvInterface.read(await ravens(mine))
+        let oracle = SpirvInterface.read(await oracles(theirs))
+
+        assertEqual(raven.executionModel, oracle.executionModel)
+        assertEqual(raven.descriptors, oracle.descriptors)
+        assertEqual(raven.locations, oracle.locations)
+        assertEqual(raven.members, oracle.members)
+    }
+}
+
+/// Every member offset and stride of a std140 block, as numbers, so a
+/// failure reads as numbers rather than as a set's difference.
+@test
+fn theTwoPathsAgreeOnEveryMemberOffsetAndStride() async throws {
+    try skip(if: !oracleAvailable(), oracleMissing)
+
+    let mine = single(generateClean(packing, "spirv"))
+    let theirs = single(generateClean(packing))
+
+    let blocks = SpirvInterface.read(await ravens(mine)).members
+    let oracleBlocks = SpirvInterface.read(await oracles(theirs)).members
+    require(blocks.count == 1, "expected one block, got \(blocks.count)")
+    require(oracleBlocks.count == 1, "expected one block from the oracle, got \(oracleBlocks.count)")
+    let block = blocks.first!
+    let oracle = oracleBlocks.first!
+
+    assertEqual(block.value["0.Offset"], "0")
+    assertEqual(block.value["1.Offset"], "16")
+    assertEqual(block.value["2.Offset"], "32")
+    assertEqual(block.value["3.Offset"], "48")
+    assertEqual(block.value["3.MatrixStride"], "16")
+
+    assertEqual(block.key, oracle.key)
+    assertEqual(block.value, oracle.value)
+}
+
+/// A storage buffer's std430 offsets and strides, which `members` cannot
+/// see (the stride is on the array type, and the two front ends name the
+/// struct differently): read by `layout`, keyed by what the struct holds.
+@test
+fn theTwoPathsAgreeOnAStorageBuffersStd430OffsetsAndStrides() async throws {
+    try skip(if: !oracleAvailable(), oracleMissing)
+
+    let mine = single(generateClean(storage, "spirv"))
+    let theirs = single(generateClean(storage))
+
+    let raven = SpirvInterface.layout(await ravens(mine))
+    let oracle = SpirvInterface.layout(await oracles(theirs))
+
+    let element = "position|age|weights|tint|seed :: "
+
+    // std430's headline rule: a `float[3]` is packed at 4, where std140
+    // would round it to 16.
+    assertEqual(raven["\(element)weights.ArrayStride"], "4")
+
+    // And the rule std430 does not relax: a float3 still aligns to 16, so
+    // `age` packs into its tail and `weights` starts at the next slot.
+    assertEqual(raven["\(element)position.Offset"], "0")
+    assertEqual(raven["\(element)age.Offset"], "12")
+    assertEqual(raven["\(element)weights.Offset"], "16")
+    assertEqual(raven["\(element)tint.Offset"], "32")
+    assertEqual(raven["\(element)seed.Offset"], "48")
+
+    // The outer runtime array's stride, which a host walks the buffer by: the
+    // members end at 52 and the struct aligns to 16, so it is a round-up, not
+    // the sum (which `seed` is in the fixture to make observable).
+    assertEqual(raven["samples :: samples.ArrayStride"], "64")
+
+    // A layout of nothing would satisfy every "the two agree".
+    assertEqual(raven.count, 8)
+    assertEqual(raven, oracle)
+}
+
+/// A full GLSL front end accepts every unit of Raven's GLSL. Only the GLSL
+/// compiler is needed: this half disassembles nothing.
+@test(arguments: compileCases())
+fn aReferenceCompilerAcceptsRavensGlsl(_ what: String, _ source: String) async throws {
+    try skip(if: glslCompiler() == none, "\(what): \(oracleMissing)")
+
+    for unit in generateClean(source) {
+        let binary = await glslToSpirv(unit.code, unit.stage)
+        require(binary != none, "\(what): \(unit.name) compiled to nothing")
+        let spirv = binary!
+        // A SPIR-V magic word, so a zero-length output cannot pass.
+        require(spirv.count >= 4, "\(what): \(unit.name) compiled to \(spirv.count) bytes")
+        assertEqual([spirv[0], spirv[1], spirv[2], spirv[3]], [0x03 as U8, 0x02, 0x23, 0x07])
+    }
+}
+
+/// C# failed here where the oracle's tools were missing, so that a run
+/// without them could not read as a pass. Sable's runner reports a skip with
+/// its reason, which says the same without a failure: the tools are not a
+/// build dependency.
+@test
+fn theOracleIsInstalledSoThisFileMeansSomething() throws {
+    let glslc = glslCompiler() == none ? "MISSING" : "found"
+    let spirvDis = findTool("spirv-dis") == none ? "MISSING" : "found"
+    try skip(if: !oracleAvailable(), "The differential oracle's tools were not found: a GLSL compiler \(glslc), spirv-dis \(spirvDis). \(oracleMissing); without them Raven's SPIR-V emitter is checked against nothing but itself.")
+    expect(oracleAvailable())
+}
