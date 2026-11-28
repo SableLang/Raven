@@ -8,7 +8,7 @@ conventions, the state of every C# file, and what Sable lacks. Each phase extend
 |---|---|---|
 | 1 | Text, diagnostics, syntax description, lexer, parser, incremental reparse | done |
 | 2 | Symbols and binding (`Symbols/`, `Binding/`, `SemanticModel`, `SymbolInfo`, `Compilation`) | done (references to compiled libraries wait for phase 5; some binding halves of mixed test files are not yet ported, below) |
-| 3 | IR and lowering (`IR/`, `Lowering/`) | not yet |
+| 3 | IR and lowering (`IR/`, `Lowering/`, `CodeGen/CallGraph`, `Reflection/ShaderLayout`) | done (linking referenced libraries waits for phase 5; tests that generate code, reflect or link wait for their phases, below) |
 | 4 | SPIR-V and GLSL code generation (`CodeGen/`) | not yet |
 | 5 | Reflection and artefacts (`Reflection/`, `Artefacts/`) | not yet |
 | 6 | Command line and transpiler (`Vixen.Raven.Cli`, `Vixen.Raven.Transpile`) | not yet |
@@ -24,7 +24,7 @@ A Sable package holds several modules: every `.sb` file under `src/` is the libr
 a module imports only those before it:
 
 ```
-Raven.Text  ←  Raven.Diagnostics  ←  Raven.Syntax  ←  Raven.Parsing  ←  Raven.Binding  ←  (phase 3 on)
+Raven.Text  ←  Raven.Diagnostics  ←  Raven.Syntax  ←  Raven.Parsing  ←  Raven.Binding  ←  Raven.IR  ←  Raven.Reflection  ←  Raven.Lowering  ←  (phase 4 on)
 ```
 
 | Module | What | C# |
@@ -33,6 +33,9 @@ Raven.Text  ←  Raven.Diagnostics  ←  Raven.Syntax  ←  Raven.Parsing  ←  
 | `Raven.Diagnostics` | `Diagnostic`, `DiagnosticBag`, `DiagnosticDescriptor`, `DiagnosticSeverity`, `Location`, `DiagnosticFormatter`; Raven's descriptors (`SyntaxDiagnostics`, and later `SemanticDiagnostics`, `LoweringDiagnostics`, `LibraryDiagnostics`, `BackendDiagnostics`) | `Core.Syntax/Diagnostics`, `Vixen.Raven/Diagnostics` |
 | `Raven.Syntax` | The `@syntax` description of Raven's tree (`Raven.sb`, from `Syntax.xml`), which writes `RavenKind`, a view per node kind and category, and `RavenVisitor`; `SyntaxFacts`; `SyntaxFactory` | `Vixen.Raven/Syntax` |
 | `Raven.Parsing` | `RavenTokenKind`, `LexedToken`, `RavenLexer`, `RavenParser`, `MemberReuse` (with `ReuseContext`), `RavenSyntaxTree`, `ParseOptions` | `Vixen.Raven/Parsing`, `Syntax/SyntaxTree.cs`, `Core.Syntax/Parsing` |
+| `Raven.IR` | The IR: `IrType` (with `IrStructType`), `IrValue`, `IrVariable`, `IrAccess`, `IrPlace`, `IrInstruction` and its structs, `IrStatement`, `IrBlock`, `IrFunction`, `IrModule`, `IrShader` and its interface (`IrBinding`, `IrStageIo`, `IrStream`, `IrSharedVariable`, `IrPermutation`, `IrValueParameter`, `IrEntryPoint`), the ops, `IrIntrinsic`, `IrPrinter`, `IrVerifier`, `IrCapabilities`; and `CallGraph` | `IR/`, `CodeGen/CallGraph.cs` |
+| `Raven.Reflection` | For now only `ShaderLayout` and `LayoutRule` (std140/std430), which lowering's push-constant check measures with; phase 5 brings the rest | `Reflection/ShaderLayout.cs` |
+| `Raven.Lowering` | `Lowerer` (in parts: `+Types`, `+Statements`, `+Expressions`, `+Inheritance`, `+Stages`), `Monomorphiser`, `ImportPruner`, `LoweringResult`, and the compilation's entry points (`Compilation+Lowering.sb`) | `Lowering/` |
 | `Raven.Binding` | The symbols (`Symbols/`: the hierarchy, built-in types, intrinsics, conversions, source symbols and their checks in `Symbols/Source/`), the binder and bound trees (`Binding/`), `Compilation`, `SemanticModel`, `SymbolInfo`/`TypeInfo`, `PermutationValues`, `ComposeBindings`, and `GlslBuiltIns`'s names | `Vixen.Raven/Symbols`, `Binding`, `Compilation.cs`, `SemanticModel.cs`, `SymbolInfo.cs`, `PermutationValues.cs`, `ComposeBindings.cs`, `CodeGen/Glsl/GlslBuiltIns.cs` (the set) |
 
 The plan for the later phases, one module per C# folder unless a cycle says otherwise (C#'s
@@ -41,10 +44,8 @@ module):
 
 | Module | C# |
 |---|---|
-| `Raven.IR` | `IR/` |
-| `Raven.Lowering` | `Lowering/` |
 | `Raven.CodeGen`, `Raven.CodeGen.Glsl`, `Raven.CodeGen.Spirv` | `CodeGen/`, `CodeGen/Glsl/`, `CodeGen/Spirv/` |
-| `Raven.Reflection` | `Reflection/` |
+| `Raven.Reflection` (phase 5 adds to it) | `Reflection/` |
 | `Raven.Artefacts` | `Artefacts/` |
 | `Raven.Binding` (phase 5 adds to it) | `RavenReference.cs`, `Symbols/Metadata/` (they read `Artefacts/`'s `CompiledLibrary`, so they come with phase 5; `Compilation.create` takes references then) |
 | executable target | `Vixen.Raven.Cli`, `Vixen.Raven.Transpile` (an `.executable` in `package.sb`) |
@@ -67,6 +68,9 @@ compilation's namespaces and permutation values, and the compilation makes the s
 are in `src/Raven.Binding/` as C# has them: `Symbols/`, `Symbols/Source/`, `Binding/`, and the
 front door (`Compilation.sb`, `SemanticModel.sb`, `PermutationValues.sb`) at the top.
 
+`CallGraph` is in `Raven.IR` rather than a code-generation module: `IrCapabilities` (in C#'s `IR/`) and
+lowering's stage checks walk it, and C#'s `IR` and `CodeGen` namespaces referred to each other.
+
 Tests are in `tests/<Module>/`, a module per file (`module ParserTests`); `tests/Raven.Parsing/
 TestSupport.sb` (`module RavenTestSupport`) is what they share. They run from the package's root
 and read their data by paths from it.
@@ -75,13 +79,13 @@ and read their data by paths from it.
 
 ```sh
 SABLE=/path/to/sable          # the driver; no build of Sable is needed
-nice $SABLE test              # every test (1107 now; 1169 with --doc)
+nice $SABLE test              # every test (1744 now; 1827 with --doc)
 nice $SABLE test --doc        # and the doc examples
 SABLE_GENERICS=unspecialised nice $SABLE test
 SABLE_CHECK_SHARED=1 nice $SABLE test
 nice $SABLE test --coverage   # lines and branches of src/
 nice $SABLE fmt src tests     # format; --check to check
-tools/snapshots/make-snapshots.sh   # write tests/snapshots/ again from the C# compiler
+tools/snapshots/make-snapshots.sh   # write tests/snapshots/ again from the C# compiler (trees and IR)
 ```
 
 ### The snapshots
@@ -114,6 +118,19 @@ Recovery is also checked on broken files by the hundred: for `Library/Example1.r
 mutants). Their snapshots would be large, so `tests/snapshots/mutants/<file>.mutants` has the
 SHA-256 of each mutant's snapshot (`drop <n> <hash>`, `cut <n> <hash>`); `MutantTests` compares and
 names the mutants that differ. **All 976 match.**
+
+### The IR snapshots (phase 3)
+
+The C# lowerer is the oracle for lowering the same way. With `--ir=tools/snapshots/library-variants.txt`
+the tool also writes `tests/snapshots/ir/`: for each file of the corpus but the library's that binds
+on its own, `<file>.ir`, IrPrinter's dump of its module and then each lowering or verifier
+diagnostic (`!` and its text, a line each); and for the whole library as one compilation (the
+seventeen packages of Vixen's LibraryTreeTests, each file named by its file name), in each of 35
+variants (permutation values and compose bindings, the variants LibraryTreeTests lowers), the
+SHA-256 of that text (`Library.hashes`), the first variant's dumped in full (`Library.ir`, 1.4 MB).
+`IrSnapshotTests` compares; a variant that differs is written to `target/ir/` and the first line
+that differs is named. **All match**: 135 corpus files (9 bind on their own and are lowered; the rest do not
+bind alone and have none) and all 35 library variants.
 
 ## Conventions (C# → Sable)
 
@@ -188,6 +205,34 @@ names the mutants that differ. **All 976 match.**
   its helper named for what it does (`bindWith` for C#'s `LowerWith` without the lowering), and the
   tests that need lowering are named in a comment where they were.
 
+- **Phase 3: the IR is values, not a class hierarchy.** `IrType` is a union (`.Scalar`, `.Vector`,
+  `.Matrix`, `.Array`, `.Struct`, `.Texture`, `.StorageImage`, `.Sampler`, ...) with C#'s equality
+  (structural, a struct nominal); `IrInstruction` is a union of one struct per C# instruction class
+  (`.Load(IrLoadInstruction)`, ...), `IrStatement` a union (`.Block`, `.Instruction`, `.If`, `.Loop`,
+  `.Return`, `.Break`, `.Continue`, `.Discard`), `IrAccess` a union (`.Field`, `.Index`, `.Swizzle`).
+  C#'s type patterns are `match`/`if case`; nothing needs the `subclass-key` workaround. What has
+  identity is a final class, equal only to itself and hashed by name: `IrStructType`, `IrVariable`,
+  `IrFunction`, `IrStream`; `IrBlock`, `IrModule`, `IrShader`, `IrEntryPoint`, `IrBinding` are
+  classes too. C#'s scalar singletons are `IrType.float`, `.int`, ... (and the `IrScalarType` enum).
+- Phase 3 renames: `module` is a keyword, so a module is `irModule` (and `LoweringResult.irModule`);
+  `IrBinding.Set` is `resourceSet`; `IrIfStatement.Else` is `otherwise`; `IrLoopStatement.Continue`
+  is `step`; `IrVariable`'s prefix is `sigil`. C#'s `internal` members other modules call
+  (`IrFunction.AddLocal`, `IrShader.Add`, ...) are `public` or `package`.
+- **Lowering's entry points**: `Lowerer.lower(compilation, bag)` and `lowerWithLinks` as in C#;
+  and on the compilation, `compilation.lower(bag)` and `compilation.lowerAndVerify()` (binding,
+  lowering and verifier diagnostics with the module), an `extension Compilation` in
+  Raven.Lowering, as Raven.Binding cannot name the lowerer.
+- `Lowerer`'s symbol-keyed tables are keyed by `SymbolKey` (and `FunctionKey`/`InheritedKey`, C#'s
+  tuple keys); C#'s search of `globals` for a variable's field is a second table (`globalFields`).
+  C#'s `Emit(result => …)` is `emit(type, { … })`, and the result's id is taken before the closure
+  runs, as C#'s was: the ids of a dump are the same.
+- **Tests of lowering** are in `tests/Raven.Lowering/`, one module per C# class; a class whose
+  binding half phase 2 ported keeps it in `tests/Raven.Binding/` and has its lowering half in
+  `tests/Raven.Lowering/<Name>LoweringTests.sb`. `LoweringTestSupport.sb` is C#'s
+  LoweringTestBase. A C# test that also checks generated code (phase 4) or reflection (phase 5) is
+  ported as its IR half where that stands alone, marked "partial" in a comment by it; each file's
+  header names the tests that wait. `ShaderLayoutTests` are in `tests/Raven.Reflection/`.
+
 ## Departures from C#
 
 Deliberate, and each tested:
@@ -212,11 +257,28 @@ Deliberate, and each tested:
 - A `\u` escape in a string literal that names a lone surrogate is left as written (C# kept the
   UTF-16 unit, which a Sable string cannot hold). A hexadecimal literal's digit that is no hex
   digit counts as 0 (C#'s `Convert.ToInt32(c, 16)` threw); the lexer makes no such literal.
-- `ConstantValue` writes a real as .NET does (`1`, not `1.0`; `1E+21`).
+- `ConstantValue` writes a real as .NET's round-trip format does (`1`, `0.5`, `100000000`,
+  `4.294967E+09`, `1E-05`, `-0`, `Infinity`): the shortest digits, scientific once the exponent
+  passes 9 digits for a float or 17 for a double, or the value is under 0.0001. Phase 2 had only
+  dropped `.0`; the IR snapshots found the difference (a constant of the library), and phase 3
+  fixed it.
 - The symbol graph has cycles (a type and its namespace, a compilation and its semantic models),
   which ARC does not free: a compilation is never released. C# had a garbage collector. A
   host that compiles again and again (hot reload) will want this broken (weak back references),
   which is left for the phase that has such a host.
+
+- Phase 3: linking referenced libraries' IR into the module (`Lowerer.Linking.cs`'s
+  `ReferenceLink`, which reads `CompiledLibrary`) is not ported: a compilation has no references
+  until phase 5. The imported sets `LoweringResult` and `ImportPruner` take are there and empty;
+  `ImportPruner` itself is ported and tested on hand-built modules.
+- An IR constant that is a vector (a `const` field of vector type, never a literal) is printed as
+  the `ConstantValue` writes it (`[1, 0.5]`); C# printed the boxed array's type name. None is in
+  the corpus or the library.
+- An identifier is mangled by `Char.isLetter || isDigit` where C# had `char.IsLetterOrDigit`
+  (Unicode decimal digits beyond ASCII would differ; Raven's names are ASCII).
+- A call graph with a cycle (`IrFunction.body` holding a call to itself) is an ARC cycle that is
+  never freed (the compiler warns S3460 on the type); the binder refuses recursion, so none is
+  made, and a module is not freed anyway while its compilation lives (phase 2's note).
 
 Kept although odd, to be the same:
 
@@ -232,7 +294,7 @@ Kept although odd, to be the same:
 |---|---|---|
 | `Diagnostics/SyntaxDiagnostics.cs` | `src/Raven.Diagnostics/SyntaxDiagnostics.sb` | ported |
 | `Diagnostics/SemanticDiagnostics.cs` | `src/Raven.Diagnostics/SemanticDiagnostics.sb` | ported (108 descriptors, written from the C# by a script: codes, titles, messages, categories, severities) |
-| `Diagnostics/LoweringDiagnostics.cs` | `src/Raven.Diagnostics/` | not yet (phase 3) |
+| `Diagnostics/LoweringDiagnostics.cs` | `src/Raven.Diagnostics/LoweringDiagnostics.sb` | ported (11 descriptors) |
 | `Diagnostics/BackendDiagnostics.cs` | `src/Raven.Diagnostics/` | not yet (phase 4) |
 | `Diagnostics/LibraryDiagnostics.cs` | `src/Raven.Diagnostics/` | not yet (phase 5) |
 | `Parsing/RavenLexer.cs` | `src/Raven.Parsing/RavenLexer.sb` | ported |
@@ -251,7 +313,7 @@ Kept although odd, to be the same:
 | `Syntax/SyntaxRewriter.cs` | — | not yet: nothing in the compiler uses it; Sable.Syntax's `SyntaxNode.replacing(with:)` rebuilds a path, and a rewriter can come with the first user |
 | `Syntax/InternalSyntax/` (the generator's output) | written by `@syntax` | dropped: generated |
 | `ParseOptions.cs` | `src/Raven.Parsing/RavenSyntaxTree.sb` (`ParseOptions`) | ported |
-| `Compilation.cs` | `src/Raven.Binding/Compilation.sb` | ported: declarations, diagnostics, entry points, the recursion and GLSL-name checks, `location(of:)`; references (phase 5) and the lowering entry points (`Lowerer` takes a compilation, phase 3) not |
+| `Compilation.cs` | `src/Raven.Binding/Compilation.sb`; `src/Raven.Lowering/Compilation+Lowering.sb` | ported: declarations, diagnostics, entry points, the recursion and GLSL-name checks, `location(of:)`; the lowering entry points (phase 3: `lower`, `lowerAndVerify`, beside C#'s `Lowerer.Lower`); references (phase 5) not |
 | `ComposeBindings.cs`, `PermutationValues.cs` | `src/Raven.Binding/PermutationValues.sb` | ported |
 | `RavenReference.cs` | — | not yet (phase 5: it wraps a `CompiledLibrary`) |
 | `SemanticModel.cs`, `SymbolInfo.cs` | `src/Raven.Binding/SemanticModel.sb` | ported (`getBoundBodies`, `getBoundNode` public, as lowering and the tests use them) |
@@ -271,25 +333,34 @@ Kept although odd, to be the same:
 | `Binding/Binder.Types.cs`, `.Conversions.cs` (with `.Operators.cs`), `.Expressions.cs`, `.Invocations.cs`, `.Statements.cs` (with `.Remainders.cs`) | `src/Raven.Binding/Binding/Binder+Types.sb`, `+Conversions.sb`, `+Expressions.sb`, `+Invocations.sb`, `+Statements.sb` | ported |
 | `Binding/BoundNode.cs`, `BoundKind.cs`, `BoundExpressions.cs`, `BoundStatements.cs`, `BoundBody.cs`, `OperatorKind.cs` | `src/Raven.Binding/Binding/BoundNodes.sb` | ported (public: lowering is another module) |
 | `Binding/ConstantEvaluator.cs`, `FlowAnalysis.cs`, `RecursionCheck.cs`, `LiteralParser.cs` | `src/Raven.Binding/Binding/` of the same names | ported |
-| `IR/*.cs` (11 files) | `Raven.IR` | not yet (phase 3) |
-| `Lowering/*.cs` (9 files) | `Raven.Lowering` | not yet (phase 3) |
-| `CodeGen/CallGraph.cs`, `ITargetBackend.cs`, `ImageAccess.cs` | `Raven.CodeGen` | not yet (phase 4) |
+| `IR/IrType.cs` | `src/Raven.IR/IrType.sb` | ported (a union; departures) |
+| `IR/IrValue.cs` | `src/Raven.IR/IrValue.sb` (`IrValue`, `IrVariable`, `IrAccess`, `IrPlace`) | ported |
+| `IR/IrInstruction.cs` | `src/Raven.IR/IrInstruction.sb` | ported (unions of structs; `IrBlock.instructions()` added, the walk every pass did) |
+| `IR/IrFunction.cs`, `IrModule.cs` | `src/Raven.IR/IrFunction.sb` | ported |
+| `IR/IrShader.cs` | `src/Raven.IR/IrShader.sb` | ported |
+| `IR/IrOp.cs`, `IrIntrinsic.cs` | `src/Raven.IR/IrOp.sb` (and `IrAtomicOp`), `IrIntrinsic.sb` | ported |
+| `IR/IrPrinter.cs`, `IrVerifier.cs`, `IrCapabilities.cs` | `src/Raven.IR/` of the same names | ported |
+| `CodeGen/CallGraph.cs` | `src/Raven.IR/CallGraph.sb` | ported (into Raven.IR, above) |
+| `Lowering/Lowerer.cs` | `src/Raven.Lowering/Lowerer.sb`, `Lowerer+Stages.sb` (its stage resolution and checks) | ported |
+| `Lowering/Lowerer.Types.cs`, `.Statements.cs`, `.Expressions.cs`, `.Inheritance.cs` | `src/Raven.Lowering/Lowerer+Types.sb`, `+Statements.sb`, `+Expressions.sb`, `+Inheritance.sb` | ported |
+| `Lowering/Lowerer.Linking.cs` | `Lowerer.sb` (the imported tables) | the tables ported, empty; `ReferenceLink` not yet (phase 5: it decodes `CompiledLibrary`'s IR) |
+| `Lowering/Monomorphiser.cs`, `ImportPruner.cs`, `LoweringResult.cs` | `src/Raven.Lowering/` of the same names | ported |
+| `Reflection/ShaderLayout.cs` | `src/Raven.Reflection/ShaderLayout.sb` | ported (phase 3, for lowering's push-constant check) |
+| `CodeGen/ITargetBackend.cs`, `ImageAccess.cs` | `Raven.CodeGen` | not yet (phase 4) |
 | `CodeGen/Glsl/*.cs` (6 files) | `Raven.CodeGen.Glsl` | not yet (phase 4), but `GlslBuiltIns`'s set of names is `src/Raven.Binding/Symbols/GlslBuiltIns.sb`, as the binder reports a name that collides (RVN2142) |
 | `CodeGen/Spirv/*.cs` (11 files) | `Raven.CodeGen.Spirv` | not yet (phase 4) |
-| `Reflection/*.cs` (6 files) | `Raven.Reflection` | not yet (phase 5) |
+| `Reflection/*.cs` (the other 5 files) | `Raven.Reflection` | not yet (phase 5) |
 | `Artefacts/*.cs` (7 files) | `Raven.Artefacts` | not yet (phase 5) |
 | `PublicAPI.Shipped.txt`, `PublicAPI.Unshipped.txt` | — | dropped: Sable's access levels are the API |
 
 The files of the later phases, one by one, for whoever takes them: `Artefacts/` CompiledEffect,
 CompiledEffectFormat, CompiledLibrary, CompiledLibraryFormat, LibraryBuilder, LibraryIr,
-LibraryIrCodec; `CodeGen/` CallGraph, ITargetBackend, ImageAccess,
+LibraryIrCodec; `CodeGen/` ITargetBackend, ImageAccess,
 `Glsl/` GlslBackend, GlslBuiltIns, GlslEmitter, GlslIntrinsics, GlslOptions, GlslTypes, `Spirv/`
 SpirvBackend, SpirvEmitter (and .Instructions), SpirvEnums, SpirvInstruction, SpirvIntrinsics,
-SpirvModule, SpirvNames, SpirvOp, SpirvOptions, SpirvTypes; `IR/` IrCapabilities, IrFunction,
-IrInstruction, IrIntrinsic, IrModule, IrOp, IrPrinter, IrShader, IrType, IrValue, IrVerifier;
-`Lowering/` ImportPruner, Lowerer (and .Expressions, .Inheritance, .Linking, .Statements, .Types),
-LoweringResult, Monomorphiser; `Reflection/` BindingPlan, RavenReflection, ReflectionBuilder,
-ShaderLayout, StageInterface, StreamPlan; `Symbols/Metadata/` MetadataLoader, MetadataMembers,
+SpirvModule, SpirvNames, SpirvOp, SpirvOptions, SpirvTypes; `Lowering/Lowerer.Linking.cs`'s
+`ReferenceLink` (phase 5); `Reflection/` BindingPlan, RavenReflection, ReflectionBuilder,
+StageInterface, StreamPlan; `Symbols/Metadata/` MetadataLoader, MetadataMembers,
 MetadataNamedTypeSymbol (phase 5); `RavenReference.cs` (phase 5).
 
 ### Vixen.Core.Syntax
@@ -327,13 +398,22 @@ MetadataNamedTypeSymbol (phase 5); `RavenReference.cs` (phase 5).
 | — | `tests/Raven.Parsing/LexerTests.sb` | new: the lexer by itself |
 | `GoldenFileTests` | — | dropped: the C# snapshot helper's own tests |
 | The parts of `RemovedConstructsTests`, `LineBreakTests`, `RecoveryTests`, `RoundTripTests`, `DiagnosticFormatterTests` that bind | `tests/Raven.Binding/SyntaxBindingTests.sb` | ported |
-| The parts of `ElseIfTests` and the others above that lower or emit | — | not yet (their phases) |
+| The parts of `ElseIfTests` and the others above that lower or emit | `tests/Raven.Lowering/ElseIfTests.sb` | what lowers ported in phase 3 (the tests table below); what emits waits for phase 4 |
 | `BindingTests`, `SymbolTests`, `SemanticModelTests`, `FlowAnalysisTests`, `ModifierAndConstraintTests`, `ShaderSemanticsTests`, `SemanticDiagnosticsTests` | `tests/Raven.Binding/` of the same names | ported, every test |
 | `TypeSystemTests`, `EnumValueTests` | `tests/Raven.Binding/TypeSystemTests.sb` | ported, every test |
-| `NegativeDiagnosticTests` | `tests/Raven.Binding/NegativeDiagnosticTests.sb` | the 78 that bind ported; the 13 that lower, verify the IR or build a library wait: A_compute_stage_beside_a_graphics_stage_may_use_workgroup_storage, A_barrier_in_a_helper_only_compute_calls_is_allowed, A_discard_reached_only_from_the_fragment_stage_is_allowed, A_stream_the_next_stage_reads_is_not_reported, Calling_through_a_compose_slot_is_not_assigning_to_it, A_body_that_takes_the_value_rather_than_reading_it_still_exports, A_compute_stage_beside_the_streams_it_never_touches_is_allowed, Shared_declarations_that_agree_beside_unshared_ones_that_do_not_are_allowed, Group_shared_storage_beside_other_kinds_of_field_is_allowed, A_library_of_helpers_with_no_entry_point_reports_nothing, A_compose_slot_with_a_default_is_bound, A_compose_binding_naming_a_shader_declared_later_is_allowed, A_compose_binding_naming_a_shader_rather_than_its_protocol_is_allowed |
-| `PermutationTests`, `ComposeTests`, `ValueParameterTests`, `ComputeTests`, `SizedArrayTests`, `WritableResourceTests`, `InOutTests`, `AtomicTests`, `GroupSharedTests`, `Int64Tests`, `ConstructorTests` | `tests/Raven.Binding/` of the same names | the tests that bind ported; those that read the lowered module, the IR or the generated code wait. Two that look like binding (`onlyKeysThatWereReadAreReportedAsUsed`, `aReadValueParameterIsReportedAsUsed`) wait too: a key is recorded as used when lowering reads it |
-| The binding halves of `BindlessTextureTests`, `BitCastTests`, `CapabilityTests`, `ComposeInterfaceTests`, `ConventionTests`, `DepthTextureTests`, `DescriptorSetTests`, `DiagnosticCoverageTests`, `DiscardTests`, `InterpolationTests`, `MaterialRecordTests`, `OperatorOverloadTests`, `PushConstantTests`, `SampleGradTests`, `SampledTextureTests`, `StageBuiltInTests`, `StorageImageTests`, `StreamTests`, `SwitchTests`, `TextureIntrinsicTests`, `UnprovenDiagnosticTests`, `ElseIfTests` | — | **not yet**: each has a few tests (one to eight) that need no more than binding, about 70 in all, not ported in phase 2 for time; the rest of each file waits for its phase |
-| `CompiledEffectTests`, `CompiledLibraryTests`, `ReflectionTests`, `LibraryReflectionTests`, `LibraryTreeTests`, `CliTests`, and the lowering, IR and backend test files | — | not yet (phases 3 to 6) |
+| `NegativeDiagnosticTests` | `tests/Raven.Binding/NegativeDiagnosticTests.sb` (78), `tests/Raven.Lowering/NegativeDiagnosticLoweringTests.sb` (11) | 89 of 91 ported; two wait for phase 5 (`LibraryBuilder`): A_body_that_takes_the_value_rather_than_reading_it_still_exports, A_library_of_helpers_with_no_entry_point_reports_nothing |
+| `PermutationTests`, `ComposeTests`, `ValueParameterTests`, `ComputeTests`, `SizedArrayTests`, `WritableResourceTests`, `InOutTests`, `AtomicTests`, `GroupSharedTests`, `Int64Tests`, `ConstructorTests` | binding halves in `tests/Raven.Binding/<Class>.sb`; lowering halves in `tests/Raven.Lowering/<Name>LoweringTests.sb` | the tests that bind or lower ported (with `onlyKeysThatWereReadAreReportedAsUsed`, `aReadValueParameterIsReportedAsUsed`, and three phase 2 missed: ComposeTests' `assigningToASlotIsRejectedWithAReason`, ConstructorTests' `thePositionalFormIsChecked`, WritableResourceTests' `theParticlePassKeepsItsArithmeticBindingFree`); those that generate code, reflect or build a library wait, each file's header names them |
+| `LoweringTests`, `LoweringDiagnosticsTests`, `SourceOrderTests`, `ShortCircuitTests`, `ImplicitLodTests`, `CapabilityTests` | `tests/Raven.Lowering/` of the same names | ported, every test |
+| `MonomorphisationTests`, `IrVerifierTests`, `InheritanceTests`, `NoContractionTests` | `tests/Raven.Lowering/` of the same names | ported but for what generates code (Both_backends_take_the_instantiations; NoContractionTests' five backend tests) or reads a library (A_library_whose_struct_table_holds_a_cycle_is_refused, ALibraryCarriesTheFlagAcross); InheritanceTests' five that also generate code are their IR halves |
+| `ShaderLayoutTests` | `tests/Raven.Reflection/ShaderLayoutTests.sb` | ported, every test |
+| `GoldenIrTests` | `tests/Raven.Lowering/GoldenIrTests.sb` | ported (and `IrSnapshotTests`, new: the C# lowerer as oracle) |
+| `StreamTests`, `InterpolationTests`, `RenderTargetTests`, `DiscardTests`, `ComposeInterfaceTests`, `SharedBindingTests`, `DynamicOffsetTests`, `PushConstantTests`, `MaterialRecordTests`, `DescriptorSetTests` | `tests/Raven.Lowering/` of the same names | what binds or lowers ported, both halves (phase 2 had left the binding halves); the rest needs GLSL/SPIR-V (phase 4) or `StreamPlan`, `BindingPlan`, `ReflectionBuilder`, `LibraryBuilder` (phase 5); MaterialRecordTests and DescriptorSetTests check the IR bindings `BindingPlan` reads (partial) |
+| `StageBuiltInTests`, `BindlessTextureTests`, `TextureIntrinsicTests`, `SampleGradTests` | `tests/Raven.Binding/` of the same names | the binding halves ported; the rest generates code or reflects |
+| `StorageImageTests`, `SampledTextureTests`, `DepthTextureTests`, `BitCastTests`, `RayQueryTests` | `tests/Raven.Lowering/` of the same names | what binds or lowers ported; the rest generates code (phase 4) or reflects (phase 5) |
+| `UnprovenDiagnosticTests`, `OperatorOverloadTests`, `SwitchTests`, `ElseIfTests` (its lowering) | `tests/Raven.Lowering/` of the same names | ported but for the backend tests (RVN4002, Both_backends_emit_*, AnElseIfChainReachesTheBackends); `everyDeclaredDescriptorHasARaiseSite` covers the descriptors ported so far |
+| `ReadmeExampleTests`, `LibraryExampleTests`, `LibraryTreeTests` | `tests/Raven.Lowering/` of the same names | what parses, binds or reads the lowered library ported (most as their IR halves); the references tests (`.rvnlib`, phase 5) and the GLSL-only ones (phase 4) wait |
+| `TupleTests`, `FloatComparisonTests`, `ConventionTests`, `DiagnosticCoverageTests` | — | not yet: every test generates code or reflects (phases 4, 5); DiagnosticCoverageTests checks the whole C# suite's numbers and documents this repository does not have |
+| `CompiledEffectTests`, `CompiledLibraryTests`, `ReflectionTests`, `LibraryReflectionTests`, `CliTests`, `GoldenGlslTests`, `GoldenSpirvTests`, `GlslBackendTests`, `SpirvBackendTests`, `SpirvDifferentialTests`, `SpirvNameTests`, `SpirvValidationTests`, `LibraryCompileWorkTests` | — | not yet (phases 4 to 6) |
 
 The C# tests use `Vixen.Fuzz`'s raven target, which is not ported; its findings are rows of the
 tests above.
@@ -546,7 +626,9 @@ internal error: SIL verification failed: @g bb1: branch passes (Derived) to a bl
 
 Used (unwrapped with `if let`, then returned or assigned): `src/Raven.Binding/Symbols/Conversions.sb`
 (`findCommonType`), `Symbols/NamespaceSymbol.sb` (`init`), `Binding/BoundNodes.sb`
-(`BoundObjectCreationExpression.symbol`), `Binding/Binder+Types.sb` (`bindQualifiedType`).
+(`BoundObjectCreationExpression.symbol`), `Binding/Binder+Types.sb` (`bindQualifiedType`);
+phase 3: `src/Raven.Lowering/Lowerer.sb` (`declareInstantiation`, `lowerInstantiation`: the
+instantiation's `ConstructedNamedTypeSymbol?` unwrapped into `currentSelfType`).
 Undo: return or pass the optional as it is.
 
 ### `optional-coalesce`
@@ -630,11 +712,17 @@ pass the literal.
 ## Not done, not verified
 
 - Phase 1 has no executable: the command line is phase 6.
+- Phase 3: `ReferenceLink` (linking referenced libraries' IR) waits for phase 5; the tests that
+  generate code, reflect or use compiled libraries wait for phases 4 and 5 (the tests table).
+  The C# tests of phase 3 were ported by four agents in parallel from a common brief and checked
+  by running them, not each read against its C# by a second person; the lowering itself is
+  checked against the C# compiler by `IrSnapshotTests` (the whole library in 35 variants).
+- Phase 3 found no new compiler gap; it used `optional-class-upcast` twice.
 - The tests were run on macOS only (default, `SABLE_GENERICS=unspecialised`, `SABLE_CHECK_SHARED=1`,
   and `--doc`); not on Linux, Windows or WASI, and not with `SABLE_TEST_NATIVE`.
 - No benchmark of the parser or the binder against the C# ones yet.
-- Coverage of `src/` was not measured for phase 2.
-- Phase 2: the binding halves of about twenty mixed test files are not ported (the tests table
+- Coverage of `src/` was not measured for phases 2 and 3.
+- Phase 2: the binding halves of the mixed test files were ported in phase 3 (the tests table
   names them); references (`RavenReference`, `Symbols/Metadata/`) wait for phase 5. The symbol
   graph's reference cycles (departures) are not broken.
 - Phase 2's tests were ported from the C# with a script (a draft of each test method: its
