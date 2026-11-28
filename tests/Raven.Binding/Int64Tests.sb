@@ -1,0 +1,127 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Int64Tests
+
+import Raven.Binding
+import Raven.Diagnostics
+import Raven.Parsing
+import Raven.Syntax
+import RavenTestSupport
+import Sable.Syntax
+import SemanticTestSupport
+import Sable.Testing
+
+let visibility = """
+    package A
+
+    shader VisBuffer {
+        var visibility: RWBuffer<uint64>
+        var width: uint
+
+        [ComputeShader(64)]
+        func Main([Semantic("SV_DispatchThreadID")] id: uint3) {
+            val packed = (uint64(id.z) << 32) | uint64(id.y)
+            val pixel = int(id.y * width + id.x)
+
+            val previous = atomicMax(visibility[pixel], packed)
+        }
+    }
+
+    """
+
+/// <summary>
+///     Named rather than keyworded, which is what makes them free of the lexer and the grammar.
+/// </summary>
+@test(arguments: ["int64", "uint64"])
+fn theWideIntegersResolveByName(_ name: String) {
+    let type = require(BuiltInTypes.lookup(name) as? PrimitiveTypeSymbol)
+
+    assertEqualCs(TypeKind.Scalar, type.typeKind)
+    assertEqualCs(name, type.toDisplayString())
+}
+
+/// <summary>
+///     No vectors, and that is a decision rather than an omission: nothing wants a
+///     <c>uint64_2</c>, both targets' atomics are scalar, and each lane would cost a name, a
+///     layout rule and a row in the conversion table for a shape with no use.
+/// </summary>
+@test(arguments: ["int642", "uint643", "uint644"])
+fn thereAreNoWideVectors(_ name: String) {
+    expectNone(BuiltInTypes.lookup(name))
+}
+
+@test
+fn theVisibilityResolveCompiles() {
+    expectEmpty(compileSource(visibility))
+}
+
+/// <summary>
+///     Nothing widens into 64 bits on its own, and that is deliberate.
+/// </summary>
+/// <remarks>
+///     A silent <c>uint</c> → <c>uint64</c> would make both the 32-bit and the 64-bit overload
+///     of every atomic applicable to the same call, and tie-breaking would decide the width of
+///     an operation whose width is the entire point. So a variable says <c>uint64(x)</c>, which
+///     it is writing next to the shift anyway.
+/// </remarks>
+@test
+fn aVariableDoesNotWidenOnItsOwn() {
+    expectContains(
+        compileSource(kernel("        var wide: uint64 = id.x")),
+        { $0.isError
+        })
+
+    expectEmpty(compileSource(kernel("        var wide: uint64 = uint64(id.x)")))
+}
+
+/// <summary>
+///     A literal is the exception, because it has no type of its own to be surprised by — and
+///     the first argument of an atomic is a place, so it still says which overload is meant.
+/// </summary>
+@test
+fn aLiteralMayWiden() {
+    expectEmpty(compileSource(kernel("        val old = atomicAdd(packed[i], 1)")))
+    expectEmpty(compileSource(kernel("        var wide: uint64 = 7")))
+}
+
+/// <summary>
+///     The operators an author actually packs a word with: a shift by an ordinary <c>int</c>,
+///     a bitwise or, and an unsigned comparison.
+/// </summary>
+@test
+fn thePackingOperatorsBind() {
+    expectEmpty(
+        compileSource(
+            kernel(
+                """
+                val a = uint64(id.z) << 32
+                val b = a | uint64(id.y)
+                val c = b > uint64(0)
+                packed[i] = b
+        """
+            )
+        )
+    )
+}
+
+@test(arguments: ["atomicAdd", "atomicMin", "atomicMax", "atomicAnd", "atomicOr", "atomicXor", "atomicExchange"])
+fn everyAtomicExistsAtBothWidths(_ name: String) {
+    expectEmpty(compileSource(kernel("        val old = \(name)(packed[i], uint64(3))")))
+    expectEmpty(compileSource(kernel("        val old = \(name)(signed[i], int64(3))")))
+    expectEmpty(compileSource(kernel("        val old = \(name)(narrow[i], 3u)")))
+}
+
+@test
+fn compareExchangeExistsAtBothWidths() {
+    expectEmpty(compileSource(kernel("        val old = atomicCompareExchange(packed[i], uint64(0), uint64(7))")))
+}
+
+// The diagnostics of the source's compilation.
+fn compileSource(_ source: String) -> Diagnostic[>..] {
+    return Compilation.create("Test", [RavenSyntaxTree.parse(source, path: "Test.rvn")]).getDiagnostics()
+}
+
+fn kernel(_ body: String) -> String {
+    return "package A\n\nshader S {\n    var packed: RWBuffer<uint64>\n    var signed: RWBuffer<int64>\n    var narrow: RWBuffer<uint>\n\n    [ComputeShader(64)]\n    func Main([Semantic(\"SV_DispatchThreadID\")] id: uint3) {\n        val i = int(id.x)\n\(body)\n    }\n}\n"
+}

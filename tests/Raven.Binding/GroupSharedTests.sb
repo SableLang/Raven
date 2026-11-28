@@ -1,0 +1,119 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module GroupSharedTests
+
+import Raven.Binding
+import Raven.Diagnostics
+import Raven.Parsing
+import Raven.Syntax
+import RavenTestSupport
+import Sable.Syntax
+import SemanticTestSupport
+import Sable.Testing
+
+let reduce = """
+    package A
+
+    shader Reduce {
+        const val GroupSize: int = 64
+
+        groupshared var tile: float[GroupSize]
+
+        var input: Buffer<float>
+        var output: RWBuffer<float>
+
+        [ComputeShader(64)]
+        func Main([Semantic("SV_DispatchThreadID")] id: uint3, [Semantic("SV_GroupIndex")] local: uint) {
+            tile[int(local)] = input[int(id.x)]
+            barrier()
+
+            if (local == 0u) {
+                var sum = 0f
+
+                for (i in 0 .. GroupSize - 1) {
+                    sum = sum + tile[i]
+                }
+
+                output[int(id.x)] = sum
+            }
+        }
+    }
+
+    """
+
+let allocate = """
+    package A
+
+    shader Allocate {
+        groupshared var head: uint
+
+        var output: RWBuffer<uint>
+
+        [ComputeShader(64)]
+        func Main([Semantic("SV_DispatchThreadID")] id: uint3) {
+            val slot = atomicAdd(head, 1u)
+            barrier()
+            output[int(slot)] = id.x
+        }
+    }
+
+    """
+
+@test
+fn aWorkgroupReductionCompiles() {
+    expectEmpty(compileSource(reduce))
+}
+
+@test
+fn aWorkgroupAllocatorCompiles() {
+    expectEmpty(compileSource(allocate))
+}
+
+@test(arguments: [("groupshared val tile2: uint", "RVN2135"), ("groupshared var tile2: uint = 3u", "RVN2134"), ("groupshared var tile2: Texture2D", "RVN2133"), ("groupshared stream var tile2: float", "RVN2132"), ("groupshared compose val tile2: uint", "RVN2132"), ("groupshared const val tile2: uint = 3u", "RVN2132")])
+fn aDeclarationThatCannotBeWorkgroupStorageIsRefused(_ declaration: String, _ id: String) {
+    expectContains(
+        compileSource(kernel("        output[i] = 0u", "    \(declaration)\n")),
+        { $0.id == id && $0.isError
+        })
+}
+
+/// <summary>
+///     A workgroup belongs to a dispatch, so the declaration belongs to a shader.
+/// </summary>
+@test
+fn groupSharedStorageOutsideAShaderIsRefused() {
+    let diagnostics = compileSource(
+        """
+        package A
+
+        struct Tile {
+            groupshared var scratch: uint
+        }
+
+        """
+    )
+
+    expectContains(diagnostics, { $0.id == "RVN2131" && $0.isError })
+}
+
+/// <summary>
+///     A stage with no workgroups may not reach either the storage or a barrier.
+/// </summary>
+/// <remarks>
+///     Reported here rather than left to the backends, for the reason <c>RVN3008</c> gives about
+///     <c>discard</c>: <c>Workgroup</c> storage and a workgroup-scoped <c>OpControlBarrier</c>
+///     are legal only under the <c>GLCompute</c> execution model, so the alternative is not
+/// </remarks>
+/// <summary>
+///     Reachability, not where the call is written: a helper belongs to whichever stages call
+///     it.
+/// </summary>
+// The diagnostics of the source's compilation.
+fn compileSource(_ source: String) -> Diagnostic[>..] {
+    return Compilation.create("Test", [RavenSyntaxTree.parse(source, path: "Test.rvn")]).getDiagnostics()
+}
+
+fn kernel(_ body: String, _ members: String = "") -> String {
+    return "package A\n\nshader S {\n    groupshared var tile: uint[64]\n    groupshared var total: uint\n\n    var output: RWBuffer<uint>\n\(members)\n    [ComputeShader(64)]\n    func Main([Semantic(\"SV_DispatchThreadID\")] id: uint3) {\n        val i = int(id.x)\n\(body)\n    }\n}\n"
+}

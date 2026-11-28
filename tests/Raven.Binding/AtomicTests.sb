@@ -1,0 +1,147 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module AtomicTests
+
+import Raven.Binding
+import Raven.Diagnostics
+import Raven.Parsing
+import Raven.Syntax
+import RavenTestSupport
+import Sable.Syntax
+import SemanticTestSupport
+import Sable.Testing
+
+let compact = """
+    package A
+
+    shader Compact {
+        var alive: Buffer<uint>
+        var indices: RWBuffer<uint>
+        var counter: RWBuffer<uint>
+        var count: int
+
+        [ComputeShader(64)]
+        func Main([Semantic("SV_DispatchThreadID")] id: uint3) {
+            val index = int(id.x)
+
+            if (index >= count) {
+                return
+            }
+
+            if (alive[index] == 0u) {
+                return
+            }
+
+            val slot = atomicAdd(counter[0], 1u)
+            indices[int(slot)] = uint(index)
+        }
+    }
+
+    """
+
+@test
+fn compactionCompiles() {
+    expectEmpty(compileSource(compact))
+}
+
+/// <summary>
+///     Every atomic there is, on both signednesses, so a new one cannot arrive unbound.
+/// </summary>
+@test(arguments: ["atomicAdd", "atomicMin", "atomicMax", "atomicAnd", "atomicOr", "atomicXor", "atomicExchange"])
+fn everyBinaryAtomicBinds(_ name: String) {
+    expectEmpty(compileSource(kernel("        val old = \(name)(data[i], 3u)")))
+    expectEmpty(compileSource(kernel("        val old = \(name)(signed[i], 3)")))
+}
+
+@test
+fn compareExchangeBinds() {
+    expectEmpty(compileSource(kernel("        val old = atomicCompareExchange(data[i], 0u, 7u)")))
+}
+
+/// <summary>
+///     A float has no atomic in either target, so the overloads simply are not there.
+/// </summary>
+/// <remarks>
+///     Refused by overload resolution rather than by a rule of its own: GLSL 4.5 core has no
+///     atomic on a float and SPIR-V's needs a capability, so declaring the signature and then
+///     reporting at the backend would be a promise made in the language and broken in the
+///     emitter.
+/// </remarks>
+@test
+fn anAtomicOnAFloatHasNoOverload() {
+    let diagnostics = compileSource(
+        kernel("        val old = atomicAdd(numbers[i], 1f)", "    var numbers: RWBuffer<float>\n")
+    )
+
+    expectContains(diagnostics, { $0.id == "RVN2031" && $0.isError })
+}
+
+/// <summary>
+///     An expression is not storage, so there is nothing for the operation to be atomic about.
+/// </summary>
+@test(arguments: ["data[i] + 1u", "3u", "scale"])
+fn anAtomicOnAValueIsRefused(_ target: String) {
+    let diagnostics = compileSource(kernel("        val old = atomicAdd(\(target), 1u)"))
+
+    // `scale` is a uniform, which is storage — but host storage, so it is the writability rule
+    // that catches it rather than this one. Either way the call is refused.
+    expectContains(diagnostics, { ($0.id == "RVN2130" || $0.id == "RVN2119") && $0.isError })
+}
+
+/// <summary>A read-modify-write is a write, so a read-only buffer is refused as one.</summary>
+/// <remarks>
+///     The same <c>RVN2119</c> a store would give, with the same one-character fix in its
+///     message. Reusing it rather than inventing a second id is the point: the rule is not
+///     "atomics are special", it is "this is a write".
+/// </remarks>
+@test
+fn anAtomicOnAReadOnlyBufferIsRefused() {
+    let error = single(
+        compileSource(kernel("        val old = atomicAdd(readOnly[i], 1u)")),
+        { $0.id == "RVN2119"
+        })
+
+    expectContains("readOnly", error.message)
+    expectContains("RWBuffer", error.message)
+}
+
+/// <summary>
+///     A local is storage and is still refused, because it is not storage anyone else can reach.
+/// </summary>
+/// <remarks>
+///     <para>
+///         The rule the first draft had was "the argument must be a place", which admitted this
+///         and read as the more general rule. It is not: GLSL says so outright —
+///         <i>
+///             "only
+///             l-values corresponding to shader block storage or shared variables can be used with
+///             atomic memory functions"
+///         </i>
+///         — so a local target binds, verifies, emits, and is then
+///         rejected by the GLSL front end, which is the one failure mode this whole language is
+///         arranged to catch earlier.
+///     </para>
+///     <para>
+///         It is also right on the merits: an atomic on memory one invocation owns has nothing to
+///         be indivisible against, so the operation is an ordinary add wearing a fence.
+///     </para>
+/// </remarks>
+@test
+fn anAtomicOnALocalIsRefused() {
+    let error = single(
+        compileSource(kernel("        var total = 0u\n        val old = atomicAdd(total, 1u)")),
+        { $0.id == "RVN2130"
+        })
+
+    expectContains("one invocation", error.message)
+}
+
+// The diagnostics of the source's compilation.
+fn compileSource(_ source: String) -> Diagnostic[>..] {
+    return Compilation.create("Test", [RavenSyntaxTree.parse(source, path: "Test.rvn")]).getDiagnostics()
+}
+
+fn kernel(_ body: String, _ members: String = "") -> String {
+    return "package A\n\nshader S {\n    var data: RWBuffer<uint>\n    var signed: RWBuffer<int>\n    var readOnly: Buffer<uint>\n    var scale: uint\n\(members)\n    [ComputeShader(64)]\n    func Main([Semantic(\"SV_DispatchThreadID\")] id: uint3) {\n        val i = int(id.x)\n\(body)\n    }\n}\n"
+}
