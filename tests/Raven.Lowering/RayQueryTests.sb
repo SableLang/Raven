@@ -1,0 +1,46 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module RayQueryTests
+
+// Vixen's RayQueryTests: an acceleration structure traced from a compute
+// stage. Every test but one is of the generated GLSL and SPIR-V (phase 4).
+
+import Raven.Binding
+import Raven.Diagnostics
+import Raven.IR
+import Raven.Lowering
+import LoweringTestSupport
+import SemanticTestSupport
+import Sable.Testing
+
+let probe = """
+    package A
+
+    shader Probe {
+        [PerFrame] var scene: AccelerationStructure
+
+        [Format("rgba32f")] var target: RWTexture2D<float4>
+
+        [ComputeShader(8, 8, 1)]
+        func Main([Semantic("SV_DispatchThreadID")] id: uint3) {
+            val answer = scene.Trace(float3(0f, 0f, 0f), 0f, float3(0f, 0f, 1f), 100f)
+            target.Store(int2(int(id.x), int(id.y)), answer)
+        }
+    }
+
+    """
+
+/// Partial: the binding and the capability, which the reflection reports as
+/// `IrCapabilities.of` the shader; its descriptor type waits for phase 5.
+@test
+fn theBindingIsItsOwnKindAndReportsTheCapability() {
+    let shader = findShader(lower(probe), "Probe")
+
+    let binding = single(shader.bindings.filter({ $0.kind == .AccelerationStructure }))
+    expect(binding.type == IrType.AccelerationStructure, "\(binding.type)")
+    expect(!binding.isWritable)
+
+    // The host gates the pipeline on this: ray query is optional hardware.
+    expectContains(IrCapability.rayQuery, IrCapabilities.of(shader))
+}

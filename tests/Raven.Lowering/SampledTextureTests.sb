@@ -1,0 +1,97 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module SampledTextureTests
+
+// Vixen's SampledTextureTests: an integer sampled texture, `Texture2D<uint4>`,
+// beside the bare float one. The tests of the generated GLSL and SPIR-V wait
+// for phase 4.
+
+import Raven.Binding
+import Raven.Diagnostics
+import Raven.IR
+import Raven.Lowering
+import LoweringTestSupport
+import SemanticTestSupport
+import Sable.Testing
+
+let bin = """
+    package A
+
+    shader Bin {
+        var identities: Texture2D<uint4>
+
+        var counts: RWBuffer<uint>
+
+        [ComputeShader(8, 8)]
+        func Main([Semantic("SV_DispatchThreadID")] id: uint3) {
+            val size = identities.GetDimensions(0)
+            val coord = int2(int(id.x), int(id.y))
+
+            if (coord.x < size.x && coord.y < size.y) {
+                counts[coord.y * size.x + coord.x] = identities.Load(int3(coord.x, coord.y, 0)).x
+            }
+        }
+    }
+
+    """
+
+/// Partial: the C# test also asks the reflection for a sampled-texture
+/// descriptor (phase 5).
+@test
+fn aUintTextureBindsAsASampledTextureWithAUintSampledType() {
+    let shader = findShader(lower(bin), "Bin")
+    let binding = single(shader.bindings.filter({ $0.kind == .Texture }))
+
+    if case .Texture(let dimension, let sampled) = binding.type {
+        assertEqual(dimension, IrTextureDimension.Texture2D)
+        assertEqual(sampled.componentType, IrScalarType.UInt)
+    } else {
+        fail("'identities' is \(binding.type), not a texture")
+    }
+}
+
+@test(arguments: ["float4", "uint", "Texture2D"])
+fn theElementHasToBeAnIntegerTexel(_ element: String) {
+    expectContains(
+        diagnose("package A\n\nshader S {\n    var identities: Texture2D<\(element)>\n}\n"),
+        { $0.id == "RVN2136" && $0.isError }
+    )
+}
+
+@test
+fn theBareNameIsStillTheFloatTexture() {
+    let shader = findShader(
+        lower(
+            """
+            package A
+
+            shader S {
+                var albedo: Texture2D
+                var linear: Sampler
+
+                var luma: RWBuffer<float>
+
+                [ComputeShader(4)]
+                func Main([Semantic("SV_DispatchThreadID")] id: uint3) {
+                    luma[int(id.x)] = albedo.SampleLevel(linear, float2(0.5f, 0.5f), 0f).x
+                }
+            }
+
+            """
+        ),
+        "S"
+    )
+
+    let binding = single(shader.bindings.filter({ $0.kind == .Texture }))
+    if case .Texture(_, let sampled) = binding.type {
+        assertEqual(sampled.componentType, IrScalarType.Float)
+    } else {
+        fail("'albedo' is \(binding.type), not a texture")
+    }
+}
+
+@test
+fn theTypeDisplaysAsItWasWritten() {
+    assertEqual(SampledTextureTypeSymbol(BuiltInTypes.uint4).toDisplayString(), "Texture2D<uint4>")
+}

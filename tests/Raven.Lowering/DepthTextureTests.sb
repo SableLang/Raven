@@ -1,0 +1,111 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module DepthTextureTests
+
+// Vixen's DepthTextureTests: a depth texture read by comparison through a
+// comparison sampler. The reflection's descriptor types wait for phase 5, the
+// generated GLSL and SPIR-V for phase 4.
+
+import Raven.Binding
+import Raven.Diagnostics
+import Raven.IR
+import Raven.Lowering
+import Raven.Parsing
+import LoweringTestSupport
+import SemanticTestSupport
+import Sable.Testing
+
+// A fragment shader that shadows a pixel: the shape every shadowed shading
+// pass has.
+let shadowed = """
+    package A
+
+    shader Shadowed {
+        [PerView] var shadowMap: DepthTexture2D
+
+        [PerView] var shadowSampler: ComparisonSampler
+
+        [FragmentShader]
+        func Fragment([Semantic("TEXCOORD0")] uv: float2): float4 {
+            val lit = shadowMap.SampleCompare(shadowSampler, uv, 0.5)
+            return float4(lit, lit, lit, 1.0)
+        }
+    }
+
+    """
+
+/// Each half lowers to its own IR type rather than to the filtering one.
+@test
+fn eachHalfLowersToItsOwnIrType() {
+    let shader = findShader(lower(shadowed), "Shadowed")
+
+    let texture = single(shader.bindings.filter({ $0.name == "shadowMap" })).type
+    let sampler = single(shader.bindings.filter({ $0.name == "shadowSampler" })).type
+    expect(texture == IrType.DepthTexture, "\(texture)")
+    expect(sampler == IrType.ComparisonSampler, "\(sampler)")
+}
+
+@test(arguments: ["shadowMap.SampleCompare(plain, uv, 0.5)", "albedo.Sample(shadowSampler, uv).x"])
+fn theTwoSamplersAreNotInterchangeable(_ call: String) {
+    let tree = RavenSyntaxTree.parse(
+        """
+        package A
+
+        shader Mixed {
+            [PerView] var shadowMap: DepthTexture2D
+
+            [PerView] var shadowSampler: ComparisonSampler
+
+            var albedo: Texture2D
+
+            var plain: Sampler
+
+            [FragmentShader]
+            func Fragment([Semantic("TEXCOORD0")] uv: float2): float4 {
+                val lit = \(call)
+                return float4(lit, lit, lit, 1.0)
+            }
+        }
+
+        """,
+        path: "Test.rvn"
+    )
+
+    expectEmpty(tree.diagnostics)
+    expectContains(Compilation.create("Test", [tree]).getDiagnostics(), { $0.isError })
+}
+
+@test
+fn aDepthTextureHasNoPlainSampleOrLoad() {
+    let names = BuiltInTypes.depthTexture2D.getMembers().map({ $0.name })
+    expectDoesNotContain("Sample", names)
+    expectDoesNotContain("Load", names)
+
+    expect(names.contains(where: { $0 == "SampleCompare" || $0 == "SampleCompareLevelZero" || $0 == "GetDimensions" }))
+}
+
+@test
+fn anImplicitComparisonOutsideAFragmentStageIsReported() {
+    let diagnostics = loweringDiagnosticsOf(
+        """
+        package A
+
+        shader Early {
+            [PerView] var shadowMap: DepthTexture2D
+
+            [PerView] var shadowSampler: ComparisonSampler
+
+            var mask: RWBuffer<float>
+
+            [ComputeShader(8)]
+            func Main([Semantic("SV_DispatchThreadID")] id: uint3) {
+                mask[int(id.x)] = shadowMap.SampleCompare(shadowSampler, float2(0.5, 0.5), 0.5)
+            }
+        }
+
+        """
+    )
+
+    expectContains(diagnostics, { $0.id == "RVN3013" })
+}

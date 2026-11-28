@@ -1,0 +1,63 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module BindlessTextureTests
+
+// The binding half of Vixen's BindlessTextureTests: an unsized array of
+// textures is a descriptor table. Its reflection waits for phase 5, its GLSL
+// and SPIR-V for phase 4.
+
+import Raven.Binding
+import Raven.Diagnostics
+import SemanticTestSupport
+import Sable.Testing
+
+let source = """
+    package A
+
+    shader S {
+        var textures: Texture2D[]
+        var linear: Sampler
+        [PerDraw] var albedoIndex: int
+
+        [FragmentShader]
+        func Fragment(uv: float2): float4 {
+            return textures[albedoIndex].Sample(linear, uv)
+        }
+    }
+
+    """
+
+@test
+fn anUnsizedTextureArrayIsAType() {
+    expectEmpty(errors(source))
+}
+
+@test(arguments: ["float", "float4", "Sampler"])
+fn anUnsizedArrayOfAnythingElseStillNeedsALength(_ element: String) {
+    let found = errors(shaderDeclaring("var values: \(element)[]"))
+
+    expectContains(found, { $0.id == "RVN2126" })
+}
+
+@test(arguments: ["Texture2D[][]", "Texture2D[,]"])
+fn aDescriptorArrayHasOneDimension(_ type: String) {
+    let found = errors(shaderDeclaring("var textures: \(type)"))
+
+    expectContains(found, { $0.id == "RVN2126" })
+}
+
+@test(arguments: ["Texture2D", "Texture3D", "TextureCube"])
+fn anyTextureMakesATable(_ texture: String) {
+    expectEmpty(errors(shaderDeclaring("var textures: \(texture)[]")))
+}
+
+// The errors of the source's compilation.
+fn errors(_ source: String) -> Diagnostic[>..] {
+    return diagnose(source).filter({ $0.isError })
+}
+
+// A shader declaring the member beside a fragment stage that ignores it.
+fn shaderDeclaring(_ member: String) -> String {
+    return "package A\n\nshader S {\n    \(member)\n\n    [FragmentShader]\n    func Fragment(): float4 {\n        return float4(1, 1, 1, 1)\n    }\n}\n"
+}

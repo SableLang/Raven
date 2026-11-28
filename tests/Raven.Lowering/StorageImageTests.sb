@@ -1,0 +1,162 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module StorageImageTests
+
+// Vixen's StorageImageTests: storage images, a writable texture a compute
+// pass writes into. Not sampled, so no sampler, filtering or mips; its texel
+// format is part of its declaration, because it is part of the type in
+// SPIR-V. The tests of the generated GLSL and SPIR-V wait for phase 4.
+
+import Raven.Binding
+import Raven.Diagnostics
+import Raven.IR
+import Raven.Lowering
+import LoweringTestSupport
+import SemanticTestSupport
+import Sable.Testing
+
+let post = """
+    package A
+
+    shader Post {
+        var source: Texture2D
+        var linear: Sampler
+
+        [Format("rgba16f")] var target: RWTexture2D<float4>
+
+        [ComputeShader(8, 8, 1)]
+        func Main([Semantic("SV_DispatchThreadID")] id: uint3) {
+            val size = target.GetDimensions()
+            val coord = int2(int(id.x), int(id.y))
+            val previous = target.Load(coord)
+            val uv = float2(float(coord.x) / float(size.x), float(coord.y) / float(size.y))
+            target.Store(coord, source.SampleLevel(linear, uv, 0f) + previous * 0.5f)
+        }
+    }
+
+    """
+
+/// Partial: the C# test also asks the reflection for a storage-image
+/// descriptor (phase 5).
+@test
+fn anImageBindsAsItsOwnDescriptorTypeCarryingItsFormat() {
+    let shader = findShader(lower(post), "Post")
+    let binding = single(shader.bindings.filter({ $0.kind == .StorageImage }))
+
+    if case .StorageImage(let dimension, _, let format) = binding.type {
+        assertEqual(format, "rgba16f")
+        assertEqual(dimension, IrTextureDimension.Texture2D)
+    } else {
+        fail("'target' is \(binding.type), not a storage image")
+    }
+    expect(binding.isWritable)
+}
+
+@test
+fn theCapabilityIsReportedSoAHostCanGateThePipeline() {
+    let shader = findShader(lower(post), "Post")
+    expectContains(IrCapability.storageImage, IrCapabilities.of(shader))
+}
+
+/// The table's claim that every format it admits is one Vulkan requires for
+/// storage is true of thirteen of the sixteen.
+///
+/// Vulkan's mandatory storage set is `R32_{UINT,SINT,SFLOAT}`,
+/// `R32G32B32A32_{UINT,SINT,SFLOAT}`, `R16G16B16A16_{UINT,SINT,SFLOAT}` and
+/// `R8G8B8A8_{UNORM,SNORM,UINT,SINT}`. `rg32f`, `rg16f` and `r16f` are not in
+/// it, and `rgba8_snorm` is. Both halves, because a flag that is true for
+/// everything or false for everything says nothing.
+@test
+fn threeOfTheSixteenFormatsAreOutsideTheMandatoryList() {
+    var known: ImageFormat[>..] = []
+    for name in ImageFormats.names.split(", ") {
+        known.append(require(ImageFormats.lookup("\(name)")))
+    }
+
+    assertEqual(known.count, 16)
+
+    assertEqual(known.filter({ $0.requiresExtendedFormats }).map({ $0.name }), ["rg32f", "rg16f", "r16f"])
+
+    // The other direction, and the one the issue's own count got wrong:
+    // rgba8_snorm is in Vulkan's required list, so it is not one of these.
+    assertEqual(known.filter({ !$0.requiresExtendedFormats }).count, 13)
+    expect(!require(ImageFormats.lookup("rgba8_snorm")).requiresExtendedFormats)
+}
+
+/// The extended-formats line, reported to the host so it can gate the
+/// pipeline before creating it.
+@test(arguments: [("r16f", true), ("rgba16f", false)])
+fn theHostIsToldWhichStorageFormatsNeedTheExtendedFeature(_ format: String, _ extended: Bool) {
+    let shader = findShader(lower("package A\n\nshader S {\n    [Format(\"\(format)\")] var target: RWTexture2D<float4>\n}\n"), "S")
+
+    let capabilities = IrCapabilities.of(shader)
+
+    // Broader one always; the narrower one only for the three.
+    expectContains(IrCapability.storageImage, capabilities)
+    assertEqual(capabilities.contains(IrCapability.storageImageExtendedFormats), extended)
+}
+
+@test
+fn anImageNeedsAFormat() {
+    let error = single(diagnose("package A\n\nshader S {\n    var target: RWTexture2D<float4>\n}\n"), { $0.id == "RVN2123" })
+
+    expect(error.isError)
+
+    // The message lists what it will accept, because there is no way to
+    // guess otherwise.
+    expectContains("rgba16f", error.message)
+}
+
+@test(arguments: [("rgba16", "is not a format Raven admits"), ("rgba32i", "is read as 'int4'")])
+fn aFormatHasToBeRecognisedAndToMatchTheElement(_ format: String, _ because: String) {
+    let error = single(diagnose("package A\n\nshader S {\n    [Format(\"\(format)\")] var target: RWTexture2D<float4>\n}\n"), { $0.id == "RVN2124" })
+
+    expect(error.isError)
+    expectContains(because, error.message)
+}
+
+/// Four components whatever the format stores, because that is what both
+/// targets do: an `r32f` image reads as `(r, 0, 0, 1)`.
+@test(arguments: ["float", "float2", "Texture2D"])
+fn theElementHasToBeAFourLaneTexel(_ element: String) {
+    expectContains(
+        diagnose("package A\n\nshader S {\n    [Format(\"rgba16f\")] var target: RWTexture2D<\(element)>\n}\n"),
+        { $0.id == "RVN2122" && $0.isError }
+    )
+}
+
+@test
+fn aFormatOnSomethingWithNoTexelsSaysNothing() {
+    let warning = single(diagnose("package A\n\nshader S {\n    [Format(\"rgba16f\")] var albedo: Texture2D\n}\n"), { $0.id == "RVN2125" })
+
+    expect(!warning.isError)
+}
+
+@test
+fn anImageIsStillNotAssignableAsAWhole() {
+    expectContains(
+        diagnose(
+            """
+            package A
+
+            shader S {
+                [Format("rgba16f")] var a: RWTexture2D<float4>
+                [Format("rgba16f")] var b: RWTexture2D<float4>
+
+                [ComputeShader(1)]
+                func Main([Semantic("SV_DispatchThreadID")] id: uint3) {
+                    a = b
+                }
+            }
+
+            """
+        ),
+        { $0.id == "RVN2119" && $0.isError }
+    )
+}
+
+@test
+fn theTypeDisplaysAsItWasWritten() {
+    assertEqual(StorageImageTypeSymbol(BuiltInTypes.float4, isVolume: true).toDisplayString(), "RWTexture3D<float4>")
+}

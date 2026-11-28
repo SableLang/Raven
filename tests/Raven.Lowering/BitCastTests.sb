@@ -1,0 +1,50 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module BitCastTests
+
+// Vixen's BitCastTests: `asfloat`, `asint` and `asuint`, reinterpreting
+// bits. What they generate waits for phase 4.
+
+import Raven.Binding
+import Raven.Diagnostics
+import Raven.IR
+import Raven.Lowering
+import LoweringTestSupport
+import SemanticTestSupport
+import Sable.Testing
+
+@test(arguments: [("asfloat", "float"), ("asint", "int"), ("asuint", "uint")])
+fn eachNameIsDeclaredOverEverySourceTypeAndLaneCount(_ name: String, _ target: String) {
+    let overloads = Intrinsics.lookup(name)
+
+    // Three source component types × four lane counts.
+    assertEqual(overloads.count, 12)
+
+    for overload in overloads {
+        let parameter = single(overload.parameters())
+        let lanes = require(parameter.type() as? PrimitiveTypeSymbol).componentCount
+
+        assertEqual(overload.returnType().toDisplayString(), lanes == 1 ? target : "\(target)\(lanes)")
+    }
+}
+
+@test
+fn aVectorReinterpretationKeepsItsLaneCount() {
+    let irModule = lower(
+        """
+        package A
+
+        shader S {
+            func Unpack(v: uint3): float3 {
+                return asfloat(v)
+            }
+        }
+
+        """
+    )
+
+    let body = printFunction(irModule, "Unpack")
+    expectContains("bitcast ", body.lowercased())
+    expectContains("vec<f32,3>", body)
+}
