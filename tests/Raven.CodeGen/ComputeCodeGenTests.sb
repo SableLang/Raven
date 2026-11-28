@@ -1,0 +1,62 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module ComputeCodeGenTests
+
+// The code-generation half of Vixen's ComputeTests (the binding half is
+// tests/Raven.Binding/ComputeTests.sb, the lowering half
+// tests/Raven.Lowering/ComputeLoweringTests.sb): what each target does with
+// a workgroup size and a stage that has no pipeline interface.
+//
+// Not here (the reflection, phase 5): TheReflectionReportsTheComputeStage.
+
+import CodeGenTestSupport
+import Raven.Binding
+import RavenTestSupport
+import ReferenceTools
+import SemanticTestSupport
+import Sable.Testing
+
+/// The shipped compute example, so the tests and the file cannot drift.
+let example: String = readFile("Library/Example2.rvn")
+
+/// A compute shader whose constants are the ones a real reduction declares.
+fn constantSource(_ attribute: String) -> String {
+    return "package A\n\nshader S {\n    const val Side = 8\n    const val Lanes = Side * Side\n    const val Half = 4\n    const val Zero = 0\n    const val Fraction = 8f\n\n    var Runtime: int\n\n    \(attribute)\n    func Main() {\n    }\n}\n"
+}
+
+/// A folded size reaches the backend, the half a symbol-level assertion
+/// cannot see: GLSL's `local_size` is where a size that folded to the wrong
+/// number becomes a wrong picture.
+@test
+fn aFoldedWorkgroupSizeReachesTheEmittedLocalSize() {
+    let glsl = single(generateClean(constantSource("[ComputeShader(Side * Side)]")))
+    expect(glsl.stage == .Compute)
+
+    expectContains("layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;", glsl.code)
+}
+
+/// The whole way through, on the shipped example (permutations, a loop, an
+/// `else if` chain and a call graph), with the validator as the verdict.
+@test
+fn aComputeShaderReachesBothBackends() async throws {
+    try skip(if: !validatorAvailable(), validatorMissing)
+    let glsl = single(generateClean(example))
+    expect(glsl.stage == .Compute)
+    expectContains("layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;", glsl.code)
+
+    let spirv = single(generateClean(example, "spirv"))
+    expect(spirv.stage == .Compute)
+    await validate(spirv)
+}
+
+/// A compute stage declares no locations at all, in either target: a SPIR-V
+/// variable cannot be both `BuiltIn` and `Location`.
+@test
+fn aComputeStageDeclaresNoLocations() {
+    let glsl = single(generateClean(example)).code
+    expectDoesNotContain("layout(location", glsl)
+
+    let spirv = single(generateClean(example, "spirv")).code
+    expectDoesNotContain("Location", spirv)
+}

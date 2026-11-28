@@ -1,0 +1,96 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module BitCastCodeGenTests
+
+// The code-generation half of Vixen's BitCastTests (the rest is
+// tests/Raven.Lowering/BitCastTests.sb): `asfloat`, `asint` and `asuint`
+// reach each backend as a reinterpretation of the bits, never a conversion.
+// Every C# test of the class is ported.
+
+import CodeGenTestSupport
+import ReferenceTools
+import SemanticTestSupport
+import SpirvTestSupport
+import Sable.Testing
+
+fn shader(_ body: String) -> String {
+    return "package A\n\nshader S {\n    var packed: Buffer<uint>\n\n    [FragmentShader]\n    func Fragment(): float4 {\n\(body)\n    }\n}\n"
+}
+
+@test
+fn aReinterpretationReachesGlslAsTheNamedBitsFunction() {
+    let unit = single(
+        generateClean(
+            shader(
+                """
+                        val bits = packed[0]
+                        val value = asfloat(bits)
+                        val back = asuint(value)
+                        val signed = asint(value)
+                        return float4(value, float(back), float(signed), 1)
+                """
+            )
+        )
+    )
+
+    expectContains("uintBitsToFloat(", unit.code)
+    expectContains("floatBitsToUint(", unit.code)
+    expectContains("floatBitsToInt(", unit.code)
+}
+
+/// GLSL has no `intBitsToUint` because it does not need one: its
+/// constructor between the two signednesses keeps the bit pattern.
+@test
+fn crossingOnlySignednessUsesTheConstructor() {
+    let unit = single(
+        generateClean(
+            shader(
+                """
+                        val bits = packed[0]
+                        val signed = asint(bits)
+                        return float4(float(signed), 0, 0, 1)
+                """
+            )
+        )
+    )
+
+    expectContains("int(", unit.code)
+    expectDoesNotContain("BitsTo", unit.code)
+}
+
+/// Reinterpreting a type as itself is nothing, and has to emit nothing:
+/// SPIR-V's `OpBitcast` is invalid when its operand and result types are
+/// equal.
+@test(arguments: ["glsl", "spirv"])
+fn anIdentityReinterpretationEmitsNoInstruction(_ target: String) {
+    _ = generateClean(
+        shader(
+            """
+                    val bits = packed[0]
+                    val same = asuint(bits)
+                    return float4(float(same), 0, 0, 1)
+            """
+        ),
+        target
+    )
+}
+
+@test
+fn aRoundTripThroughSpirvValidates() async throws {
+    try skip(if: !validatorAvailable(), validatorMissing)
+    try skip(if: findTool("spirv-dis") == none, oracleMissing)
+
+    let unit = await one(
+        shader(
+            """
+                    val bits = packed[0]
+                    val value = asfloat(bits)
+                    return float4(value, float(asuint(value)), 0, 1)
+            """
+        )
+    )
+    let listing = await disassemble(unit.binary!)
+
+    expectContains("OpBitcast", listing)
+}

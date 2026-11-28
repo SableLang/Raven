@@ -1,0 +1,156 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module GroupSharedCodeGenTests
+
+// The code-generation half of Vixen's GroupSharedTests (the binding half is
+// tests/Raven.Binding/GroupSharedTests.sb, the lowering half
+// tests/Raven.Lowering/GroupSharedLoweringTests.sb): `groupshared` is GLSL's
+// `shared` and SPIR-V's Workgroup storage class, and the barriers carry the
+// scopes and semantics that make them mean anything.
+//
+// Not here (LibraryBuilder, phase 5): A_function_that_touches_it_cannot_be_exported.
+
+import CodeGenTestSupport
+import ReferenceTools
+import SemanticTestSupport
+import SpirvTestSupport
+import Sable.Testing
+
+/// A workgroup reduction: the shape everything this feature exists for is
+/// made of.
+let reduce = """
+    package A
+
+    shader Reduce {
+        const val GroupSize: int = 64
+
+        groupshared var tile: float[GroupSize]
+
+        var input: Buffer<float>
+        var output: RWBuffer<float>
+
+        [ComputeShader(64)]
+        func Main([Semantic("SV_DispatchThreadID")] id: uint3, [Semantic("SV_GroupIndex")] local: uint) {
+            tile[int(local)] = input[int(id.x)]
+            barrier()
+
+            if (local == 0u) {
+                var sum = 0f
+
+                for (i in 0 .. GroupSize - 1) {
+                    sum = sum + tile[i]
+                }
+
+                output[int(id.x)] = sum
+            }
+        }
+    }
+
+    """
+
+/// A workgroup-local allocator: the atomic case, which a local could not
+/// serve.
+let allocate = """
+    package A
+
+    shader Allocate {
+        groupshared var head: uint
+
+        var output: RWBuffer<uint>
+
+        [ComputeShader(64)]
+        func Main([Semantic("SV_DispatchThreadID")] id: uint3) {
+            val slot = atomicAdd(head, 1u)
+            barrier()
+            output[int(slot)] = id.x
+        }
+    }
+
+    """
+
+fn kernel(_ body: String, _ members: String = "") -> String {
+    return "package A\n\nshader S {\n    groupshared var tile: uint[64]\n    groupshared var total: uint\n\n    var output: RWBuffer<uint>\n\(members)\n    [ComputeShader(64)]\n    func Main([Semantic(\"SV_DispatchThreadID\")] id: uint3) {\n        val i = int(id.x)\n\(body)\n    }\n}\n"
+}
+
+/// The value an `OpConstant` with this id was given, as the listing writes
+/// it.
+fn constantNamed(_ listing: String, _ id: String) -> String {
+    let line = single(lines(listing).map({ $0.trimmed() }).filter({ $0.hasPrefix(id + " = OpConstant ") }))
+    let parts = line.split(separator: ' ')
+    return parts[parts.count - 1]
+}
+
+@test
+fn glslDeclaresItSharedAndSpellsTheBarrier() {
+    let code = generateOne(reduce)
+
+    expectContains("shared float tile[64];", code)
+    expectContains("barrier();", code)
+
+    // Not a binding: nothing about it takes a set, a binding or a block.
+    expectDoesNotContain("uniform float tile", code)
+}
+
+@test
+fn glslSpellsTheMemoryOnlyBarrierSeparately() {
+    expectContains("memoryBarrierShared();", generateOne(kernel("        tile[i] = 1u\n        memoryBarrierShared()")))
+}
+
+/// SPIR-V's variable is in the `Workgroup` storage class, and its barrier
+/// carries scopes and semantics. An `OpControlBarrier` with zero semantics
+/// is an execution barrier only: correct on the hardware people test on and
+/// a race on the hardware they do not.
+@test
+fn spirvUsesTheWorkgroupStorageClassAndAReleaseBarrier() async throws {
+    try skip(if: !validatorAvailable(), validatorMissing)
+    let listing = await one(reduce).code
+
+    expectContains("OpTypePointer Workgroup", listing)
+    expectContains("OpVariable %", listing)
+
+    let line = single(lines(listing).filter({ $0.contains("OpControlBarrier") }))
+
+    // OpControlBarrier %execution %memory %semantics
+    let operands = line.split(separator: ' ').filter({ !$0.isEmpty })
+
+    assertEqual(constantNamed(listing, operands[1]), "2")
+    assertEqual(constantNamed(listing, operands[2]), "2")
+
+    // AcquireRelease (0x8) over WorkgroupMemory (0x100), what glslang emits
+    // for the same GLSL.
+    assertEqual(constantNamed(listing, operands[3]), "264")
+}
+
+/// Not in the entry point's interface list: before SPIR-V 1.4 an
+/// `OpEntryPoint` lists only Input and Output variables, and this backend
+/// emits 1.0. `one` has already run the validator; the assertion says what
+/// it checked.
+@test
+fn theSharedVariableStaysOutOfTheEntryPointInterface() async throws {
+    try skip(if: !validatorAvailable(), validatorMissing)
+    let listing = await one(reduce).code
+
+    let entry = single(lines(listing).filter({ $0.contains("OpEntryPoint") }))
+    let shared = single(lines(listing).map({ $0.trimmed() }).filter({ $0.contains("OpVariable") && $0.hasSuffix(" Workgroup") }))
+
+    expectDoesNotContain(shared.split(separator: ' ')[0], entry)
+}
+
+/// And a real GLSL front end takes what came out: `shared` outside a
+/// compute stage, or a `barrier()` where there is no group, is refused
+/// outright, which makes this the check on the whole storage-class decision.
+@test
+fn aRealFrontEndAcceptsTheEmittedGlsl() async throws {
+    try skip(if: !oracleAvailable(), oracleMissing)
+
+    for unit in generateClean(reduce) {
+        let spirv = await glslToSpirv(unit.code, unit.stage)
+        expect((spirv?.count ?? 0) > 0, "\(unit.name) compiled to no SPIR-V")
+    }
+
+    for unit in generateClean(allocate) {
+        let spirv = await glslToSpirv(unit.code, unit.stage)
+        expect((spirv?.count ?? 0) > 0, "\(unit.name) compiled to no SPIR-V")
+    }
+}

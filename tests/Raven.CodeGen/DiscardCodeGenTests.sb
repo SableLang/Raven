@@ -1,0 +1,123 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module DiscardCodeGenTests
+
+// The code-generation half of Vixen's DiscardTests (the rest is
+// tests/Raven.Lowering/DiscardTests.sb): `discard` is a terminator, GLSL's
+// `discard;` and SPIR-V's `OpKill`. Nothing of the class waits.
+
+import CodeGenTestSupport
+import ReferenceTools
+import SemanticTestSupport
+import SpirvTestSupport
+import Sable.Testing
+
+let cutout = """
+    package A
+
+    shader S {
+        var opacityMap: Texture2D
+        var opacitySampler: Sampler
+        var alphaCutoff: float = 0.5f
+
+        [FragmentShader]
+        [Semantic("SV_Target")]
+        func Fragment(uv: float2): float4 {
+            if (opacityMap.Sample(opacitySampler, uv).a < alphaCutoff) {
+                discard
+            }
+
+            return float4(1f, 1f, 1f, 1f)
+        }
+    }
+
+    """
+
+@test
+fn glslSpellsItDiscard() {
+    expectContains("discard;", generateOne(cutout))
+}
+
+/// SPIR-V spells it `OpKill`, which is a block terminator: nothing follows
+/// it and no branch to a merge block is emitted.
+@test
+fn spirvSpellsItOpKill() async throws {
+    try skip(if: !validatorAvailable(), validatorMissing)
+    expectContains("OpKill", await one(cutout).code)
+}
+
+/// A `discard` inside a helper reaches the target through the call.
+@test(arguments: ["glsl", "spirv"])
+fn itSurvivesACallBoundary(_ target: String) {
+    _ = generateClean(
+        """
+        package A
+
+        shader S {
+            var opacityMap: Texture2D
+            var opacitySampler: Sampler
+            var alphaCutoff: float = 0.5f
+
+            [FragmentShader]
+            [Semantic("SV_Target")]
+            func Fragment(uv: float2): float4 {
+                Cut(uv)
+                return float4(1f, 1f, 1f, 1f)
+            }
+
+            func Cut(uv: float2) {
+                if (opacityMap.Sample(opacitySampler, uv).a < alphaCutoff) {
+                    discard
+                }
+            }
+        }
+
+        """,
+        target
+    )
+}
+
+/// GLSL is given a `return` it will never run, because glslang refuses a
+/// value-returning function whose end its own flow analysis can reach, and
+/// a `discard` does not stop that analysis the way `OpKill` stops a block.
+@test
+fn theGlslBackendClosesAFunctionTheKillLeftOpen() async throws {
+    try skip(if: !validatorAvailable(), validatorMissing)
+    let tail = """
+        package A
+
+        shader S {
+            var tint: float4
+
+            [FragmentShader]
+            [Semantic("SV_Target")]
+            func Fragment(): float4 {
+                if (tint.a > 0f) {
+                    return tint
+                }
+
+                discard
+            }
+        }
+
+        """
+
+    let glsl = generateOne(tail)
+    expectContains("discard;", glsl)
+    expectContains("_discarded0;", glsl)
+
+    // SPIR-V needs none of it: OpKill terminates the block it is in, here
+    // the function's last. `one` runs spirv-val, so the module is well
+    // formed too.
+    let listing = await one(tail).code
+    expectContains("OpKill", listing)
+    expectDoesNotContain("_discarded", listing)
+}
+
+/// A function that cannot discard gets no dead return, so nothing else
+/// grows one.
+@test
+fn aFunctionThatCannotDiscardIsLeftAlone() {
+    expectDoesNotContain("_discarded", generateOne(cutout.replacing("discard", with: "return float4(0f, 0f, 0f, 0f)")))
+}

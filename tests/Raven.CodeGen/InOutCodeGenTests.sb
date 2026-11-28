@@ -1,0 +1,93 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module InOutCodeGenTests
+
+// The code-generation half of Vixen's InOutTests (the binding half is
+// tests/Raven.Binding/InOutTests.sb, the lowering half
+// tests/Raven.Lowering/InOutLoweringTests.sb): copy-in/copy-out through a
+// local temporary, which GLSL declares `inout` and SPIR-V passes as a
+// pointer into function storage.
+//
+// Not here (a library, LibraryBuilder and .rvnlib references, phase 5):
+// AnInOutFunctionSurvivesALibraryRoundTrip,
+// ALibrarysInOutStillDemandsAssignableStorage.
+
+import CodeGenTestSupport
+import ReferenceTools
+import SemanticTestSupport
+import SpirvTestSupport
+import Sable.Testing
+
+let surface = """
+    package A
+
+    struct Surface {
+        var color: float3
+        var roughness: float
+    }
+
+    struct Feature {
+        static func Apply(inout s: Surface, tint: float3) {
+            s.color = s.color * tint
+            s.roughness = saturate(s.roughness + 0.25f)
+        }
+    }
+
+    shader Lit {
+        var baseColor: float3
+
+        [FragmentShader]
+        [Semantic("SV_Target")]
+        func Fragment(): float4 {
+            var s: Surface
+            s.color = baseColor
+            s.roughness = 0.5f
+
+            Feature.Apply(s, float3(0.5f, 1f, 2f))
+
+            return float4(s.color, s.roughness)
+        }
+    }
+
+    """
+
+/// GLSL uses its own `inout`, whose meaning is the same.
+@test
+fn glslDeclaresInOutNatively() {
+    let glsl = generateOne(surface)
+
+    expectContains("void Apply(inout Surface s, vec3 tint)", glsl)
+
+    // And the copies are there rather than left to GLSL to infer.
+    expectContains("s_inout = ", glsl)
+    expectContains("Apply(s_inout,", glsl)
+}
+
+/// SPIR-V passes a pointer into function storage, the only shape it
+/// accepts. The verdict that matters is the validator's: a pointer argument
+/// has to be a memory object declaration and the storage classes must match.
+@test
+fn spirvPassesAFunctionStoragePointer() async throws {
+    try skip(if: !validatorAvailable(), validatorMissing)
+    let unit = await one(surface)
+
+    expectContains("OpTypePointer Function", unit.code)
+
+    await validate(unit)
+}
+
+/// Both reference tools accept it, which is the claim the design rests on.
+@test(arguments: ["glsl", "spirv"])
+fn inOutReachesBothBackends(_ target: String) async throws {
+    if target == "spirv" {
+        try skip(if: !validatorAvailable(), validatorMissing)
+    }
+    let generated = generateClean(surface, target)
+
+    if target == "spirv" {
+        for unit in generated {
+            await validate(unit)
+        }
+    }
+}

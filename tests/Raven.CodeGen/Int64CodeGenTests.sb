@@ -1,0 +1,158 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Int64CodeGenTests
+
+// The stage-interface and code-generation half of Vixen's Int64Tests (the
+// binding half is tests/Raven.Binding/Int64Tests.sb, the lowering half
+// tests/Raven.Lowering/Int64LoweringTests.sb): `int64` and `uint64`, which
+// GLSL spells with two extensions and SPIR-V with two capabilities, and whose
+// conversions and atomics must keep the source's signedness. Every C# test of
+// the class is ported.
+
+import CodeGenTestSupport
+import Raven.IR
+import Raven.Reflection
+import ReferenceTools
+import SemanticTestSupport
+import SpirvTestSupport
+import Sable.Testing
+
+let visibility = """
+    package A
+
+    shader VisBuffer {
+        var visibility: RWBuffer<uint64>
+        var width: uint
+
+        [ComputeShader(64)]
+        func Main([Semantic("SV_DispatchThreadID")] id: uint3) {
+            val packed = (uint64(id.z) << 32) | uint64(id.y)
+            val pixel = int(id.y * width + id.x)
+
+            val previous = atomicMax(visibility[pixel], packed)
+        }
+    }
+
+    """
+
+fn kernel(_ body: String) -> String {
+    return "package A\n\nshader S {\n    var packed: RWBuffer<uint64>\n    var signed: RWBuffer<int64>\n    var narrow: RWBuffer<uint>\n\n    [ComputeShader(64)]\n    func Main([Semantic(\"SV_DispatchThreadID\")] id: uint3) {\n        val i = int(id.x)\n\(body)\n    }\n}\n"
+}
+
+// --- The stage interface ----------------------------------------------------
+
+/// A 64-bit component is refused across a stage boundary: Vulkan's
+/// interface slots are four 32-bit components wide, so a wide one consumes
+/// two and stops matching the numbers StreamPlan assigned.
+@test
+fn aWideIntegerCannotCrossAStageBoundary() {
+    expect(!StageInterface.canCarry(IrType.Scalar(.UInt64)))
+    expect(!StageInterface.canCarry(IrType.Scalar(.Int64)))
+
+    // The same rule, and the same defect it always had: a `double` varying
+    // was accepted and silently took two locations.
+    expect(!StageInterface.canCarry(IrType.Scalar(.Double)))
+    expect(StageInterface.canCarry(IrType.Scalar(.UInt)))
+}
+
+// --- The backends -----------------------------------------------------------
+
+/// The extensions, both of them: a driver may reject a unit that declares
+/// one it does not use and will reject one that uses a word it never asked
+/// for.
+@test
+fn glslDeclaresTheTwoExtensionsAndSpellsTheWideType() {
+    let code = generateOne(visibility)
+
+    expectContains("GL_EXT_shader_explicit_arithmetic_types_int64", code)
+    expectContains("GL_EXT_shader_atomic_int64", code)
+    expectContains("uint64_t visibility[]", code)
+    expectContains("atomicMax(visibility[", code)
+}
+
+@test
+fn glslAsksForTheAtomicExtensionOnlyWhenSomethingIsAtomic() {
+    let code = generateOne(
+        """
+        package A
+
+        shader S {
+            var packed: RWBuffer<uint64>
+
+            [ComputeShader(64)]
+            func Main([Semantic("SV_DispatchThreadID")] id: uint3) {
+                packed[int(id.x)] = uint64(id.y)
+            }
+        }
+
+        """
+    )
+
+    expectContains("GL_EXT_shader_explicit_arithmetic_types_int64", code)
+    expectDoesNotContain("GL_EXT_shader_atomic_int64", code)
+}
+
+/// SPIR-V picks the unsigned max, the assertion that matters most here: a
+/// packed depth-above-id key uses its top bit as data, and `OpAtomicSMax`
+/// would resolve the far half of the depth range backwards.
+@test
+fn spirvUsesTheUnsignedMaxAndDeclaresBothCapabilities() async throws {
+    try skip(if: !validatorAvailable(), validatorMissing)
+    let listing = await one(visibility).code
+
+    expectContains("OpCapability Int64", listing)
+    expectContains("OpCapability Int64Atomics", listing)
+    expectContains("OpTypeInt 64 0", listing)
+    expectContains("OpAtomicUMax", listing)
+    expectDoesNotContain("OpAtomicSMax", listing)
+}
+
+@test
+fn spirvUsesTheSignedMaxForASignedWord() async throws {
+    try skip(if: !validatorAvailable(), validatorMissing)
+    let listing = await one(kernel("        val old = atomicMax(signed[i], int64(3))")).code
+
+    expectContains("OpTypeInt 64 1", listing)
+    expectContains("OpAtomicSMax", listing)
+}
+
+/// Widening is `OpUConvert`, which changes width and not signedness, so a
+/// `uint` reaching a `uint64` is zero-extended: `OpSConvert` on a `uint`
+/// whose top bit is set fills the upper word with ones.
+@test
+fn wideningPreservesTheSourceSignedness() async throws {
+    try skip(if: !validatorAvailable(), validatorMissing)
+    let listing = await one(visibility).code
+
+    expectContains("OpUConvert", listing)
+    expectDoesNotContain("OpSConvert", listing)
+}
+
+/// A conversion that changes both width and signedness is two
+/// instructions, as SPIR-V has none that does both: widen in the source's
+/// signedness, then reinterpret.
+@test
+fn aConversionAcrossWidthAndSignednessTakesTwoSteps() async throws {
+    try skip(if: !validatorAvailable(), validatorMissing)
+    let listing = await one(kernel("        val wide = int64(id.x)")).code
+
+    // id.x is a uint, so the widen is unsigned and the reinterpretation
+    // follows it.
+    expectContains("OpUConvert", listing)
+    expectContains("OpBitcast", listing)
+    expectDoesNotContain("OpSConvert", listing)
+}
+
+/// And a real GLSL front end takes what came out: every word of it
+/// (`uint64_t`, the 64-bit `atomicMax`, both extension names) is one the
+/// compiler rejects outright if it is wrong.
+@test
+fn aRealFrontEndAcceptsTheEmittedGlsl() async throws {
+    try skip(if: !oracleAvailable(), oracleMissing)
+
+    for unit in generateClean(visibility) {
+        let spirv = await glslToSpirv(unit.code, unit.stage)
+        expect((spirv?.count ?? 0) > 0, "\(unit.name) compiled to no SPIR-V")
+    }
+}

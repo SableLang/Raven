@@ -1,0 +1,234 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module BindlessTextureCodeGenTests
+
+// The code-generation half of Vixen's BindlessTextureTests (the binding half
+// is tests/Raven.Binding/BindlessTextureTests.sb): `Texture2D[]`, an array of
+// descriptors rather than of memory. Three things must hold together, each
+// invisible alone: the type is a runtime array with no `ArrayStride`, the
+// module declares the capabilities that make it legal, and the index is
+// non-uniform, or a driver may read one descriptor for a whole subgroup.
+//
+// Not here (the reflection, phase 5): The_reflection_reports_a_count_of_zero,
+// A_bindless_marker_puts_the_table_in_set_four.
+
+import CodeGenTestSupport
+import ReferenceTools
+import SemanticTestSupport
+import SpirvTestSupport
+import Sable.Testing
+
+/// A table, an index from the per-draw block, and one sample through it.
+let source = """
+    package A
+
+    shader S {
+        var textures: Texture2D[]
+        var linear: Sampler
+        [PerDraw] var albedoIndex: int
+
+        [FragmentShader]
+        func Fragment(uv: float2): float4 {
+            return textures[albedoIndex].Sample(linear, uv)
+        }
+    }
+
+    """
+
+/// A table nothing indexes.
+let unindexed = """
+    package A
+
+    shader S {
+        var textures: Texture2D[]
+
+        [FragmentShader]
+        func Fragment(): float4 {
+            return float4(1, 1, 1, 1)
+        }
+    }
+
+    """
+
+// --- SPIR-V -----------------------------------------------------------------
+
+/// The type is a runtime array with no stride, and the module says why that
+/// is legal. A storage buffer's runtime array carries a stride because it is
+/// memory; a descriptor array is a range of the set, and a stride on it is a
+/// validation error.
+@test
+fn theModuleDeclaresARuntimeArrayAndTheCapabilitiesForIt() async throws {
+    try skip(if: !validatorAvailable(), validatorMissing)
+    let listing = await one(source).code
+
+    expectContains("OpCapability RuntimeDescriptorArray", listing)
+    expectContains("OpCapability ShaderNonUniform", listing)
+    expectContains("OpExtension \"SPV_EXT_descriptor_indexing\"", listing)
+
+    let array = single(lines(listing).filter({ $0.contains("OpTypeRuntimeArray") }))
+
+    // The element is the image type, so this is the descriptor array and
+    // not a buffer's contents.
+    let id = array.split(separator: '=')[0].trimmed()
+    expectDoesNotContain("OpDecorate \(id) ArrayStride", listing)
+}
+
+/// The index, the pointer it produced, and the image loaded through it are
+/// all decorated `NonUniform`. The loaded image is the id an image
+/// instruction takes, and missing its decoration is invisible everywhere it
+/// is cheap to look: the module validates, and on llvmpipe every invocation
+/// reads descriptor zero.
+@test
+fn theIndexThePointerAndTheLoadedImageAreAllNonUniform() async throws {
+    try skip(if: !validatorAvailable(), validatorMissing)
+    let listing = await one(source).code
+    let decorated = decoratedNonUniform(listing)
+
+    assertEqual(decorated.count, 3)
+
+    let all = lines(listing)
+
+    // Named by what they are rather than counted. The decorated access chain:
+    // reading `albedoIndex` out of its block is a chain too, and only the
+    // table's is non-uniform.
+    let chains = results(all, "OpAccessChain")
+    let chainId = single(decorated.filter({ chains.contains(element: $0) }))
+
+    // And the load through it, the id the sample is ultimately handed.
+    let image = single(all.filter({ $0.contains(" = OpLoad") && $0.split(separator: ' ').contains(element: chainId) }))
+
+    expectContains(image.split(separator: '=')[0].trimmed(), decorated)
+}
+
+/// The ids assigned by every instruction of one opcode.
+fn results(_ all: String[:], _ op: String) -> String[>..] {
+    return all.filter({ $0.contains(" = " + op) }).map({ $0.split(separator: '=')[0].trimmed() })
+}
+
+/// The ids something decorated `NonUniform`, which is not the capability's
+/// name.
+fn decoratedNonUniform(_ listing: String) -> String[>..] {
+    return lines(listing).map({ $0.trimmed() }).filter({ $0.hasPrefix("OpDecorate ") && $0.hasSuffix(" NonUniform") }).map({ $0.split(separator: ' ')[1] })
+}
+
+/// A shader that declares a table and never indexes it decorates nothing.
+/// The capabilities are still there (the type needs them), but nothing
+/// varies; the cheap "decorate every index" would decorate every subscript
+/// in the library.
+@test
+fn aTableNobodyIndexesDecoratesNothing() async throws {
+    try skip(if: !validatorAvailable(), validatorMissing)
+    let listing = await one(unindexed).code
+
+    expectContains("OpTypeRuntimeArray", listing)
+    expectContains("OpCapability ShaderNonUniform", listing)
+    expectEmpty(decoratedNonUniform(listing))
+}
+
+/// An ordinary array's index is left alone.
+@test
+fn aSizedArrayIsIndexedUniformly() async throws {
+    try skip(if: !validatorAvailable(), validatorMissing)
+    let listing = await one(
+        """
+        package A
+
+        shader S {
+            var probes: TextureCube[4]
+            var linear: Sampler
+            [PerDraw] var probeIndex: int
+
+            [FragmentShader]
+            func Fragment(direction: float3): float4 {
+                return probes[probeIndex].Sample(linear, direction)
+            }
+        }
+
+        """
+    ).code
+
+    expectDoesNotContain("NonUniform", listing)
+    expectDoesNotContain("SPV_EXT_descriptor_indexing", listing)
+}
+
+/// spirv-val accepts it, which is the only thing that can say the flags
+/// agree.
+@test
+fn theModuleValidates() async throws {
+    try skip(if: !validatorAvailable(), validatorMissing)
+    await validate(await one(source))
+}
+
+// --- GLSL -------------------------------------------------------------------
+
+/// The declaration carries an empty extent, and the subscript the qualifier.
+@test
+fn theGlslDeclaresAnEmptyExtentAndQualifiesTheIndex() {
+    let glsl = single(generateClean(source)).code
+
+    expectContains("#extension GL_EXT_nonuniform_qualifier : require", glsl)
+    expectContains("uniform texture2D textures[];", glsl)
+    expectContains("textures[nonuniformEXT(", glsl)
+}
+
+/// The extension is not declared by a shader that does not index a table: a
+/// driver may reject an extension a unit does not use.
+@test
+fn theExtensionIsOnlyDeclaredWhereItIsUsed() {
+    let glsl = single(generateClean(unindexed)).code
+
+    expectContains("uniform texture2D textures[];", glsl)
+    expectDoesNotContain("nonuniform_qualifier", glsl)
+}
+
+// --- The set a table lives in -----------------------------------------------
+
+/// A table of its own, in set 4.
+let set4 = """
+    package A
+
+    shader S {
+        [Bindless] var textures: Texture2D[]
+        [PerFrame] var linear: Sampler
+        [PerDraw] var albedoIndex: int
+
+        [FragmentShader]
+        func Fragment(uv: float2): float4 {
+            return textures[albedoIndex].Sample(linear, uv)
+        }
+    }
+
+    """
+
+/// And SPIR-V says set 4, the number that reaches a driver; the sampler
+/// beside it stays in set 0.
+@test
+fn theModuleDecoratesTheTableWithSetFour() async throws {
+    try skip(if: !validatorAvailable(), validatorMissing)
+    let unit = await one(set4)
+    let listing = unit.code
+
+    expectContains("OpDecorate \(idNamed(listing, "textures")) DescriptorSet 4", listing)
+    expectContains("OpDecorate \(idNamed(listing, "linear")) DescriptorSet 0", listing)
+
+    await validate(unit)
+}
+
+/// The GLSL says so too.
+@test
+fn theGlslDeclaresTheTableAtSetFour() {
+    expectContains("set = 4", single(generateClean(set4)).code)
+}
+
+/// And a real compiler accepts what comes out: the half of the gate
+/// spirv-val cannot give, the declaration and the qualifier read as a human
+/// wrote them.
+@test
+fn aReferenceCompilerAcceptsTheGlsl() async throws {
+    try skip(if: glslCompiler() == none, oracleMissing)
+
+    let unit = single(generateClean(source))
+    let spirv = await glslToSpirv(unit.code, unit.stage)
+    expect((spirv?.count ?? 0) > 0, "\(unit.name) compiled to no SPIR-V")
+}

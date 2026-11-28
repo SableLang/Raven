@@ -1,0 +1,119 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module AtomicCodeGenTests
+
+// The code-generation half of Vixen's AtomicTests (the binding half is
+// tests/Raven.Binding/AtomicTests.sb, the lowering half
+// tests/Raven.Lowering/AtomicLoweringTests.sb): an atomic's first argument
+// is storage, not a value, and each backend must pass the place itself.
+// Every C# test of the class is ported.
+
+import CodeGenTestSupport
+import ReferenceTools
+import SemanticTestSupport
+import SpirvTestSupport
+import Sable.Testing
+
+/// Stream compaction: the reason the whole feature exists.
+let compact = """
+    package A
+
+    shader Compact {
+        var alive: Buffer<uint>
+        var indices: RWBuffer<uint>
+        var counter: RWBuffer<uint>
+        var count: int
+
+        [ComputeShader(64)]
+        func Main([Semantic("SV_DispatchThreadID")] id: uint3) {
+            val index = int(id.x)
+
+            if (index >= count) {
+                return
+            }
+
+            if (alive[index] == 0u) {
+                return
+            }
+
+            val slot = atomicAdd(counter[0], 1u)
+            indices[int(slot)] = uint(index)
+        }
+    }
+
+    """
+
+/// A compute shader with one atomic in it, around whatever body is given.
+fn kernel(_ body: String, _ members: String = "") -> String {
+    return "package A\n\nshader S {\n    var data: RWBuffer<uint>\n    var signed: RWBuffer<int>\n    var readOnly: Buffer<uint>\n    var scale: uint\n\(members)\n    [ComputeShader(64)]\n    func Main([Semantic(\"SV_DispatchThreadID\")] id: uint3) {\n        val i = int(id.x)\n\(body)\n    }\n}\n"
+}
+
+@test
+fn glslEmitsAnAtomicOnTheLValue() {
+    let code = generateOne(compact)
+
+    // The block member, not a temporary: GLSL's atomics take an l-value, and
+    // a generated `uint _7 = counter[0]; atomicAdd(_7, 1u)` would compile and
+    // be a plain add.
+    expectContains("atomicAdd(counter[0], 1u)", code)
+}
+
+@test(arguments: [("atomicMin(data[i], 3u)", "atomicMin(data["), ("atomicExchange(data[i], 3u)", "atomicExchange(data["), ("atomicCompareExchange(data[i], 3u, 4u)", "atomicCompSwap(data[")])
+fn glslNamesEachAtomicItsOwnWay(_ call: String, _ expected: String) {
+    expectContains(expected, generateOne(kernel("        val old = \(call)")))
+}
+
+/// SPIR-V's atomic takes two constants the author never writes, and they
+/// are the two that decide whether it is atomic across the dispatch or only
+/// across a workgroup: device scope (1) and relaxed semantics (0), which is
+/// what glslang emits for the same GLSL. A workgroup-scoped atomic on a
+/// storage buffer is correct for every dispatch small enough to be one
+/// workgroup, and wrong for every one that is not. Read by resolving the
+/// operand ids rather than matched as text, as ids shift.
+@test
+fn spirvAsksForDeviceScopeAndRelaxedSemantics() async throws {
+    try skip(if: !validatorAvailable(), validatorMissing)
+    let listing = await one(compact).code
+
+    let line = single(lines(listing).filter({ $0.contains("OpAtomicIAdd") }))
+
+    // %result = OpAtomicIAdd %type %pointer %scope %semantics %value
+    let operands = line.split(separator: ' ').filter({ !$0.isEmpty })
+
+    assertEqual(constantNamed(listing, operands[5]), "1")
+    assertEqual(constantNamed(listing, operands[6]), "0")
+
+    // The pointer is an access chain into the block, not the block variable.
+    expectContains("OpAccessChain", listing)
+}
+
+/// The value an `OpConstant` with this id was given, as the listing writes
+/// it.
+fn constantNamed(_ listing: String, _ id: String) -> String {
+    let line = single(lines(listing).map({ $0.trimmed() }).filter({ $0.hasPrefix(id + " = OpConstant ") }))
+    let parts = line.split(separator: ' ')
+    return parts[parts.count - 1]
+}
+
+/// Signedness splits in SPIR-V where it does not in GLSL, and the place's
+/// type is what says which.
+@test(arguments: [("atomicMin(data[i], 3u)", "OpAtomicUMin"), ("atomicMin(signed[i], 3)", "OpAtomicSMin"), ("atomicMax(data[i], 3u)", "OpAtomicUMax"), ("atomicMax(signed[i], 3)", "OpAtomicSMax"), ("atomicCompareExchange(data[i], 3u, 4u)", "OpAtomicCompareExchange")])
+fn spirvPicksTheOpcodeTheOperandsAskFor(_ call: String, _ expected: String) async throws {
+    try skip(if: !validatorAvailable(), validatorMissing)
+    expectContains(expected, await one(kernel("        val old = \(call)")).code)
+}
+
+/// And a real GLSL front end takes what came out, which is the check that
+/// matters most here: `atomicAdd(x, 1u)` on a temporary compiles, validates
+/// and runs, and is a plain add; a front end refuses a temporary as a
+/// non-l-value outright.
+@test
+fn aRealFrontEndAcceptsTheEmittedGlsl() async throws {
+    try skip(if: !oracleAvailable(), oracleMissing)
+
+    for unit in generateClean(compact) {
+        let spirv = await glslToSpirv(unit.code, unit.stage)
+        expect((spirv?.count ?? 0) > 0, "\(unit.name) compiled to no SPIR-V")
+    }
+}

@@ -1,0 +1,176 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module DepthTextureCodeGenTests
+
+// The code-generation half of Vixen's DepthTextureTests (the rest is
+// tests/Raven.Lowering/DepthTextureTests.sb): `DepthTexture2D` and
+// `ComparisonSampler`, a shadow map the type system knows about, as GLSL's
+// shadow sampler and SPIR-V's depth image and comparing instruction.
+//
+// Not here (the reflection, phase 5):
+// The_reflection_reports_a_depth_texture_and_a_comparison_sampler,
+// An_ordinary_texture_and_sampler_are_unaffected.
+
+import CodeGenTestSupport
+import Raven.Binding
+import ReferenceTools
+import SemanticTestSupport
+import SpirvTestSupport
+import Sable.Testing
+
+/// A fragment shader that shadows a pixel: the shape every shadowed shading
+/// pass has.
+let shadowed = """
+    package A
+
+    shader Shadowed {
+        [PerView] var shadowMap: DepthTexture2D
+
+        [PerView] var shadowSampler: ComparisonSampler
+
+        [FragmentShader]
+        func Fragment([Semantic("TEXCOORD0")] uv: float2): float4 {
+            val lit = shadowMap.SampleCompare(shadowSampler, uv, 0.5)
+            return float4(lit, lit, lit, 1.0)
+        }
+    }
+
+    """
+
+/// The same lookup from a compute stage, which has no quad to derive a
+/// level from.
+let masked = """
+    package A
+
+    shader Masked {
+        [PerView] var shadowMap: DepthTexture2D
+
+        [PerView] var shadowSampler: ComparisonSampler
+
+        var mask: RWBuffer<float>
+
+        [ComputeShader(8, 8)]
+        func Main([Semantic("SV_DispatchThreadID")] id: uint3) {
+            val size = shadowMap.GetDimensions(0)
+            val uv = float2(float(id.x) / float(size.x), float(id.y) / float(size.y))
+
+            val lit = shadowMap.SampleCompareLevelZero(shadowSampler, uv, 0.5)
+            mask[int(id.y) * size.x + int(id.x)] = lit
+        }
+    }
+
+    """
+
+// --- GLSL -------------------------------------------------------------------
+
+/// The image is a plain `texture2D` and only the sampler carries the shadow
+/// spelling (GL_KHR_vulkan_glsl has no `texture2DShadow`). The reference is
+/// packed into the coordinate's third lane, the one place GLSL's calling
+/// convention differs from every other target's.
+@test
+fn glslPairsTheTwoIntoAShadowSamplerAndPacksTheReference() {
+    let unit = single(generateClean(shadowed))
+
+    expectContains("uniform texture2D shadowMap;", unit.code)
+    expectContains("uniform samplerShadow shadowSampler;", unit.code)
+    expectContains("texture(sampler2DShadow(shadowMap, shadowSampler), vec3(", unit.code)
+}
+
+/// The level-zero form is `textureLod`, which is what makes it legal in
+/// compute.
+@test
+fn glslStatesLevelZeroForTheLevelZeroForm() {
+    let unit = single(generateClean(masked))
+
+    expectContains("textureLod(sampler2DShadow(shadowMap, shadowSampler),", unit.code)
+    expectContains("0.0)", unit.code)
+
+    // GetDimensions on a separate image, which is what the extension is for.
+    expectContains("textureSize(shadowMap,", unit.code)
+    expectContains("GL_EXT_samplerless_texture_functions", unit.code)
+}
+
+/// Both shapes survive the reference compiler, the only oracle that reads
+/// them as GLSL.
+@test(arguments: [true, false])
+fn theGeneratedGlslCompiles(_ fragment: Bool) async throws {
+    try skip(if: !oracleAvailable(), oracleMissing)
+
+    let unit = single(generateClean(fragment ? shadowed : masked))
+    _ = await glslToSpirv(unit.code, fragment ? .Fragment : .Compute)
+}
+
+// --- SPIR-V -----------------------------------------------------------------
+
+/// A module of one unit, validated and disassembled with its friendly names.
+fn disassembled(_ source: String) async -> String {
+    return await disassemble(await one(source).binary!)
+}
+
+/// A depth image and the comparing instruction. `Depth = 1` is the operand
+/// SPIRV-Cross reads to choose `texture_depth_2d` in WGSL, so it is not
+/// decoration.
+@test
+fn spirvDeclaresADepthImageAndComparesAgainstIt() async throws {
+    try skip(if: !validatorAvailable(), validatorMissing)
+    try skip(if: findTool("spirv-dis") == none, oracleMissing)
+    let listing = await disassembled(shadowed)
+
+    expectContains("OpTypeImage %float 2D 1 0 0 1 Unknown", listing)
+    expectContains("OpImageSampleDrefImplicitLod", listing)
+
+    // And not the non-comparing form, which a missed arm in the emitter
+    // would leave behind: a module that validates and returns a texel where
+    // a comparison was asked for.
+    expectDoesNotContain("OpImageSampleImplicitLod", listing)
+}
+
+/// Outside a fragment stage the level is stated, as a plain sample's is.
+@test
+fn spirvStatesTheLevelInAComputeStage() async throws {
+    try skip(if: !validatorAvailable(), validatorMissing)
+    try skip(if: findTool("spirv-dis") == none, oracleMissing)
+    let listing = await disassembled(masked)
+
+    expectContains("OpTypeImage %float 2D 1 0 0 1 Unknown", listing)
+    expectContains("OpImageSampleDrefExplicitLod", listing)
+    expectDoesNotContain("OpImageSampleDrefImplicitLod", listing)
+}
+
+/// One `OpTypeSampler`, not two: SPIR-V has a single sampler type and the
+/// compare lives on the instruction.
+@test
+fn spirvInternsOneSamplerTypeForBothKinds() async throws {
+    try skip(if: !validatorAvailable(), validatorMissing)
+    try skip(if: findTool("spirv-dis") == none, oracleMissing)
+    let listing = await disassembled(
+        """
+        package A
+
+        shader Both {
+            [PerView] var shadowMap: DepthTexture2D
+
+            [PerView] var shadowSampler: ComparisonSampler
+
+            var albedo: Texture2D
+
+            var albedoSampler: Sampler
+
+            [FragmentShader]
+            func Fragment([Semantic("TEXCOORD0")] uv: float2): float4 {
+                val lit = shadowMap.SampleCompare(shadowSampler, uv, 0.5)
+                return albedo.Sample(albedoSampler, uv) * lit
+            }
+        }
+
+        """
+    )
+
+    assertEqual(lines(listing).filter({ $0.contains("= OpTypeSampler") }).count, 1)
+
+    // The two images stay two: a depth image and a colour one are two
+    // OpTypeImage.
+    expectContains("OpTypeImage %float 2D 1 0 0 1 Unknown", listing)
+    expectContains("OpTypeImage %float 2D 0 0 0 1 Unknown", listing)
+}
