@@ -1,0 +1,101 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module PushConstantTests
+
+// Vixen's PushConstantTests: `[PushConstant]` beside the `[PerFrame]`…
+// `[PerDraw]` markers, and not a fifth one: a push constant is in no
+// descriptor set at all. One block per shader, as a Vulkan pipeline layout
+// takes.
+//
+// Not here: A_marked_field_becomes_a_push_constant_rather_than_a_descriptor
+// (BindingPlan, phase 5), GLSL_declares_one_block_with_no_set_or_binding,
+// SPIR_V_uses_the_push_constant_storage_class_and_no_descriptor_decorations
+// (code generation, phase 4), The_reflection_reports_one_range_with_std430_offsets
+// (reflection, phase 5).
+
+import Raven.Binding
+import Raven.Diagnostics
+import Raven.IR
+import Raven.Lowering
+import LoweringTestSupport
+import SemanticTestSupport
+import Sable.Testing
+
+/// A descriptor is a handle the driver resolves, not bytes the host can push,
+/// so both targets reject a push-constant block holding one.
+@test(arguments: ["Texture2D", "Sampler", "Buffer<float>"])
+fn aDescriptorCannotBePushed(_ type: String) {
+    expectContains(diagnose("package A\n\nshader S {\n    [PushConstant] var thing: \(type)\n}\n"), { $0.id == "RVN2120" && $0.isError })
+}
+
+@test
+fn aSetMarkerOnAPushConstantSaysSomethingUntrue() {
+    let diagnostics = diagnose(
+        """
+        package A
+
+        shader S {
+            [PushConstant] [PerFrame] var offset: float2
+        }
+
+        """
+    )
+
+    let warning = single(diagnostics, { $0.id == "RVN2121" })
+    expect(!warning.isError)
+    expectContains("PerFrame", warning.message)
+}
+
+@test
+fn aPushConstantThatIsNotABindingAtAllIsReportedLikeAnyMisplacedMarker() {
+    let diagnostics = diagnose(
+        """
+        package A
+
+        shader S {
+            [PushConstant] const val Bias = 0.5
+        }
+
+        """
+    )
+
+    expectContains(diagnostics, { $0.id == "RVN2091" })
+}
+
+/// 128 bytes is what a Vulkan implementation is required to offer. A shader
+/// over it may still be right for its target, so this is a warning, but the
+/// limit is invisible until a device refuses the pipeline.
+@test
+fn aBlockOverTheGuaranteedSizeWarnsWithTheNumber() {
+    var source = "package A\n\nshader S {\n"
+    for i in 0..<9 {
+        source += "    [PushConstant] var m\(i): mat4\n"
+    }
+    source += "}\n"
+
+    let diagnostics = lowerWithDiagnostics(source).diagnostics
+
+    let warning = single(diagnostics, { $0.id == "RVN3007" })
+    expect(!warning.isError)
+    expectContains("576 bytes", warning.message)
+}
+
+@test
+fn aBlockAtTheGuaranteedSizeDoesNotWarn() {
+    // Two mat4s is exactly 128.
+    _ = lower(
+        """
+        package A
+
+        shader S {
+            [PushConstant] var world: mat4
+            [PushConstant] var view: mat4
+
+            [FragmentShader]
+            func Fragment(): float4 => (world * view)[0]
+        }
+
+        """
+    )
+}

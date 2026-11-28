@@ -1,0 +1,192 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module DescriptorSetTests
+
+// Vixen's DescriptorSetTests: the engine's four-set convention, set 0
+// per-frame, 1 per-view, 2 per-material, 3 per-draw. BindingPlan alone
+// numbers the sets and bindings, and both emitters and the reflection read it;
+// what lowering decides is each binding's set and kind (IrBinding's
+// resourceSet and kind, which the plan reads), so three tests are partial, on
+// the IR bindings: An_unmarked_binding_is_per_material,
+// Each_marker_places_its_binding_in_the_matching_set,
+// An_array_of_textures_is_one_binding_with_a_count.
+//
+// Not here: Sets_are_ordered_and_the_block_precedes_its_resources,
+// A_set_with_no_uniforms_gets_no_block (BindingPlan's numbering and blocks,
+// phase 5), An_array_of_textures_is_declared_outside_the_block (GLSL, phase 4),
+// Both_backends_and_the_reflection_report_the_same_sets_and_bindings (both
+// backends and the reflection, phases 4 and 5).
+
+import Raven.Binding
+import Raven.Diagnostics
+import Raven.IR
+import Raven.Lowering
+import Raven.Parsing
+import LoweringTestSupport
+import SemanticTestSupport
+import Sable.Testing
+
+let source = """
+    package A
+
+    shader S {
+        [PerFrame] var time: float
+        [PerView] var viewProjection: mat4
+        var tint: float4
+        var albedo: Texture2D
+        var linear: Sampler
+        [PerDraw] var world: mat4
+
+        [FragmentShader]
+        func Fragment(uv: float2): float4 {
+            return albedo.Sample(linear, uv) * tint * time + viewProjection * world * tint
+        }
+    }
+
+    """
+
+fn lowerShader(_ source: String, _ name: String = "S") -> IrShader {
+    let tree = RavenSyntaxTree.parse(source, path: "Test.rvn")
+    expectEmpty(tree.diagnostics)
+
+    let compilation = Compilation.create("Test", [tree])
+    expectEmpty(compilation.getDiagnostics())
+
+    let bag = DiagnosticBag()
+    let irModule = Lowerer.lower(compilation, bag)
+    _ = IrVerifier.verify(irModule, bag)
+    expectDoesNotContain(bag.toArray(), { $0.isError })
+
+    return findShader(irModule, name)
+}
+
+// --- The default -------------------------------------------------------------
+
+/// An unmarked field is a material parameter. Defaulting to set 0 would put
+/// every unannotated shader in the per-frame set, on top of the camera and
+/// lighting buffers. Partial: the plan's set is the binding's.
+@test
+fn anUnmarkedBindingIsPerMaterial() {
+    let shader = lowerShader(
+        """
+        package A
+
+        shader S {
+            var tint: float4
+
+            [FragmentShader]
+            func Fragment(): float4 {
+                return tint
+            }
+        }
+
+        """
+    )
+
+    expect(single(shader.bindings).resourceSet == .PerMaterial)
+}
+
+// --- The sets ----------------------------------------------------------------
+
+/// Each marker puts its field in the matching set. Partial: the plan's block
+/// names and binding numbers wait for phase 5.
+@test
+fn eachMarkerPlacesItsBindingInTheMatchingSet() {
+    let bindings = lowerShader(source).bindings
+    let sets: ResourceSet[>..] = [.PerFrame, .PerView, .PerMaterial, .PerMaterial, .PerMaterial, .PerDraw]
+
+    assertEqual(bindings.map({ $0.name }), ["time", "viewProjection", "tint", "albedo", "linear", "world"])
+    assertEqual(bindings.map({ $0.resourceSet }), sets)
+}
+
+/// A shader picking one of several probe cubes by an index the host writes.
+let probeArray = """
+    package A
+
+    shader S {
+        [Permutation] val ProbeCount: int = 4
+
+        var probes: TextureCube[ProbeCount]
+        var probeSampler: Sampler
+        var probeIndex: int
+
+        [FragmentShader]
+        func Fragment(direction: float3): float4 {
+            return probes[probeIndex].Sample(probeSampler, direction)
+        }
+    }
+
+    """
+
+/// An array of textures is a texture binding, not a member of the uniform
+/// block. It used to be the block: an array reported no resource kind and the
+/// lowerer's binding kind fell through to Uniform, so `TextureCube[4]`
+/// compiled into a uniform block with an image in it. Partial: the plan and
+/// the reflection's count wait for phase 5.
+@test
+fn anArrayOfTexturesIsATextureBindingRatherThanAUniform() {
+    let shader = lowerShader(probeArray)
+
+    let probes = single(shader.bindings.filter({ $0.name == "probes" }))
+    expect(probes.kind == .Texture)
+    expect(probes.type.kind == .Array)
+
+    // The uniform that does exist is the index and nothing else.
+    let uniforms = shader.bindings.filter({ $0.kind == .Uniform }).map({ $0.name })
+    assertEqual(uniforms, ["probeIndex"])
+}
+
+// --- Validation --------------------------------------------------------------
+
+@test
+fn twoMarkersOnOneFieldAreRejected() {
+    let diagnostic = single(
+        assertDiagnostics(
+            """
+            package A
+
+            shader S {
+                [PerFrame] [PerDraw] var time: float
+
+                [FragmentShader]
+                func Fragment(): float4 {
+                    return float4(time, 0, 0, 1)
+                }
+            }
+
+            """,
+            ["RVN2090"]
+        )
+    )
+
+    expectContains("PerFrame", diagnostic.message)
+    expectContains("PerDraw", diagnostic.message)
+}
+
+/// A warning, not an error: the shader is still correct, but the author
+/// believes something about where that value lives that is not true.
+@test
+fn aMarkerOnSomethingThatNeverBecomesABindingIsAWarning() {
+    let diagnostic = single(
+        assertDiagnostics(
+            """
+            package A
+
+            shader S {
+                [PerFrame] const val Ambient = 0.1f
+
+                [FragmentShader]
+                func Fragment(): float4 {
+                    return float4(Ambient, 0, 0, 1)
+                }
+            }
+
+            """,
+            ["RVN2091"]
+        )
+    )
+
+    expect(!diagnostic.isError)
+    expectContains("Ambient", diagnostic.message)
+}

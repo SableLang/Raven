@@ -1,0 +1,142 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module MaterialRecordTests
+
+// Vixen's MaterialRecordTests: `[MaterialIndex]`, which makes the
+// per-material block one buffer holding every material of the frame, read
+// through an index in the per-draw data, so two materials' draws differ only
+// in their data. Set 2 stays set 2.
+//
+// The C# tests assert on BindingPlan (a block's IsRecord and RecordIndex), the
+// reflection and the emitted code, which wait for phases 4 and 5. What
+// lowering decides of it is which binding is the index (IrBinding's
+// isMaterialIndex, which BindingPlan reads), so the four below are partial:
+// The_marker_makes_the_block_a_record, Without_it_the_block_is_a_block,
+// A_conditional_marker_follows_its_permutation and
+// An_unsupplied_condition_is_a_block, each on the IR binding.
+//
+// Not here: The_reflection_reports_a_storage_buffer (reflection, phase 5),
+// Every_per_material_read_goes_through_the_index,
+// Without_the_marker_a_read_is_a_member,
+// The_module_wraps_the_record_in_a_buffer_block, Both_targets_accept_it (code
+// generation, phase 4).
+
+import Raven.Binding
+import Raven.Diagnostics
+import Raven.IR
+import Raven.Lowering
+import Raven.Parsing
+import LoweringTestSupport
+import SemanticTestSupport
+import Sable.Testing
+
+let indexed = """
+    package A
+
+    shader S {
+        var tint: float4 = float4(1f, 1f, 1f, 1f)
+        var roughness: float = 0.5f
+
+        [PerDraw] [MaterialIndex] var materialIndex: uint = 0u
+
+        [FragmentShader]
+        func Fragment(): float4 {
+            return tint * roughness
+        }
+    }
+
+    """
+
+/// The same shader without the marker, which must be untouched.
+let bound = """
+    package A
+
+    shader S {
+        var tint: float4 = float4(1f, 1f, 1f, 1f)
+        var roughness: float = 0.5f
+
+        [FragmentShader]
+        func Fragment(): float4 {
+            return tint * roughness
+        }
+    }
+
+    """
+
+/// The marker makes its binding the per-draw index the record is read
+/// through. Partial of The_marker_makes_the_block_a_record.
+@test
+fn theMarkerMakesItsBindingTheRecordIndex() {
+    let index = single(indexBindings(shader(indexed)))
+
+    assertEqual(index.name, "materialIndex")
+    expect(index.resourceSet == .PerDraw)
+}
+
+/// Without it, no binding is an index, so the block stays a block: the path
+/// GL, WebGL2 and every device without bindless runs. Partial of
+/// Without_it_the_block_is_a_block.
+@test
+fn withoutItNoBindingIsTheRecordIndex() {
+    expectEmpty(indexBindings(shader(bound)))
+}
+
+/// The same shader, with the marker made conditional on a permutation.
+let conditional = """
+    package A
+
+    shader S {
+        [Permutation] val UseRecords: bool = false
+
+        var tint: float4 = float4(1f, 1f, 1f, 1f)
+
+        [PerDraw] [MaterialIndex("UseRecords")] var materialIndex: uint = 0u
+
+        [FragmentShader]
+        func Fragment(): float4 {
+            return tint
+        }
+    }
+
+    """
+
+/// A conditional marker makes one shader both, chosen per variant (records for
+/// a bindless device, a set per material for GL, WebGL2 and MoltenVK below
+/// argument-buffer tier 2). Gating on the field being used does not work: a
+/// binding survives its last reader folding away. Partial, on the IR binding.
+@test(arguments: [true, false])
+fn aConditionalMarkerFollowsItsPermutation(_ enabled: Bool) {
+    let values = PermutationValues.create([("UseRecords", ConstantValue.Bool(enabled))]).ok!
+    let index = single(shader(conditional, values).bindings.filter({ $0.name == "materialIndex" }))
+
+    assertEqual(index.isMaterialIndex, enabled)
+}
+
+/// An unsupplied condition is the fallback, the safe half of the pair.
+/// Partial of An_unsupplied_condition_is_a_block.
+@test
+fn anUnsuppliedConditionMakesNoRecordIndex() {
+    expectEmpty(indexBindings(shader(conditional)))
+}
+
+// --- The fixture -------------------------------------------------------------
+
+fn shader(_ source: String, _ values: PermutationValues = PermutationValues.empty) -> IrShader {
+    let tree = RavenSyntaxTree.parse(source, path: "Test.rvn")
+    expectEmpty(tree.diagnostics)
+
+    let compilation = Compilation.create("Test", values, [tree])
+    expectEmpty(compilation.getDiagnostics())
+
+    let bag = DiagnosticBag()
+    let irModule = Lowerer.lower(compilation, bag)
+    _ = IrVerifier.verify(irModule, bag)
+    expectDoesNotContain(bag.toArray(), { $0.isError })
+
+    return findShader(irModule, "S")
+}
+
+fn indexBindings(_ shader: IrShader) -> IrBinding[>..] {
+    return shader.bindings.filter({ $0.isMaterialIndex })
+}

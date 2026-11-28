@@ -1,0 +1,67 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module DynamicOffsetTests
+
+// Vixen's DynamicOffsetTests: `[DynamicOffset]`, said by the shader where the
+// engine used to infer it from the set index (`[PerDraw]` answered both where
+// a binding lives and whether its contents change between draws).
+//
+// Not here (reflection, phase 5): TheReflectionReportsTheBlock,
+// AnUnmarkedPerDrawBlockIsNotDynamic.
+
+import Raven.Binding
+import Raven.Diagnostics
+import Raven.IR
+import Raven.Lowering
+import Raven.Parsing
+import SemanticTestSupport
+import Sable.Testing
+
+let lit = """
+    package A
+
+    shader Lit {
+        [PerDraw] [DynamicOffset] var lightCount: int = 0
+        [PerDraw] var probeIndex: int = 0
+
+        [PerMaterial] var tint: float3
+
+        [FragmentShader]
+        func Main(): float4 {
+            return float4(tint * float(lightCount + probeIndex), 1f)
+        }
+    }
+    """
+
+/// The marker survives lowering, on the binding the author wrote it on.
+@test
+fn theMarkerReachesTheIr() {
+    let irModule = lowerSource(lit)
+
+    expect(findBinding(irModule, "lightCount").isDynamicOffset)
+
+    // And it is not spread over the set's other uniforms: the block-level
+    // answer is assembled by the reflection, not by each member saying it.
+    expect(!findBinding(irModule, "probeIndex").isDynamicOffset)
+    expect(!findBinding(irModule, "tint").isDynamicOffset)
+}
+
+fn lowerSource(_ source: String) -> IrModule {
+    let compilation = Compilation.create("Test", [RavenSyntaxTree.parse(source, path: "Test.rvn")])
+    expectEmpty(compilation.getDiagnostics())
+
+    let bag = DiagnosticBag()
+    let irModule = Lowerer.lower(compilation, bag)
+    expect(IrVerifier.verify(irModule, bag), listing(bag.toArray()))
+    expectEmpty(bag.toArray())
+    return irModule
+}
+
+fn findBinding(_ irModule: IrModule, _ name: String) -> IrBinding {
+    var found: IrBinding[>..] = []
+    for shader in irModule.shaders {
+        found.append(contentsOf: shader.bindings.filter({ $0.name == name }))
+    }
+    return single(found)
+}
