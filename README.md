@@ -1,74 +1,49 @@
 # Raven
 ### Universal Shader Compiler
 
-Raven is the shading language of the Vixen engine, and this is its compiler written in
-[Sable](https://github.com/SableLang/Sable): a port of Vixen's C# compiler (`Raven/Vixen.Raven`),
-built from Sable's standard library alone.
+Raven is a shading language and its compiler, written in [Sable](https://github.com/SableLang/Sable).
+One `.rvn` source compiles to GLSL, SPIR-V and GLSL ES, with reflection a renderer can bind from,
+and a shader library is compiled once into a `.rvnlib` that other shaders link against.
 
-## Status
+- The language takes after TypeScript, C#, Kotlin and the Stride shading language: shaders,
+  structs, protocols and enums, with inheritance, `compose` slots and `[Permutation]` keys.
+- The compiler is a library too: a lossless syntax tree (every byte of the file is in a token or
+  its trivia) with incremental reparsing, a semantic model over it, and diagnostics with stable
+  `RVN` codes.
+- It depends on nothing but the Sable toolchain.
 
-The port goes in phases. Each keeps the C# compiler's behaviour — the same tokens, trees,
-diagnostics (codes and messages) and recovery — and is tested against it.
+## Building
 
-| Phase | What | State |
-|---|---|---|
-| 1 | Text, diagnostics, syntax tree, lexer, parser, incremental reparse | **ported** |
-| 2 | Symbols and binding | **ported** |
-| 3 | IR and lowering | **ported** |
-| 4 | SPIR-V and GLSL code generation | **ported** |
-| 5 | Reflection and artefacts (`.rvnfx`, `.rvnlib`), references and linking | **ported** |
-| 6 | Command line (`raven`) and transpiler (the `essl` target) | **ported** |
-
-Every phase is checked against the C# compiler on the shader library (`Library/`, 115 files) and
-on the fixtures and test cases: the trees and diagnostics, the IR, the GLSL, SPIR-V and GLSL ES,
-the reflection and the `.rvnfx` and `.rvnlib` bytes, which `tests/snapshots/` holds as the C#
-compiler wrote them; and the whole library built by both command lines is the same, file for file.
-[PORTING.md](PORTING.md) has the layout, the conventions, the state of each C# file, the timing,
-and what Sable still lacks.
+With the [Sable toolchain](https://github.com/SableLang/Sable) installed:
 
 ```sh
-sable test                              # every test
-sable test SnapshotTests                # the parser against the C# parser's trees
-tools/snapshots/make-snapshots.sh       # write the C# snapshots again (needs dotnet and Vixen)
-tools/library-build/build-library.py target/release/raven out   # build Library/ with the CLI
+sable build --release       # target/release/raven
+sable test                  # the tests
 ```
+
+`sable build` without `--release` makes `target/dev/raven`, unoptimised and with debug information.
 
 ## The command line
 
-The compiler's command line is the executable `raven` (`src/bin/raven.sb`, the package's
-executable target; the library is every module under `src/`, and `Raven.Cli` is the command).
-
 ```sh
-sable build                             # target/dev/raven, unoptimised, with debug information
-sable build --release                   # target/release/raven, optimised
-sable test                              # every test; the CLI's are tests/Raven.Cli/
-sable test --filter 'file:*Raven.Cli*'  # only those
-```
-
-`sable test` does not build the executable: the one test that runs it as a child process
-(`CliTests.theBuiltExecutableRunsTheCommand`) skips, saying so, unless `sable build` has made a
-`target/dev/raven` or `target/release/raven` newer than the sources. Every other CLI test runs the
-command in process.
-
-```sh
-target/release/raven compile --target glsl tests/fixtures/lambert.rvn out
+raven compile --target glsl tests/fixtures/lambert.rvn out
 # out/Lambert.vert.glsl, out/Lambert.frag.glsl
 
-target/release/raven compile -t spirv tests/fixtures/lambert.rvn out \
+raven compile -t spirv tests/fixtures/lambert.rvn out \
     --emit-listing --emit-reflection --emit-effect -v
 # out/Lambert.vert.spv and .spvasm, the same for .frag, Lambert.rvnfx, Lambert.reflect.json
 
-target/release/raven compile Library/Core/Math.rvn libs --emit-library
-# libs/Math.rvnlib, which another compilation takes with --reference libs/Math.rvnlib
+raven compile Library/Core/Math.rvn libs/Math.rvnlib --emit-library
+# a library, which another compilation takes with --reference libs/Math.rvnlib
 ```
 
-`raven compile <input> <output> [options]`: the input is a `.rvn` file; the output is a file when
+`raven compile <input> <output> [options]`: the input is a `.rvn` file. The output is a file when
 it has an extension (and then the shader must make exactly one unit) and a directory otherwise,
 created if it is missing.
 
 | Option | |
 |---|---|
-| `-t`, `--target <name>` | the backend: `glsl` (the default), `spirv`, or `essl` (GLSL ES 3.00 through SPIRV-Cross's C library, found at run time: `RAVEN_SPIRV_CROSS` names the file, else `libspirv-cross-c-shared` through the system loader) |
+| `-t`, `--target <name>` | the backend: `glsl` (the default), `spirv`, or `essl` |
 | `-D`, `--define <Name[=Value]>` | a `[Permutation]` key's value; a bare name means `true` |
 | `-C`, `--compose <slot=Shader>` | fill a `compose` slot; `Lit.diffuse=Lambert` names the shader too |
 | `-r`, `--reference <file.rvnlib>` | bind against a compiled library, linking in only what is reached |
@@ -78,7 +53,7 @@ created if it is missing.
 | `--emit-ir` | also write the IR dump |
 | `--emit-listing` | for SPIR-V, also write the readable listing (`.spvasm`) |
 | `--emit-reflection` | also write each shader's reflection as JSON (`.reflect.json`) |
-| `--emit-effect` | also write each shader's compiled effect (`.rvnfx`) |
+| `--emit-effect` | also write each shader's compiled effect (`.rvnfx`), what a runtime loads |
 | `--capabilities` | print the target features each shader requires |
 | `-v`, `--verbose` | name every file as it is written |
 | `--no-color` | never colour the diagnostics (they are coloured only on a terminal, and not with `NO_COLOR` set or `TERM=dumb`) |
@@ -88,42 +63,28 @@ The options that take a value may be given more than once (`-D A -D B=2`). The e
 everything was written, 1 when the shader has errors, and 2 when the command line, an input, a
 reference or the output path is wrong.
 
-## Overview
+The `essl` target (GLSL ES 3.00) goes through SPIRV-Cross's C library, loaded when it is used:
+`RAVEN_SPIRV_CROSS` names the file, and otherwise `libspirv-cross-c-shared` is looked up by the
+system loader. The other targets need nothing installed.
 
-- The language is inspired by TypeScript, C#, Kotlin and the Stride shading language.
-- The compiler's API is shaped like Roslyn's: a lossless syntax tree (green and red nodes, every
-  byte of the file in a token or its trivia), a semantic model over it, diagnostics with stable
-  codes.
-- It targets GLSL and SPIR-V; HLSL and Metal later.
-- A shader library is compiled once and distributed; its effects compose.
+## Using the compiler as a library
 
-## Not supported compared to Roslyn
+Each stage is a module under `src/`: `Raven.Syntax` and `Raven.Parsing` (the tree and the parser),
+`Raven.Binding` (the `Compilation`, its symbols and semantic model), `Raven.Lowering` and `Raven.IR`,
+the backends in `Raven.CodeGen.Glsl` and `Raven.CodeGen.Spirv` (picked by name through
+`Raven.CodeGen.Targets`), `Raven.Reflection` and `Raven.Artefacts` (`.rvnfx`, `.rvnlib`), and
+`Raven.Transpile` (`essl`).
 
-Never had them:
+```sable
+let tree = RavenSyntaxTree.parse("package A\n\nshader S {\n    [FragmentShader]\n    func Fragment(): float4 => float4(1)\n}\n", path: "S.rvn")
+let compilation = Compilation.create("Example", [tree])
+let (lowered, diagnostics) = compilation.lowerAndVerify()
+let bag = DiagnosticBag()
+let units = TargetBackends.create("glsl")!.generate(lowered, bag)
+// units[0].code is the fragment shader's GLSL
+```
 
-- goto_statement, labeled_statement, lock_statement
-- throw_statement, throw_expression, try_statement
-- unsafe_statement, yield_statement
-- stack_alloc_array_creation_expression
-- function pointers, `ref readonly` types, `scoped` types
-
-**Removed, because a GPU has no way to represent them:**
-
-- **lambdas** — no function pointers, no closures
-- **nullable types (`T?`), `null`, `??`, `??=`, postfix `!`** — there are no null references
-- **anonymous objects** — no boxing, no dynamic dispatch
-- **`char` and character literals**
-- **`long`** — no 64-bit integers
-- **`object`**
-- **`string` as a type.** String *literals* still exist, because attribute arguments such as
-  `[Semantic("SV_Target")]` are compile-time metadata. Using one as a value is an error.
-- **String interpolation**, which follows from the line above: an interpolation is an expression
-  whose value is a `string`. `$` is `RVN1002` and the lexer carries it as trivia.
-
-An integer literal too large for `int` takes the `uint` shape rather than widening to a type that
-does not exist.
-
-## Language Example
+## The language
 
 ```typescript
 package Vixen.Shaders
@@ -454,6 +415,23 @@ reflection reports.
 
 A stream is not a binding — no descriptor, nothing the host writes — and it does not cross a `.rvnlib`
 boundary, because its location belongs to the shader that declares it.
+
+## What the language leaves out
+
+A GPU has no way to represent these, so the language does not have them:
+
+- **lambdas**: no function pointers, no closures
+- **nullable types (`T?`), `null`, `??`, `??=`, postfix `!`**: there are no null references
+- **anonymous objects**: no boxing, no dynamic dispatch
+- **`char` and character literals**, and **`object`**
+- **`string` as a type.** String *literals* still exist, because attribute arguments such as
+  `[Semantic("SV_Target")]` are compile-time metadata. Using one as a value is an error.
+- **String interpolation**, which follows from the line above: an interpolation is an expression
+  whose value is a `string`. `$` is `RVN1002` and the lexer carries it as trivia.
+- **exceptions, `goto` and labels, `lock`, `yield`, `unsafe` and `stackalloc`**
+
+`int64` and `uint64` exist for 64-bit atomics (see [Atomics](#atomics)); nothing widens into them
+on its own. An integer literal too large for `int` takes the `uint` shape.
 
 ## License
 

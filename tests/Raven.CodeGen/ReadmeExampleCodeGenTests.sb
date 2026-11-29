@@ -5,12 +5,16 @@ module ReadmeExampleCodeGenTests
 
 // The test of Vixen's ReadmeExampleTests that only generates (the rest are
 // tests/Raven.Lowering/ReadmeExampleTests.sb, whose helpers this takes): the
-// README's language example is SPIR-V spirv-val takes.
+// README's language example is SPIR-V spirv-val takes; and the README's
+// example of the compiler as a library, which is written here as it is there.
 
 import Raven.Binding
 import Raven.CodeGen.Targets
 import Raven.Diagnostics
+import Raven.Lowering
+import Raven.Parsing
 import ReadmeExampleTests
+import RavenTestSupport
 import ReferenceTools
 import SemanticTestSupport
 import Sable.Testing
@@ -31,4 +35,24 @@ fn theReadmeLanguageExampleReachesValidSpirv() async throws {
     for unit in generated {
         await validate(unit)
     }
+}
+
+@test
+fn theReadmeLibraryExampleGeneratesGlsl() {
+    let tree = RavenSyntaxTree.parse("package A\n\nshader S {\n    [FragmentShader]\n    func Fragment(): float4 => float4(1)\n}\n", path: "S.rvn")
+    let compilation = Compilation.create("Example", [tree])
+    let (lowered, diagnostics) = compilation.lowerAndVerify()
+    let bag = DiagnosticBag()
+    let units = TargetBackends.create("glsl")!.generate(lowered, bag)
+    // units[0].code is the fragment shader's GLSL
+
+    expect(diagnostics.isEmpty, listing(diagnostics))
+    expect(bag.isEmpty, listing(bag.toArray()))
+    assertEqual(units.map({ $0.stage }), [ShaderStage.Fragment])
+    expect(units[0].code.contains("void main()"), units[0].code)
+
+    // The README says the same.
+    let readme = readFile("README.md")
+    expect(readme.contains("let units = TargetBackends.create(\"glsl\")!.generate(lowered, bag)"))
+    expect(readme.contains("let (lowered, diagnostics) = compilation.lowerAndVerify()"))
 }
