@@ -3,9 +3,6 @@
 
 module Raven.Binding
 
-// GAP: class-property-override. A bound expression's `type()`,
-// `constantValue()`, `symbol()` and a node's `children()` are methods.
-
 import Sable.Syntax
 
 /// What a bound node is.
@@ -51,7 +48,7 @@ public enum BoundKind {
 /// A node of the bound tree: the syntax it is of, its symbols resolved, its
 /// types known and its conversions explicit. A node is itself and no other
 /// (`===`).
-public open class BoundNode {
+public open class BoundNode: Equatable, Hashable {
     /// What it is.
     public let kind: BoundKind
     /// The syntax it is of.
@@ -63,9 +60,7 @@ public open class BoundNode {
     }
 
     /// The nodes in it, in order.
-    public open fn children() -> BoundNode[>..] {
-        return []
-    }
+    public open var children: BoundNode[>..] => []
 
     /// It, then every node in it, depth first.
     public fn descendantsAndSelf() -> BoundNode[>..] {
@@ -76,9 +71,19 @@ public open class BoundNode {
 
     fn collect(_ all: inout BoundNode[>..]) {
         all.append(self)
-        for child in children() {
+        for child in children {
             child.collect(&all)
         }
+    }
+
+    /// Equal only to itself.
+    public operator == (lhs: BoundNode, rhs: BoundNode) -> Bool {
+        return lhs === rhs
+    }
+
+    public fn hash(into hasher: inout Hasher) {
+        syntax.hash(into: &hasher)
+        hasher.combine(kind)
     }
 }
 
@@ -88,19 +93,13 @@ public open class BoundExpression: BoundNode {
         super.init(kind, syntax)
     }
 
-    public open fn type() -> TypeSymbol {
-        return ErrorTypeSymbol.instance
-    }
+    public open var type: TypeSymbol => ErrorTypeSymbol.instance
 
     /// Its value when it is known at compile time, or none.
-    public open fn constantValue() -> ConstantValue? {
-        return none
-    }
+    public open var constantValue: ConstantValue? => none
 
     /// The symbol it refers to, or none.
-    public open fn symbol() -> Symbol? {
-        return none
-    }
+    public open var symbol: Symbol? => none
 }
 
 /// A bound statement.
@@ -130,13 +129,9 @@ public final class BoundLiteralExpression: BoundExpression {
         super.init(.LiteralExpression, syntax)
     }
 
-    public override fn type() -> TypeSymbol {
-        return literalType
-    }
+    public override var type: TypeSymbol => literalType
 
-    public override fn constantValue() -> ConstantValue? {
-        return value
-    }
+    public override var constantValue: ConstantValue? => value
 }
 
 /// A local read or written.
@@ -148,13 +143,9 @@ public final class BoundLocalExpression: BoundExpression {
         super.init(.LocalExpression, syntax)
     }
 
-    public override fn type() -> TypeSymbol {
-        return local.type
-    }
+    public override var type: TypeSymbol => local.type
 
-    public override fn symbol() -> Symbol? {
-        return local
-    }
+    public override var symbol: Symbol? => local
 }
 
 /// A parameter read or written.
@@ -166,13 +157,9 @@ public final class BoundParameterExpression: BoundExpression {
         super.init(.ParameterExpression, syntax)
     }
 
-    public override fn type() -> TypeSymbol {
-        return parameter.type()
-    }
+    public override var type: TypeSymbol => parameter.type
 
-    public override fn symbol() -> Symbol? {
-        return parameter
-    }
+    public override var symbol: Symbol? => parameter
 }
 
 /// A field of a receiver (none for a static field).
@@ -186,23 +173,19 @@ public final class BoundFieldExpression: BoundExpression {
         super.init(.FieldExpression, syntax)
     }
 
-    public override fn type() -> TypeSymbol {
-        return field.type()
-    }
+    public override var type: TypeSymbol => self.field.type
 
-    public override fn constantValue() -> ConstantValue? {
-        return field.constantValue()
-    }
+    public override var constantValue: ConstantValue? => self.field.constantValue
 
-    public override fn symbol() -> Symbol? {
-        return field
-    }
+    public override var symbol: Symbol? => self.field
 
-    public override fn children() -> BoundNode[>..] {
-        guard let r = receiver else {
-            return []
+    public override var children: BoundNode[>..] {
+        get {
+            guard let r = receiver else {
+                return []
+            }
+            return [r]
         }
-        return [r]
     }
 }
 
@@ -219,21 +202,19 @@ public final class BoundPropertyExpression: BoundExpression {
         super.init(.PropertyExpression, syntax)
     }
 
-    public override fn type() -> TypeSymbol {
-        return property.type()
-    }
+    public override var type: TypeSymbol => property.type
 
-    public override fn symbol() -> Symbol? {
-        return property
-    }
+    public override var symbol: Symbol? => property
 
-    public override fn children() -> BoundNode[>..] {
-        var all: BoundNode[>..] = []
-        if let r = receiver {
-            all.append(r)
+    public override var children: BoundNode[>..] {
+        get {
+            var all: BoundNode[>..] = []
+            if let r = receiver {
+                all.append(r)
+            }
+            all.append(contentsOf: nodes(arguments))
+            return all
         }
-        all.append(contentsOf: nodes(arguments))
-        return all
     }
 }
 
@@ -246,9 +227,7 @@ public final class BoundSelfExpression: BoundExpression {
         super.init(.SelfExpression, syntax)
     }
 
-    public override fn type() -> TypeSymbol {
-        return selfType
-    }
+    public override var type: TypeSymbol => selfType
 }
 
 /// `base`.
@@ -260,9 +239,7 @@ public final class BoundBaseExpression: BoundExpression {
         super.init(.BaseExpression, syntax)
     }
 
-    public override fn type() -> TypeSymbol {
-        return baseType
-    }
+    public override var type: TypeSymbol => baseType
 }
 
 /// A type named where an expression could be: `float3` of `float3(0)`.
@@ -274,13 +251,9 @@ public final class BoundTypeExpression: BoundExpression {
         super.init(.TypeExpression, syntax)
     }
 
-    public override fn type() -> TypeSymbol {
-        return referencedType
-    }
+    public override var type: TypeSymbol => referencedType
 
-    public override fn symbol() -> Symbol? {
-        return referencedType
-    }
+    public override var symbol: Symbol? => referencedType
 }
 
 /// A namespace named where an expression could be.
@@ -292,13 +265,9 @@ public final class BoundNamespaceExpression: BoundExpression {
         super.init(.NamespaceExpression, syntax)
     }
 
-    public override fn type() -> TypeSymbol {
-        return ErrorTypeSymbol.instance
-    }
+    public override var type: TypeSymbol => ErrorTypeSymbol.instance
 
-    public override fn symbol() -> Symbol? {
-        return namespace
-    }
+    public override var symbol: Symbol? => namespace
 }
 
 /// The methods a name refers to before a call picks one.
@@ -314,19 +283,17 @@ public final class BoundMethodGroupExpression: BoundExpression {
         super.init(.MethodGroupExpression, syntax)
     }
 
-    public override fn type() -> TypeSymbol {
-        return ErrorTypeSymbol.instance
-    }
+    public override var type: TypeSymbol => ErrorTypeSymbol.instance
 
-    public override fn symbol() -> Symbol? {
-        return methods.count == 1 ? methods[0] : none
-    }
+    public override var symbol: Symbol? => methods.count == 1 ? methods[0] : none
 
-    public override fn children() -> BoundNode[>..] {
-        guard let r = receiver else {
-            return []
+    public override var children: BoundNode[>..] {
+        get {
+            guard let r = receiver else {
+                return []
+            }
+            return [r]
         }
-        return [r]
     }
 }
 
@@ -343,21 +310,19 @@ public final class BoundInvocationExpression: BoundExpression {
         super.init(.InvocationExpression, syntax)
     }
 
-    public override fn type() -> TypeSymbol {
-        return method.returnType()
-    }
+    public override var type: TypeSymbol => method.returnType
 
-    public override fn symbol() -> Symbol? {
-        return method
-    }
+    public override var symbol: Symbol? => method
 
-    public override fn children() -> BoundNode[>..] {
-        var all: BoundNode[>..] = []
-        if let r = receiver {
-            all.append(r)
+    public override var children: BoundNode[>..] {
+        get {
+            var all: BoundNode[>..] = []
+            if let r = receiver {
+                all.append(r)
+            }
+            all.append(contentsOf: nodes(arguments))
+            return all
         }
-        all.append(contentsOf: nodes(arguments))
-        return all
     }
 }
 
@@ -375,21 +340,11 @@ public final class BoundObjectCreationExpression: BoundExpression {
         super.init(.ObjectCreationExpression, syntax)
     }
 
-    public override fn type() -> TypeSymbol {
-        return createdType
-    }
+    public override var type: TypeSymbol => createdType
 
-    public override fn symbol() -> Symbol? {
-        // GAP: optional-class-upcast (unwrapped to be returned as a `Symbol?`).
-        if let method = constructor {
-            return method
-        }
-        return none
-    }
+    public override var symbol: Symbol? => constructor
 
-    public override fn children() -> BoundNode[>..] {
-        return nodes(arguments)
-    }
+    public override var children: BoundNode[>..] => nodes(arguments)
 }
 
 /// A value converted, implicitly or by a cast.
@@ -405,17 +360,11 @@ public final class BoundConversionExpression: BoundExpression {
         super.init(.ConversionExpression, syntax)
     }
 
-    public override fn type() -> TypeSymbol {
-        return targetType
-    }
+    public override var type: TypeSymbol => targetType
 
-    public override fn constantValue() -> ConstantValue? {
-        return operand.constantValue()
-    }
+    public override var constantValue: ConstantValue? => operand.constantValue
 
-    public override fn children() -> BoundNode[>..] {
-        return [operand]
-    }
+    public override var children: BoundNode[>..] => [operand]
 }
 
 /// A unary operator applied.
@@ -431,13 +380,9 @@ public final class BoundUnaryExpression: BoundExpression {
         super.init(.UnaryExpression, syntax)
     }
 
-    public override fn type() -> TypeSymbol {
-        return resultType
-    }
+    public override var type: TypeSymbol => resultType
 
-    public override fn children() -> BoundNode[>..] {
-        return [operand]
-    }
+    public override var children: BoundNode[>..] => [operand]
 }
 
 /// A binary operator applied, its operands converted to its signature.
@@ -455,13 +400,9 @@ public final class BoundBinaryExpression: BoundExpression {
         super.init(.BinaryExpression, syntax)
     }
 
-    public override fn type() -> TypeSymbol {
-        return resultType
-    }
+    public override var type: TypeSymbol => resultType
 
-    public override fn children() -> BoundNode[>..] {
-        return [left, right]
-    }
+    public override var children: BoundNode[>..] => [left, right]
 }
 
 /// An assignment; a compound one (`+=`) has its operator.
@@ -477,13 +418,9 @@ public final class BoundAssignmentExpression: BoundExpression {
         super.init(.AssignmentExpression, syntax)
     }
 
-    public override fn type() -> TypeSymbol {
-        return target.type()
-    }
+    public override var type: TypeSymbol => target.type
 
-    public override fn children() -> BoundNode[>..] {
-        return [target, value]
-    }
+    public override var children: BoundNode[>..] => [target, value]
 }
 
 /// `condition ? whenTrue : whenFalse`.
@@ -501,13 +438,9 @@ public final class BoundConditionalExpression: BoundExpression {
         super.init(.ConditionalExpression, syntax)
     }
 
-    public override fn type() -> TypeSymbol {
-        return resultType
-    }
+    public override var type: TypeSymbol => resultType
 
-    public override fn children() -> BoundNode[>..] {
-        return [condition, whenTrue, whenFalse]
-    }
+    public override var children: BoundNode[>..] => [condition, whenTrue, whenFalse]
 }
 
 /// An element of an array, a buffer, a vector or a matrix, or a slice.
@@ -523,14 +456,14 @@ public final class BoundArrayAccessExpression: BoundExpression {
         super.init(.ArrayAccessExpression, syntax)
     }
 
-    public override fn type() -> TypeSymbol {
-        return resultType
-    }
+    public override var type: TypeSymbol => resultType
 
-    public override fn children() -> BoundNode[>..] {
-        var all: BoundNode[>..] = [receiver]
-        all.append(contentsOf: nodes(indices))
-        return all
+    public override var children: BoundNode[>..] {
+        get {
+            var all: BoundNode[>..] = [receiver]
+            all.append(contentsOf: nodes(indices))
+            return all
+        }
     }
 }
 
@@ -547,19 +480,19 @@ public final class BoundRangeExpression: BoundExpression {
         super.init(.RangeExpression, syntax)
     }
 
-    public override fn type() -> TypeSymbol {
-        return resultType
-    }
+    public override var type: TypeSymbol => resultType
 
-    public override fn children() -> BoundNode[>..] {
-        var all: BoundNode[>..] = []
-        if let l = left {
-            all.append(l)
+    public override var children: BoundNode[>..] {
+        get {
+            var all: BoundNode[>..] = []
+            if let l = left {
+                all.append(l)
+            }
+            if let r = right {
+                all.append(r)
+            }
+            return all
         }
-        if let r = right {
-            all.append(r)
-        }
-        return all
     }
 }
 
@@ -574,13 +507,9 @@ public final class BoundTupleExpression: BoundExpression {
         super.init(.TupleExpression, syntax)
     }
 
-    public override fn type() -> TypeSymbol {
-        return resultType
-    }
+    public override var type: TypeSymbol => resultType
 
-    public override fn children() -> BoundNode[>..] {
-        return nodes(elements)
-    }
+    public override var children: BoundNode[>..] => nodes(elements)
 }
 
 /// An element of a collection literal, or a spread (`..other`).
@@ -605,16 +534,16 @@ public final class BoundCollectionExpression: BoundExpression {
         super.init(.CollectionExpression, syntax)
     }
 
-    public override fn type() -> TypeSymbol {
-        return resultType
-    }
+    public override var type: TypeSymbol => resultType
 
-    public override fn children() -> BoundNode[>..] {
-        var all: BoundNode[>..] = []
-        for element in elements {
-            all.append(element.expression)
+    public override var children: BoundNode[>..] {
+        get {
+            var all: BoundNode[>..] = []
+            for element in elements {
+                all.append(element.expression)
+            }
+            return all
         }
-        return all
     }
 }
 
@@ -627,13 +556,9 @@ public final class BoundErrorExpression: BoundExpression {
         super.init(.ErrorExpression, syntax)
     }
 
-    public override fn type() -> TypeSymbol {
-        return ErrorTypeSymbol.instance
-    }
+    public override var type: TypeSymbol => ErrorTypeSymbol.instance
 
-    public override fn children() -> BoundNode[>..] {
-        return nodes(operands)
-    }
+    public override var children: BoundNode[>..] => nodes(operands)
 }
 
 // ---- Statements ---------------------------------------------------------------
@@ -647,12 +572,14 @@ public final class BoundBlockStatement: BoundStatement {
         super.init(.BlockStatement, syntax)
     }
 
-    public override fn children() -> BoundNode[>..] {
-        var all: BoundNode[>..] = []
-        for statement in statements {
-            all.append(statement)
+    public override var children: BoundNode[>..] {
+        get {
+            var all: BoundNode[>..] = []
+            for statement in statements {
+                all.append(statement)
+            }
+            return all
         }
-        return all
     }
 }
 
@@ -667,11 +594,13 @@ public final class BoundLocalDeclarationStatement: BoundStatement {
         super.init(.LocalDeclarationStatement, syntax)
     }
 
-    public override fn children() -> BoundNode[>..] {
-        guard let value = initializer else {
-            return []
+    public override var children: BoundNode[>..] {
+        get {
+            guard let value = initializer else {
+                return []
+            }
+            return [value]
         }
-        return [value]
     }
 }
 
@@ -684,9 +613,7 @@ public final class BoundExpressionStatement: BoundStatement {
         super.init(.ExpressionStatement, syntax)
     }
 
-    public override fn children() -> BoundNode[>..] {
-        return [expression]
-    }
+    public override var children: BoundNode[>..] => [expression]
 }
 
 /// `if (…) … else …`.
@@ -702,12 +629,14 @@ public final class BoundIfStatement: BoundStatement {
         super.init(.IfStatement, syntax)
     }
 
-    public override fn children() -> BoundNode[>..] {
-        var all: BoundNode[>..] = [condition, consequence]
-        if let other = alternative {
-            all.append(other)
+    public override var children: BoundNode[>..] {
+        get {
+            var all: BoundNode[>..] = [condition, consequence]
+            if let other = alternative {
+                all.append(other)
+            }
+            return all
         }
-        return all
     }
 }
 
@@ -722,9 +651,7 @@ public final class BoundWhileStatement: BoundStatement {
         super.init(.WhileStatement, syntax)
     }
 
-    public override fn children() -> BoundNode[>..] {
-        return [condition, body]
-    }
+    public override var children: BoundNode[>..] => [condition, body]
 }
 
 /// `repeat … while (…)`.
@@ -738,9 +665,7 @@ public final class BoundRepeatStatement: BoundStatement {
         super.init(.RepeatStatement, syntax)
     }
 
-    public override fn children() -> BoundNode[>..] {
-        return [body, condition]
-    }
+    public override var children: BoundNode[>..] => [body, condition]
 }
 
 /// `for (x in sequence) …`.
@@ -756,9 +681,7 @@ public final class BoundForStatement: BoundStatement {
         super.init(.ForStatement, syntax)
     }
 
-    public override fn children() -> BoundNode[>..] {
-        return [sequence, body]
-    }
+    public override var children: BoundNode[>..] => [sequence, body]
 }
 
 /// `return` with its value, if any.
@@ -770,11 +693,13 @@ public final class BoundReturnStatement: BoundStatement {
         super.init(.ReturnStatement, syntax)
     }
 
-    public override fn children() -> BoundNode[>..] {
-        guard let value = expression else {
-            return []
+    public override var children: BoundNode[>..] {
+        get {
+            guard let value = expression else {
+                return []
+            }
+            return [value]
         }
-        return [value]
     }
 }
 
@@ -824,15 +749,17 @@ public final class BoundSwitchStatement: BoundStatement {
         super.init(.SwitchStatement, syntax)
     }
 
-    public override fn children() -> BoundNode[>..] {
-        var all: BoundNode[>..] = [governingExpression]
-        for section in sections {
-            all.append(contentsOf: nodes(section.labels))
-            for statement in section.statements {
-                all.append(statement)
+    public override var children: BoundNode[>..] {
+        get {
+            var all: BoundNode[>..] = [governingExpression]
+            for section in sections {
+                all.append(contentsOf: nodes(section.labels))
+                for statement in section.statements {
+                    all.append(statement)
+                }
             }
+            return all
         }
-        return all
     }
 }
 

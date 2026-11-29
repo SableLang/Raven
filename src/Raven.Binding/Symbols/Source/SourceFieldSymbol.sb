@@ -35,52 +35,43 @@ public final class SourceFieldSymbol: FieldSymbol {
     /// Its attributes.
     public var attributeLists: SyntaxList<AttributeListSyntax> => syntax.attributeLists
 
-    public override fn declaringSyntax() -> SyntaxNode? {
-        return syntax.node
-    }
+    public override var declaringSyntax: SyntaxNode? => syntax.node
 
-    public override fn isPermutation() -> Bool {
-        return DeclarationFacts.isPermutation(syntax.attributeLists)
-    }
+    public override var isPermutation: Bool => DeclarationFacts.isPermutation(syntax.attributeLists)
 
-    public override fn isCompose() -> Bool {
-        return DeclarationFacts.has(syntax.modifiers, .ComposeKeyword)
-    }
+    public override var isCompose: Bool => DeclarationFacts.has(syntax.modifiers, .ComposeKeyword)
 
-    public override fn isStream() -> Bool {
-        return DeclarationFacts.has(syntax.modifiers, .StreamKeyword)
-    }
+    public override var isStream: Bool => DeclarationFacts.has(syntax.modifiers, .StreamKeyword)
 
-    public override fn isGroupShared() -> Bool {
-        return DeclarationFacts.has(syntax.modifiers, .GroupSharedKeyword)
-    }
+    public override var isGroupShared: Bool => DeclarationFacts.has(syntax.modifiers, .GroupSharedKeyword)
 
     /// The compilation's binding first, then this slot's own default; source
     /// before references. The kind and protocol checks are the validation
     /// pass's, so the resolved type is kept either way.
-    public override fn composedType() -> NamedTypeSymbol? {
-        if !isCompose() || composeResolved {
-            return composed
+    public override var composedType: NamedTypeSymbol? {
+        get {
+            if !isCompose || composeResolved {
+                return composed
+            }
+            composeResolved = true
+            guard let containing = containingType else {
+                return none
+            }
+            guard let boundName = binder.compilation.composeBindings.resolve(containing.name, name) ?? defaultComposition else {
+                return none
+            }
+            guard let bound = SourceFieldSymbol.find(binder.compilation.getAllTypes(), boundName) ?? SourceFieldSymbol.find(binder.compilation.getReferencedTypes(), boundName) else {
+                return none
+            }
+            composed = bound
+            return bound
         }
-        composeResolved = true
-        guard let containing = containingType else {
-            return none
-        }
-        // GAP: optional-coalesce (`either`).
-        guard let boundName = either(binder.compilation.composeBindings.resolve(containing.name, name), defaultComposition) else {
-            return none
-        }
-        guard let bound = either(SourceFieldSymbol.find(binder.compilation.getAllTypes(), boundName), SourceFieldSymbol.find(binder.compilation.getReferencedTypes(), boundName)) else {
-            return none
-        }
-        composed = bound
-        return bound
     }
 
     /// The shader a compose slot's initializer names as its default, or none.
     public var defaultComposition: String? {
         get {
-            if !isCompose() {
+            if !isCompose {
                 return none
             }
             guard let initializer = declaration.initializer else {
@@ -102,135 +93,124 @@ public final class SourceFieldSymbol: FieldSymbol {
         return none
     }
 
-    public override fn isConst() -> Bool {
-        return isPermutation() || DeclarationFacts.has(syntax.modifiers, .ConstKeyword)
-    }
+    public override var isConst: Bool => isPermutation || DeclarationFacts.has(syntax.modifiers, .ConstKeyword)
 
-    public override fn isStatic() -> Bool {
-        return isConst() || DeclarationFacts.has(syntax.modifiers, .StaticKeyword)
-    }
+    public override var isStatic: Bool => isConst || DeclarationFacts.has(syntax.modifiers, .StaticKeyword)
 
     /// Whether it is declared `val`, `const` or `readonly` (a permutation
     /// key's `isReadOnly` is true whatever it is declared).
     public var isDeclaredReadOnly: Bool => declaration.keyword.kind == RavenKind.ValKeyword.raw || DeclarationFacts.has(syntax.modifiers, .ConstKeyword) || DeclarationFacts.has(syntax.modifiers, .ReadOnlyKeyword)
 
-    public override fn isReadOnly() -> Bool {
-        return isConst() || isDeclaredReadOnly
-    }
+    public override var isReadOnly: Bool => isConst || isDeclaredReadOnly
 
-    public override fn type() -> TypeSymbol {
-        if let type = resolvedType {
+    public override var type: TypeSymbol {
+        get {
+            if let type = resolvedType {
+                return type
+            }
+            let type = resolveType()
+            resolvedType = type
             return type
         }
-        let type = resolveType()
-        resolvedType = type
-        return type
     }
 
-    public override fn semanticName() -> String? {
-        return DeclarationFacts.semanticName(syntax.attributeLists)
-    }
+    public override var semanticName: String? => DeclarationFacts.semanticName(syntax.attributeLists)
 
-    public override fn interpolation() -> InterpolationMode {
-        return DeclarationFacts.interpolation(syntax.attributeLists).0 ?? .Smooth
-    }
+    public override var interpolation: InterpolationMode => DeclarationFacts.interpolation(syntax.attributeLists).0 ?? .Smooth
 
     /// The value its initializer folds to, const or not. A scalar's default
     /// is a literal and a vector's a construction; both reach the host (a
     /// non-const vector that answered none once arrived as zero). A const
     /// may be any constant expression, evaluated once.
-    public override fn declaredValue() -> ConstantValue? {
-        guard let initializer = declaration.initializer else {
-            return none
+    public override var declaredValue: ConstantValue? {
+        get {
+            guard let initializer = declaration.initializer else {
+                return none
+            }
+            let value = initializer.value
+            if let literal = value.asLiteralExpression {
+                return LiteralParser.parse(literal).1
+            }
+            if declaredValueComputed {
+                return declared
+            }
+            if evaluatingDeclaredValue {
+                binder.diagnostics.add(SemanticDiagnostics.circularDefinition, binder.location(declaration.identifier), [name])
+                return none
+            }
+            evaluatingDeclaredValue = true
+            let evaluated = ConstantEvaluator.evaluate(binder.bindValue(value))
+            declared = evaluated
+            declaredValueComputed = true
+            evaluatingDeclaredValue = false
+            return evaluated
         }
-        let value = initializer.value
-        if let literal = value.asLiteralExpression {
-            return LiteralParser.parse(literal).1
-        }
-        if declaredValueComputed {
-            return declared
-        }
-        if evaluatingDeclaredValue {
-            binder.diagnostics.add(SemanticDiagnostics.circularDefinition, binder.location(declaration.identifier), [name])
-            return none
-        }
-        evaluatingDeclaredValue = true
-        let evaluated = ConstantEvaluator.evaluate(binder.bindValue(value))
-        declared = evaluated
-        declaredValueComputed = true
-        evaluatingDeclaredValue = false
-        return evaluated
     }
 
     /// A const's value; a permutation key's is the one the compilation
     /// supplies when it fits the declared type, and reading it records the
     /// key as used.
-    public override fn constantValue() -> ConstantValue? {
-        if !isConst() {
-            return none
+    public override var constantValue: ConstantValue? {
+        get {
+            if !isConst {
+                return none
+            }
+            let value = declaredValue
+            if !isPermutation {
+                return value
+            }
+            binder.compilation.recordPermutationUse(name)
+            guard let supplied = binder.compilation.permutationValues.value(of: name) else {
+                return value
+            }
+            // A mismatch is reported once, at the declaration; here it falls back.
+            return SuppliedValue.coerce(type, supplied) ?? value
         }
-        let value = declaredValue()
-        if !isPermutation() {
-            return value
-        }
-        binder.compilation.recordPermutationUse(name)
-        guard let supplied = binder.compilation.permutationValues.value(of: name) else {
-            return value
-        }
-        // A mismatch is reported once, at the declaration; here it falls back.
-        // GAP: optional-coalesce (`either`).
-        return either(SuppliedValue.coerce(type(), supplied), value)
     }
 
     /// Whether a supplied value fits its declared type.
     public fn matchesDeclaredType(_ value: ConstantValue) -> Bool {
-        return SuppliedValue.coerce(type(), value) != none
+        return SuppliedValue.coerce(type, value) != none
     }
 
     /// A stream and groupshared storage are never bindings; a resource type
     /// binds as itself; anything else a shader binds is in its uniform block.
-    public override fn resourceKind() -> ResourceKind {
-        if isStream() || isGroupShared() {
-            return .None
+    public override var resourceKind: ResourceKind {
+        get {
+            if isStream || isGroupShared {
+                return .None
+            }
+            let kind = type.resourceKind
+            if kind != .None {
+                return kind
+            }
+            return isBinding ? .Uniform : .None
         }
-        let kind = type().resourceKind
-        if kind != .None {
-            return kind
-        }
-        return isBinding ? .Uniform : .None
     }
 
-    public override fn resourceSet() -> ResourceSet {
-        return DeclarationFacts.resourceSet(syntax.attributeLists) ?? .PerMaterial
-    }
+    public override var resourceSet: ResourceSet => DeclarationFacts.resourceSet(syntax.attributeLists) ?? .PerMaterial
 
-    public override fn isPushConstant() -> Bool {
-        return DeclarationFacts.isPushConstant(syntax.attributeLists)
-    }
+    public override var isPushConstant: Bool => DeclarationFacts.isPushConstant(syntax.attributeLists)
 
-    public override fn isShared() -> Bool {
-        return DeclarationFacts.isShared(syntax.attributeLists)
-    }
+    public override var isShared: Bool => DeclarationFacts.isShared(syntax.attributeLists)
 
-    public override fn isDynamicOffset() -> Bool {
-        return DeclarationFacts.isDynamicOffset(syntax.attributeLists)
-    }
+    public override var isDynamicOffset: Bool => DeclarationFacts.isDynamicOffset(syntax.attributeLists)
 
     /// `[MaterialIndex]` is unconditional; `[MaterialIndex("Key")]` holds in
     /// the variants where that permutation is true, an unsupplied key false.
-    public override fn isMaterialIndex() -> Bool {
-        if !DeclarationFacts.isMaterialIndex(syntax.attributeLists) {
-            return false
+    public override var isMaterialIndex: Bool {
+        get {
+            if !DeclarationFacts.isMaterialIndex(syntax.attributeLists) {
+                return false
+            }
+            guard let condition = DeclarationFacts.materialIndexCondition(syntax.attributeLists) else {
+                return true
+            }
+            return binder.compilation.permutationValues.value(of: condition)?.asBool ?? false
         }
-        guard let condition = DeclarationFacts.materialIndexCondition(syntax.attributeLists) else {
-            return true
-        }
-        return binder.compilation.permutationValues.value(of: condition)?.asBool ?? false
     }
 
-    public override fn imageFormat() -> ImageFormat? {
-        return ImageFormats.lookup(DeclarationFacts.imageFormat(syntax.attributeLists))
-    }
+    public override var imageFormat: ImageFormat? => ImageFormats.lookup(DeclarationFacts.imageFormat(syntax.attributeLists))
 
     fn resolveType() -> TypeSymbol {
         if resolving {
@@ -249,7 +229,7 @@ public final class SourceFieldSymbol: FieldSymbol {
             // A storage image's texel format is part of its type in SPIR-V and
             // is spelled as an attribute, so it is folded in here.
             if let image = bound as? StorageImageTypeSymbol {
-                return image.withFormat(imageFormat()?.name)
+                return image.withFormat(imageFormat?.name)
             }
             return bound
         }
@@ -262,7 +242,7 @@ public final class SourceFieldSymbol: FieldSymbol {
     }
 
     fn ensureSignatureResolved() {
-        _ = type()
+        _ = type
     }
 }
 
@@ -285,45 +265,37 @@ public final class SourceEnumMemberSymbol: FieldSymbol {
         super.init(name: syntax.identifier.text, containingSymbol: containingType)
     }
 
-    public override fn declaringSyntax() -> SyntaxNode? {
-        return syntax.node
-    }
+    public override var declaringSyntax: SyntaxNode? => syntax.node
 
-    public override fn type() -> TypeSymbol {
-        return containingSymbol as! TypeSymbol
-    }
+    public override var type: TypeSymbol => containingSymbol as! TypeSymbol
 
-    public override fn isConst() -> Bool {
-        return true
-    }
+    public override var isConst: Bool => true
 
-    public override fn isReadOnly() -> Bool {
-        return true
-    }
+    public override var isReadOnly: Bool => true
 
-    public override fn isStatic() -> Bool {
-        return true
-    }
+    public override var isStatic: Bool => true
 
-    public override fn constantValue() -> ConstantValue? {
-        if constantComputed {
-            return value
+    public override var constantValue: ConstantValue? {
+        get {
+            if constantComputed {
+                return value
+            }
+            if evaluating {
+                binder.diagnostics.add(SemanticDiagnostics.circularDefinition, binder.location(syntax.identifier), [name])
+                return .Int(0)
+            }
+            evaluating = true
+            let evaluated = evaluate()
+            value = evaluated
+            constantComputed = true
+            evaluating = false
+            return evaluated
         }
-        if evaluating {
-            binder.diagnostics.add(SemanticDiagnostics.circularDefinition, binder.location(syntax.identifier), [name])
-            return .Int(0)
-        }
-        evaluating = true
-        let evaluated = evaluate()
-        value = evaluated
-        constantComputed = true
-        evaluating = false
-        return evaluated
     }
 
     fn evaluate() -> ConstantValue {
         guard let initializer = syntax.value else {
-            return ordinal == 0 ? .Int(0) : SourceEnumMemberSymbol.successor(previousMember()?.constantValue())
+            return ordinal == 0 ? .Int(0) : SourceEnumMemberSymbol.successor(previousMember()?.constantValue)
         }
         if let folded = ConstantEvaluator.evaluate(binder.bindValue(initializer.value)) {
             if folded.asInt != none || folded.asUInt != none {

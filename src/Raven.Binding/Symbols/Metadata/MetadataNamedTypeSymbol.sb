@@ -15,8 +15,8 @@ module Raven.Binding
 /// let ray = LibraryType(namespace: "Core", name: "Ray", kind: .Struct, fields: [LibraryField(name: "origin", type: LibraryTypeReference.primitive(.Float3))])
 /// let compilation = Compilation.create("App", references: [RavenReference.fromLibrary(CompiledLibrary(name: "Math", types: [ray]))], [])
 /// let symbol = compilation.getReferencedTypes()[0] as! MetadataNamedTypeSymbol
-/// assert(symbol.toDisplayString() == "Core.Ray" && symbol.libraryName == "Math" && symbol.declaringSyntax() == none)
-/// assert((symbol.getMembers("origin")[0] as! FieldSymbol).type() === BuiltInTypes.float3)
+/// assert(symbol.toDisplayString() == "Core.Ray" && symbol.libraryName == "Math" && symbol.declaringSyntax == none)
+/// assert((symbol.getMembers("origin")[0] as! FieldSymbol).type === BuiltInTypes.float3)
 /// ```
 public final class MetadataNamedTypeSymbol: NamedTypeSymbol {
     let loader: MetadataLoader
@@ -51,42 +51,48 @@ public final class MetadataNamedTypeSymbol: NamedTypeSymbol {
     /// The types declared in it.
     public var nestedTypes: MetadataNamedTypeSymbol[>..] => nested
 
-    public override fn typeParameters() -> TypeParameterSymbol[>..] {
-        if let made = typeParameterList {
-            return made
-        }
-        var parameters: TypeParameterSymbol[>..] = []
-        var ordered = declaration.typeParameters
-        ordered.sort(by: { $0.ordinal < $1.ordinal })
-        for parameter in ordered {
-            parameters.append(TypeParameterSymbol(self, parameter.name, parameter.ordinal))
-        }
-        // Stored before the constraints are resolved: a constraint may name a
-        // type whose signature reads these parameters back.
-        typeParameterList = parameters
-        for parameter in parameters {
-            for model in declaration.typeParameters {
-                if model.ordinal == parameter.ordinal && !model.constraints.isEmpty {
-                    var constraints: TypeSymbol[>..] = []
-                    for constraint in model.constraints {
-                        constraints.append(resolve(constraint))
+    public override var typeParameters: TypeParameterSymbol[>..] {
+        get {
+            if let made = typeParameterList {
+                return made
+            }
+            var parameters: TypeParameterSymbol[>..] = []
+            var ordered = declaration.typeParameters
+            ordered.sort(by: { $0.ordinal < $1.ordinal })
+            for parameter in ordered {
+                parameters.append(TypeParameterSymbol(self, parameter.name, parameter.ordinal))
+            }
+            // Stored before the constraints are resolved: a constraint may name a
+            // type whose signature reads these parameters back.
+            typeParameterList = parameters
+            for parameter in parameters {
+                for model in declaration.typeParameters {
+                    if model.ordinal == parameter.ordinal && !model.constraints.isEmpty {
+                        var constraints: TypeSymbol[>..] = []
+                        for constraint in model.constraints {
+                            constraints.append(resolve(constraint))
+                        }
+                        parameter.setConstraintTypes(constraints)
+                        break
                     }
-                    parameter.setConstraintTypes(constraints)
-                    break
                 }
             }
+            return parameters
         }
-        return parameters
     }
 
-    public override fn baseType() -> NamedTypeSymbol? {
-        ensureBases()
-        return resolvedBase
+    public override var baseType: NamedTypeSymbol? {
+        get {
+            ensureBases()
+            return resolvedBase
+        }
     }
 
-    public override fn interfaces() -> NamedTypeSymbol[>..] {
-        ensureBases()
-        return protocols
+    public override var interfaces: NamedTypeSymbol[>..] {
+        get {
+            ensureBases()
+            return protocols
+        }
     }
 
     public override fn getMembers() -> Symbol[>..] {
@@ -144,7 +150,7 @@ public final class MetadataNamedTypeSymbol: NamedTypeSymbol {
             // Its type parameters' constraints resolve now, as C#'s
             // constructor resolved them, so an unresolved one (RVN5004) is
             // reported when the members are made.
-            _ = symbol.typeParameters()
+            _ = symbol.typeParameters
             built.append(symbol)
         }
         for type in nested {

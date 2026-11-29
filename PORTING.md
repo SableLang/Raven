@@ -24,9 +24,9 @@ the library in 34 variants, all byte for byte (`tests/snapshots/`); and the whol
 by both command lines, 7398 files the same. The Sable CLI compiles the library in about a quarter
 of the C# CLI's time and a third of its memory (the timing, below). The package depends on the
 Sable toolchain alone (`package.sb`: `dependencies: []`; SPIRV-Cross, for `essl` only, is
-opened at run time if it is there). Fourteen compiler and library gaps are worked around, each
-marked and listed under "Compiler and stdlib gaps"; what was not run is under "Not done, not
-verified".
+opened at run time if it is there). One compiler gap is worked around, marked and described under
+"Compiler and stdlib gaps" (the thirteen others the port found are fixed in Sable, and their
+workarounds undone); what was not run is under "Not done, not verified".
 
 The C# source is the Vixen checkout at commit `7d70c4fc` (2026-11-16); the snapshots in
 `tests/snapshots/` were written from it.
@@ -307,18 +307,17 @@ The counts with `--doc` after phase 6: see "Not done, not verified".
   top of every file, as Vixen's.
 - **A workaround of a Sable gap** is marked `// GAP: <name>` where it is, and listed below.
 - **Symbols and bound nodes are class hierarchies**, as in C# (Sable has single inheritance and
-  `open`/`abstract` members). A C# property a subclass overrides is a **method** of the same name
-  (`field.type()`, `type.baseType()`, `type.getMembers()`, `expression.constantValue()`,
-  `method.parameters()`); one fixed when the symbol is made is a stored property set through
+  `open`/`abstract` members). A C# property a subclass overrides is an `open` computed property
+  (`field.type`, `type.baseType`, `expression.constantValue`, `method.parameters`), overridden
+  with `override var`, and a C# method stays a method (`type.getMembers()`,
+  `toDisplayString()`); one fixed when the symbol is made is a stored property set through
   `init` (`kind`, `name`, `containingSymbol`, `typeKind`, `specialType`, `resourceKind`,
-  `methodKind`); a non-virtual C# property stays a property (`isBinding`, `arity`,
-  `containingType`). That is the gap `class-property-override`; when it is fixed the methods go
-  back to properties.
+  `methodKind`).
 - **Equality.** C# `==` on a symbol or bound node is reference equality: `===` here. C#'s
   `Equals` (structural for arrays, tuples, buffers, textures, constructed types) is
-  `equals(_:)`, with `hashInto(_:)` its hash. A symbol is not itself `Equatable` (gap
-  `subclass-key`): a dictionary or set of symbols is keyed by `SymbolKey`, which compares with
-  `equals`, so it is keyed as C#'s were; a set of bound nodes by a key of the node's identity.
+  `equals(_:)`, with `hashInto(_:)` its hash; a symbol's `Equatable` and `Hashable` are those, so
+  a dictionary or set of symbols is keyed by the symbols, by the subclass C# keyed it by. A bound
+  node is `Equatable` and `Hashable` by identity, as C#'s default equality is.
 - **`object` values are `ConstantValue`**, a union (`Bool`, `Int` (I32), `UInt` (U32), `Int64`,
   `UInt64`, `Float` (F32), `Double` (F64), `String`, `Vector`): a literal's, a folded
   expression's, a const's, a permutation value's. `ConstantEvaluator` folds as C# did: integers
@@ -350,7 +349,7 @@ The counts with `--doc` after phase 6: see "Not done, not verified".
   (structural, a struct nominal); `IrInstruction` is a union of one struct per C# instruction class
   (`.Load(IrLoadInstruction)`, ...), `IrStatement` a union (`.Block`, `.Instruction`, `.If`, `.Loop`,
   `.Return`, `.Break`, `.Continue`, `.Discard`), `IrAccess` a union (`.Field`, `.Index`, `.Swizzle`).
-  C#'s type patterns are `match`/`if case`; nothing needs the `subclass-key` workaround. What has
+  C#'s type patterns are `match`/`if case`. What has
   identity is a final class, equal only to itself and hashed by name: `IrStructType`, `IrVariable`,
   `IrFunction`, `IrStream`; `IrBlock`, `IrModule`, `IrShader`, `IrEntryPoint`, `IrBinding` are
   classes too. C#'s scalar singletons are `IrType.float`, `.int`, ... (and the `IrScalarType` enum).
@@ -362,8 +361,8 @@ The counts with `--doc` after phase 6: see "Not done, not verified".
   and on the compilation, `compilation.lower(bag)` and `compilation.lowerAndVerify()` (binding,
   lowering and verifier diagnostics with the module), an `extension Compilation` in
   Raven.Lowering, as Raven.Binding cannot name the lowerer.
-- `Lowerer`'s symbol-keyed tables are keyed by `SymbolKey` (and `FunctionKey`/`InheritedKey`, C#'s
-  tuple keys); C#'s search of `globals` for a variable's field is a second table (`globalFields`).
+- `Lowerer`'s symbol-keyed tables are keyed by the symbols, as C#'s (and `FunctionKey`/`InheritedKey`,
+  C#'s tuple keys); C#'s search of `globals` for a variable's field is a second table (`globalFields`).
   C#'s `Emit(result => …)` is `emit(type, { … })`, and the result's id is taken before the closure
   runs, as C#'s was: the ids of a dump are the same.
 - **Tests of lowering** are in `tests/Raven.Lowering/`, one module per C# class; a class whose
@@ -392,7 +391,7 @@ The counts with `--doc` after phase 6: see "Not done, not verified".
 - **The reference tools** (`spirv-val`, `spirv-dis`, and `glslc` or `glslangValidator`) are found
   on PATH (and `/opt/homebrew/bin`, `/usr/local/bin`), never downloaded, and run through
   `Sable.Process`; a test that needs one is `async` and starts with `try skip(if:
-  !validatorAvailable(), validatorMissing)` (or the oracle's), so a runner without it skips with
+  !validatorAvailable, validatorMissing)` (or the oracle's), so a runner without it skips with
   the reason. C#'s `Validate` returned silently without the validator, and its "the oracle is
   installed" tests failed; here both skip.
 
@@ -724,280 +723,6 @@ What Raven needed of `Vixen.Core.Syntax` and Sable.Syntax lacks, ported into thi
 
 Each is worked around where it is used, marked `// GAP: <name>`.
 
-### `array-literal-implicit-members`
-
-An array literal with no type from its context does not take its first element's type for the
-implicit members after it.
-
-```sable
-enum Level: U8 {
-    Low
-    High
-}
-
-fn count() -> Int {
-    return [Level.Low, .High].map({ $0 == .Low ? 1 : 2 }).count
-}
-```
-
-```
-error[S3021]: cannot infer what '.High' refers to here
-```
-
-Used: `tests/Raven.Diagnostics/DiagnosticsTests.sb`, `severitiesAreInOrderAndNamed` (the literal
-is given a type: `let severities: DiagnosticSeverity[>..] = [...]`; undo by inlining it).
-
-### `class-property-override`
-
-An overriding property is not dispatched through the dynamic type once a class is in between
-(or when it is written `=> expr`): the base's runs. An abstract property does not lower at all.
-
-```sable
-public open class QBase {
-    public init() { }
-    public open var q: String {
-        get {
-            return "base"
-        }
-    }
-}
-public abstract class QMid: QBase { }
-public final class QDer: QMid {
-    public override init() {
-        super.init()
-    }
-    public override var q: String {
-        get {
-            return "derived"
-        }
-    }
-}
-fn read() -> String {
-    let b: QBase = QDer()
-    return b.q          // "base"
-}
-public abstract class T {
-    public abstract var kind: Int { get }
-}
-```
-
-```
-(no diagnostic: `read()` returns "base")
-error[S7000]: SIL lowering does not handle the property 'kind' of 'T' yet
-```
-
-Used: throughout the symbol, bound-node and binder hierarchies, each marked once at its root
-(`src/Raven.Binding/Symbols/Symbol.sb`, `Binding/BoundNodes.sb`, `Binding/Binder.sb`): every
-member a C# subclass overrides is a method (`type()`, `getMembers()`, `baseType()`,
-`interfaces()`, `typeParameters()`, `typeArguments()`, `originalDefinition()`, `isStatic()`,
-`declaringSyntax()`, `toDisplayString()`, the `FieldSymbol`/`ParameterSymbol`/`MethodSymbol`
-flags, `BoundExpression.type()`/`constantValue()`/`symbol()`, `BoundNode.children()`, the
-binders' `context()`/`containingType()`/`containingMember()`/`returnType()`/`isInLoop()`). Undo:
-make each a property, `override var` in the subclasses, and drop the `()` at the call sites.
-
-### `override-hides-overload`
-
-Overriding one overload of a method hides the others the base class declares.
-
-```sable
-public open class B {
-    public init() { }
-    public open fn members() -> Int[>..] { return [] }
-    public open fn members(_ name: String) -> Int[>..] { return members() }
-}
-public final class D: B {
-    public override init() { super.init() }
-    public override fn members() -> Int[>..] { return [1] }
-}
-fn f() -> Int { return D().members("x").count }
-```
-
-```
-error[S3007]: 'members' cannot be called with these arguments: it takes 0 arguments, and this passes 1
-```
-
-Used: `src/Raven.Binding/Symbols/TypeSymbols.sb`, the nine `getMembers` overrides marked there
-(`PrimitiveTypeSymbol`, `BuiltInNamedTypeSymbol`, `ArrayTypeSymbol`, `TupleTypeSymbol`,
-`BufferTypeSymbol`, `SampledTextureTypeSymbol`, `StorageImageTypeSymbol`,
-`ConstructedNamedTypeSymbol`, `TypeParameterSymbol`) each also override the other overload,
-forwarding to what the base does. Undo: delete them.
-
-### `super-inherited-member`
-
-`super.m()` does not find a member the superclass inherits rather than declares.
-
-```sable
-public open class A {
-    public init() { }
-    public open fn m() -> Int { return 1 }
-}
-public open class B: A { }
-public final class C: B {
-    public override fn m() -> Int { return super.m() + 1 }
-}
-```
-
-```
-error[S2002]: 'B' has no member named 'm'
-```
-
-Used: the same nine overrides in `src/Raven.Binding/Symbols/TypeSymbols.sb` (marked with
-`override-hides-overload`) do what `TypeSymbol`'s method does (`TypeSymbol.named(getMembers(),
-name)`, or `[]`) instead of calling `super`. Undo: `return super.getMembers(name)`.
-
-### `subclass-key`
-
-A class's `Equatable` and `Hashable`, declared on a base class, do not reach its subclasses: `==`
-is not found for two values of a subclass, a dictionary keyed by a subclass fails SIL
-verification, and under `SABLE_GENERICS=unspecialised` so does every generic that compares a
-subclass's values through the conformance (`Optional`'s `==`, which `x == none` of a `Local?`
-may reach, and an array's).
-
-```sable
-public open class Symbol: Equatable, Hashable {
-    public init() { }
-    public operator == (lhs: Symbol, rhs: Symbol) -> Bool { return lhs === rhs }
-    public fn hash(into hasher: inout Hasher) { }
-}
-public final class Local: Symbol { }
-fn f(_ a: Local, _ b: Local) -> Bool {
-    var seen: [Local: Int] = [:]
-    seen[a] = 1
-    return a == b
-}
-```
-
-```
-error[S3009]: '==' is not defined for 'Local' and 'Local'
-internal error: SIL verification failed: @Sable.Core.Dictionary.find$by$_$_$of$Local$Int bb12: apply passes (Local, Local) to (Symbol, Symbol) -> Bool
-(unspecialised) internal error: SIL verification failed: @Sable.Core.Optional.==$of$Local bb6: apply passes (Local, Local) to (Symbol, Symbol) -> Bool
-```
-
-Used: `Symbol` and `BoundNode` are not `Equatable` or `Hashable`; `SymbolKey`
-(`src/Raven.Binding/Symbols/Symbol.sb`, marked) keys every dictionary and set of symbols
-(`TypeSymbol.typeAndBases`; `Binding/Binder+Expressions.sb`, the user-defined operators' `seen`;
-`Binding/Binder+Statements.sb`, the remainder check's `held`; `Binding/FlowAnalysis.sb`'s
-`assigned`; `Symbols/Source/SourceNamedTypeSymbol+Validation.sb`'s layout `visited` and `seen`),
-`CallNode` compares its member with `equals` by hand and `BoundNodeKey` keys the recursion
-check's sets of bound nodes (`Binding/RecursionCheck.sb`, marked). Undo: `Symbol: Equatable,
-Hashable` (its `==` calling `equals`), `BoundNode` by identity, and the collections keyed by
-the symbols themselves, by the subclass where C# was.
-
-### `optional-class-upcast`
-
-An optional of a subclass does not convert to an optional of its base; `as Base?` type-checks
-but fails SIL verification.
-
-```sable
-public open class Base { public init() { } }
-public final class Derived: Base { public override init() { super.init() } }
-fn maybe() -> Derived? { return Derived() }
-fn f() -> Base? { return maybe() }
-fn g() -> Base? { return maybe() as Base? }
-```
-
-```
-error[S3004]: expected 'Base?' but found 'Derived?'
-internal error: SIL verification failed: @g bb1: branch passes (Derived) to a block taking (Optional$Base)
-```
-
-Used (unwrapped with `if let`, then returned or assigned): `src/Raven.Binding/Symbols/Conversions.sb`
-(`findCommonType`), `Symbols/NamespaceSymbol.sb` (`init`), `Binding/BoundNodes.sb`
-(`BoundObjectCreationExpression.symbol`), `Binding/Binder+Types.sb` (`bindQualifiedType`);
-phase 3: `src/Raven.Lowering/Lowerer.sb` (`declareInstantiation`, `lowerInstantiation`: the
-instantiation's `ConstructedNamedTypeSymbol?` unwrapped into `currentSelfType`).
-Undo: return or pass the optional as it is.
-
-### `optional-coalesce`
-
-`a ?? b` does not take an optional `b` (Swift's `T? ?? T? -> T?`).
-
-```sable
-fn f(_ a: String?, _ b: String?) -> String? {
-    return a ?? b
-}
-```
-
-```
-error[S3011]: 'String' is not optional, so there is nothing to unwrap
-error[S3004]: expected 'String' but found 'String?'
-```
-
-Used: `either(a, b)` (`src/Raven.Binding/Symbols/MemberSymbols.sb`) at each place marked:
-`PermutationValues.sb` (`ComposeBindings.resolve`), `SemanticModel.sb` (`TypeInfo.init`,
-`getTypeInfo`, `getDeclaredSymbol`, `findBound`), `Symbols/Source/SourceFieldSymbol.sb`
-(`composedType`, twice; `constantValue`), `Symbols/Source/SourceMethodSymbol.sb`
-(`SourceValueParameterSymbol.constantValue`), `Symbols/Source/SourceNamedTypeSymbol+Validation.sb`
-(`reportComposeIssues`, `reportValueParameterIssues`), `Binding/Binder+Invocations.sb`
-(`checkConstantIndex`); phase 4: `tests/Raven.CodeGen/ReferenceTools.sb` (`glslCompiler`, an `if let`
-in place of `findTool("glslc") ?? findTool("glslangValidator")`). Undo: `a ?? b`, and delete `either`.
-
-### `tuple-array-upcast`
-
-An array literal of tuples does not take its element type from its parameter when a tuple's
-element is of a subclass, and two subclasses in one literal are no common type.
-
-```sable
-fn take(_ parameters: (String, TypeSymbol)[:]) { }
-fn f() {
-    take([("uv", BuiltInTypes.float2)])
-    take([("sampler", BuiltInTypes.sampler), ("uv", BuiltInTypes.float2)])
-}
-```
-
-```
-error[S3007]: 'take' cannot be called with these arguments: argument 1 is '(String, PrimitiveTypeSymbol)[]', and 'parameters' takes '(String, TypeSymbol)[:]'
-error[S3015]: this element is '(String, PrimitiveTypeSymbol)' but the array holds '(String, BuiltInNamedTypeSymbol)'
-```
-
-Used: every built-in method's parameter list, written `[typed("uv", float2)]` (`typed` in
-`src/Raven.Binding/Symbols/MemberSymbols.sb`): `Symbols/BuiltInTypes.sb`, `Symbols/Intrinsics.sb`,
-`Symbols/TypeSymbols.sb`. Undo: `[("uv", float2)]`, and delete `typed`.
-
-### `array-literal-class-upcast`
-
-The same for plain arrays: an array literal of subclass values passed for a parameter of base
-class elements.
-
-```sable
-fn take(_ types: TypeSymbol[:]) { }
-fn f() {
-    take([BuiltInTypes.int, BuiltInTypes.float])
-}
-```
-
-```
-error[S3007]: 'take' cannot be called with these arguments: argument 1 is 'PrimitiveTypeSymbol[]', and 'types' takes 'TypeSymbol[:]'
-```
-
-Used: the literal is given its type first (`let types: TypeSymbol[>..] = [...]`) in the doc
-examples of `TupleTypeSymbol`, `ConstructedNamedTypeSymbol` and `TypeMap`
-(`src/Raven.Binding/Symbols/TypeSymbols.sb`) and in `tests/Raven.Binding/TypeSystemTests.sb`
-(`structuralTypesCompareByShapeNotIdentity`, `displayStringsReadLikeSource`, marked). Undo:
-pass the literal.
-
-### `global-computed-var`
-
-A computed variable at the top level of a module cannot be read.
-
-```sable
-module Main
-
-public var ready: Bool => 1 + 1 == 2
-
-fn main() {
-    print(ready ? "yes" : "no")
-}
-```
-
-```
-error[S7000]: SIL lowering does not handle the expression 'ready' (BoundFieldAccess) yet
-```
-
-Used: `tests/Raven.CodeGen/ReferenceTools.sb`, `validatorAvailable()` and `oracleAvailable()` are
-functions (marked), called by every test that skips on a tool. Undo: make them `public var … =>`
-and drop the `()` at the call sites.
-
 ### `flags-enum-conformance`
 
 A `@flags` enum is not `Equatable`, `Hashable` or `Debug`, so a struct holding one cannot derive
@@ -1023,122 +748,6 @@ Used: `src/Raven.Reflection/RavenReflection.sb`, `extension ShaderStages: Equata
 Debug` (marked), with `==`, `hash(into:)` and `debugDescription` by hand. Undo: delete the
 extension.
 
-### `is-narrowing-in-autoclosure`
-
-An `is` test inside an autoclosure (an `assert`'s condition) followed by a use of the tested value
-fails SIL verification; the same expression outside an autoclosure works.
-
-```sable
-module Main
-open class Base {
-    init() { }
-    open fn kind() -> Int { return 0 }
-}
-final class Derived: Base {
-    override init() { super.init() }
-    override fn kind() -> Int { return 1 }
-}
-fn make() -> Base[>..] { return [Derived()] }
-fn main() {
-    let item = make()[0]
-    assert(item is Derived && item.kind() == 1)
-}
-```
-
-```
-internal error: SIL verification failed: @Main.main$closure0 bb4: upcast of Main.Base to Main.Derived, which it does not inherit from
-```
-
-Used: the doc example of `MetadataParameterSymbol` (`src/Raven.Binding/Symbols/Metadata/MetadataMembers.sb`,
-marked): the `is` test is an `assert` of its own. Undo: join the two asserts.
-
-### `catch-let-converts-error`
-
-In a function that throws one error type, a `do`/`catch let error` whose body tries a call that
-throws another does not lower; `catch { … error … }` does, and so does `catch let error` in a
-function that throws nothing.
-
-```sable
-module Main
-
-@derive(Debug)
-struct Outer: Error {
-    let message: String
-    fn description() -> String {
-        return message
-    }
-}
-
-@derive(Debug)
-struct Inner: Error {
-    fn description() -> String {
-        return "inner"
-    }
-}
-
-fn openIt() throws(Inner) -> Int {
-    throw Inner()
-}
-
-fn load() throws(Outer) -> Int {
-    do {
-        var n = 0
-        n = try openIt()
-        return n
-    } catch let error {
-        throw Outer(message: error.description())
-    }
-}
-
-fn main() {
-    do {
-        _ = try load()
-    } catch let error {
-        print(error.message)
-    }
-}
-```
-
-```
-error[S7000]: SIL lowering does not handle an error of type Main.Inner converted to Main.Outer yet
-```
-
-Used: `src/Raven.Transpile/SpirvCrossTranspiler.sb`, `SpirvCross.load()` (marked): `catch`, with
-the implicit `error`. Undo: `catch let error`.
-
-### `textwriter-name-clash`
-
-Sable.IO declares a struct `TextWriter<Inner: Writer>` (text over a byte `Writer`), and Sable.Core
-the protocol `TextWriter` that `String`, `StandardOutput` and `StandardError` conform to. With
-Sable.IO imported, `TextWriter` is the struct, and the protocol must be named by its module: two
-spellings for one name, and the commoner one hidden.
-
-```sable
-module Main
-
-import Sable.IO
-
-fn log<W: TextWriter>(_ w: inout W) {
-    w.write("x")
-}
-
-fn main() {
-    var s = ""
-    log(&s)
-    print(s)
-}
-```
-
-```
-error[S3002]: 'TextWriter' takes 1 type argument(s)
-error[S2002]: 'W' has no member named 'write'
-```
-
-Used (phase 6): `Sable.Core.TextWriter`, written out, in every generic signature that takes the
-writers: `src/Raven.Cli/CompileDriver.sb` (`run`, `writeLibrary`, `write`, `reportNew`, `report`)
-and `src/Raven.Cli/RavenCommand.sb` (`run`), each marked. Undo: `TextWriter` once Sable.IO's struct
-has another name.
-
 ### Not gaps
 
 - `T[>..]` has no `insert(_:at:)` or `remove(at:)` by design: a grow-only array grows
@@ -1152,6 +761,12 @@ has another name.
 
 ## Not done, not verified
 
+- The thirteen fixed gaps' workarounds were undone with Sable master `ce6d9582`, and checked by
+  the whole suite (3115 passing and 12 skipped in each of the three modes, without
+  `RAVEN_SPIRV_CROSS`; with it and `--doc`, 3300 passing and 2 skipped), the snapshots written
+  again from the C# compiler (no file changed) and the library built by both command lines (all
+  7398 files the same). `theBuiltExecutableRunsTheCommand` was not run (no `sable build` of the
+  dev executable).
 - Phase 6: the command line, the transpiler and the leftovers (ReadmeExampleTests' four, the
   audit of the six phase 1 syntax classes) were ported by three agents in parallel from a common
   brief, and merged; checked by running the tests, by the essl snapshots, and by building the whole
@@ -1176,19 +791,19 @@ has another name.
   but is badly shaped are only partly exercised; the spirv-val skip path of the new tests was not
   exercised (the tools are installed). The metadata loader and the library builder add reference
   cycles of the kind phase 2 notes (S3460 on `MetadataLoader`), not broken. Phase 5 found two gaps
-  (`flags-enum-conformance`, `is-narrowing-in-autoclosure`). Only 9 corpus files bind alone, so the
+  (`flags-enum-conformance`, and one since fixed). Only 9 corpus files bind alone, so the
   corpus compares 9 effects and libraries; the library's 34 variants and the exported packages
   carry the weight.
 - Phase 3: the C# tests of phase 3 were ported by four agents in parallel from a common brief and checked
   by running them, not each read against its C# by a second person; the lowering itself is
   checked against the C# compiler by `IrSnapshotTests` (the whole library in 34 variants).
-- Phase 3 found no new compiler gap; it used `optional-class-upcast` twice.
+- Phase 3 found no new compiler gap.
 - Phase 4: the backends were ported by two agents and the tests by three more, in parallel, from a
   common brief, and checked by running them (and the backends against the C# compiler's output by
   `CodeGenSnapshotTests`), not each test read against its C# by a second person. Every
   tool-gated test ran here (spirv-val, spirv-dis, glslangValidator installed); the skip paths,
   where a tool is missing, were not exercised, and `glslc` itself was never run. Phase 4 found one
-  gap (`global-computed-var`) and used `optional-coalesce` once more.
+  gap, since fixed.
 - Coverage of the backends was not measured.
 - The tests were run on macOS only (default, `SABLE_GENERICS=unspecialised`, `SABLE_CHECK_SHARED=1`,
   and `--doc`); not on Linux, Windows or WASI, and not with `SABLE_TEST_NATIVE`.

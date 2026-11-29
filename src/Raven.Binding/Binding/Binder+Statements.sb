@@ -17,7 +17,7 @@ extension Binder {
             report(SemanticDiagnostics.attributesOnStatementHaveNoEffect, attributes[0].node)
         }
         let bound = bindStatementCore(syntax)
-        context().record(syntax.node, bound)
+        context.record(syntax.node, bound)
         return bound
     }
 
@@ -30,7 +30,7 @@ extension Binder {
         }
         checkRemainderFolds(statements)
         let bound = BoundBlockStatement(syntax.node, statements)
-        context().record(syntax.node, bound)
+        context.record(syntax.node, bound)
         return bound
     }
 
@@ -104,7 +104,7 @@ extension Binder {
         if let conversion = expression as? BoundConversionExpression {
             return Binder.hasEffect(conversion.operand)
         }
-        return Binder.erroneous(expression.type())
+        return Binder.erroneous(expression.type)
     }
 
     static fn erroneous(_ type: TypeSymbol) -> Bool {
@@ -133,7 +133,7 @@ extension Binder {
         if let given = declaredType {
             type = given
         } else if let value = initializer {
-            type = value.type()
+            type = value.type
         } else {
             report(SemanticDiagnostics.missingTypeOrInitializer, declaration.node, [declaration.identifier.text])
         }
@@ -142,22 +142,22 @@ extension Binder {
                 initializer = convert(value, given, declaration.initializer!.value.node)
             }
         }
-        let local = LocalSymbol(containingMember(), declaration.identifier.text, type, isReadOnly: declaration.keyword.kind == RavenKind.ValKeyword.raw, syntax: declaration.node)
+        let local = LocalSymbol(containingMember, declaration.identifier.text, type, isReadOnly: declaration.keyword.kind == RavenKind.ValKeyword.raw, syntax: declaration.node)
         declareLocal(local, declaration.node)
-        context().recordDeclaration(syntax.node, local)
+        context.recordDeclaration(syntax.node, local)
         return BoundLocalDeclarationStatement(syntax.node, local, initializer)
     }
 
     fn bindFor(_ syntax: ForStatementSyntax) -> BoundStatement {
         let sequence = bindValue(syntax.expression)
         var elementType: TypeSymbol = ErrorTypeSymbol.instance
-        if let element = Binder.elementType(sequence.type()) {
+        if let element = Binder.elementType(sequence.type) {
             elementType = element
-        } else if !sequence.type().isErrorType {
-            report(SemanticDiagnostics.notIterable, syntax.expression.node, [sequence.type().toDisplayString()])
+        } else if !sequence.type.isErrorType {
+            report(SemanticDiagnostics.notIterable, syntax.expression.node, [sequence.type.toDisplayString()])
         }
         let binder = BlockBinder(self, isLoopBody: true)
-        let iterationVariable = LocalSymbol(containingMember(), syntax.identifier.text, elementType, isReadOnly: true, syntax: syntax.node)
+        let iterationVariable = LocalSymbol(containingMember, syntax.identifier.text, elementType, isReadOnly: true, syntax: syntax.node)
         binder.declareLocal(iterationVariable, syntax.node)
         let body = binder.bindStatement(syntax.statement)
         return BoundForStatement(syntax.node, iterationVariable, sequence, body)
@@ -178,8 +178,8 @@ extension Binder {
 
     fn bindReturn(_ syntax: ReturnStatementSyntax) -> BoundStatement {
         let node = syntax.node
-        let expected = returnType()
-        let memberName = containingMember()?.name ?? "<expression>"
+        let expected = returnType
+        let memberName = containingMember?.name ?? "<expression>"
         guard let expressionSyntax = syntax.expression else {
             if let type = expected {
                 if !type.isVoid && !type.isErrorType {
@@ -215,7 +215,7 @@ extension Binder {
                 if let value = label.asCaseSwitchLabel {
                     // Converted to the governing type, so the comparison lowering
                     // makes is well typed.
-                    labels.append(binder.convert(binder.bindValue(value.value), governing.type(), value.value.node))
+                    labels.append(binder.convert(binder.bindValue(value.value), governing.type, value.value.node))
                 } else if label.asDefaultSwitchLabel != none {
                     isDefault = true
                 }
@@ -237,7 +237,7 @@ extension Binder {
                 if !block.tryDeclare(symbol) {
                     report(SemanticDiagnostics.duplicateDeclaration, syntax, [symbol.name])
                 }
-                context().recordDeclaration(syntax, symbol)
+                context.recordDeclaration(syntax, symbol)
                 return
             }
             binder = current.next
@@ -250,7 +250,7 @@ extension Binder {
     // statements: `var r = a % b; r -= 1; r %= b`. What a local holds, by
     // what was last written to it; anything else forgets everything.
     fn checkRemainderFolds(_ statements: BoundStatement[>..]) {
-        var held: [SymbolKey: Dividend] = [:]
+        var held: [LocalSymbol: Dividend] = [:]
         for statement in statements {
             if let declaration = statement as? BoundLocalDeclarationStatement {
                 if let initializer = declaration.initializer {
@@ -271,8 +271,8 @@ extension Binder {
         }
     }
 
-    fn after(_ held: [SymbolKey: Dividend], _ local: LocalSymbol, _ assignment: BoundAssignmentExpression) -> Dividend? {
-        let before = held[SymbolKey(local)]
+    fn after(_ held: [LocalSymbol: Dividend], _ local: LocalSymbol, _ assignment: BoundAssignmentExpression) -> Dividend? {
+        let before = held[local]
         guard let kind = assignment.operatorKind else {
             return Binder.written(assignment.value)
         }
@@ -295,11 +295,11 @@ extension Binder {
         return Binder.isSignedRemainder(value) ? .Remainder : none
     }
 
-    static fn hold(_ held: inout [SymbolKey: Dividend], _ local: LocalSymbol, _ dividend: Dividend?) {
+    static fn hold(_ held: inout [LocalSymbol: Dividend], _ local: LocalSymbol, _ dividend: Dividend?) {
         if let known = dividend {
-            held[SymbolKey(local)] = known
+            held[local] = known
         } else {
-            _ = held.remove(SymbolKey(local))
+            _ = held.remove(local)
         }
     }
 }

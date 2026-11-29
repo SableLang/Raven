@@ -36,8 +36,7 @@ public struct TypeInfo {
 
     init(_ type: TypeSymbol?, _ convertedType: TypeSymbol?) {
         self.type = type
-        // GAP: optional-coalesce (`either`).
-        self.convertedType = either(convertedType, type)
+        self.convertedType = convertedType ?? type
     }
 
     public var isEmpty: Bool => type == none
@@ -93,7 +92,7 @@ public final class SemanticModel {
             }
             return SymbolInfo(single, candidates)
         }
-        guard let symbol = expression.symbol() else {
+        guard let symbol = expression.symbol else {
             return SymbolInfo.nothing
         }
         return SymbolInfo(symbol, [symbol])
@@ -123,16 +122,14 @@ public final class SemanticModel {
         guard let expression = findBound(node) as? BoundExpression else {
             return TypeInfo.nothing
         }
-        // GAP: optional-coalesce (`either`).
-        let converted = either(context.convertedType(of: node), compilation.declarationContext.convertedType(of: node))
-        return TypeInfo(expression.type(), converted)
+        let converted = context.convertedType(of: node) ?? compilation.declarationContext.convertedType(of: node)
+        return TypeInfo(expression.type, converted)
     }
 
     /// The symbol the declaration declares, or none.
     public fn getDeclaredSymbol(_ node: SyntaxNode) -> Symbol? {
         ensureBound()
-        // GAP: optional-coalesce (`either`).
-        return either(context.declaredSymbol(of: node), compilation.declarationContext.declaredSymbol(of: node))
+        return context.declaredSymbol(of: node) ?? compilation.declarationContext.declaredSymbol(of: node)
     }
 
     /// The tree's bodies, bound: what lowering takes.
@@ -148,8 +145,7 @@ public final class SemanticModel {
     }
 
     fn findBound(_ node: SyntaxNode) -> BoundNode? {
-        // GAP: optional-coalesce (`either`).
-        return either(context.boundNode(of: node), compilation.declarationContext.boundNode(of: node))
+        return context.boundNode(of: node) ?? compilation.declarationContext.boundNode(of: node)
     }
 
     fn ensureBound() {
@@ -184,7 +180,7 @@ public final class SemanticModel {
             } else if let field = member as? SourceFieldSymbol {
                 bindField(type, field)
             } else if let enumMember = member as? SourceEnumMemberSymbol {
-                context.recordDeclaration(enumMember.declaringSyntax()!, enumMember)
+                context.recordDeclaration(enumMember.declaringSyntax!, enumMember)
             } else if let property = member as? SourcePropertySymbol {
                 bindProperty(type, property)
             } else if let method = member as? SourceMethodSymbol {
@@ -194,7 +190,7 @@ public final class SemanticModel {
     }
 
     fn bindField(_ type: SourceNamedTypeSymbol, _ field: SourceFieldSymbol) {
-        context.recordDeclaration(field.declaringSyntax()!, field)
+        context.recordDeclaration(field.declaringSyntax!, field)
         context.recordDeclaration(field.declaration.node, field)
         field.ensureSignatureResolved()
         guard let clause = field.declaration.initializer else {
@@ -202,7 +198,7 @@ public final class SemanticModel {
         }
         // A compose slot's initializer names its default shader, not a value:
         // binding it would report a type used as a value.
-        if field.isCompose() {
+        if field.isCompose {
             return
         }
         let value = clause.value
@@ -210,26 +206,26 @@ public final class SemanticModel {
         var initializer = binder.bindValue(value)
         // Only when the type was declared; otherwise it came from here.
         if field.declaration.type != none {
-            initializer = binder.convert(initializer, field.type(), value.node)
+            initializer = binder.convert(initializer, field.type, value.node)
         }
-        record(field, .FieldInitializer, [], field.type(), SemanticModel.wrap(initializer, field.type(), value.node))
+        record(field, .FieldInitializer, [], field.type, SemanticModel.wrap(initializer, field.type, value.node))
     }
 
     fn bindProperty(_ type: SourceNamedTypeSymbol, _ property: SourcePropertySymbol) {
-        context.recordDeclaration(property.declaringSyntax()!, property)
+        context.recordDeclaration(property.declaringSyntax!, property)
         property.ensureSignatureResolved()
-        for parameter in property.parameters() {
-            if let syntax = parameter.declaringSyntax() {
+        for parameter in property.parameters {
+            if let syntax = parameter.declaringSyntax {
                 context.recordDeclaration(syntax, parameter)
             }
         }
         if let arrow = property.expressionBody {
-            let binder = memberScope(type, property, property.type(), property.parameters())
-            _ = binder.convert(binder.bindValue(arrow.expression), property.type(), arrow.expression.node)
+            let binder = memberScope(type, property, property.type, property.parameters)
+            _ = binder.convert(binder.bindValue(arrow.expression), property.type, arrow.expression.node)
         }
         if let clause = property.initializer {
-            let binder = memberScope(type, property, none, property.parameters())
-            _ = binder.convert(binder.bindValue(clause.value), property.type(), clause.value.node)
+            let binder = memberScope(type, property, none, property.parameters)
+            _ = binder.convert(binder.bindValue(clause.value), property.type, clause.value.node)
         }
         guard let accessors = property.accessorList else {
             return
@@ -242,11 +238,11 @@ public final class SemanticModel {
     fn bindAccessor(_ type: SourceNamedTypeSymbol, _ property: SourcePropertySymbol, _ accessor: AccessorDeclarationSyntax) {
         let isGetter = accessor.kind == .GetAccessorDeclaration
         // A setter and the two observers all see the incoming value as `value`.
-        var parameters = property.parameters()
+        var parameters = property.parameters
         if !isGetter {
-            parameters.append(SynthesizedParameterSymbol(property, "value", property.type(), parameters.count))
+            parameters.append(SynthesizedParameterSymbol(property, "value", property.type, parameters.count))
         }
-        let returnType: TypeSymbol = isGetter ? property.type() : BuiltInTypes.void
+        let returnType: TypeSymbol = isGetter ? property.type : BuiltInTypes.void
         let binder = memberScope(type, property, returnType, parameters)
         let kind: BoundBodyKind = isGetter ? .PropertyGetter : .PropertySetter
         if let block = accessor.body {
@@ -258,33 +254,33 @@ public final class SemanticModel {
         }
         var bound = binder.bindValue(arrow.expression)
         if isGetter {
-            bound = binder.convert(bound, property.type(), arrow.expression.node)
+            bound = binder.convert(bound, property.type, arrow.expression.node)
         }
         record(property, kind, parameters, returnType, SemanticModel.wrap(bound, returnType, arrow.expression.node))
     }
 
     fn bindMethod(_ type: SourceNamedTypeSymbol, _ method: SourceMethodSymbol) {
-        context.recordDeclaration(method.declaringSyntax()!, method)
+        context.recordDeclaration(method.declaringSyntax!, method)
         method.ensureSignatureResolved()
-        for parameter in method.parameters() {
-            if let syntax = parameter.declaringSyntax() {
+        for parameter in method.parameters {
+            if let syntax = parameter.declaringSyntax {
                 context.recordDeclaration(syntax, parameter)
             }
         }
-        let binder = memberScope(type, method, method.returnType(), method.parameters(), method.typeParameters())
+        let binder = memberScope(type, method, method.returnType, method.parameters, method.typeParameters)
         let kind: BoundBodyKind = method.isConstructor ? .Constructor : .Method
         if let block = method.body {
-            record(method, kind, method.parameters(), method.returnType(), binder.bindBlock(block))
+            record(method, kind, method.parameters, method.returnType, binder.bindBlock(block))
             return
         }
         guard let arrow = method.expressionBody else {
             return
         }
         var bound = binder.bindValue(arrow.expression)
-        if !method.returnType().isVoid && !method.returnType().isErrorType {
-            bound = binder.convert(bound, method.returnType(), arrow.expression.node)
+        if !method.returnType.isVoid && !method.returnType.isErrorType {
+            bound = binder.convert(bound, method.returnType, arrow.expression.node)
         }
-        record(method, kind, method.parameters(), method.returnType(), SemanticModel.wrap(bound, method.returnType(), arrow.expression.node))
+        record(method, kind, method.parameters, method.returnType, SemanticModel.wrap(bound, method.returnType, arrow.expression.node))
     }
 
     // A body is the unit flow analysis asks about: whether a local is

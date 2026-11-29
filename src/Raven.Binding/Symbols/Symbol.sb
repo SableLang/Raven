@@ -3,12 +3,6 @@
 
 module Raven.Binding
 
-// GAP: class-property-override. Every member a C# subclass overrides is a
-// method here (`type()`, `getMembers()`, `baseType()`), and every one that is
-// fixed when the symbol is made is a stored property set through `init`
-// (`kind`, `name`, `typeKind`): an overriding property is not dispatched
-// through a class in between. PORTING.md lists the hierarchies.
-
 import Sable.Collections
 import Sable.Syntax
 
@@ -80,8 +74,10 @@ extension TypeKind {
 /// let b = ArrayTypeSymbol(BuiltInTypes.int, length: 4)
 /// assert(a.equals(b) && !(a === b))
 /// assert(a.toDisplayString() == "int[4]")
+/// var seen = Set<Symbol>()
+/// assert(seen.insert(a) && !seen.insert(b))
 /// ```
-public open class Symbol: Formattable {
+public open class Symbol: Equatable, Hashable, Formattable {
     /// What kind of entity it is.
     public let kind: SymbolKind
     /// Its name; empty for a symbol nobody declared (an array type).
@@ -125,17 +121,13 @@ public open class Symbol: Formattable {
     }
 
     /// Whether it belongs to its type rather than to a value of it.
-    public open fn isStatic() -> Bool {
-        return false
-    }
+    public open var isStatic: Bool => false
 
     /// The syntax that declared it, or none when the compiler made it.
-    public open fn declaringSyntax() -> SyntaxNode? {
-        return none
-    }
+    public open var declaringSyntax: SyntaxNode? => none
 
     /// True for symbols the compiler creates rather than reads from source.
-    public var isImplicitlyDeclared: Bool => declaringSyntax() == none
+    public var isImplicitlyDeclared: Bool => declaringSyntax == none
 
     /// A readable, fully-qualified-enough name for diagnostics and tests.
     public open fn toDisplayString() -> String {
@@ -153,37 +145,18 @@ public open class Symbol: Formattable {
         hasher.combine(name)
     }
 
+    /// Equal as `equals` says.
+    public operator == (lhs: Symbol, rhs: Symbol) -> Bool {
+        return lhs.equals(rhs)
+    }
+
+    /// Hashed as `hashInto` does.
+    public fn hash(into hasher: inout Hasher) {
+        hashInto(&hasher)
+    }
+
     public fn format(_ spec: FormatSpec) -> String {
         return spec.padded(toDisplayString())
-    }
-}
-
-/// A symbol as a dictionary's or a set's key: equal as `equals` says, hashed
-/// as `hashInto` does.
-///
-/// ```sable
-/// var seen = Set<SymbolKey>()
-/// assert(seen.insert(SymbolKey(ArrayTypeSymbol(BuiltInTypes.int))))
-/// assert(!seen.insert(SymbolKey(ArrayTypeSymbol(BuiltInTypes.int))))
-/// ```
-// GAP: subclass-key. A symbol is not itself Equatable or Hashable: a generic
-// (`Optional`'s `==`, a dictionary) instantiated with a subclass calls the
-// base's `==` with the subclass's values, which SIL verification refuses
-// under SABLE_GENERICS=unspecialised. Keys are this wrapper instead.
-public struct SymbolKey: Equatable, Hashable {
-    /// The symbol.
-    public let symbol: Symbol
-
-    public init(_ symbol: Symbol) {
-        self.symbol = symbol
-    }
-
-    public operator == (lhs: SymbolKey, rhs: SymbolKey) -> Bool {
-        return lhs.symbol.equals(rhs.symbol)
-    }
-
-    public fn hash(into hasher: inout Hasher) {
-        symbol.hashInto(&hasher)
     }
 }
 
@@ -226,14 +199,10 @@ public open class TypeSymbol: Symbol {
     public var isNumericLike: Bool => typeKind == .Scalar || typeKind == .Vector || typeKind == .Matrix
 
     /// The type it derives from, or none.
-    public open fn baseType() -> NamedTypeSymbol? {
-        return none
-    }
+    public open var baseType: NamedTypeSymbol? => none
 
     /// The protocols it conforms to.
-    public open fn interfaces() -> NamedTypeSymbol[>..] {
-        return []
-    }
+    public open var interfaces: NamedTypeSymbol[>..] => []
 
     /// Its members, in declaration order.
     public open fn getMembers() -> Symbol[>..] {
@@ -259,21 +228,21 @@ public open class TypeSymbol: Symbol {
     /// It, then its base types and protocols, nearest first. Member lookup
     /// walks these and stops at the first type with a match.
     public fn typeAndBases() -> TypeSymbol[>..] {
-        var seen = Set<SymbolKey>()
+        var seen = Set<TypeSymbol>()
         var queue: TypeSymbol[>..] = [self]
         var result: TypeSymbol[>..] = []
         var next = 0
         while next < queue.count {
             let current = queue[next]
             next += 1
-            if !seen.insert(SymbolKey(current)) {
+            if !seen.insert(current) {
                 continue
             }
             result.append(current)
-            if let base = current.baseType() {
+            if let base = current.baseType {
                 queue.append(base)
             }
-            for proto in current.interfaces() {
+            for proto in current.interfaces {
                 queue.append(proto)
             }
         }
@@ -296,7 +265,7 @@ public open class TypeSymbol: Symbol {
 ///
 /// ```sable
 /// assert(BuiltInTypes.texture2D.arity == 0 && !BuiltInTypes.texture2D.isConstructed)
-/// assert(BuiltInTypes.texture2D.originalDefinition() === BuiltInTypes.texture2D)
+/// assert(BuiltInTypes.texture2D.originalDefinition === BuiltInTypes.texture2D)
 /// ```
 public open class NamedTypeSymbol: TypeSymbol {
     /// Whether type arguments have been put in for its parameters.
@@ -308,27 +277,25 @@ public open class NamedTypeSymbol: TypeSymbol {
     }
 
     /// Its type parameters, in order.
-    public open fn typeParameters() -> TypeParameterSymbol[>..] {
-        return []
-    }
+    public open var typeParameters: TypeParameterSymbol[>..] => []
 
     /// The arguments it was constructed with; a generic definition's are its
     /// own type parameters.
-    public open fn typeArguments() -> TypeSymbol[>..] {
-        var arguments: TypeSymbol[>..] = []
-        for parameter in typeParameters() {
-            arguments.append(parameter)
+    public open var typeArguments: TypeSymbol[>..] {
+        get {
+            var arguments: TypeSymbol[>..] = []
+            for parameter in typeParameters {
+                arguments.append(parameter)
+            }
+            return arguments
         }
-        return arguments
     }
 
     /// How many type parameters it has.
-    public var arity: Int => typeParameters().count
+    public var arity: Int => typeParameters.count
 
     /// The generic definition it was constructed from, or itself.
-    public open fn originalDefinition() -> NamedTypeSymbol {
-        return self
-    }
+    public open var originalDefinition: NamedTypeSymbol => self
 
     /// The instance constructors declared on it.
     public var constructors: MethodSymbol[>..] {
@@ -358,6 +325,6 @@ public open class NamedTypeSymbol: TypeSymbol {
         if arity == 0 {
             return full
         }
-        return "\(full)<\(typeArguments().map({ $0.toDisplayString() }).joined(separator: ", "))>"
+        return "\(full)<\(typeArguments.map({ $0.toDisplayString() }).joined(separator: ", "))>"
     }
 }

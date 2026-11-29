@@ -42,9 +42,7 @@ public final class SourceMethodSymbol: MethodSymbol {
         super.init(name: name, containingSymbol: container, methodKind: kind)
     }
 
-    public override fn declaringSyntax() -> SyntaxNode? {
-        return syntax
-    }
+    public override var declaringSyntax: SyntaxNode? => syntax
 
     var member: MemberDeclarationSyntax? => MemberDeclarationSyntax.cast(syntax)
 
@@ -115,51 +113,51 @@ public final class SourceMethodSymbol: MethodSymbol {
         }
     }
 
-    public override fn isStatic() -> Bool {
-        return DeclarationFacts.has(modifiers, .StaticKeyword)
-    }
+    public override var isStatic: Bool => DeclarationFacts.has(modifiers, .StaticKeyword)
 
-    public override fn stage() -> ShaderStage {
-        return DeclarationFacts.shaderStage(attributeLists)
-    }
+    public override var stage: ShaderStage => DeclarationFacts.shaderStage(attributeLists)
 
-    public override fn workgroupSize() -> WorkgroupSize? {
-        if !workgroupSizeComputed {
-            size = DeclarationFacts.workgroupSize(attributeLists, fold: { self.foldWorkgroupDimension($0) })
-            workgroupSizeComputed = true
+    public override var workgroupSize: WorkgroupSize? {
+        get {
+            if !workgroupSizeComputed {
+                size = DeclarationFacts.workgroupSize(attributeLists, fold: { self.foldWorkgroupDimension($0) })
+                workgroupSizeComputed = true
+            }
+            return size
         }
-        return size
     }
 
-    public override fn semanticName() -> String? {
-        return DeclarationFacts.semanticName(attributeLists)
-    }
+    public override var semanticName: String? => DeclarationFacts.semanticName(attributeLists)
 
-    public override fn noContraction() -> Bool {
-        return DeclarationFacts.isNoContraction(attributeLists)
-    }
+    public override var noContraction: Bool => DeclarationFacts.isNoContraction(attributeLists)
 
-    public override fn parameters() -> ParameterSymbol[>..] {
-        if let made = parameterList {
+    public override var parameters: ParameterSymbol[>..] {
+        get {
+            if let made = parameterList {
+                return made
+            }
+            let made = resolveParameters()
+            parameterList = made
             return made
         }
-        let made = resolveParameters()
-        parameterList = made
-        return made
     }
 
-    public override fn typeParameters() -> TypeParameterSymbol[>..] {
-        ensureTypeParameters()
-        return typeParameterList!
+    public override var typeParameters: TypeParameterSymbol[>..] {
+        get {
+            ensureTypeParameters()
+            return typeParameterList!
+        }
     }
 
-    public override fn returnType() -> TypeSymbol {
-        if let type = result {
+    public override var returnType: TypeSymbol {
+        get {
+            if let type = result {
+                return type
+            }
+            let type = resolveReturnType()
+            result = type
             return type
         }
-        let type = resolveReturnType()
-        result = type
-        return type
     }
 
     /// The scope its body binds in.
@@ -168,7 +166,7 @@ public final class SourceMethodSymbol: MethodSymbol {
             if let made = methodScope {
                 return made
             }
-            let made = MemberBinder(binder, self, returnType(), parameters(), typeParameters())
+            let made = MemberBinder(binder, self, returnType, parameters, typeParameters)
             methodScope = made
             return made
         }
@@ -180,7 +178,7 @@ public final class SourceMethodSymbol: MethodSymbol {
             if let made = typeScope {
                 return made
             }
-            let made: Binder = typeParameters().isEmpty ? binder : MemberBinder(binder, self, none, [], typeParameters())
+            let made: Binder = typeParameters.isEmpty ? binder : MemberBinder(binder, self, none, [], typeParameters)
             typeScope = made
             return made
         }
@@ -242,7 +240,7 @@ public final class SourceMethodSymbol: MethodSymbol {
         }
         // `func f() => expr` with no annotation takes its type from the body.
         if let arrow = expressionBody {
-            return MemberBinder(binder, self, none, parameters(), typeParameters()).inferType(arrow.expression)
+            return MemberBinder(binder, self, none, parameters, typeParameters).inferType(arrow.expression)
         }
         return BuiltInTypes.void
     }
@@ -254,7 +252,7 @@ public final class SourceMethodSymbol: MethodSymbol {
         foldingWorkgroupSize = true
         let bound = binder.bindValue(syntax)
         var value: Int? = none
-        if !bound.type().isErrorType {
+        if !bound.type.isErrorType {
             value = ConstantEvaluator.evaluate(bound)?.asCount
         }
         foldingWorkgroupSize = false
@@ -262,10 +260,10 @@ public final class SourceMethodSymbol: MethodSymbol {
     }
 
     fn ensureSignatureResolved() {
-        _ = returnType()
-        _ = typeParameters()
-        for parameter in parameters() {
-            _ = parameter.type()
+        _ = returnType
+        _ = typeParameters
+        for parameter in parameters {
+            _ = parameter.type
         }
     }
 }
@@ -288,48 +286,40 @@ public final class SourceParameterSymbol: ParameterSymbol {
     /// Its attributes.
     public var attributeLists: SyntaxList<AttributeListSyntax> => syntax.attributeLists
 
-    public override fn ordinal() -> Int {
-        return position
-    }
+    public override var ordinal: Int => position
 
-    public override fn declaringSyntax() -> SyntaxNode? {
-        return syntax.node
-    }
+    public override var declaringSyntax: SyntaxNode? => syntax.node
 
-    public override fn hasDefaultValue() -> Bool {
-        return syntax.`default` != none
-    }
+    public override var hasDefaultValue: Bool => syntax.`default` != none
 
-    public override fn defaultValue() -> ConstantValue? {
-        guard let clause = syntax.`default` else {
-            return none
+    public override var defaultValue: ConstantValue? {
+        get {
+            guard let clause = syntax.`default` else {
+                return none
+            }
+            guard let literal = clause.value.asLiteralExpression else {
+                return none
+            }
+            return LiteralParser.parse(literal).1
         }
-        guard let literal = clause.value.asLiteralExpression else {
-            return none
-        }
-        return LiteralParser.parse(literal).1
     }
 
-    public override fn type() -> TypeSymbol {
-        if let type = resolvedType {
+    public override var type: TypeSymbol {
+        get {
+            if let type = resolvedType {
+                return type
+            }
+            let type = resolveType()
+            resolvedType = type
             return type
         }
-        let type = resolveType()
-        resolvedType = type
-        return type
     }
 
-    public override fn semanticName() -> String? {
-        return DeclarationFacts.semanticName(syntax.attributeLists)
-    }
+    public override var semanticName: String? => DeclarationFacts.semanticName(syntax.attributeLists)
 
-    public override fn interpolation() -> InterpolationMode {
-        return DeclarationFacts.interpolation(syntax.attributeLists).0 ?? .Smooth
-    }
+    public override var interpolation: InterpolationMode => DeclarationFacts.interpolation(syntax.attributeLists).0 ?? .Smooth
 
-    public override fn refKind() -> RefKind {
-        return DeclarationFacts.has(syntax.modifiers, .InOutKeyword) ? .InOut : .None
-    }
+    public override var refKind: RefKind => DeclarationFacts.has(syntax.modifiers, .InOutKeyword) ? .InOut : .None
 
     // The cycle guard every source symbol that resolves a type carries: a
     // parameter reaches its own type through overload resolution in
@@ -379,21 +369,19 @@ public final class SourcePropertySymbol: PropertySymbol {
         super.init(name: syntax.asPropertyDeclaration?.identifier?.text ?? "", containingSymbol: containingType)
     }
 
-    public override fn declaringSyntax() -> SyntaxNode? {
-        return syntax.node
-    }
+    public override var declaringSyntax: SyntaxNode? => syntax.node
 
-    public override fn isStatic() -> Bool {
-        return DeclarationFacts.has(syntax.modifiers, .StaticKeyword)
-    }
+    public override var isStatic: Bool => DeclarationFacts.has(syntax.modifiers, .StaticKeyword)
 
-    public override fn type() -> TypeSymbol {
-        if let type = resolvedType {
+    public override var type: TypeSymbol {
+        get {
+            if let type = resolvedType {
+                return type
+            }
+            let type = resolveType()
+            resolvedType = type
             return type
         }
-        let type = resolveType()
-        resolvedType = type
-        return type
     }
 
     /// Its accessors, or none.
@@ -405,17 +393,11 @@ public final class SourcePropertySymbol: PropertySymbol {
     /// Its `= value`, or none.
     public var initializer: EqualsValueClauseSyntax? => syntax.asPropertyDeclaration?.initializer
 
-    public override fn hasGetter() -> Bool {
-        return expressionBody != none || hasAccessor(.GetAccessorDeclaration)
-    }
+    public override var hasGetter: Bool => expressionBody != none || hasAccessor(.GetAccessorDeclaration)
 
-    public override fn hasSetter() -> Bool {
-        return hasAccessor(.SetAccessorDeclaration) || hasAccessor(.WillSetAccessorDeclaration) || hasAccessor(.DidSetAccessorDeclaration)
-    }
+    public override var hasSetter: Bool => hasAccessor(.SetAccessorDeclaration) || hasAccessor(.WillSetAccessorDeclaration) || hasAccessor(.DidSetAccessorDeclaration)
 
-    public override fn parameters() -> ParameterSymbol[>..] {
-        return []
-    }
+    public override var parameters: ParameterSymbol[>..] => []
 
     fn hasAccessor(_ kind: RavenKind) -> Bool {
         guard let list = accessorList else {
@@ -465,9 +447,9 @@ public final class SourcePropertySymbol: PropertySymbol {
     }
 
     fn ensureSignatureResolved() {
-        _ = type()
-        for parameter in parameters() {
-            _ = parameter.type()
+        _ = type
+        for parameter in parameters {
+            _ = parameter.type
         }
     }
 }
@@ -490,58 +472,49 @@ public final class SourceValueParameterSymbol: FieldSymbol {
         super.init(name: syntax.identifier.text, containingSymbol: containingType)
     }
 
-    public override fn declaringSyntax() -> SyntaxNode? {
-        return syntax.node
-    }
+    public override var declaringSyntax: SyntaxNode? => syntax.node
 
-    public override fn type() -> TypeSymbol {
-        if let type = resolvedType {
+    public override var type: TypeSymbol {
+        get {
+            if let type = resolvedType {
+                return type
+            }
+            let type = resolveType()
+            resolvedType = type
             return type
         }
-        let type = resolveType()
-        resolvedType = type
-        return type
     }
 
-    public override fn isConst() -> Bool {
-        return true
-    }
+    public override var isConst: Bool => true
 
-    public override fn isStatic() -> Bool {
-        return true
-    }
+    public override var isStatic: Bool => true
 
-    public override fn isReadOnly() -> Bool {
-        return true
-    }
+    public override var isReadOnly: Bool => true
 
-    public override fn isValueParameter() -> Bool {
-        return true
-    }
+    public override var isValueParameter: Bool => true
 
-    public override fn resourceKind() -> ResourceKind {
-        return .None
-    }
+    public override var resourceKind: ResourceKind => .None
 
     /// The supplied value when it fits the declared type, else the type's
     /// zero: a missing or mismatched value is reported once, at the
     /// declaration.
-    public override fn constantValue() -> ConstantValue? {
-        binder.compilation.recordPermutationUse(name)
-        let values = binder.compilation.permutationValues
-        var supplied: ConstantValue? = none
-        if let containing = containingType {
-            // GAP: optional-coalesce (`either`).
-            supplied = either(values.value(of: "\(containing.name).\(name)"), values.value(of: name))
-        } else {
-            supplied = values.value(of: name)
-        }
-        if let given = supplied {
-            if let coerced = SuppliedValue.coerce(type(), given) {
-                return coerced
+    public override var constantValue: ConstantValue? {
+        get {
+            binder.compilation.recordPermutationUse(name)
+            let values = binder.compilation.permutationValues
+            var supplied: ConstantValue? = none
+            if let containing = containingType {
+                supplied = values.value(of: "\(containing.name).\(name)") ?? values.value(of: name)
+            } else {
+                supplied = values.value(of: name)
             }
+            if let given = supplied {
+                if let coerced = SuppliedValue.coerce(type, given) {
+                    return coerced
+                }
+            }
+            return zeroOfDeclaredType()
         }
-        return zeroOfDeclaredType()
     }
 
     fn resolveType() -> TypeSymbol {
@@ -560,11 +533,11 @@ public final class SourceValueParameterSymbol: FieldSymbol {
 
     /// Whether a supplied value fits its declared type.
     public fn matchesDeclaredType(_ value: ConstantValue) -> Bool {
-        return SuppliedValue.coerce(type(), value) != none
+        return SuppliedValue.coerce(type, value) != none
     }
 
     fn zeroOfDeclaredType() -> ConstantValue? {
-        guard let primitive = type() as? PrimitiveTypeSymbol else {
+        guard let primitive = type as? PrimitiveTypeSymbol else {
             return none
         }
         return match primitive.specialType {

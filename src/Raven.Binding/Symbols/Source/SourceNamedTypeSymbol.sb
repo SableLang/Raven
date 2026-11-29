@@ -18,7 +18,7 @@ import Sable.Syntax
 /// ```sable
 /// let tree = RavenSyntaxTree.parse("package A\n\nstruct Base {\n    val count: int\n}\n\nstruct Derived: Base {\n    val scale: float\n}\n")
 /// let types = Compilation.create("Test", [tree]).getAllTypes()
-/// assert(types[1].name == "Derived" && types[1].baseType()! === types[0])
+/// assert(types[1].name == "Derived" && types[1].baseType! === types[0])
 /// assert(types[1].getMembers().count == 1 && types[1].typeKind == TypeKind.Struct)
 /// ```
 public final class SourceNamedTypeSymbol: NamedTypeSymbol {
@@ -44,27 +44,29 @@ public final class SourceNamedTypeSymbol: NamedTypeSymbol {
         super.init(name: declaration.name, containingSymbol: container, typeKind: declaration.kind)
     }
 
-    public override fn declaringSyntax() -> SyntaxNode? {
-        return declaration.syntax.node
+    public override var declaringSyntax: SyntaxNode? => declaration.syntax.node
+
+    public override var isStatic: Bool => DeclarationFacts.has(declaration.modifiers, .StaticKeyword)
+
+    public override var typeParameters: TypeParameterSymbol[>..] {
+        get {
+            ensureTypeParameters()
+            return typeParameterList!
+        }
     }
 
-    public override fn isStatic() -> Bool {
-        return DeclarationFacts.has(declaration.modifiers, .StaticKeyword)
+    public override var baseType: NamedTypeSymbol? {
+        get {
+            ensureBases()
+            return resolvedBase
+        }
     }
 
-    public override fn typeParameters() -> TypeParameterSymbol[>..] {
-        ensureTypeParameters()
-        return typeParameterList!
-    }
-
-    public override fn baseType() -> NamedTypeSymbol? {
-        ensureBases()
-        return resolvedBase
-    }
-
-    public override fn interfaces() -> NamedTypeSymbol[>..] {
-        ensureBases()
-        return protocols
+    public override var interfaces: NamedTypeSymbol[>..] {
+        get {
+            ensureBases()
+            return protocols
+        }
     }
 
     /// The types declared inside it.
@@ -81,7 +83,7 @@ public final class SourceNamedTypeSymbol: NamedTypeSymbol {
             var found: MethodSymbol[>..] = []
             for member in getMembers() {
                 if let method = member as? MethodSymbol {
-                    if method.stage() != .None {
+                    if method.stage != .None {
                         found.append(method)
                     }
                 }
@@ -151,7 +153,7 @@ public final class SourceNamedTypeSymbol: NamedTypeSymbol {
                 if resolved.isErrorType {
                     continue
                 }
-                if resolved.originalDefinition() === self {
+                if resolved.originalDefinition === self {
                     outerBinder.diagnostics.add(SemanticDiagnostics.cyclicBaseType, outerBinder.location(entry.type.node), [name])
                     continue
                 }
@@ -180,10 +182,10 @@ public final class SourceNamedTypeSymbol: NamedTypeSymbol {
     fn containsSelf(_ candidate: NamedTypeSymbol) -> Bool {
         var current: NamedTypeSymbol? = candidate
         while let type = current {
-            if type.originalDefinition() === self {
+            if type.originalDefinition === self {
                 return true
             }
-            current = type.baseType()
+            current = type.baseType
         }
         return false
     }
@@ -208,7 +210,7 @@ public final class SourceNamedTypeSymbol: NamedTypeSymbol {
         // is reported even when nothing reads the member.
         for member in built {
             if let enumMember = member as? SourceEnumMemberSymbol {
-                _ = enumMember.constantValue()
+                _ = enumMember.constantValue
             }
         }
     }
@@ -275,20 +277,20 @@ public final class SourceNamedTypeSymbol: NamedTypeSymbol {
 
     // A member's declaration's location, or nowhere.
     fn locationOf(_ symbol: Symbol) -> Location {
-        guard let syntax = symbol.declaringSyntax() else {
+        guard let syntax = symbol.declaringSyntax else {
             return Location.nowhere
         }
         return outerBinder.location(syntax)
     }
 
     static fn haveSameSignature(_ left: MethodSymbol, _ right: MethodSymbol) -> Bool {
-        let a = left.parameters()
-        let b = right.parameters()
+        let a = left.parameters
+        let b = right.parameters
         if a.count != b.count || left.arity != right.arity {
             return false
         }
         for i in 0..<a.count {
-            if !a[i].type().equals(b[i].type()) {
+            if !a[i].type.equals(b[i].type) {
                 return false
             }
         }
