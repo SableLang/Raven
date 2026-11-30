@@ -426,9 +426,7 @@ Deliberate, and each tested:
   every status, is C#'s: checked by running both executables on 21 command lines (every option,
   every error path) and comparing the statuses, both streams and every file written, byte for
   byte; all the same, but for the directory in .NET's full path of a missing reference (below).
-- An option given more than once is given as `-D A -D B`; System.CommandLine's
-  `AllowMultipleArgumentsPerToken` also took `-D A B`, which ArgumentParser does not (it would make
-  the positionals ambiguous). `--target`'s values are checked by ArgumentParser's `choices`, read
+- `--target`'s values are checked by ArgumentParser's `choices`, read
   from `TargetBackends.names` as the parser is made, as C#'s `AcceptOnlyFromAmong` was.
 - The writers are Sable.Core's `TextWriter` (a `String` in the tests, `StandardOutput` and
   `StandardError` in `main`), passed `inout`, where C# took `TextWriter` objects.
@@ -680,7 +678,7 @@ Every file of `Vixen.Raven` is ported but `Syntax/SyntaxRewriter.cs` (above).
 | `ReflectionTests`, `LibraryReflectionTests` | `tests/Raven.Reflection/` of the same names (`ReflectionTestSupport.sb` what they share) | ported, every test (29, 5); LibraryReflectionTests compares every `Library/**/*.reflect.json` |
 | `CompiledEffectTests`, `CompiledLibraryTests` | `tests/Raven.Artefacts/` of the same names (`ArtefactTestSupport.sb` what they share) | ported, every test (18 and 2 new; 24 and 4 new, of the departures) |
 | — | `tests/Raven.Artefacts/ReflectionSnapshotTests.sb`, `LibrarySnapshotTests.sb` | new: the C# reflection and artefact writers as oracle (the artefact snapshots) |
-| `CliTests` | `tests/Raven.Cli/CliTests.sb` | ported (phase 6), every test (`theEsslTargetIsRegisteredAndWritesGles` skips, with the loader's reason, without SPIRV-Cross); in process through `RavenCommand.run` and `CompileDriver.run` with strings for the writers, each in its own temporary directory; and 7 new: the colour rule, every option reaching the request, `--help`, `--shader`, `--capabilities` and a bad define, a named file's effect, reflection and IR, and `theBuiltExecutableRunsTheCommand`, which runs `target/<profile>/raven` as a child process and skips, saying so, when it is not built or is older than `src/` (`sable test` does not build it) |
+| `CliTests` | `tests/Raven.Cli/CliTests.sb` | ported (phase 6), every test (`theEsslTargetIsRegisteredAndWritesGles` skips, with the loader's reason, without SPIRV-Cross); in process through `RavenCommand.run` and `CompileDriver.run` with strings for the writers, each in its own temporary directory; and 8 new: the colour rule, every option reaching the request, `-D A B` (an option C#'s `AllowMultipleArgumentsPerToken` let take several values, ArgumentParser's `takesSeveral`), `--help`, `--shader`, `--capabilities` and a bad define, a named file's effect, reflection and IR, and `theBuiltExecutableRunsTheCommand`, which runs `target/<profile>/raven` as a child process and skips, saying so, when it is not built or is older than `src/` (`sable test` does not build it) |
 | `LibraryCompileWorkTests` | `tests/Raven.Cli/LibraryCompileWorkTests.sb` | ported (phase 6), both tests: SSA values against green nodes (each counted once, by identity), never time. The library here is 28 485 values against 210 379 nodes, 0.135 a node (C#'s comment said 28 276 against 184 915 when it was written; the trees here have more nodes for the same text, a list slot always being a list, conventions above) |
 
 The C# tests use `Vixen.Fuzz`'s raven target, which is not ported; its findings are rows of the

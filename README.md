@@ -59,9 +59,10 @@ created if it is missing.
 | `--no-color` | never colour the diagnostics (they are coloured only on a terminal, and not with `NO_COLOR` set or `TERM=dumb`) |
 | `-h`, `--help` | the help |
 
-The options that take a value may be given more than once (`-D A -D B=2`). The exit code is 0 when
-everything was written, 1 when the shader has errors, and 2 when the command line, an input, a
-reference or the output path is wrong.
+`-D`, `-C`, `-r`, `-s` and `--shader` may be given more than once (`-D A -D B=2`), and each takes
+every value up to the next option (`-D A B=2`), so give them after the input and the output:
+`raven compile lit.rvn out -D A B=2`. The exit code is 0 when everything was written, 1 when the
+shader has errors, and 2 when the command line, an input, a reference or the output path is wrong.
 
 The `essl` target (GLSL ES 3.00) goes through SPIRV-Cross's C library, loaded when it is used:
 `RAVEN_SPIRV_CROSS` names the file, and otherwise `libspirv-cross-c-shared` is looked up by the

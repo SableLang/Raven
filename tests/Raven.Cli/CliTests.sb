@@ -478,6 +478,34 @@ fn everyOptionReachesTheRequest() throws {
     expect(bare.target == "glsl" && bare.useColor && !bare.emitLibrary && !bare.verbose && bare.defines.isEmpty)
 }
 
+/// The options C#'s took several values a token (System.CommandLine's
+/// `AllowMultipleArgumentsPerToken`) take several here too: `-D A B` gives
+/// both, up to the next option. Before the input and the output, they take
+/// those too, and the input is missing, as C#'s said.
+@test
+fn anOptionGivenOnceTakesEveryValueUpToTheNextOption() throws {
+    let parsed = try RavenCommand.create().parse([
+        "compile", "lit.rvn", "out", "-D", "A", "B=2", "-C", "diffuse=Lambert", "Lit.specular=Phong", "-r", "a.rvnlib", "b.rvnlib",
+        "-s", "math.rvn", "color.rvn", "--shader", "Lit", "Sky", "-v",
+    ])
+    let request = RavenCommand.request(parsed, useColor: false)
+    assertEqual(request.inputs, ["lit.rvn", "math.rvn", "color.rvn"])
+    assertEqual(request.output, "out")
+    assertEqual(request.defines, ["A", "B=2"])
+    assertEqual(request.composes, ["diffuse=Lambert", "Lit.specular=Phong"])
+    assertEqual(request.references, ["a.rvnlib", "b.rvnlib"])
+    assertEqual(request.shaders, ["Lit", "Sky"])
+    expect(request.verbose)
+
+    let scratch = Scratch()
+    assertEqual(scratch.invoke(["compile", lambert, scratch.at("after"), "-D", "A", "B"]), 0)
+    expect(File.exists(scratch.at("after/Lambert.frag.glsl")))
+    assertEqual(scratch.invoke(["compile", "-D", "A", "B", lambert, scratch.at("before")]), 2)
+    expect(scratch.errors.hasPrefix("error: '<input>' is required"), scratch.errors)
+    expect(!Directory.exists(scratch.at("before")))
+    scratch.remove()
+}
+
 /// `--help` is help, not a bad command line: it is written to the output
 /// and the run ends with 0.
 @test
@@ -488,6 +516,12 @@ fn helpIsWrittenToTheOutputAndSucceeds() {
     for option in ["--target", "--define", "--compose", "--reference", "--source", "--shader", "--emit-library", "--emit-ir", "--emit-listing", "--emit-reflection", "--emit-effect", "--capabilities", "--verbose", "--no-color"] {
         expectContains(scratch.output, option)
     }
+    // An option that takes several values says so.
+    for option in ["define", "compose", "reference", "source", "shader"] {
+        expectContains(scratch.output, "--\(option) <\(option)>...")
+    }
+    expectContains(scratch.output, "--target <target>")
+    expect(!scratch.output.contains("<target>..."), scratch.output)
     assertEqual(scratch.errors, "")
 
     assertEqual(scratch.invoke([]), 2)
