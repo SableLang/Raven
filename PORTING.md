@@ -39,7 +39,7 @@ A Sable package holds several modules: every `.sb` file under `src/` is the libr
 a module imports only those before it:
 
 ```
-Raven.Text  ←  Raven.Diagnostics  ←  Raven.Syntax  ←  Raven.Parsing  ←  Raven.Binding  ←  Raven.IR  ←  Raven.Reflection  ←  Raven.Lowering
+Raven.Diagnostics  ←  Raven.Syntax  ←  Raven.Parsing  ←  Raven.Binding  ←  Raven.IR  ←  Raven.Reflection  ←  Raven.Lowering
                                                                                   Raven.IR, Raven.Reflection  ←  Raven.CodeGen  ←  Raven.CodeGen.Glsl, Raven.CodeGen.Spirv  ←  Raven.CodeGen.Targets
 Raven.Json  ←  Raven.Binding                               Raven.Lowering, Raven.Reflection, Raven.CodeGen  ←  Raven.Artefacts
                                                                                   Raven.CodeGen.Targets, Raven.IR  ←  Raven.Transpile
@@ -48,7 +48,6 @@ Raven.Json  ←  Raven.Binding                               Raven.Lowering, Rav
 
 | Module | What | C# |
 |---|---|---|
-| `Raven.Text` | `SourceText` (with its edit history), `LinePosition`, `LinePositionSpan` | `Core.Syntax/Text` |
 | `Raven.Diagnostics` | `Diagnostic`, `DiagnosticBag`, `DiagnosticDescriptor`, `DiagnosticSeverity`, `Location`, `DiagnosticFormatter`; Raven's descriptors (`SyntaxDiagnostics`, and later `SemanticDiagnostics`, `LoweringDiagnostics`, `LibraryDiagnostics`, `BackendDiagnostics`) | `Core.Syntax/Diagnostics`, `Vixen.Raven/Diagnostics` |
 | `Raven.Syntax` | The `@syntax` description of Raven's tree (`Raven.sb`, from `Syntax.xml`), which writes `RavenKind`, a view per node kind and category, and `RavenVisitor`; `SyntaxFacts`; `SyntaxFactory` | `Vixen.Raven/Syntax` |
 | `Raven.Parsing` | `RavenTokenKind`, `LexedToken`, `RavenLexer`, `RavenParser`, `MemberReuse` (with `ReuseContext`), `RavenSyntaxTree`, `ParseOptions` | `Vixen.Raven/Parsing`, `Syntax/SyntaxTree.cs`, `Core.Syntax/Parsing` |
@@ -481,6 +480,11 @@ Deliberate, and each tested:
   surrogate (`LexerTests.aCharacterOutsideTheBasicPlaneIsOneInvalidCharacter`). It is never part of
   a name, as in C#. None is in the corpus.
 - `DiagnosticFormatter` ends lines with `\n` on every platform; C# used the host's line ending.
+- `SourceText.changes(since:)` of a text not edited from the other (a file read again) is one
+  change of what lies between the two texts' common start and common end (Sable.Syntax's
+  `SourceText`); C#'s `GetChangeRanges` gave one change of the whole text, which reused nothing.
+  The reparse is the same tree either way, and now reuses what an edit by `withChanges` would
+  (`IncrementalParseTests.aTextReadAgainFindsTheEditByComparing`).
 - Sable.Syntax's `childNodes` does not flatten lists (C#'s `ChildNodes()` did), and its
   `isEquivalent` compares trivia (C#'s `IsEquivalentTo` did not); `SyntaxNavigationTests` says so.
 - The Unicode tables are Sable's, not .NET's; categories of characters new in one version and not
@@ -628,8 +632,7 @@ Every file of `Vixen.Raven` is ported but `Syntax/SyntaxRewriter.cs` (above).
 | `SyntaxKinds.cs` | `GreenNode.listKind` | in Sable.Syntax |
 | `ISyntaxTree.cs` | Sable.Syntax `SyntaxTree`; `RavenSyntaxTree` | in Sable.Syntax / ported |
 | `Text/TextSpan.cs`, `Text/TextChange.cs` | Sable.Syntax `TextSpan`, `TextChange` | in Sable.Syntax (`TextChangeRange` is a `TextChange`: its new text, not only its length) |
-| `Text/SourceText.cs` | `src/Raven.Text/SourceText.sb` | ported |
-| `Text/LinePosition.cs` | `src/Raven.Text/LinePosition.sb` | ported |
+| `Text/SourceText.cs`, `Text/LinePosition.cs` | Sable.Syntax `SourceText`, `LinePosition`, `LinePositionSpan` | in Sable.Syntax (ported here first, moved there) |
 | `Diagnostics/Diagnostic.cs`, `DiagnosticBag.cs`, `DiagnosticDescriptor.cs`, `DiagnosticSeverity.cs`, `Location.cs` | `src/Raven.Diagnostics/Diagnostic.sb` | ported |
 | `Diagnostics/DiagnosticFormatter.cs` | `src/Raven.Diagnostics/DiagnosticFormatter.sb` | ported |
 | `Parsing/SyntaxParser.cs` | `RavenParser` (its token stream: `advance`, `peek`, `resetTo`, `resumeAt`, `splitCurrentToken`, the reach) | ported, into the parser |

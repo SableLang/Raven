@@ -11,7 +11,6 @@ module IncrementalParseTests
 
 import Raven.Parsing
 import Raven.Syntax
-import Raven.Text
 import RavenTestSupport
 import Sable.Syntax
 import Sable.Testing
@@ -246,22 +245,24 @@ fn aReparseThatCanReuseNothingFailsThatBound() {
     expect(incremental * 8 >= whole, "a reparse with nothing to reuse made only \(incremental) of \(whole)")
 }
 
-// Text read from the file again reuses nothing, however small the edit:
-// only a text made by withChanges knows what changed.
+// Text read from the file again has no history, so its changes are what
+// lies between its common start and end with the old text: here the edit
+// itself, so the reparse reuses what one made by withChanges does, and is
+// the same tree. (Vixen's SourceText gave one change of the whole text, which
+// reused nothing: PORTING.md, departures.)
 @test
-fn aTextReadAgainReusesNothingHoweverSmallTheEdit() {
+fn aTextReadAgainFindsTheEditByComparing() {
     let text = readFile("Library/PostFx/Tonemap.rvn")
     let tree = parse(text, path: "Tonemap.rvn")
     let at = lastOffset(of: "//", in: text)
     let edited = tree.text!.withChanges([insert("x", at: at + 2)])
     let reRead = SourceText(edited.text)
     assertEqualText(reRead.text, edited.text)
-    expect(!edited.changes(since: tree.text!).isEmpty)
-    let whole = reRead.changes(since: tree.text!)
-    assertEqual(whole.count, 1)
-    assertEqual(whole[0].span, TextSpan(start: 0, length: tree.text!.length))
-    let kept = made(tree.withChangedText(edited))
-    let again = made(tree.withChangedText(reRead))
-    expect(kept > 0)
-    expect(kept * 8 < again, "a text read again made \(again) green nodes against \(kept) for the same edit made by withChanges")
+    assertEqual(reRead.changes(since: tree.text!), edited.changes(since: tree.text!))
+    let kept = tree.withChangedText(edited)
+    let again = tree.withChangedText(reRead)
+    expectAWholeParse(again)
+    expect(made(kept) > 0)
+    assertEqual(made(again), made(kept))
+    assertEqual(again.reused.count, kept.reused.count)
 }
