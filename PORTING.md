@@ -50,7 +50,7 @@ Raven.Json  ←  Raven.Binding                               Raven.Lowering, Rav
 |---|---|---|
 | `Raven.Diagnostics` | Raven's descriptors: `SyntaxDiagnostics`, `SemanticDiagnostics`, `LoweringDiagnostics`, `LibraryDiagnostics`, `BackendDiagnostics` (the model, `Diagnostic` and the rest, is Sable.Syntax's) | `Vixen.Raven/Diagnostics` |
 | `Raven.Syntax` | The `@syntax` description of Raven's tree (`Raven.sb`, from `Syntax.xml`), which writes `RavenKind`, a view per node kind and category, and `RavenVisitor`; `SyntaxFacts`; `SyntaxFactory` | `Vixen.Raven/Syntax` |
-| `Raven.Parsing` | `RavenTokenKind`, `LexedToken`, `RavenLexer`, `RavenParser`, `MemberReuse` (with `ReuseContext`), `RavenSyntaxTree`, `ParseOptions` | `Vixen.Raven/Parsing`, `Syntax/SyntaxTree.cs`, `Core.Syntax/Parsing` |
+| `Raven.Parsing` | `RavenTokenKind`, `RavenLexer` (its tokens Sable.Syntax's `LexedToken<RavenTokenKind>`), `RavenParser` (on Sable.Syntax's `TokenStream`), `MemberReuse` (with `ReuseContext`, on `SyntaxReuse`), `RavenSyntaxTree`, `ParseOptions` | `Vixen.Raven/Parsing`, `Syntax/SyntaxTree.cs`, `Core.Syntax/Parsing` |
 | `Raven.IR` | The IR: `IrType` (with `IrStructType`), `IrValue`, `IrVariable`, `IrAccess`, `IrPlace`, `IrInstruction` and its structs, `IrStatement`, `IrBlock`, `IrFunction`, `IrModule`, `IrShader` and its interface (`IrBinding`, `IrStageIo`, `IrStream`, `IrSharedVariable`, `IrPermutation`, `IrValueParameter`, `IrEntryPoint`), the ops, `IrIntrinsic`, `IrPrinter`, `IrVerifier`, `IrCapabilities`; and `CallGraph` | `IR/`, `CodeGen/CallGraph.cs` |
 | `Raven.Json` | `DotNetJson`: JSON written as .NET's System.Text.Json writes it (its escaping over Sable.Serialize's `JsonWriter`), so the artefacts are C#'s byte for byte (phase 5) | — |
 | `Raven.Reflection` | `ShaderLayout` and `LayoutRule` (std140/std430, phase 3: lowering's push-constant check measures with them); `BindingPlan` (`PlannedBinding`), `StreamPlan` (`PlannedStream`), `StageInterface` (phase 4: both backends read them); `RavenReflection` and its parts, `ReflectionBuilder` (phase 5) | `Reflection/` |
@@ -638,10 +638,10 @@ Every file of `Vixen.Raven` is ported but `Syntax/SyntaxRewriter.cs` (above).
 | `Text/SourceText.cs`, `Text/LinePosition.cs` | Sable.Syntax `SourceText`, `LinePosition`, `LinePositionSpan` | in Sable.Syntax (ported here first, moved there) |
 | `Diagnostics/Diagnostic.cs`, `DiagnosticBag.cs`, `DiagnosticDescriptor.cs`, `Location.cs`, `DiagnosticFormatter.cs` | Sable.Syntax `Diagnostic`, `DiagnosticBag`, `DiagnosticDescriptor`, `SourceLocation`, `DiagnosticFormatter` | in Sable.Syntax (ported here first, moved there; `Id` is `code`, `Location` the struct `SourceLocation` with `path`, `span`, `text`) |
 | `Diagnostics/DiagnosticSeverity.cs` | Sable.Diagnostics `Severity` | in Sable.Diagnostics (without `Hidden`, which no Raven descriptor has) |
-| `Parsing/SyntaxParser.cs` | `RavenParser` (its token stream: `advance`, `peek`, `resetTo`, `resumeAt`, `splitCurrentToken`, the reach) | ported, into the parser |
-| `Parsing/LexedToken.cs` | `src/Raven.Parsing/LexedToken.sb` | ported (the flags are two `Bool`s) |
+| `Parsing/SyntaxParser.cs` | Sable.Syntax `TokenStream` (`advance`, `peek`, `reset(to:)`, `resume(at:)`, `split`, `skip`, the reach), which `RavenParser` reads | in Sable.Syntax (ported into the parser first, moved there) |
+| `Parsing/LexedToken.cs` | Sable.Syntax `LexedToken<RavenTokenKind>` | in Sable.Syntax (C#'s `IsEndOfLine` is the kind `NewLine`, a token the parser sees that `RavenParser.triviaKind` makes trivia in the tree) |
 | `Parsing/SlidingTextWindow.cs` | `RavenLexer` (its window over the UTF-8 bytes) | ported, into the lexer |
-| `Parsing/Blender.cs`, `ReuseCandidate.cs` | `src/Raven.Parsing/MemberReuse.sb`, on Sable.Syntax's `SyntaxReuse` | ported |
+| `Parsing/Blender.cs`, `ReuseCandidate.cs` | `src/Raven.Parsing/MemberReuse.sb`, on Sable.Syntax's `SyntaxReuse` (`take(at:old:new:where:)`: the margin, the reach, the lexing check) | ported (what is Raven's alone: `ReuseContext`, a member's kinds, and no old diagnostic near it) |
 | `ExceptionUtilities.cs` | — | dropped: `precondition` and `fatalError` |
 
 ### Vixen.Raven.Tests
@@ -700,26 +700,19 @@ The six phase 1 syntax classes were checked case by case against their C# (phase
 
 Every C# case has its counterpart but one, added then: `RoundTripTests`' `struct Widget` round trip.
 
-## Candidates for Sable.Syntax
+## Moved to Sable.Syntax
 
-What Raven needed of `Vixen.Core.Syntax` and Sable.Syntax lacks, ported into this package for now:
+What Raven needed of `Vixen.Core.Syntax` that Sable.Syntax lacked was ported into this package
+first, and is Sable.Syntax's now (Rikarin/Sable#380), Raven's copies deleted: the diagnostics
+model (`Diagnostic`, `DiagnosticDescriptor`, `SourceLocation`, `DiagnosticBag`,
+`DiagnosticFormatter`; `Severity` is Sable.Diagnostics'), `SourceText` with its edit history,
+`LinePosition` and `LinePositionSpan`, the token stream of a hand-written parser (`TokenStream`,
+`LexedToken`), and reuse judged by a node's reach and by lexing the same (`SyntaxReuse`,
+`ReusedNode`). Raven keeps its descriptors (`Raven.Diagnostics`) and what is its own of reuse
+(`MemberReuse`: `ReuseContext`, which kinds are members, no old diagnostic near one).
 
-- **The diagnostics model** (`Raven.Diagnostics`): `Diagnostic`, `DiagnosticDescriptor` (a code, a
-  message with holes, a category, a severity), `DiagnosticSeverity`, `DiagnosticBag`, `Location`,
-  `DiagnosticFormatter`. Sable.Syntax's `SyntaxDiagnostic` is a code, a message and a span, kept in
-  the tree; a compiler's later phases report outside any tree and want descriptors and severities.
-- **`SourceText`** (`Raven.Text`): a text with its line index and its edit history, so that a
-  reparse can ask what changed (`withChanges`, `changes(since:)`), and line and column in UTF-16
-  units. Sable.Syntax's `SyntaxTree` has the line index (columns in scalars) but not the history.
-- **`LinePosition` and `LinePositionSpan`**.
-- **A token stream for a hand-written parser** (C#'s `SyntaxParser`, `LexedToken`): lookahead over
-  a list of tokens with trivia, mark and reset, a high-water mark of what the parse looked at, and
-  splitting a token (`>>`). Here inside `RavenParser`; VXML and VCSS would want the same.
-- **Reuse that is judged by more than the span** (C#'s `Blender`): `MemberReuse` adds to
-  `SyntaxReuse` how far a node's parse looked past its end (its reach), the old tokens compared with
-  the new ones up to the next visible token (characters no edit touched may lex otherwise), the
-  loop that made the node (`ReuseContext`), and diagnostics kept outside the tree. `SyntaxReuse`
-  could take a node's reach and a lexing check.
+Still Raven's or not needed:
+
 - **Equivalence that ignores trivia** (C#'s `IsEquivalentTo`): Sable.Syntax's `isEquivalent`
   compares trivia too. `SyntaxNavigationTests.sayTheSame` is the one use.
 - **A token's value** (C#'s `SyntaxToken.Value`, `ValueText`): not needed by the parser, which
@@ -759,7 +752,7 @@ extension.
 - `T[>..]` has no `insert(_:at:)` or `remove(at:)` by design: a grow-only array grows
   (docs/03 §3.9), and `Sable.Collections.List` is the type for inserting and removing at an
   index. Phase 1 listed this as `array-insert`; its two uses stay as they are (an empty range
-  replaced is an insertion, `RavenParser.splitCurrentToken`; the lines either side joined,
+  replaced is an insertion, Sable.Syntax's `TokenStream.split` now; the lines either side joined,
   `MutantTests`), which is simpler than a `List` there.
 - `===` is not defined between `T?` and `T` (S3009); the tests unwrap first (`x! === y`).
 - A `Diagnostic`'s `Formattable` is used for `"\(diagnostic)"`; a `TypeKind` or `ShaderStage`

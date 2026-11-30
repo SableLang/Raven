@@ -13,7 +13,7 @@ extension RavenParser {
     // The grammar's '(attribute_list NL*)*', as declarations have them.
     fn parseAttributeListsWithNewlines() -> GreenNode {
         var lists: GreenNode[>..] = []
-        while at(.OpenBracket) && scanAttributeList() {
+        while stream.at(.OpenBracket) && scanAttributeList() {
             lists.append(parseAttributeList())
             skipNewLines()
         }
@@ -23,7 +23,7 @@ extension RavenParser {
     // The grammar's 'attribute_list*', as a parameter has them, on its line.
     fn parseInlineAttributeLists() -> GreenNode {
         var lists: GreenNode[>..] = []
-        while at(.OpenBracket) && scanAttributeList() {
+        while stream.at(.OpenBracket) && scanAttributeList() {
             lists.append(parseAttributeList())
         }
         return GreenNode.list(lists)
@@ -33,7 +33,7 @@ extension RavenParser {
         let opener = take(.OpenBracketToken)
         var attributes: GreenNode[>..] = [parseAttribute()]
         var commas: GreenNode[>..] = []
-        while at(.Comma) {
+        while stream.at(.Comma) {
             commas.append(take(.CommaToken))
             attributes.append(parseAttribute())
         }
@@ -44,7 +44,7 @@ extension RavenParser {
     fn parseAttribute() -> GreenNode {
         let name = parseName()
         var arguments: GreenNode? = none
-        if at(.OpenParen) {
+        if stream.at(.OpenParen) {
             arguments = parseAttributeArgumentList()
         }
         return AttributeSyntax.make(name: name, argumentList: arguments)
@@ -54,9 +54,9 @@ extension RavenParser {
         let opener = take(.OpenParenToken)
         var arguments: GreenNode[>..] = []
         var commas: GreenNode[>..] = []
-        if !at(.CloseParen) {
+        if !stream.at(.CloseParen) {
             arguments.append(parseAttributeArgument())
-            while at(.Comma) {
+            while stream.at(.Comma) {
                 commas.append(take(.CommaToken))
                 arguments.append(parseAttributeArgument())
             }
@@ -71,7 +71,7 @@ extension RavenParser {
         return AttributeArgumentSyntax.make(nameColon: nameColon, expression: expression)
     }
 
-    var atNameColon: Bool => at(.Identifier) && peekKind(1) == .Colon
+    var atNameColon: Bool => stream.at(.Identifier) && stream.peekKind(1) == .Colon
 
     fn parseNameColon() -> GreenNode {
         let name = parseIdentifierName()
@@ -82,29 +82,29 @@ extension RavenParser {
     // Whether a well-formed attribute list starts here, rather than a
     // collection expression.
     fn scanAttributeList() -> Bool {
-        let mark = rawPosition
+        let mark = stream.index
         let ok = tryScanAttributeList()
-        resetTo(mark)
+        stream.reset(to: mark)
         return ok
     }
 
     fn tryScanAttributeList() -> Bool {
-        _ = advance()
+        _ = stream.advance()
         while true {
-            if !at(.Identifier) {
+            if !stream.at(.Identifier) {
                 return false
             }
             if !tryScanType(true) {
                 return false
             }
-            if at(.OpenParen) && !tryScanBalanced(.OpenParen, .CloseParen) {
+            if stream.at(.OpenParen) && !tryScanBalanced(.OpenParen, .CloseParen) {
                 return false
             }
-            if at(.Comma) {
-                _ = advance()
+            if stream.at(.Comma) {
+                _ = stream.advance()
                 continue
             }
-            return at(.CloseBracket)
+            return stream.at(.CloseBracket)
         }
     }
 
@@ -144,21 +144,21 @@ extension RavenParser {
         // The member loop is what runs here, so a member of it is what may
         // come back: an enum's member lexes as it did when its 'enum' was
         // above it, and taken here would be a tree no whole parse makes.
-        guard let (green, next, lent) = reuse.tryReuse(ReuseContext.memberList, fullStart, tokens) else {
+        guard let taken = reuse.take(ReuseContext.memberList, at: fullStart, stream.tokens) else {
             return none
         }
-        // 'resumeAt', not 'resetTo': the token where a reused member ends is
-        // the line break after it, which the parser does not stand on.
-        resumeAt(next)
-        reused.append(green)
+        // 'resume', not 'reset': the token where a reused member ends is the
+        // line break after it, which the parser does not stand on.
+        stream.resume(at: taken.resumeIndex)
+        reused.append(taken.node)
         // Nothing read the text this time, so how far the first parse looked
         // past the node is what the next reparse has to know.
-        recordReach(at: fullStart, lent: fullStart + green.width + lent)
-        return green
+        recordReach(at: fullStart, lent: fullStart + taken.node.width + taken.reachPastEnd)
+        return taken.node
     }
 
     fn parseMemberDeclaration() -> GreenNode? {
-        let rawStart = rawPosition
+        let rawStart = stream.index
         let attributes = parseAttributeListsWithNewlines()
         let modifiers = parseModifiers()
         let current = kind
@@ -193,16 +193,14 @@ extension RavenParser {
         if scanOperatorDeclaration() {
             return parseOperatorDeclaration(attributes, modifiers)
         }
-        for i in rawStart..<rawPosition {
-            skipped.insert(i)
-        }
+        stream.markSkipped(rawStart..<stream.index)
         return none
     }
 
     fn scanOperatorDeclaration() -> Bool {
-        let mark = rawPosition
-        let ok = tryScanType(true) && at(.OperatorKeyword)
-        resetTo(mark)
+        let mark = stream.index
+        let ok = tryScanType(true) && stream.at(.OperatorKeyword)
+        stream.reset(to: mark)
         return ok
     }
 
@@ -210,21 +208,21 @@ extension RavenParser {
     // the name and its type; an initialiser or a line break is a field, which
     // the grammar lists first.
     fn scanPropertyShape() -> Bool {
-        let mark = rawPosition
-        _ = advance()
+        let mark = stream.index
+        _ = stream.advance()
         var shape = false
-        if at(.Identifier) {
-            _ = advance()
-            if at(.Colon) {
-                _ = advance()
+        if stream.at(.Identifier) {
+            _ = stream.advance()
+            if stream.at(.Colon) {
+                _ = stream.advance()
                 if !tryScanType(true) {
-                    resetTo(mark)
+                    stream.reset(to: mark)
                     return false
                 }
             }
-            shape = at(.OpenBrace) || at(.Arrow)
+            shape = stream.at(.OpenBrace) || stream.at(.Arrow)
         }
-        resetTo(mark)
+        stream.reset(to: mark)
         return shape
     }
 
@@ -235,17 +233,17 @@ extension RavenParser {
     }
 
     fn parseVariableDeclaration() -> GreenNode {
-        let isVar = at(.VarKeyword)
+        let isVar = stream.at(.VarKeyword)
         let declarationKind: RavenKind = isVar ? .VariableDeclaration : .ConstDeclaration
         let keyword = isVar ? expect(.VarKeyword, .VarKeyword) : expect(.ValKeyword, .ValKeyword)
         let identifier = expectIdentifier()
         var colon: GreenNode? = none
         var type: GreenNode? = none
-        if at(.Colon) {
+        if stream.at(.Colon) {
             colon = take(.ColonToken)
             type = parseType()
         }
-        let initializer: GreenNode? = at(.Equals) ? parseEqualsValueClause() : none
+        let initializer: GreenNode? = stream.at(.Equals) ? parseEqualsValueClause() : none
         return VariableDeclarationSyntax.make(declarationKind, keyword: keyword, identifier: identifier, colonToken: colon, type: type, initializer: initializer)
     }
 
@@ -264,12 +262,12 @@ extension RavenParser {
     fn parseMethodDeclaration(_ attributes: GreenNode, _ modifiers: GreenNode) -> GreenNode {
         let keyword = take(.FuncKeyword)
         let identifier = expectIdentifier()
-        let typeParameters: GreenNode? = at(.LessThan) ? parseTypeParameterList() : none
+        let typeParameters: GreenNode? = stream.at(.LessThan) ? parseTypeParameterList() : none
         let parameters = parseParameterList()
         let constraints = parseConstraintClauses()
         var colon: GreenNode? = none
         var returnType: GreenNode? = none
-        if at(.Colon) {
+        if stream.at(.Colon) {
             colon = take(.ColonToken)
             returnType = parseType()
         }
@@ -335,15 +333,15 @@ extension RavenParser {
         let identifier = expectIdentifier()
         var colon: GreenNode? = none
         var type: GreenNode? = none
-        if at(.Colon) {
+        if stream.at(.Colon) {
             colon = take(.ColonToken)
             type = parseType()
         }
         var accessorList: GreenNode? = none
         var expressionBody: GreenNode? = none
-        if at(.OpenBrace) {
+        if stream.at(.OpenBrace) {
             accessorList = parseAccessorList()
-        } else if at(.Arrow) {
+        } else if stream.at(.Arrow) {
             expressionBody = parseArrowExpressionClause()
             expectSingleNewLine()
         }
@@ -368,16 +366,16 @@ extension RavenParser {
         let opener = take(.OpenBraceToken)
         skipNewLines()
         var accessors: GreenNode[>..] = []
-        while RavenParser.isAccessorKeyword(kind) || at(.OpenBracket) {
+        while RavenParser.isAccessorKeyword(kind) || stream.at(.OpenBracket) {
             // The guard the member and statement loops keep: '[' is let in
             // because an accessor may have attributes, but whether it is an
             // attribute list is decided further in, by a scan that goes back
             // when it says no, and everything under it then makes tokens up
             // rather than taking them. Without it 'var t{[' made accessors
             // until the memory ran out.
-            let before = rawPosition
+            let before = stream.index
             let accessor = parseAccessorDeclaration()
-            if rawPosition == before {
+            if stream.index == before {
                 skipToLineEnd()
                 skipNewLines()
                 continue
@@ -406,9 +404,9 @@ extension RavenParser {
         let keyword = RavenParser.isAccessorKeyword(kind) ? take(tokenKind) : missing(tokenKind)
         var body: GreenNode? = none
         var expressionBody: GreenNode? = none
-        if at(.OpenBrace) {
+        if stream.at(.OpenBrace) {
             body = parseBlock()
-        } else if at(.Arrow) {
+        } else if stream.at(.Arrow) {
             expressionBody = parseArrowExpressionClause()
             expectSingleNewLine()
         } else {
@@ -418,10 +416,10 @@ extension RavenParser {
     }
 
     fn parseOptionalBody() -> (GreenNode?, GreenNode?) {
-        if at(.OpenBrace) {
+        if stream.at(.OpenBrace) {
             return (parseBlock(), none)
         }
-        if at(.Arrow) {
+        if stream.at(.Arrow) {
             let arrow = parseArrowExpressionClause()
             expectSingleNewLine()
             return (none, arrow)
@@ -442,17 +440,17 @@ extension RavenParser {
     fn parseTypeDeclaration(_ attributes: GreenNode, _ modifiers: GreenNode, _ keywordKind: RavenKind) -> GreenNode {
         let keyword = take(keywordKind)
         let identifier = expectIdentifier()
-        let typeParameters: GreenNode? = at(.LessThan) ? parseTypeParameterList() : none
-        let baseList: GreenNode? = at(.Colon) ? parseBaseList() : none
+        let typeParameters: GreenNode? = stream.at(.LessThan) ? parseTypeParameterList() : none
+        let baseList: GreenNode? = stream.at(.Colon) ? parseBaseList() : none
         let constraints = parseConstraintClauses()
         var openBrace: GreenNode? = none
         var members = GreenNode.list([])
         var closeBrace: GreenNode? = none
-        if at(.OpenBrace) {
+        if stream.at(.OpenBrace) {
             openBrace = take(.OpenBraceToken)
             skipNewLines()
             var parsed: GreenNode[>..] = []
-            while !at(.CloseBrace) && !atEnd {
+            while !stream.at(.CloseBrace) && !stream.isAtEnd {
                 if let member = parseMemberOfList() {
                     parsed.append(member)
                 }
@@ -506,14 +504,14 @@ extension RavenParser {
     fn parseEnumDeclaration(_ attributes: GreenNode, _ modifiers: GreenNode) -> GreenNode {
         let keyword = take(.EnumKeyword)
         let identifier = expectIdentifier()
-        let baseList: GreenNode? = at(.Colon) ? parseBaseList() : none
+        let baseList: GreenNode? = stream.at(.Colon) ? parseBaseList() : none
         let openBrace = expect(.OpenBrace, .OpenBraceToken)
         skipNewLines()
         var members: GreenNode[>..] = []
         var commas: GreenNode[>..] = []
-        if !at(.CloseBrace) && !atEnd {
+        if !stream.at(.CloseBrace) && !stream.isAtEnd {
             members.append(parseEnumMemberDeclaration())
-            while at(.Comma) {
+            while stream.at(.Comma) {
                 commas.append(take(.CommaToken))
                 skipNewLines()
                 members.append(parseEnumMemberDeclaration())
@@ -537,7 +535,7 @@ extension RavenParser {
     fn parseEnumMemberDeclaration() -> GreenNode {
         let attributes = parseAttributeListsWithNewlines()
         let identifier = expectIdentifier()
-        let value: GreenNode? = at(.Equals) ? parseEqualsValueClause() : none
+        let value: GreenNode? = stream.at(.Equals) ? parseEqualsValueClause() : none
         return EnumMemberDeclarationSyntax.make(attributeLists: attributes, modifiers: GreenNode.list([]), identifier: identifier, value: value)
     }
 
@@ -545,7 +543,7 @@ extension RavenParser {
         let lessThan = take(.LessThanToken)
         var parameters: GreenNode[>..] = [parseTypeParameter()]
         var commas: GreenNode[>..] = []
-        while at(.Comma) {
+        while stream.at(.Comma) {
             commas.append(take(.CommaToken))
             parameters.append(parseTypeParameter())
         }
@@ -558,7 +556,7 @@ extension RavenParser {
         var valKeyword: GreenNode? = none
         var colon: GreenNode? = none
         var type: GreenNode? = none
-        if at(.ValKeyword) {
+        if stream.at(.ValKeyword) {
             valKeyword = take(.ValKeyword)
         }
         let identifier = expectIdentifier()
@@ -571,7 +569,7 @@ extension RavenParser {
 
     fn parseConstraintClauses() -> GreenNode {
         var clauses: GreenNode[>..] = []
-        while at(.WhereKeyword) {
+        while stream.at(.WhereKeyword) {
             clauses.append(parseConstraintClause())
         }
         return GreenNode.list(clauses)
@@ -583,7 +581,7 @@ extension RavenParser {
         let colon = expect(.Colon, .ColonToken)
         var constraints: GreenNode[>..] = [parseConstraint()]
         var commas: GreenNode[>..] = []
-        while at(.Comma) {
+        while stream.at(.Comma) {
             commas.append(take(.CommaToken))
             constraints.append(parseConstraint())
         }
@@ -591,7 +589,7 @@ extension RavenParser {
     }
 
     fn parseConstraint() -> GreenNode {
-        if at(.DefaultKeyword) {
+        if stream.at(.DefaultKeyword) {
             return DefaultConstraintSyntax.make(defaultKeyword: take(.DefaultKeyword))
         }
         return TypeConstraintSyntax.make(type: parseType())
@@ -601,7 +599,7 @@ extension RavenParser {
         let colon = take(.ColonToken)
         var types: GreenNode[>..] = [parseSimpleBaseType()]
         var commas: GreenNode[>..] = []
-        while at(.Comma) {
+        while stream.at(.Comma) {
             commas.append(take(.CommaToken))
             types.append(parseSimpleBaseType())
         }
@@ -625,7 +623,7 @@ extension RavenParser {
         // skipped, one diagnostic each; the ')' is then made up without
         // another.
         var recovered = false
-        while !at(.CloseParen) && !atNewLine && !atEnd && !at(.OpenBrace) && !at(.Arrow) && !atParameterStart {
+        while !stream.at(.CloseParen) && !atNewLine && !stream.isAtEnd && !stream.at(.OpenBrace) && !stream.at(.Arrow) && !atParameterStart {
             skipCurrent()
             recovered = true
         }
@@ -633,7 +631,7 @@ extension RavenParser {
         var commas: GreenNode[>..] = []
         if atParameterStart {
             parameters.append(parseParameter())
-            while at(.Comma) {
+            while stream.at(.Comma) {
                 commas.append(take(.CommaToken))
                 skipNewLines()
                 parameters.append(parseParameter())
@@ -641,7 +639,7 @@ extension RavenParser {
             skipNewLines()
         }
         var close: GreenNode
-        if at(.CloseParen) {
+        if stream.at(.CloseParen) {
             close = take(.CloseParenToken)
         } else {
             if !recovered {
@@ -661,7 +659,7 @@ extension RavenParser {
 
     // Whether the token can start a parameter: its name, its attributes or a
     // modifier. One test, as the recovery loop and the entry have to agree.
-    var atParameterStart: Bool => at(.Identifier) || at(.OpenBracket) || RavenParser.parameterModifierKind(kind) != none
+    var atParameterStart: Bool => stream.at(.Identifier) || stream.at(.OpenBracket) || RavenParser.parameterModifierKind(kind) != none
 
     fn parseParameter() -> GreenNode {
         let attributes = parseInlineAttributeLists()
@@ -672,11 +670,11 @@ extension RavenParser {
         let identifier = expectIdentifier()
         var colon: GreenNode? = none
         var type: GreenNode? = none
-        if at(.Colon) {
+        if stream.at(.Colon) {
             colon = take(.ColonToken)
             type = parseType()
         }
-        let defaultValue: GreenNode? = at(.Equals) ? parseEqualsValueClause() : none
+        let defaultValue: GreenNode? = stream.at(.Equals) ? parseEqualsValueClause() : none
         return ParameterSyntax.make(attributeLists: attributes, modifiers: GreenNode.list(modifiers), identifier: identifier, colonToken: colon, type: type, `default`: defaultValue)
     }
 }

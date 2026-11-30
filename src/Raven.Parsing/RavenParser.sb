@@ -19,7 +19,9 @@ import Sable.Syntax
 ///
 /// A token of the tree carries every piece of trivia, every line break and
 /// every token skipped in recovery that comes before it, as leading trivia;
-/// none carries trailing trivia. A token the parser expected and did not find
+/// none carries trailing trivia. The tokens are read through Sable.Syntax's
+/// TokenStream, which makes them: a line break (`NewLine`) is a token the
+/// parser sees and the tree has as trivia (`triviaKind`). A token the parser expected and did not find
 /// is missing (no text, no width). What is wrong goes into a DiagnosticBag,
 /// at the token the parser stood on.
 ///
@@ -31,27 +33,16 @@ import Sable.Syntax
 /// assert(unit.kind == RavenKind.CompilationUnit.raw)
 /// ```
 public final class RavenParser {
-    // ---- The token stream (Vixen.Core.Syntax's SyntaxParser) ----------------
-
-    // The lexer's tokens, trivia included, the end of the file last; a split
-    // of '>>' makes it a copy of its own.
-    var tokens: LexedToken[>..]
-    // The index of the token the parser stands on, which it sees.
-    var rawPosition: Int = 0
-    // The highest index looked at so far: consumed, peeked or scanned. A
-    // node's span is not the extent of the text its parse read (the scan of
-    // 'float[...' runs to the end of the line), so the reuse of a member is
-    // judged by this as well (MemberReuse).
-    var reachIndex: Int = 0
-
-    // ---- Raven's --------------------------------------------------------------
-
+    // The lexer's tokens (Vixen.Core.Syntax's SyntaxParser): the token the
+    // parser stands on, lookahead, marks, '>>' split, and how far the parse
+    // has looked (its reach: a node's span is not the extent of the text its
+    // parse read, as the scan of 'float[...' runs to the end of the line, so
+    // the reuse of a member is judged by this as well, MemberReuse).
+    let stream: TokenStream<RavenTokenKind>
     let diagnostics: DiagnosticBag
     let text: SourceText
     let filePath: String
     var reuse: MemberReuse
-    // Indices skipped in recovery: they go into the tree as leading trivia.
-    var skipped: Set<Int> = Set()
     // '>'s a scan has taken out of a '>>' and still owes to an enclosing
     // type argument list (scanBalancedAngles).
     var pendingCloseAngles: Int = 0
@@ -66,114 +57,53 @@ public final class RavenParser {
 
     /// A parser of the tokens, which reports into the bag and takes what the
     /// reuse gives it of an old tree.
-    public init(_ tokens: LexedToken[>..], _ diagnostics: DiagnosticBag, _ text: SourceText, _ filePath: String, _ reuse: MemberReuse) {
-        precondition(!tokens.isEmpty && !tokens[tokens.count - 1].isTrivia, "the tokens end with the end of the file")
-        self.tokens = tokens
+    public init(_ tokens: LexedToken<RavenTokenKind>[>..], _ diagnostics: DiagnosticBag, _ text: SourceText, _ filePath: String, _ reuse: MemberReuse) {
+        self.stream = TokenStream(tokens, triviaKind: { (token: LexedToken<RavenTokenKind>, skipped: Bool) -> U16? in RavenParser.triviaKind(token, skipped) })
         self.diagnostics = diagnostics
         self.text = text
         self.filePath = filePath
         self.reuse = reuse
-        self.rawPosition = skipTrivia(0)
-        self.reachIndex = rawPosition
     }
+
+    // What the tree has a token as when it is trivia there: white space, a
+    // comment, a line break (which the parser sees), a token skipped in
+    // recovery; none for a token of the tree.
+    static fn triviaKind(_ token: LexedToken<RavenTokenKind>, _ skipped: Bool) -> U16? {
+        if token.kind == .NewLine {
+            return RavenKind.EndOfLineTrivia.raw
+        }
+        if !token.isTrivia {
+            return skipped ? RavenKind.SkippedTokensTrivia.raw : none
+        }
+        if token.kind == .SingleLineComment {
+            return RavenKind.SingleLineCommentTrivia.raw
+        }
+        if token.kind == .MultiLineComment {
+            return RavenKind.MultiLineCommentTrivia.raw
+        }
+        return RavenKind.WhitespaceTrivia.raw
+    }
+
+    // The token the parser stands on, and its kind.
+    var current: LexedToken<RavenTokenKind> => stream.current
+
+    var kind: RavenTokenKind => stream.kind
 
     // Records how far the parse of the member that starts there looked.
     fn recordReach(at start: Int, lent: Int = 0) {
-        reach[start] = tokens[reachIndex].end.max(other: lent)
-    }
-
-    // ---- Moving -------------------------------------------------------------
-
-    var current: LexedToken => tokens[rawPosition]
-
-    var kind: RavenTokenKind => tokens[rawPosition].kind
-
-    fn peekKind(_ n: Int) -> RavenTokenKind {
-        return tokens[peekRawIndex(n)].kind
-    }
-
-    fn peek(_ n: Int) -> LexedToken {
-        return tokens[peekRawIndex(n)]
-    }
-
-    fn at(_ kind: RavenTokenKind) -> Bool {
-        return tokens[rawPosition].kind == kind
-    }
-
-    var atEnd: Bool => at(.EndOfFile)
-
-    // The index of the n-th token the parser sees ahead (0 the current one).
-    fn peekRawIndex(_ n: Int) -> Int {
-        var index = rawPosition
-        var left = n
-        while left > 0 {
-            index = skipTrivia(index + 1)
-            left -= 1
-        }
-        reachIndex = reachIndex.max(other: index)
-        return index
-    }
-
-    // Consumes the current token, and gives its index: what a token of the
-    // tree is built from, with the trivia before it.
-    fn advance() -> Int {
-        let consumed = rawPosition
-        rawPosition = skipTrivia(consumed + 1)
-        reachIndex = reachIndex.max(other: rawPosition)
-        return consumed
-    }
-
-    // Goes back to a position read from rawPosition.
-    fn resetTo(_ position: Int) {
-        rawPosition = position
-        reachIndex = reachIndex.max(other: position)
-    }
-
-    // Goes on from the first token the parser sees at the index or after it:
-    // the index a reused node ends at is often the white space after it.
-    fn resumeAt(_ position: Int) {
-        rawPosition = skipTrivia(position)
-        reachIndex = reachIndex.max(other: rawPosition)
-    }
-
-    fn skipTrivia(_ from: Int) -> Int {
-        // The last token is never trivia, so this ends on one the parser sees.
-        let last = tokens.count - 1
-        var index = from
-        while index < last && tokens[index].isTrivia {
-            index += 1
-        }
-        return index.min(other: last)
-    }
-
-    // Splits the current token in two, the first that many bytes wide, and
-    // stays on the first: '>>' is one token but where it closes two type
-    // argument lists. Indices past it move up by one, which is safe, as every
-    // index held was taken at the current position or before it.
-    fn splitCurrentToken(_ first: RavenTokenKind, _ firstWidth: Int, _ second: RavenTokenKind) {
-        let token = current
-        precondition(firstWidth > 0 && firstWidth < token.width, "a split leaves both halves of the token")
-        let head = TextSpan(start: 0, length: firstWidth).of(token.text)
-        let tail = TextSpan(from: firstWidth, to: token.width).of(token.text)
-        tokens[rawPosition] = token.with(kind: first, text: head, position: token.position)
-        if reachIndex > rawPosition {
-            reachIndex += 1
-        }
-        let at = rawPosition + 1
-        // An empty range replaced: an insertion, which a grow-only array may do.
-        tokens.replaceSubrange(at..<at, with: [token.with(kind: second, text: tail, position: token.position + firstWidth)])
+        reach[start] = stream.reach.max(other: lent)
     }
 
     // ---- Tokens of the tree -------------------------------------------------
 
     // Consumes the current token as that kind of the tree's.
     fn take(_ treeKind: RavenKind) -> GreenNode {
-        return tokenAt(advance(), treeKind)
+        return stream.take(treeKind.raw)
     }
 
     // Consumes the token expected, or reports it and makes a missing one.
     fn expect(_ kind: RavenTokenKind, _ treeKind: RavenKind) -> GreenNode {
-        if at(kind) {
+        if stream.at(kind) {
             return take(treeKind)
         }
         let fixedText = SyntaxFacts.text(of: treeKind)
@@ -182,7 +112,7 @@ public final class RavenParser {
     }
 
     fn expectIdentifier() -> GreenNode {
-        if at(.Identifier) {
+        if stream.at(.Identifier) {
             return take(.IdentifierToken)
         }
         reportExpected("an identifier")
@@ -193,66 +123,20 @@ public final class RavenParser {
         return GreenNode.missing(kind.raw)
     }
 
-    // The tree's token for the token at that index, with the trivia, line
-    // breaks and skipped tokens just before it as its leading trivia.
-    fn tokenAt(_ index: Int, _ kind: RavenKind) -> GreenNode {
-        let raw = tokens[index]
-        let tokenText = raw.kind == .EndOfFile ? "" : raw.text
-        return GreenNode.token(kind.raw, tokenText, leading: leadingTrivia(index))
-    }
-
-    fn leadingTrivia(_ index: Int) -> GreenNode[>..] {
-        var first = index
-        while first > 0 && isTriviaLike(first - 1) {
-            first -= 1
-        }
-        var collected: GreenNode[>..] = []
-        if first == index {
-            return collected
-        }
-        collected.reserveCapacity(index - first)
-        for i in first..<index {
-            collected.append(GreenNode.trivia(triviaKind(i).raw, tokens[i].text))
-        }
-        return collected
-    }
-
-    fn isTriviaLike(_ index: Int) -> Bool {
-        let token = tokens[index]
-        return token.isTrivia || token.isEndOfLine || skipped.contains(index)
-    }
-
-    fn triviaKind(_ index: Int) -> RavenKind {
-        let token = tokens[index]
-        if token.isEndOfLine {
-            return .EndOfLineTrivia
-        }
-        if !token.isTrivia {
-            return .SkippedTokensTrivia
-        }
-        if token.kind == .SingleLineComment {
-            return .SingleLineCommentTrivia
-        }
-        if token.kind == .MultiLineComment {
-            return .MultiLineCommentTrivia
-        }
-        return .WhitespaceTrivia
-    }
-
     // ---- Line breaks ----------------------------------------------------------
 
-    var atNewLine: Bool => at(.NewLine)
+    var atNewLine: Bool => stream.at(.NewLine)
 
     // Consumes a run of line breaks: they go to the next token as trivia.
     fn skipNewLines() {
         while atNewLine {
-            _ = advance()
+            _ = stream.advance()
         }
     }
 
     // The grammar's 'NL+': a line break or more.
     fn expectNewLines() {
-        if !atNewLine && !atEnd {
+        if !atNewLine && !stream.isAtEnd {
             reportExpected("a line break")
             return
         }
@@ -262,8 +146,8 @@ public final class RavenParser {
     // The grammar's 'NL': one line break.
     fn expectSingleNewLine() {
         if atNewLine {
-            _ = advance()
-        } else if !atEnd {
+            _ = stream.advance()
+        } else if !stream.isAtEnd {
             reportExpected("a line break")
         }
     }
@@ -280,7 +164,7 @@ public final class RavenParser {
         diagnostics.add(SyntaxDiagnostics.syntaxError, SourceLocation(filePath, span, text), [message])
     }
 
-    static fn describe(_ token: LexedToken) -> String {
+    static fn describe(_ token: LexedToken<RavenTokenKind>) -> String {
         if token.kind == .EndOfFile {
             return "end of file"
         }
@@ -293,7 +177,7 @@ public final class RavenParser {
     // Skips a token in recovery: it becomes trivia of the next one taken.
     fn skipCurrent() {
         report("unexpected \(RavenParser.describe(current))")
-        skipped.insert(advance())
+        stream.skip()
     }
 
     // Recovery where a declaration or a statement starts: one diagnostic, at
@@ -302,8 +186,8 @@ public final class RavenParser {
     // skipped is trivia, so the tree still gives back the file.
     fn skipToLineEnd() {
         skipCurrent()
-        while !atNewLine && !atEnd && !at(.CloseBrace) {
-            skipped.insert(advance())
+        while !atNewLine && !stream.isAtEnd && !stream.at(.CloseBrace) {
+            stream.skip()
         }
     }
 
@@ -329,29 +213,29 @@ public final class RavenParser {
         skipNewLines()
         let packageDirective = parsePackageDirective()
         var imports: GreenNode[>..] = []
-        while at(.ImportKeyword) {
+        while stream.at(.ImportKeyword) {
             imports.append(parseImportDirective())
         }
         var members: GreenNode[>..] = []
-        while !atEnd {
+        while !stream.isAtEnd {
             if let member = parseMemberOfList() {
                 members.append(member)
             }
         }
-        let endOfFile = tokenAt(rawPosition, .EndOfFileToken)
+        let endOfFile = stream.token(at: stream.index, RavenKind.EndOfFileToken.raw)
         return CompilationUnitSyntax.make(`package`: packageDirective, imports: GreenNode.list(imports), members: GreenNode.list(members), endOfFileToken: endOfFile)
     }
 
     // One turn of a loop of members (the compilation unit's, a type's body):
     // an old member taken whole, or one parsed, or a line skipped.
     fn parseMemberOfList() -> GreenNode? {
-        let before = rawPosition
-        let start = pendingFullStart()
+        let before = stream.index
+        let start = stream.fullStart
         var member = tryReuseMember(start)
         if member == none {
             member = parseMemberDeclaration()
         }
-        if member == none || rawPosition == before {
+        if member == none || stream.index == before {
             skipToLineEnd()
             skipNewLines()
             return none
@@ -359,16 +243,6 @@ public final class RavenParser {
         recordReach(at: start)
         skipNewLines()
         return member
-    }
-
-    // Where the trivia before the current token starts: the full start of
-    // what is parsed next.
-    fn pendingFullStart() -> Int {
-        var first = rawPosition
-        while first > 0 && isTriviaLike(first - 1) {
-            first -= 1
-        }
-        return tokens[first].position
     }
 
     fn parsePackageDirective() -> GreenNode {
@@ -380,7 +254,7 @@ public final class RavenParser {
 
     fn parseImportDirective() -> GreenNode {
         let keyword = take(.ImportKeyword)
-        let staticKeyword: GreenNode? = at(.StaticKeyword) ? take(.StaticKeyword) : none
+        let staticKeyword: GreenNode? = stream.at(.StaticKeyword) ? take(.StaticKeyword) : none
         let name = parseName()
         expectNewLines()
         return ImportDirectiveSyntax.make(importKeyword: keyword, staticKeyword: staticKeyword, name: name)
@@ -392,7 +266,7 @@ public final class RavenParser {
     // qualified name, as the left-recursive rule of the grammar folds it.
     fn parseName() -> GreenNode {
         var name = parseSimpleName()
-        while at(.Dot) {
+        while stream.at(.Dot) {
             let dot = take(.DotToken)
             let right = parseSimpleName()
             name = QualifiedNameSyntax.make(left: name, dotToken: dot, right: right)
@@ -402,7 +276,7 @@ public final class RavenParser {
 
     fn parseSimpleName() -> GreenNode {
         let identifier = expectIdentifier()
-        if at(.LessThan) && scanTypeArgumentList() {
+        if stream.at(.LessThan) && scanTypeArgumentList() {
             let typeArguments = parseTypeArgumentList()
             return GenericNameSyntax.make(identifier: identifier, typeArgumentList: typeArguments)
         }
@@ -421,9 +295,9 @@ public final class RavenParser {
         // is open around it: what lets the inner list of 'Box<Box<float>>'
         // end on a '>>'.
         typeArgumentDepth += 1
-        if !at(.GreaterThan) {
+        if !stream.at(.GreaterThan) {
             arguments.append(parseType())
-            while at(.Comma) {
+            while stream.at(.Comma) {
                 commas.append(take(.CommaToken))
                 arguments.append(parseType())
             }
@@ -441,9 +315,9 @@ public final class RavenParser {
         // One '>' comes off the front; the rest stays a token for the list
         // around this one, so '>>>' works by the rule '>>' does.
         if kind == .GreaterThanGreaterThan {
-            splitCurrentToken(.GreaterThan, 1, .GreaterThan)
+            stream.split(first: .GreaterThan, width: 1, second: .GreaterThan)
         } else if kind == .UnsignedShiftRight {
-            splitCurrentToken(.GreaterThan, 1, .GreaterThanGreaterThan)
+            stream.split(first: .GreaterThan, width: 1, second: .GreaterThanGreaterThan)
         }
         return expect(.GreaterThan, .GreaterThanToken)
     }
@@ -462,9 +336,9 @@ public final class RavenParser {
     fn parseType(allowSizes: Bool = true) -> GreenNode {
         let type = parseCoreType()
         // 'type array_rank_specifier+': every rank in one ArrayType.
-        if at(.OpenBracket) && scanArrayRank(allowSizes) {
+        if stream.at(.OpenBracket) && scanArrayRank(allowSizes) {
             var ranks: GreenNode[>..] = []
-            while at(.OpenBracket) && scanArrayRank(allowSizes) {
+            while stream.at(.OpenBracket) && scanArrayRank(allowSizes) {
                 ranks.append(parseArrayRankSpecifier())
             }
             return ArrayTypeSyntax.make(elementType: type, rankSpecifiers: GreenNode.list(ranks))
@@ -476,10 +350,10 @@ public final class RavenParser {
         if kind.isPredefinedType {
             return PredefinedTypeSyntax.make(keyword: take(RavenParser.predefinedTypeTreeKind(kind)))
         }
-        if at(.OpenParen) {
+        if stream.at(.OpenParen) {
             return parseTupleType()
         }
-        if at(.Identifier) {
+        if stream.at(.Identifier) {
             return parseName()
         }
         reportExpected("a type")
@@ -490,7 +364,7 @@ public final class RavenParser {
         let opener = take(.OpenParenToken)
         var elements: GreenNode[>..] = [parseTupleElement()]
         var commas: GreenNode[>..] = []
-        while at(.Comma) {
+        while stream.at(.Comma) {
             commas.append(take(.CommaToken))
             elements.append(parseTupleElement())
         }
@@ -501,7 +375,7 @@ public final class RavenParser {
     fn parseTupleElement() -> GreenNode {
         var identifier: GreenNode? = none
         var colon: GreenNode? = none
-        if at(.Identifier) && peekKind(1) == .Colon {
+        if stream.at(.Identifier) && stream.peekKind(1) == .Colon {
             identifier = take(.IdentifierToken)
             colon = take(.ColonToken)
         }
@@ -515,8 +389,8 @@ public final class RavenParser {
         // is never sized, so '[4,4]' is not a shape the node can hold.
         var size: GreenNode? = none
         var commas: GreenNode[>..] = []
-        if at(.Comma) || at(.CloseBracket) {
-            while at(.Comma) {
+        if stream.at(.Comma) || stream.at(.CloseBracket) {
+            while stream.at(.Comma) {
                 commas.append(take(.CommaToken))
             }
         } else {
@@ -538,10 +412,10 @@ public final class RavenParser {
     // '[' commas ']' always, '[' expression ']' only where a size may be.
     fn scanArrayRank(_ allowSizes: Bool) -> Bool {
         var n = 1
-        while peekKind(n) == .Comma {
+        while stream.peekKind(n) == .Comma {
             n += 1
         }
-        if peekKind(n) == .CloseBracket {
+        if stream.peekKind(n) == .CloseBracket {
             return true
         }
         return allowSizes && scanArraySize()
@@ -555,7 +429,7 @@ public final class RavenParser {
         var depth = 0
         var n = 0
         while true {
-            let next = peekKind(n)
+            let next = stream.peekKind(n)
             if next == .OpenBracket {
                 depth += 1
             } else if next == .CloseBracket {
@@ -571,17 +445,17 @@ public final class RavenParser {
     }
 
     fn scanTypeArgumentList() -> Bool {
-        let mark = rawPosition
+        let mark = stream.index
         let saved = pendingCloseAngles
         pendingCloseAngles = 0
         let ok = scanTypeArgumentListCore() && (pendingCloseAngles == 0 || typeArgumentDepth > 0)
         pendingCloseAngles = saved
-        resetTo(mark)
+        stream.reset(to: mark)
         return ok
     }
 
     // Whether the scan stands on a '>', one owed by a split counted.
-    var atCloseAngle: Bool => pendingCloseAngles > 0 || at(.GreaterThan)
+    var atCloseAngle: Bool => pendingCloseAngles > 0 || stream.at(.GreaterThan)
 
     // Consumes a '>', taking half of a '>>' and owing the other half. A '>>'
     // stands for two '>'s that close 'Buffer<Buffer<float>>': the inner list
@@ -593,20 +467,20 @@ public final class RavenParser {
             pendingCloseAngles -= 1
             return true
         }
-        if at(.GreaterThan) {
-            _ = advance()
+        if stream.at(.GreaterThan) {
+            _ = stream.advance()
             return true
         }
         // '>>' and '>>>' are the only tokens that can be shared, as every
         // character of them is a '>'. A '>=' is not: its tail is nothing an
         // enclosing list could take.
-        if at(.GreaterThanGreaterThan) {
-            _ = advance()
+        if stream.at(.GreaterThanGreaterThan) {
+            _ = stream.advance()
             pendingCloseAngles += 1
             return true
         }
-        if at(.UnsignedShiftRight) {
-            _ = advance()
+        if stream.at(.UnsignedShiftRight) {
+            _ = stream.advance()
             pendingCloseAngles += 2
             return true
         }
@@ -614,18 +488,18 @@ public final class RavenParser {
     }
 
     fn scanTypeArgumentListCore() -> Bool {
-        if !at(.LessThan) {
+        if !stream.at(.LessThan) {
             return false
         }
-        _ = advance()
+        _ = stream.advance()
         if atCloseAngle {
             return scanCloseAngle()
         }
         if !scanTypeCore(true) {
             return false
         }
-        while at(.Comma) {
-            _ = advance()
+        while stream.at(.Comma) {
+            _ = stream.advance()
             if !scanTypeCore(true) {
                 return false
             }
@@ -648,44 +522,44 @@ public final class RavenParser {
     // The recursive half of tryScanType, sharing its scan's credit of '>'s.
     fn scanTypeCore(_ allowSizes: Bool) -> Bool {
         if kind.isPredefinedType {
-            _ = advance()
-        } else if at(.Identifier) {
-            _ = advance()
-            if at(.LessThan) && !scanTypeArgumentListCore() {
+            _ = stream.advance()
+        } else if stream.at(.Identifier) {
+            _ = stream.advance()
+            if stream.at(.LessThan) && !scanTypeArgumentListCore() {
                 return false
             }
-            while at(.Dot) {
-                _ = advance()
-                if !at(.Identifier) {
+            while stream.at(.Dot) {
+                _ = stream.advance()
+                if !stream.at(.Identifier) {
                     return false
                 }
-                _ = advance()
-                if at(.LessThan) && !scanTypeArgumentListCore() {
+                _ = stream.advance()
+                if stream.at(.LessThan) && !scanTypeArgumentListCore() {
                     return false
                 }
             }
-        } else if at(.OpenParen) {
-            _ = advance()
+        } else if stream.at(.OpenParen) {
+            _ = stream.advance()
             if !tryScanTupleElement() {
                 return false
             }
             var elements = 1
-            while at(.Comma) {
-                _ = advance()
+            while stream.at(.Comma) {
+                _ = stream.advance()
                 if !tryScanTupleElement() {
                     return false
                 }
                 elements += 1
             }
-            if elements < 2 || !at(.CloseParen) {
+            if elements < 2 || !stream.at(.CloseParen) {
                 return false
             }
-            _ = advance()
+            _ = stream.advance()
         } else {
             return false
         }
         // Balanced rather than token by token, as a size is an expression.
-        while at(.OpenBracket) && scanArrayRank(allowSizes) {
+        while stream.at(.OpenBracket) && scanArrayRank(allowSizes) {
             if !tryScanBalanced(.OpenBracket, .CloseBracket) {
                 return false
             }
@@ -694,26 +568,26 @@ public final class RavenParser {
     }
 
     fn tryScanTupleElement() -> Bool {
-        if at(.Identifier) && peekKind(1) == .Colon {
-            _ = advance()
-            _ = advance()
+        if stream.at(.Identifier) && stream.peekKind(1) == .Colon {
+            _ = stream.advance()
+            _ = stream.advance()
         }
         return scanTypeCore(true)
     }
 
     fn tryScanBalanced(_ opening: RavenTokenKind, _ closing: RavenTokenKind) -> Bool {
         var depth = 0
-        while !atEnd && !atNewLine {
-            if at(opening) {
+        while !stream.isAtEnd && !atNewLine {
+            if stream.at(opening) {
                 depth += 1
-            } else if at(closing) {
+            } else if stream.at(closing) {
                 depth -= 1
                 if depth == 0 {
-                    _ = advance()
+                    _ = stream.advance()
                     return true
                 }
             }
-            _ = advance()
+            _ = stream.advance()
         }
         return false
     }
