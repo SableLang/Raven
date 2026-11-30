@@ -24,9 +24,9 @@ the library in 34 variants, all byte for byte (`tests/snapshots/`); and the whol
 by both command lines, 7398 files the same. The Sable CLI compiles the library in about a quarter
 of the C# CLI's time and a third of its memory (the timing, below). The package depends on the
 Sable toolchain alone (`package.sb`: `dependencies: []`; SPIRV-Cross, for `essl` only, is
-opened at run time if it is there). One compiler gap is worked around, marked and described under
-"Compiler and stdlib gaps" (the thirteen others the port found are fixed in Sable, and their
-workarounds undone); what was not run is under "Not done, not verified".
+opened at run time if it is there). No compiler gap is worked around: the fourteen the port found
+are fixed in Sable, and their workarounds undone ("Compiler and stdlib gaps"); what was not run is
+under "Not done, not verified".
 
 The C# source is the Vixen checkout at commit `7d70c4fc` (2026-11-16); the snapshots in
 `tests/snapshots/` were written from it.
@@ -717,32 +717,10 @@ Not needed:
 
 ## Compiler and stdlib gaps
 
-Each is worked around where it is used, marked `// GAP: <name>`.
-
-### `flags-enum-conformance`
-
-A `@flags` enum is not `Equatable`, `Hashable` or `Debug`, so a struct holding one cannot derive
-them (its own `==` and `contains` work).
-
-```sable
-@flags
-public enum Stages {
-    None = 0
-    Vertex = 1
-}
-@derive(Equatable, Hashable, Debug)
-public struct Holder { public let stages: Stages }
-```
-
-```
-error[S3072]: 'Holder' cannot derive 'Equatable': its field 'stages' is of type 'Stages', which is not 'Equatable'
-error[S3072]: 'Holder' cannot derive 'Hashable': its field 'stages' is of type 'Stages', which is not 'Hashable'
-error[S3072]: 'Holder' cannot derive 'Debug': its field 'stages' is of type 'Stages', which is not 'Debug'
-```
-
-Used: `src/Raven.Reflection/RavenReflection.sb`, `extension ShaderStages: Equatable, Hashable,
-Debug` (marked), with `==`, `hash(into:)` and `debugDescription` by hand. Undo: delete the
-extension.
+None is open: the fourteen the port found are fixed in Sable and their workarounds undone, the
+last (`flags-enum-conformance`: a `@flags` enum could not derive `Equatable`, `Hashable` or
+`Debug`, so `ShaderStages` had them by hand) with Sable `55c3f6a4`. A new one is worked around
+where it is used, marked `// GAP: <name>`, and described here.
 
 ### Not gaps
 
@@ -757,6 +735,17 @@ extension.
 
 ## Not done, not verified
 
+- Raven moved onto Sable.Syntax's `SourceText`, diagnostics, `TokenStream`, `SyntaxReuse` and
+  `isEquivalent(to:ignoringTrivia:)`, Sable.CommandLine's `takesSeveral` and Sable.Testing's
+  `TestContext.executable` (Sable master `7a8d984b`), and `ShaderStages` derives its conformances;
+  checked by the whole suite: 3118 passing and 11 skipped (the essl tests, without
+  `RAVEN_SPIRV_CROSS`) in each of the three modes, `theBuiltExecutableRunsTheCommand` among the
+  passing; with `RAVEN_SPIRV_CROSS` and `--doc`, 3292 passing and 1 skipped
+  (`withoutTheLibraryAUnitIsRefusedWithTheLoadersReason`); the snapshots written again from the C#
+  compiler (no file changed); and the library built by both command lines (all 7398 files the
+  same). The commits were tested together, not one by one; the first builds only with the second
+  (Sable.Syntax's `Diagnostic` clashes with Raven's until that is gone). Not run: Linux, Windows,
+  WASI.
 - The thirteen fixed gaps' workarounds were undone with Sable master `ce6d9582`, and checked by
   the whole suite (3115 passing and 12 skipped in each of the three modes, without
   `RAVEN_SPIRV_CROSS`; with it and `--doc`, 3300 passing and 2 skipped), the snapshots written
