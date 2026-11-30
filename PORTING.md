@@ -488,8 +488,8 @@ Deliberate, and each tested:
   `SourceText`); C#'s `GetChangeRanges` gave one change of the whole text, which reused nothing.
   The reparse is the same tree either way, and now reuses what an edit by `withChanges` would
   (`IncrementalParseTests.aTextReadAgainFindsTheEditByComparing`).
-- Sable.Syntax's `childNodes` does not flatten lists (C#'s `ChildNodes()` did), and its
-  `isEquivalent` compares trivia (C#'s `IsEquivalentTo` did not); `SyntaxNavigationTests` says so.
+- Sable.Syntax's `childNodes` does not flatten lists (C#'s `ChildNodes()` did), as
+  `SyntaxNavigationTests` says; C#'s `IsEquivalentTo` is `isEquivalent(to:ignoringTrivia: true)`.
 - The Unicode tables are Sable's, not .NET's; categories of characters new in one version and not
   the other could differ.
 
@@ -707,14 +707,13 @@ first, and is Sable.Syntax's now (Rikarin/Sable#380), Raven's copies deleted: th
 model (`Diagnostic`, `DiagnosticDescriptor`, `SourceLocation`, `DiagnosticBag`,
 `DiagnosticFormatter`; `Severity` is Sable.Diagnostics'), `SourceText` with its edit history,
 `LinePosition` and `LinePositionSpan`, the token stream of a hand-written parser (`TokenStream`,
-`LexedToken`), and reuse judged by a node's reach and by lexing the same (`SyntaxReuse`,
-`ReusedNode`). Raven keeps its descriptors (`Raven.Diagnostics`) and what is its own of reuse
+`LexedToken`), reuse judged by a node's reach and by lexing the same (`SyntaxReuse`,
+`ReusedNode`), and equivalence without trivia (`isEquivalent(to:ignoringTrivia:)`, C#'s
+`IsEquivalentTo`). Raven keeps its descriptors (`Raven.Diagnostics`) and what is its own of reuse
 (`MemberReuse`: `ReuseContext`, which kinds are members, no old diagnostic near one).
 
-Still Raven's or not needed:
+Not needed:
 
-- **Equivalence that ignores trivia** (C#'s `IsEquivalentTo`): Sable.Syntax's `isEquivalent`
-  compares trivia too. `SyntaxNavigationTests.sayTheSame` is the one use.
 - **A token's value** (C#'s `SyntaxToken.Value`, `ValueText`): not needed by the parser, which
   makes no values; the binder parses a literal's text (`LiteralParser`, ported in phase 2).
 
