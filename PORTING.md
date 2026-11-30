@@ -48,7 +48,7 @@ Raven.Json  ←  Raven.Binding                               Raven.Lowering, Rav
 
 | Module | What | C# |
 |---|---|---|
-| `Raven.Diagnostics` | `Diagnostic`, `DiagnosticBag`, `DiagnosticDescriptor`, `DiagnosticSeverity`, `Location`, `DiagnosticFormatter`; Raven's descriptors (`SyntaxDiagnostics`, and later `SemanticDiagnostics`, `LoweringDiagnostics`, `LibraryDiagnostics`, `BackendDiagnostics`) | `Core.Syntax/Diagnostics`, `Vixen.Raven/Diagnostics` |
+| `Raven.Diagnostics` | Raven's descriptors: `SyntaxDiagnostics`, `SemanticDiagnostics`, `LoweringDiagnostics`, `LibraryDiagnostics`, `BackendDiagnostics` (the model, `Diagnostic` and the rest, is Sable.Syntax's) | `Vixen.Raven/Diagnostics` |
 | `Raven.Syntax` | The `@syntax` description of Raven's tree (`Raven.sb`, from `Syntax.xml`), which writes `RavenKind`, a view per node kind and category, and `RavenVisitor`; `SyntaxFacts`; `SyntaxFactory` | `Vixen.Raven/Syntax` |
 | `Raven.Parsing` | `RavenTokenKind`, `LexedToken`, `RavenLexer`, `RavenParser`, `MemberReuse` (with `ReuseContext`), `RavenSyntaxTree`, `ParseOptions` | `Vixen.Raven/Parsing`, `Syntax/SyntaxTree.cs`, `Core.Syntax/Parsing` |
 | `Raven.IR` | The IR: `IrType` (with `IrStructType`), `IrValue`, `IrVariable`, `IrAccess`, `IrPlace`, `IrInstruction` and its structs, `IrStatement`, `IrBlock`, `IrFunction`, `IrModule`, `IrShader` and its interface (`IrBinding`, `IrStageIo`, `IrStream`, `IrSharedVariable`, `IrPermutation`, `IrValueParameter`, `IrEntryPoint`), the ops, `IrIntrinsic`, `IrPrinter`, `IrVerifier`, `IrCapabilities`; and `CallGraph` | `IR/`, `CodeGen/CallGraph.cs` |
@@ -274,8 +274,8 @@ The counts with `--doc` after phase 6: see "Not done, not verified".
 ## Conventions (C# → Sable)
 
 - **Names.** Types keep their C# names; methods and properties are lowerCamelCase (`ParseText` →
-  `parse`, `GetMessage()` → `message`, `Id` → `id`, `IsMissing` → `isMissing`). A C# name that is a
-  Sable keyword gets another (`Location.None` → `Location.nowhere`; locals `package`, `open`,
+  `parse`, `GetMessage()` → `message`, `Id` → `code` (Sable.Syntax's), `IsMissing` → `isMissing`). A C# name that is a
+  Sable keyword gets another (`Location.None` → `SourceLocation.nowhere`; locals `package`, `open`,
   `prefix` → `packageDirective`, `opener`, `prefixKind`); a generated slot of that name is written
   in backquotes (`` unit.`package` ``, `` make(`default`: …) ``, `` ifStatement.`else` ``).
   Static descriptors are `public static let` in lowerCamelCase (`SyntaxDiagnostics.syntaxError`).
@@ -480,6 +480,9 @@ Deliberate, and each tested:
   surrogate (`LexerTests.aCharacterOutsideTheBasicPlaneIsOneInvalidCharacter`). It is never part of
   a name, as in C#. None is in the corpus.
 - `DiagnosticFormatter` ends lines with `\n` on every platform; C# used the host's line ending.
+- A message's `{{` and `}}` are braces even when it has no arguments (Sable.Syntax's
+  `DiagnosticDescriptor.message`); C#'s `GetMessage` gave the format as it is then. No descriptor
+  of Raven's has a brace (`DiagnosticsTests.aMessagesHolesAreFilled`).
 - `SourceText.changes(since:)` of a text not edited from the other (a file read again) is one
   change of what lies between the two texts' common start and common end (Sable.Syntax's
   `SourceText`); C#'s `GetChangeRanges` gave one change of the whole text, which reused nothing.
@@ -633,8 +636,8 @@ Every file of `Vixen.Raven` is ported but `Syntax/SyntaxRewriter.cs` (above).
 | `ISyntaxTree.cs` | Sable.Syntax `SyntaxTree`; `RavenSyntaxTree` | in Sable.Syntax / ported |
 | `Text/TextSpan.cs`, `Text/TextChange.cs` | Sable.Syntax `TextSpan`, `TextChange` | in Sable.Syntax (`TextChangeRange` is a `TextChange`: its new text, not only its length) |
 | `Text/SourceText.cs`, `Text/LinePosition.cs` | Sable.Syntax `SourceText`, `LinePosition`, `LinePositionSpan` | in Sable.Syntax (ported here first, moved there) |
-| `Diagnostics/Diagnostic.cs`, `DiagnosticBag.cs`, `DiagnosticDescriptor.cs`, `DiagnosticSeverity.cs`, `Location.cs` | `src/Raven.Diagnostics/Diagnostic.sb` | ported |
-| `Diagnostics/DiagnosticFormatter.cs` | `src/Raven.Diagnostics/DiagnosticFormatter.sb` | ported |
+| `Diagnostics/Diagnostic.cs`, `DiagnosticBag.cs`, `DiagnosticDescriptor.cs`, `Location.cs`, `DiagnosticFormatter.cs` | Sable.Syntax `Diagnostic`, `DiagnosticBag`, `DiagnosticDescriptor`, `SourceLocation`, `DiagnosticFormatter` | in Sable.Syntax (ported here first, moved there; `Id` is `code`, `Location` the struct `SourceLocation` with `path`, `span`, `text`) |
+| `Diagnostics/DiagnosticSeverity.cs` | Sable.Diagnostics `Severity` | in Sable.Diagnostics (without `Hidden`, which no Raven descriptor has) |
 | `Parsing/SyntaxParser.cs` | `RavenParser` (its token stream: `advance`, `peek`, `resetTo`, `resumeAt`, `splitCurrentToken`, the reach) | ported, into the parser |
 | `Parsing/LexedToken.cs` | `src/Raven.Parsing/LexedToken.sb` | ported (the flags are two `Bool`s) |
 | `Parsing/SlidingTextWindow.cs` | `RavenLexer` (its window over the UTF-8 bytes) | ported, into the lexer |
@@ -691,7 +694,7 @@ The six phase 1 syntax classes were checked case by case against their C# (phase
 | `RemovedConstructsTests` | 18 (62) | 12 (64) | `RecoveryTests` (the nine methods that only parse as two theories, the interpolation tests' parse halves as `anInterpolatedStringIsOneInvalidCharacter`), `SyntaxBindingTests` (the eight that bind) |
 | `LineBreakTests` | 5 (13) | 5 (13) | `RecoveryTests` (the parse and trivia facts as one), `SyntaxBindingTests.breakingASignatureDoesNotChangeIt` |
 | `RoundTripTests` (with `Example1RoundTripTests`) | 7 (87) | 5 (87) | `RecoveryTests` (the three fixture facts as one theory), `SyntaxBindingTests.anAttributedBlockIsToldItsAttributesDoNothing` |
-| `DiagnosticFormatterTests` | 10 (10) | 11 (13) | `DiagnosticsTests` (and a parse-only `aRunOfDiagnosticsIsSeparatedByABlankLine`; `aSeverityHasAColourOfItsOwn` also checks Hidden), `SyntaxBindingTests.aRunOfDiagnosticsIsSeparatedByABlankLine` |
+| `DiagnosticFormatterTests` | 10 (10) | 11 (13) | `DiagnosticsTests` (and a parse-only `aRunOfDiagnosticsIsSeparatedByABlankLine`; `aSeverityHasAColourOfItsOwn` checks every severity), `SyntaxBindingTests.aRunOfDiagnosticsIsSeparatedByABlankLine` |
 | `ExpressionPrecedenceTests` | 9 (9) | 9 (15) | `ParserTests` (the ladder a theory, with `\|`/`^` and `<<` rows of its own) |
 | `NestedGenericTests` | 4 (13) | 4 (13) | `RecoveryTests` |
 

@@ -73,7 +73,9 @@ Each stage is a module under `src/`: `Raven.Syntax` and `Raven.Parsing` (the tre
 `Raven.Binding` (the `Compilation`, its symbols and semantic model), `Raven.Lowering` and `Raven.IR`,
 the backends in `Raven.CodeGen.Glsl` and `Raven.CodeGen.Spirv` (picked by name through
 `Raven.CodeGen.Targets`), `Raven.Reflection` and `Raven.Artefacts` (`.rvnfx`, `.rvnlib`), and
-`Raven.Transpile` (`essl`).
+`Raven.Transpile` (`essl`). `Raven.Diagnostics` has Raven's diagnostic descriptors; the texts,
+diagnostics and their formatting (`SourceText`, `Diagnostic`, `DiagnosticBag`,
+`DiagnosticFormatter`) are Sable.Syntax's.
 
 ```sable
 let tree = RavenSyntaxTree.parse("package A\n\nshader S {\n    [FragmentShader]\n    func Fragment(): float4 => float4(1)\n}\n", path: "S.rvn")

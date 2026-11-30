@@ -9,6 +9,7 @@ module DiagnosticsTests
 
 import Raven.Diagnostics
 import Raven.Parsing
+import Sable.Diagnostics
 import Sable.Syntax
 import Sable.Testing
 
@@ -26,7 +27,7 @@ fn aParserErrorHasItsCodeAndIsAnError() {
     // 'shader' with no name: an identifier is expected.
     let tree = RavenSyntaxTree.parse("package A.B\n\nshader {\n\n}\n")
     let diagnostic = require(tree.diagnostics.first)
-    assertEqual(diagnostic.id, "RVN1001")
+    assertEqual(diagnostic.code, "RVN1001")
     assertEqual(diagnostic.severity, .Error)
     expect(diagnostic.isError)
     assertEqual(diagnostic.message, "Syntax error: expected an identifier, found '{'")
@@ -38,7 +39,7 @@ fn anInvalidCharacterIsReportedAtItsSpan() {
     // The first is the character; recovery may add more.
     let diagnostic = tree.diagnostics[0]
     expect(diagnostic.isError)
-    assertEqual(tree.text!.text(of: diagnostic.location.sourceSpan), "`")
+    assertEqual(tree.text!.text(of: diagnostic.location.span), "`")
 }
 
 let misplaced = "package A.B\n\nshader Foo {\n    func M(] {\n    }\n}\n"
@@ -46,9 +47,9 @@ let misplaced = "package A.B\n\nshader Foo {\n    func M(] {\n    }\n}\n"
 @test
 fn aDiagnosticsSpanIsTheTokenItIsAbout() {
     let tree = RavenSyntaxTree.parse(misplaced)
-    let syntax = tree.diagnostics.filter({ $0.id == "RVN1001" })
+    let syntax = tree.diagnostics.filter({ $0.code == "RVN1001" })
     assertEqual(syntax.count, 1)
-    assertEqual(tree.text!.text(of: syntax[0].location.sourceSpan), "]")
+    assertEqual(tree.text!.text(of: syntax[0].location.span), "]")
     // The fourth line, from 0, the third.
     assertEqual(syntax[0].location.lineSpan.start.line, 3)
 }
@@ -91,11 +92,11 @@ fn aLinePositionIsWrittenFromOne() {
     let span = LinePositionSpan(start: LinePosition(line: 0, character: 1), end: at)
     assertEqual("\(span)", "(1,2)-(3,5)")
     assertEqual(span.debugDescription(), "(1,2)-(3,5)")
-    let diagnostic = Diagnostic(SyntaxDiagnostics.syntaxError, Location("A.rvn", TextSpan(start: 0, length: 0), SourceText("x")), ["y"])
+    let diagnostic = Diagnostic(SyntaxDiagnostics.syntaxError, SourceLocation("A.rvn", TextSpan(start: 0, length: 0), SourceText("x")), ["y"])
     assertEqual(diagnostic.debugDescription(), "A.rvn(1,1): error RVN1001: Syntax error: y")
     assertEqual(diagnostic.location.debugDescription(), "A.rvn(1,1)")
-    assertEqual("\(Location("", TextSpan(start: 0, length: 0), SourceText("x")))", "<unknown>(1,1)")
-    assertEqual(Location.nowhere.lineSpan.start, LinePosition(line: 0, character: 0))
+    assertEqual("\(SourceLocation("", TextSpan(start: 0, length: 0), SourceText("x")))", "<unknown>(1,1)")
+    assertEqual(SourceLocation.nowhere.lineSpan.start, LinePosition(line: 0, character: 0))
 }
 
 @test
@@ -103,24 +104,26 @@ fn aBagKeepsWhatIsAddedInOrder() {
     let bag = DiagnosticBag()
     expect(bag.isEmpty && !bag.hasErrors)
     let warning = DiagnosticDescriptor("RVN9998", "Test", "careful", "Test", .Warning)
-    bag.add(warning, Location.nowhere)
+    bag.add(warning, SourceLocation.nowhere)
     expect(!bag.hasErrors)
-    bag.add(contentsOf: [Diagnostic(SyntaxDiagnostics.syntaxError, Location.nowhere, ["x"])])
+    bag.add(contentsOf: [Diagnostic(SyntaxDiagnostics.syntaxError, SourceLocation.nowhere, ["x"])])
     expect(bag.hasErrors && bag.count == 2)
-    assertEqual(bag.toArray().map({ $0.id }), ["RVN9998", "RVN1001"])
+    assertEqual(bag.toArray().map({ $0.code }), ["RVN9998", "RVN1001"])
 }
 
 @test
 fn aMessagesHolesAreFilled() {
     let descriptor = DiagnosticDescriptor("RVN9999", "Test", "{1} then {0}, {{braces}}, {2} {x}", "Test", .Error)
     assertEqual(descriptor.message(["a", "b"]), "b then a, {braces}, {2} {x}")
-    assertEqual(descriptor.message([]), "{1} then {0}, {{braces}}, {2} {x}")
+    // Braces are braces with no arguments too (C# gave the format as it is;
+    // no descriptor of Raven's has one: PORTING.md, departures).
+    assertEqual(descriptor.message([]), "{1} then {0}, {braces}, {2} {x}")
 }
 
 @test
 fn severitiesAreInOrderAndNamed() {
-    expect(DiagnosticSeverity.Hidden < .Info && DiagnosticSeverity.Info < .Warning && DiagnosticSeverity.Warning < .Error)
-    assertEqual([DiagnosticSeverity.Hidden, .Info, .Warning, .Error].map({ $0.name }), ["hidden", "info", "warning", "error"])
+    expect(Severity.Info < .Warning && Severity.Warning < .Error)
+    assertEqual([Severity.Info, .Warning, .Error].map({ $0.name }), ["info", "warning", "error"])
 }
 
 // ---- The formatter ----------------------------------------------------------------
@@ -129,7 +132,7 @@ let descriptor = DiagnosticDescriptor("RVN9999", "Test", "something is wrong wit
 
 fn format(_ source: String, _ span: TextSpan, path: String = "Test.rvn", options: DiagnosticFormatterOptions = DiagnosticFormatterOptions()) -> String {
     let text = SourceText(source)
-    let diagnostic = Diagnostic(descriptor, Location(path, span, text), [text.text(of: span).trimmed()])
+    let diagnostic = Diagnostic(descriptor, SourceLocation(path, span, text), [text.text(of: span).trimmed()])
     return DiagnosticFormatter.format(diagnostic, options)
 }
 
@@ -170,7 +173,7 @@ fn thePlainFormIsTheHeaderAlone() {
 
 @test
 fn aDiagnosticNowhereHasNoPosition() {
-    let rendered = DiagnosticFormatter.format(Diagnostic(descriptor, Location.nowhere, ["it"]))
+    let rendered = DiagnosticFormatter.format(Diagnostic(descriptor, SourceLocation.nowhere, ["it"]))
     assertEqual(rendered.trimmingSuffix("\n"), "error RVN9999: something is wrong with 'it'")
 }
 
@@ -183,10 +186,10 @@ fn colourIsAskedForAndWrapsTheSeverityAndTheCarets() {
     expect(coloured.contains("\u{1B}[31m^\u{1B}[0m"))
 }
 
-@test(arguments: [(DiagnosticSeverity.Warning, "\u{1B}[33m"), (.Info, "\u{1B}[36m"), (.Hidden, "\u{1B}[90mhidden")])
-fn aSeverityHasAColourOfItsOwn(_ severity: DiagnosticSeverity, _ colour: String) {
+@test(arguments: [(Severity.Warning, "\u{1B}[33m"), (.Info, "\u{1B}[36m"), (.Error, "\u{1B}[31m")])
+fn aSeverityHasAColourOfItsOwn(_ severity: Severity, _ colour: String) {
     let text = SourceText("val x = 1\n")
-    let diagnostic = Diagnostic(DiagnosticDescriptor("RVN9999", "Test", "message", "Test", severity), Location("Test.rvn", TextSpan(start: 4, length: 1), text))
+    let diagnostic = Diagnostic(DiagnosticDescriptor("RVN9999", "Test", "message", "Test", severity), SourceLocation("Test.rvn", TextSpan(start: 4, length: 1), text))
     expect(DiagnosticFormatter.format(diagnostic, DiagnosticFormatterOptions(useColor: true)).contains(colour))
 }
 
