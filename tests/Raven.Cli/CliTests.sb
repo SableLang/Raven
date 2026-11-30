@@ -15,7 +15,6 @@ import Sable.CommandLine
 import Sable.IO
 import Sable.Process
 import Sable.Testing
-import Sable.Time
 
 // The fixture, by its path from the package's root, where the tests run.
 let lambert = "tests/fixtures/lambert.rvn"
@@ -572,17 +571,15 @@ fn aNamedFileNamesItsEffectReflectionAndIr() {
 
 /// The built `raven` executable, run as a child process: its arguments,
 /// its status and its streams. It is the package's executable target, which
-/// `sable test` does not build: a runner that has not run `sable build` (or
-/// whose build is older than the sources) skips, with the reason.
+/// `sable test` builds first (`TestContext.executable`).
 @test
 fn theBuiltExecutableRunsTheCommand() async throws {
-    let executable = builtExecutable()
-    try skip(if: executable == none, "the raven executable is not built, or is older than src/: run `sable build` first")
+    let executable = require(TestContext.executable("raven"), "sable test builds the package's executables")
 
     let scratch = Scratch()
     let fixture = "\(FilePath(lambert).absolute())"
 
-    let done = try await Command(executable!).arguments(["compile", "-t", "spirv", fixture, scratch.at("out"), "-v"]).output()
+    let done = try await Command(executable).arguments(["compile", "-t", "spirv", fixture, scratch.at("out"), "-v"]).output()
     assertEqual(done.status.code, 0)
     expectContains(done.output, "Lambert.frag.spv")
     // Its error stream is not a terminal, so no colour.
@@ -590,43 +587,8 @@ fn theBuiltExecutableRunsTheCommand() async throws {
     expect(!done.errors.contains("\u{1B}["), done.errors)
     expect(File.exists(scratch.at("out/Lambert.vert.spv")))
 
-    let bad = try await Command(executable!).arguments(["compile", "-t", "metal", fixture, scratch.at("out")]).output()
+    let bad = try await Command(executable).arguments(["compile", "-t", "metal", fixture, scratch.at("out")]).output()
     assertEqual(bad.status.code, 2)
     expectContains(bad.errors, "Usage: raven compile")
     scratch.remove()
-}
-
-// The newest of target/<profile>/raven, if it is newer than every source
-// file of the package: by the files' times, never the clock.
-fn builtExecutable() -> String? {
-    var best: String? = none
-    var bestTime: UtcDateTime? = none
-    for profile in ["dev", "release"] {
-        for name in ["raven", "raven.exe"] {
-            let path = "target/\(profile)/\(name)"
-            if let metadata = try? File.metadata(path) {
-                if bestTime == none || bestTime < metadata.modified {
-                    best = path
-                    bestTime = metadata.modified
-                }
-            }
-        }
-    }
-    guard let found = best else {
-        return none
-    }
-    var options = WalkOptions()
-    options.sorted = true
-    do {
-        for try entry in try Directory.walk("src", options: options) {
-            if entry.isFile && entry.name.hasSuffix(".sb") {
-                if bestTime! < (try File.metadata(entry.path)).modified {
-                    return none
-                }
-            }
-        }
-    } catch {
-        return none
-    }
-    return "\(FilePath(found).absolute())"
 }
