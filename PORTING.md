@@ -106,11 +106,9 @@ and read their data by paths from it.
 ## Building and testing
 
 ```sh
-SABLE=/path/to/sable          # the driver; no build of Sable is needed
+SABLE=sable                   # the installed toolchain, at the version sable-toolchain pins
 nice $SABLE test              # every test (see the counts under phase 5's snapshots; --doc adds the doc examples)
 nice $SABLE test --doc        # and the doc examples
-SABLE_GENERICS=unspecialised nice $SABLE test
-SABLE_CHECK_SHARED=1 nice $SABLE test
 RAVEN_SPIRV_CROSS=.../libspirv-cross.dylib nice $SABLE test   # the essl tests need SPIRV-Cross's C library (else they skip)
 nice $SABLE test --coverage   # lines and branches of src/
 nice $SABLE fmt src tests     # format; --check to check
@@ -735,6 +733,13 @@ where it is used, marked `// GAP: <name>`, and described here.
 
 ## Not done, not verified
 
+- Raven is pinned to Sable 0.17.0 (`sable-toolchain`). The compiler's unspecialised mode is gone
+  and `sable test` always checks shared references, so there is one way to run the tests; the runs
+  below in three modes were with earlier compilers. Checked on macOS: 3118 passing and 11 skipped
+  without `RAVEN_SPIRV_CROSS`, 3128 and 1 with it, 3292 and 1 of the doc examples; the library
+  built by this `raven` and by the C# one (all 7398 files the same). Against the `raven` built
+  before the pin, the timing's jobs take 0.94x to 0.96x the time and 1.14x to 1.16x the memory.
+  Not run: the snapshots were not written again from the C# compiler, and Linux, Windows and WASI.
 - Raven moved onto Sable.Syntax's `SourceText`, diagnostics, `TokenStream`, `SyntaxReuse` and
   `isEquivalent(to:ignoringTrivia:)`, Sable.CommandLine's `takesSeveral` and Sable.Testing's
   `TestContext.executable` (Sable master `7a8d984b`), and `ShaderStages` derives its conformances;

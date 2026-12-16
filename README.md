@@ -1,7 +1,7 @@
 # Raven
 ### Universal Shader Compiler
 
-Raven is a shading language and its compiler, written in [Sable](https://github.com/SableLang/Sable).
+Raven is a shading language and its compiler, written in [Sable](https://github.com/Rikarin/Sable).
 One `.rvn` source compiles to GLSL, SPIR-V and GLSL ES, with reflection a renderer can bind from,
 and a shader library is compiled once into a `.rvnlib` that other shaders link against.
 
@@ -14,7 +14,8 @@ and a shader library is compiled once into a `.rvnlib` that other shaders link a
 
 ## Building
 
-With the [Sable toolchain](https://github.com/SableLang/Sable) installed:
+With the [Sable toolchain](https://github.com/Rikarin/Sable) installed (the version in
+`sable-toolchain`):
 
 ```sh
 sable build --release       # target/release/raven
