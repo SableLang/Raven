@@ -29,18 +29,23 @@ extension Binder {
         guard let value = expression.constantValue else {
             return false
         }
+
         guard let source = expression.type as? PrimitiveTypeSymbol else {
             return false
         }
+
         if source.typeKind != .Scalar || source.specialType == .Bool {
             return false
         }
+
         guard let destination = target as? PrimitiveTypeSymbol else {
             return false
         }
+
         if destination.typeKind != .Scalar && destination.typeKind != .Vector {
             return false
         }
+
         let isInt = value.asInt != none
         let isUInt = value.asUInt != none
         let nonNegative = (value.asInt ?? -1) >= 0 || isUInt
@@ -66,6 +71,7 @@ extension Binder {
         if direct.exists && direct.isImplicit {
             return direct
         }
+
         return Binder.isConstantConvertible(expression, target) ? Conversion(.ImplicitConstant) : direct
     }
 
@@ -77,8 +83,10 @@ extension Binder {
             if !expression.type.isErrorType && !target.isErrorType {
                 report(SemanticDiagnostics.cannotConvert, syntax, [expression.type.toDisplayString(), target.toDisplayString()])
             }
+
             return BoundConversionExpression(syntax, expression, target, Conversion.noConversion)
         }
+
         return conversion.isIdentity ? expression : BoundConversionExpression(syntax, expression, target, conversion)
     }
 
@@ -90,8 +98,10 @@ extension Binder {
             if !expression.type.isErrorType && !target.isErrorType {
                 report(SemanticDiagnostics.noExplicitConversion, syntax, [expression.type.toDisplayString(), target.toDisplayString()])
             }
+
             return BoundConversionExpression(syntax, expression, target, Conversion.noConversion)
         }
+
         return conversion.isIdentity ? expression : BoundConversionExpression(syntax, expression, target, conversion)
     }
 
@@ -101,10 +111,12 @@ extension Binder {
         if condition.type.isErrorType || condition.type.specialType == .Bool {
             return condition
         }
+
         let conversion = Binder.classifyConversion(condition, BuiltInTypes.bool)
         if conversion.exists && conversion.isImplicit {
             return BoundConversionExpression(syntax.node, condition, BuiltInTypes.bool, conversion)
         }
+
         report(SemanticDiagnostics.conditionMustBeBool, syntax.node, [condition.type.toDisplayString()])
         return condition
     }
@@ -121,62 +133,76 @@ extension Binder {
                 leftMatrix = l
             }
         }
+
         if let r = rightPrimitive {
             if r.typeKind == .Matrix {
                 rightMatrix = r
             }
         }
+
         if leftMatrix == none && rightMatrix == none {
             return none
         }
+
         // A matrix by a scalar, either way round, keeps the matrix type.
         if let m = leftMatrix {
             if rightPrimitive?.typeKind == .Scalar {
                 return BinaryOperatorSignature(m, BuiltInTypes.float, m)
             }
         }
+
         if let m = rightMatrix {
             if leftPrimitive?.typeKind == .Scalar {
                 return BinaryOperatorSignature(BuiltInTypes.float, m, m)
             }
         }
+
         if let m = leftMatrix {
             if let column = rightPrimitive {
                 if column.typeKind == .Vector {
                     if column.componentCount != m.columns {
                         return none
                     }
+
                     guard let result = BuiltInTypes.vector(.Float, m.rows) else {
                         return none
                     }
+
                     return BinaryOperatorSignature(m, column, result)
                 }
             }
         }
+
         if let m = rightMatrix {
             if let row = leftPrimitive {
                 if row.typeKind == .Vector {
                     if row.componentCount != m.rows {
                         return none
                     }
+
                     guard let result = BuiltInTypes.vector(.Float, m.columns) else {
                         return none
                     }
+
                     return BinaryOperatorSignature(row, m, result)
                 }
             }
         }
+
         if let a = leftMatrix {
             if let b = rightMatrix {
                 if a.columns != b.rows {
                     return none
                 }
+
                 guard let result = BuiltInTypes.matrix(a.rows, b.columns) else {
                     return none
                 }
+
                 return BinaryOperatorSignature(a, b, result)
             }
         }
+
         return none
     }
 
@@ -186,6 +212,7 @@ extension Binder {
                 return BuiltInTypes.vector(.Bool, vector.componentCount) ?? BuiltInTypes.bool
             }
         }
+
         return BuiltInTypes.bool
     }
 
@@ -197,6 +224,7 @@ extension Binder {
         guard let primitive = type as? PrimitiveTypeSymbol else {
             return false
         }
+
         return (primitive.typeKind == .Scalar || primitive.typeKind == .Vector) && primitive.componentSpecialType == .Bool
     }
 
@@ -204,9 +232,11 @@ extension Binder {
         guard let primitive = type as? PrimitiveTypeSymbol else {
             return false
         }
+
         if primitive.typeKind != .Scalar && primitive.typeKind != .Vector {
             return false
         }
+
         return match primitive.componentSpecialType {
             case .Int, .UInt, .Int64, .UInt64 => true
             default                           => false
@@ -245,6 +275,7 @@ extension Binder {
         if count > 1 && text.hasSuffix("=") {
             return Binder.mapBinaryOperator(TextSpan(from: 0, to: count - 1).of(text))
         }
+
         return none
     }
 
@@ -254,11 +285,13 @@ extension Binder {
         if left.isErrorType || right.isErrorType {
             return BinaryOperatorSignature(left, right, ErrorTypeSymbol.instance)
         }
+
         if kind == .Multiply {
             if let product = Binder.resolveLinearAlgebraMultiply(left, right) {
                 return product
             }
         }
+
         return match kind {
             case .Add, .Subtract, .Multiply, .Divide, .Modulo => Binder.arithmetic(left, right)
             // The shift amount is independent of the value's type.
@@ -274,9 +307,11 @@ extension Binder {
         if !left.isNumericLike || !right.isNumericLike {
             return none
         }
+
         guard let common = Conversions.findCommonType(left, right) else {
             return none
         }
+
         return BinaryOperatorSignature(common, common, common)
     }
 
@@ -285,8 +320,10 @@ extension Binder {
             guard let common = Conversions.findCommonType(left, right) else {
                 return none
             }
+
             return BinaryOperatorSignature(common, common, common)
         }
+
         return none
     }
 
@@ -294,6 +331,7 @@ extension Binder {
         guard let common = Conversions.findCommonType(left, right) else {
             return none
         }
+
         return BinaryOperatorSignature(common, common, Binder.comparisonResult(common))
     }
 
@@ -303,12 +341,14 @@ extension Binder {
         if operand.isErrorType {
             return ErrorTypeSymbol.instance
         }
+
         let fits = match kind {
             case .Plus, .Minus                                                => operand.isNumericLike
             case .BitwiseNot                                                  => Binder.isIntegral(operand)
             case .LogicalNot                                                  => Binder.isBoolLike(operand)
             case .PreIncrement, .PreDecrement, .PostIncrement, .PostDecrement => operand.isNumericLike
         }
+
         return fits ? operand : none
     }
 }

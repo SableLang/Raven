@@ -70,6 +70,7 @@ final class SpirvEmitter {
 
     // The `Input` variables, in the order of `IrEntryPoint.inputs`.
     var inputs: SpirvStageVariable[>..] = []
+
     // The `Output` variables, in the order of `IrEntryPoint.outputs`.
     var outputs: SpirvStageVariable[>..] = []
 
@@ -102,14 +103,17 @@ final class SpirvEmitter {
     var opaqueParameters: [IrVariable: U32] = [:]
     var pointers: [IrVariable: U32] = [:]
     var values: [Int: U32] = [:]
+
     // The integer behind each constant: SPIR-V needs a literal index, not
     // merely a constant one (`OpCompositeExtract` takes literals), and the IR
     // does not tell a constant index from a runtime one. That distinction is
     // a target's, and this is the target.
     var constants: [Int: Int] = [:]
     var loops: SpirvLoopTargets[>..] = []
+
     // Whether the block being built has branched or returned.
     var terminated: Bool = false
+
     // Whether the body being emitted forbade fusing its arithmetic: set by
     // `emitFunction` for each body, so the entry-point wrapper is never
     // decorated by a neighbour's flag.
@@ -139,6 +143,7 @@ final class SpirvEmitter {
                     continue
                 }
             }
+
             if let resource = planned.resource {
                 let declared = SpirvGlobal(declareOpaque(resource, planned), .UniformConstant)
                 // Every declaration the plan collapsed into this one: each
@@ -147,8 +152,10 @@ final class SpirvEmitter {
                 for declaration in planned.declarations {
                     globals[declaration.variable] = declared
                 }
+
                 continue
             }
+
             emitUniformBlock(planned)
         }
         // Binding defaults are the shader's, not a stage's: SpirvBackend
@@ -169,6 +176,7 @@ final class SpirvEmitter {
             report(BackendDiagnostics.notExpressible, SpirvTypes.describe(buffer.type, buffer.name))
             return
         }
+
         let block = usesRayQuery ? SpirvDecoration.Block : SpirvDecoration.BufferBlock
         let storage = usesRayQuery ? SpirvStorageClass.StorageBuffer : SpirvStorageClass.Uniform
         let contents = types.runtimeArray(buffer.type, element, .Std430)
@@ -182,12 +190,14 @@ final class SpirvEmitter {
         if !buffer.isWritable {
             spirvModule.decorateMember(structId, 0, .NonWritable)
         }
+
         let variable = spirvModule.addDeclaration(.Variable, types.pointer(storage, structId), [storage.operand])
         spirvModule.addName(variable, buffer.name)
         decorateBinding(variable, planned)
         if !buffer.isWritable {
             spirvModule.decorate(variable, .NonWritable)
         }
+
         globals[buffer.variable] = SpirvGlobal(variable, storage, 0, .Std430)
     }
 
@@ -200,6 +210,7 @@ final class SpirvEmitter {
                 report(BackendDiagnostics.notExpressible, "The boolean in uniform binding '\(uniform.name)'")
             }
         }
+
         // std430 for a record (an element of a storage buffer), std140 for a
         // block.
         let layout = planned.isRecord ? LayoutRule.Std430 : LayoutRule.Std140
@@ -208,6 +219,7 @@ final class SpirvEmitter {
         for member in members {
             operands.append(SpirvOperand.id(types.of(member, layout)))
         }
+
         let structId = spirvModule.addDeclaration(.TypeStruct, none, operands)
         spirvModule.addName(structId, planned.name)
         // Before the layout, where it has always been (the goldens pin the
@@ -215,10 +227,12 @@ final class SpirvEmitter {
         if !planned.isRecord {
             spirvModule.decorate(structId, .Block)
         }
+
         types.decorateLayout(structId, members, layout)
         for (i, uniform) in uniforms.enumerated() {
             spirvModule.addMemberName(structId, i, uniform.name)
         }
+
         // A record is one element of a runtime array inside a buffer block,
         // the shape every storage buffer has, with its version split.
         var blockId = structId
@@ -229,12 +243,14 @@ final class SpirvEmitter {
             if usesRayQuery {
                 storage = .StorageBuffer
             }
+
             spirvModule.addName(blockId, planned.name + "Block")
             spirvModule.addMemberName(blockId, 0, "records")
             spirvModule.decorate(blockId, usesRayQuery ? .Block : .BufferBlock)
             spirvModule.decorateMember(blockId, 0, .Offset, [SpirvOperand.literal(0)])
             spirvModule.decorateMember(blockId, 0, .NonWritable)
         }
+
         let variable = spirvModule.addDeclaration(.Variable, types.pointer(storage, blockId), [storage.operand])
         spirvModule.addName(variable, lowerFirst(planned.name))
         decorateBinding(variable, planned)
@@ -252,16 +268,19 @@ final class SpirvEmitter {
         if constants.isEmpty {
             return
         }
+
         for constant in constants {
             if SpirvEmitter.containsBool(constant.type) {
                 report(BackendDiagnostics.notExpressible, "The boolean in push constant '\(constant.name)'")
             }
         }
+
         let members = constants.map({ $0.type })
         var operands: SpirvOperand[>..] = []
         for member in members {
             operands.append(SpirvOperand.id(types.of(member, .Std430)))
         }
+
         let structId = spirvModule.addDeclaration(.TypeStruct, none, operands)
         let blockName = BindingPlan.pushConstantBlockName(shader)
         spirvModule.addName(structId, blockName)
@@ -270,6 +289,7 @@ final class SpirvEmitter {
         for (i, constant) in constants.enumerated() {
             spirvModule.addMemberName(structId, i, constant.name)
         }
+
         let variable = spirvModule.addDeclaration(.Variable, types.pointer(.PushConstant, structId), [SpirvStorageClass.PushConstant.operand])
         spirvModule.addName(variable, lowerFirst(blockName))
         for (i, constant) in constants.enumerated() {
@@ -293,6 +313,7 @@ final class SpirvEmitter {
                 spirvModule.decorate(variable, .NonWritable)
             }
         }
+
         return variable
     }
 
@@ -310,6 +331,7 @@ final class SpirvEmitter {
             emitComputeInterface()
             return
         }
+
         emitStreamInterface()
         let locations = StreamPlan.inputLocations(shader, entryPoint)
         for (i, input) in entryPoint.inputs.enumerated() {
@@ -322,9 +344,11 @@ final class SpirvEmitter {
                 if !StageInterface.canCarry(input.type) {
                     report(BackendDiagnostics.notExpressible, StageInterface.describe(input.type, input.name, true))
                 }
+
                 inputs.append(SpirvStageVariable(io: input, variable: none))
                 continue
             }
+
             let variable = declareStageVariable(input, .Input, "in_" + input.name, builtIn == none)
             // `Location` and `BuiltIn` exclude each other.
             if let supplied = builtIn {
@@ -332,8 +356,10 @@ final class SpirvEmitter {
             } else {
                 spirvModule.decorate(variable, .Location, [SpirvOperand.literal(locations[i]!)])
             }
+
             inputs.append(SpirvStageVariable(io: input, variable: variable))
         }
+
         let outputBase = StreamPlan.outputBase(shader, entryPoint.stage)
         for (i, output) in entryPoint.outputs.enumerated() {
             let variable = declareStageVariable(output, .Output, "out_" + output.name, !outputGoesToBuiltIn())
@@ -377,9 +403,11 @@ final class SpirvEmitter {
         for stream in entryPoint.streamInputs {
             streamReads[stream.variable] = declareStream(stream, .Input, "in_")
         }
+
         for stream in entryPoint.streamOutputs {
             streamWrites[stream.variable] = declareStream(stream, .Output, "out_")
         }
+
         // A stream nothing reads goes in `globals`, not the stream tables:
         // `resolve` gives a stream Input or Output by direction, and a Private
         // variable reached that way is a chain through the wrong pointer
@@ -411,6 +439,7 @@ final class SpirvEmitter {
         if located && !StageInterface.canCarry(io.type) {
             report(BackendDiagnostics.notExpressible, StageInterface.describe(io.type, io.name, storage == .Input))
         }
+
         let variable = spirvModule.addDeclaration(.Variable, types.pointer(storage, types.of(io.type)), [storage.operand])
         spirvModule.addName(variable, name)
         interfaceIds.append(variable)
@@ -424,6 +453,7 @@ final class SpirvEmitter {
                 default             => { }
             }
         }
+
         return variable
     }
 
@@ -436,6 +466,7 @@ final class SpirvEmitter {
         if let preferred = write ? streamWrites[root] : streamReads[root] {
             return preferred
         }
+
         return write ? streamReads[root] : streamWrites[root]
     }
 
@@ -445,12 +476,14 @@ final class SpirvEmitter {
         guard entryPoint.stage == .Vertex, let output = entryPoint.output else {
             return false
         }
+
         if let semantic = output.semantic {
             let lower = semantic.lowercased()
             if lower != "sv_position" && lower != "position" {
                 return false
             }
         }
+
         return output.type == IrType.Vector(.Float, 4)
     }
 
@@ -476,6 +509,7 @@ final class SpirvEmitter {
                 parameterTypes.append(types.of(parameter.type))
             }
         }
+
         let id = functions[function]!
         spirvModule.addName(id, function.name)
         add(SpirvInstruction(.Function, returnType, id, [SpirvFunctionControl.None.operand, SpirvOperand.id(types.function(returnType, parameterTypes))]))
@@ -486,6 +520,7 @@ final class SpirvEmitter {
             spirvModule.addName(parameterId, parameter.name)
             add(SpirvInstruction(.FunctionParameter, parameterTypes[i], parameterId))
         }
+
         beginBlock(spirvModule.allocateId())
         // Every OpVariable sits at the top of the first block, so the
         // parameter copies and the locals are declared before anything runs.
@@ -501,17 +536,21 @@ final class SpirvEmitter {
                 opaqueParameters[parameter] = parameterIds[i]
                 continue
             }
+
             // A by-reference parameter is a pointer: every access resolves
             // through the caller's storage, which copy-out has to observe.
             if parameter.isByReference {
                 pointers[parameter] = parameterIds[i]
                 continue
             }
+
             copies.append((declareLocal(parameter), parameterIds[i]))
         }
+
         for local in function.locals {
             _ = declareLocal(local)
         }
+
         // Found by scanning the body, as the variable must sit with the
         // locals: one query per function, reused by each trace.
         rayQueryVariable = none
@@ -521,15 +560,18 @@ final class SpirvEmitter {
             spirvModule.addName(query, "_rayQuery")
             rayQueryVariable = query
         }
+
         for (pointer, value) in copies {
             add(SpirvInstruction(.Store, none, none, [SpirvOperand.id(pointer), SpirvOperand.id(value)]))
         }
+
         emitBlock(function.body)
         // A body that runs off its end needs a terminator: a return for a
         // void function; for any other the verifier ruled the path out.
         if !terminated {
             add(SpirvInstruction(function.returnType.isVoid ? .Return : .Unreachable, none, none))
         }
+
         add(SpirvInstruction(.FunctionEnd, none, none))
     }
 
@@ -560,6 +602,7 @@ final class SpirvEmitter {
                 arguments.append(SpirvOperand.id(types.constantNull(input.io.type)))
             }
         }
+
         let target = entryPoint.function
         let returnType = types.of(target.returnType)
         var callOperands: SpirvOperand[>..] = [SpirvOperand.id(functions[target]!)]
@@ -572,8 +615,10 @@ final class SpirvEmitter {
             if let member = output.io.member {
                 value = emit(.CompositeExtract, types.of(output.io.type), [SpirvOperand.id(call), SpirvOperand.literal(member)])
             }
+
             add(SpirvInstruction(.Store, none, none, [SpirvOperand.id(output.variable!), SpirvOperand.id(value)]))
         }
+
         add(SpirvInstruction(.Return, none, none))
         add(SpirvInstruction(.FunctionEnd, none, none))
         // From 1.4 the interface lists every global the call tree
@@ -588,14 +633,17 @@ final class SpirvEmitter {
                     extra.append(global.variable)
                 }
             }
+
             extra.sort()
             interface.append(contentsOf: extra)
         }
+
         spirvModule.addEntryPoint(SpirvEmitter.executionModel(entryPoint.stage), main, "main", interface)
         if entryPoint.stage == .Fragment {
             // Vulkan takes only the upper-left origin.
             spirvModule.addExecutionMode(main, .OriginUpperLeft)
         }
+
         if let size = entryPoint.workgroupSize {
             // GLCompute requires LocalSize; the verifier guarantees one here.
             spirvModule.addExecutionMode(main, .LocalSize, [size.x unchecked as U32, size.y unchecked as U32, size.z unchecked as U32])
@@ -637,6 +685,7 @@ final class SpirvEmitter {
                 }
             }
         }
+
         return false
     }
 
@@ -668,9 +717,11 @@ final class SpirvEmitter {
         for function in ordered {
             functions[function] = spirvModule.allocateId()
         }
+
         for function in ordered {
             emitFunction(function)
         }
+
         // Cleared: the wrapper is the compiler's, and the flag is otherwise
         // the last body's (the entry point's own).
         noContraction = false

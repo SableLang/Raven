@@ -23,31 +23,38 @@ extension SourceNamedTypeSymbol {
             guard let field = member as? SourceFieldSymbol else {
                 continue
             }
+
             if !field.isPermutation {
                 continue
             }
+
             let location = locationOf(field)
             if typeKind != .Shader {
                 add(SemanticDiagnostics.permutationMustBeShaderField, location, [field.name])
                 continue
             }
+
             // isDeclaredReadOnly, not isReadOnly: the marker forces the latter.
             if !field.isDeclaredReadOnly {
                 add(SemanticDiagnostics.permutationMustBeReadOnly, location, [field.name])
             }
+
             // bool for flags, int and uint for counts.
             let special = (field.type as? PrimitiveTypeSymbol)?.specialType
             if !(special?.isCacheKeyType ?? false) {
                 add(SemanticDiagnostics.permutationTypeNotSupported, location, [field.name, field.type.toDisplayString()])
                 continue
             }
+
             var literal = false
             if let initializer = field.declaration.initializer {
                 literal = initializer.value.asLiteralExpression != none
             }
+
             if !literal {
                 add(SemanticDiagnostics.permutationNeedsDefault, location, [field.name])
             }
+
             if let supplied = outerBinder.compilation.permutationValues.value(of: field.name) {
                 if !field.matchesDeclaredType(supplied) {
                     add(SemanticDiagnostics.permutationValueTypeMismatch, location, [field.name, SourceNamedTypeSymbol.suppliedTypeName(supplied), field.type.toDisplayString()])
@@ -70,14 +77,17 @@ extension SourceNamedTypeSymbol {
             guard let slot = member as? SourceFieldSymbol else {
                 continue
             }
+
             if !slot.isCompose {
                 continue
             }
+
             let location = locationOf(slot)
             if typeKind != .Shader {
                 add(SemanticDiagnostics.composeMustBeShaderField, location, [slot.name])
                 continue
             }
+
             // An initializer names the slot's default, so the one shape it can
             // take is a bare identifier.
             if let initializer = slot.declaration.initializer {
@@ -85,34 +95,42 @@ extension SourceNamedTypeSymbol {
                     add(SemanticDiagnostics.composeDefaultMustBeShaderName, location, [slot.name])
                 }
             }
+
             // The slot's type is a protocol: a shader is written against a
             // feature rather than a particular implementation.
             guard let proto = slot.type as? NamedTypeSymbol else {
                 if !slot.type.isErrorType {
                     add(SemanticDiagnostics.composeMustBeProtocolTyped, location, [slot.name, slot.type.toDisplayString()])
                 }
+
                 continue
             }
+
             if proto.typeKind != .Protocol {
                 if !slot.type.isErrorType {
                     add(SemanticDiagnostics.composeMustBeProtocolTyped, location, [slot.name, slot.type.toDisplayString()])
                 }
+
                 continue
             }
+
             // The compilation's binding, then the slot's default: the order
             // composedType resolves them in.
             guard let boundName = outerBinder.compilation.composeBindings.resolve(name, slot.name) ?? slot.defaultComposition else {
                 add(SemanticDiagnostics.composeNotBound, location, [slot.name, proto.toDisplayString()])
                 continue
             }
+
             guard let bound = slot.composedType else {
                 add(SemanticDiagnostics.composeBindingNotFound, location, [slot.name, boundName])
                 continue
             }
+
             if bound.typeKind != .Shader {
                 add(SemanticDiagnostics.composeBindingMustBeShader, location, [slot.name, bound.name, bound.typeKind.name])
                 continue
             }
+
             if !SourceNamedTypeSymbol.implements(bound, proto) {
                 add(SemanticDiagnostics.composeBindingDoesNotImplement, location, [slot.name, bound.name, proto.toDisplayString()])
             }
@@ -127,8 +145,10 @@ extension SourceNamedTypeSymbol {
                     return true
                 }
             }
+
             current = type.baseType
         }
+
         return false
     }
 
@@ -137,19 +157,23 @@ extension SourceNamedTypeSymbol {
             guard let parameter = member as? SourceValueParameterSymbol else {
                 continue
             }
+
             let location = locationOf(parameter)
             if typeKind != .Shader {
                 add(SemanticDiagnostics.valueParameterMustBeOnShader, location, [parameter.name])
                 continue
             }
+
             // A cache key, as a permutation key is: the same predicate.
             let special = (parameter.type as? PrimitiveTypeSymbol)?.specialType
             if !(special?.isCacheKeyType ?? false) {
                 if !parameter.type.isErrorType {
                     add(SemanticDiagnostics.valueParameterTypeNotSupported, location, [parameter.name, parameter.type.toDisplayString()])
                 }
+
                 continue
             }
+
             let values = outerBinder.compilation.permutationValues
             guard let supplied = values.value(of: "\(name).\(parameter.name)") ?? values.value(of: parameter.name) else {
                 // No default to fall back on: a value parameter is part of the
@@ -157,6 +181,7 @@ extension SourceNamedTypeSymbol {
                 add(SemanticDiagnostics.valueParameterNotSupplied, location, [parameter.name, name])
                 continue
             }
+
             if !parameter.matchesDeclaredType(supplied) {
                 add(SemanticDiagnostics.valueParameterTypeMismatch, location, [parameter.name, SourceNamedTypeSymbol.suppliedTypeName(supplied), parameter.type.toDisplayString()])
             }
@@ -168,14 +193,17 @@ extension SourceNamedTypeSymbol {
             guard let stream = member as? SourceFieldSymbol else {
                 continue
             }
+
             if !stream.isStream {
                 continue
             }
+
             let location = locationOf(stream)
             if typeKind != .Shader {
                 add(SemanticDiagnostics.streamMustBeShaderField, location, [stream.name])
                 continue
             }
+
             var conflict: String? = none
             if stream.isPermutation {
                 conflict = "a [Permutation] key"
@@ -184,13 +212,16 @@ extension SourceNamedTypeSymbol {
             } else if stream.isConst {
                 conflict = "const"
             }
+
             if let what = conflict {
                 add(SemanticDiagnostics.streamCannotBeConstant, location, [stream.name, what])
                 continue
             }
+
             if stream.declaration.initializer != none {
                 add(SemanticDiagnostics.streamCannotHaveInitializer, location, [stream.name])
             }
+
             // Vulkan has no boolean interface type, and an aggregate would need
             // a location per leaf.
             if !SourceNamedTypeSymbol.isStageInterfaceType(stream.type) && !stream.type.isErrorType {
@@ -204,14 +235,17 @@ extension SourceNamedTypeSymbol {
             guard let shared = member as? SourceFieldSymbol else {
                 continue
             }
+
             if !shared.isGroupShared {
                 continue
             }
+
             let location = locationOf(shared)
             if typeKind != .Shader {
                 add(SemanticDiagnostics.groupSharedMustBeShaderField, location, [shared.name])
                 continue
             }
+
             var conflict: String? = none
             if shared.isPermutation {
                 conflict = "a [Permutation] key"
@@ -222,16 +256,20 @@ extension SourceNamedTypeSymbol {
             } else if shared.isConst {
                 conflict = "const"
             }
+
             if let what = conflict {
                 add(SemanticDiagnostics.groupSharedConflict, location, [shared.name, what])
                 continue
             }
+
             if shared.isDeclaredReadOnly {
                 add(SemanticDiagnostics.groupSharedCannotBeReadOnly, location, [shared.name])
             }
+
             if shared.declaration.initializer != none {
                 add(SemanticDiagnostics.groupSharedCannotHaveInitializer, location, [shared.name])
             }
+
             // A descriptor is not a value, so there is no Workgroup variable
             // either target could declare for one.
             if shared.type.resourceKind != .None && !shared.type.isErrorType {
@@ -244,6 +282,7 @@ extension SourceNamedTypeSymbol {
         guard let primitive = type as? PrimitiveTypeSymbol else {
             return false
         }
+
         return (primitive.typeKind == .Scalar || primitive.typeKind == .Vector) && primitive.componentSpecialType != .Bool
     }
 
@@ -253,25 +292,30 @@ extension SourceNamedTypeSymbol {
                 if !DeclarationFacts.hasInterpolation(field.attributeLists) {
                     continue
                 }
+
                 var notAVarying: String? = none
                 if !(field.isStream && typeKind == .Shader) {
                     notAVarying = field.isStream ? "a stream is only interpolated on a shader" : "it is not a stream field"
                 }
+
                 reportInterpolation(field.attributeLists, field.name, field.type, locationOf(field), notAVarying)
             } else if let method = member as? SourceMethodSymbol {
                 for parameter in method.parameters {
                     guard let source = parameter as? SourceParameterSymbol else {
                         continue
                     }
+
                     if !DeclarationFacts.hasInterpolation(source.attributeLists) {
                         continue
                     }
+
                     let notAVarying: String? = match method.stage {
                         case .Fragment => none
                         case .None     => "it is not a parameter of an entry point"
                         case .Vertex   => "a vertex stage's parameters are vertex attributes, read from a buffer rather than interpolated — qualify the stream it writes instead"
                         default        => "a \(method.stage.name) stage's parameters do not come through the rasteriser"
                     }
+
                     reportInterpolation(source.attributeLists, source.name, source.type, locationOf(source), notAVarying)
                 }
             }
@@ -283,11 +327,13 @@ extension SourceNamedTypeSymbol {
             add(SemanticDiagnostics.interpolationOnNonVarying, location, [name, reason])
             return
         }
+
         let (mode, written) = DeclarationFacts.interpolation(attributeLists)
         guard let given = mode else {
             add(SemanticDiagnostics.interpolationNotRecognised, location, [written ?? "", DeclarationFacts.interpolationModeNamesText])
             return
         }
+
         // An integer varying is always flat (StageInterface.MustBeFlat), so
         // anything else would be silently overruled.
         if given != .Flat && SourceNamedTypeSymbol.isIntegerVarying(type) {
@@ -299,6 +345,7 @@ extension SourceNamedTypeSymbol {
         guard let primitive = type as? PrimitiveTypeSymbol else {
             return false
         }
+
         return (primitive.typeKind == .Scalar || primitive.typeKind == .Vector) && (primitive.componentSpecialType == .Int || primitive.componentSpecialType == .UInt)
     }
 
@@ -307,6 +354,7 @@ extension SourceNamedTypeSymbol {
             guard let field = member as? SourceFieldSymbol else {
                 continue
             }
+
             let markers = DeclarationFacts.resourceSets(field.attributeLists)
             let location = locationOf(field)
             reportImageFormatIssues(field, location)
@@ -314,12 +362,15 @@ extension SourceNamedTypeSymbol {
                 reportPushConstantIssues(field, markers, location)
                 continue
             }
+
             if markers.isEmpty {
                 continue
             }
+
             if markers.count > 1 {
                 add(SemanticDiagnostics.resourceSetConflict, location, [field.name, markers[0].0, markers[1].0])
             }
+
             if field.resourceKind == .None {
                 add(SemanticDiagnostics.resourceSetOnNonBinding, location, [field.name, markers[0].0])
             }
@@ -331,9 +382,11 @@ extension SourceNamedTypeSymbol {
             guard let field = member as? SourceFieldSymbol else {
                 continue
             }
+
             if !field.isBinding || field.type.isErrorType {
                 continue
             }
+
             if SourceNamedTypeSymbol.containsBoolean(field.type, 0) {
                 add(SemanticDiagnostics.bindingCannotBeBoolean, locationOf(field), [field.name, field.type.toDisplayString()])
             }
@@ -344,18 +397,22 @@ extension SourceNamedTypeSymbol {
         if depth > 16 {
             return false
         }
+
         if let primitive = type as? PrimitiveTypeSymbol {
             return primitive.componentSpecialType == .Bool
         }
+
         if let array = type as? ArrayTypeSymbol {
             return containsBoolean(array.elementType, depth + 1)
         }
+
         // A resource is opaque and a shader or protocol is not a value: only a
         // struct has members that reach the block.
         if let structure = type as? NamedTypeSymbol {
             if structure.typeKind != .Struct {
                 return false
             }
+
             for member in structure.getMembers() {
                 if let field = member as? FieldSymbol {
                     if !field.isStatic && !field.type.isErrorType && containsBoolean(field.type, depth + 1) {
@@ -364,6 +421,7 @@ extension SourceNamedTypeSymbol {
                 }
             }
         }
+
         return false
     }
 
@@ -373,19 +431,23 @@ extension SourceNamedTypeSymbol {
         if typeKind != .Struct {
             return
         }
+
         for field in SourceNamedTypeSymbol.layoutStorage(self) {
             if field.type.isErrorType {
                 continue
             }
+
             var route: String[>..] = [SourceNamedTypeSymbol.step(self, field)]
             var visited = Set<NamedTypeSymbol>()
             if !closesOn(field.type, &route, &visited) {
                 continue
             }
+
             var location = outerBinder.location(declaration.identifier)
             if let syntax = field.declaringSyntax {
                 location = outerBinder.location(syntax)
             }
+
             add(SemanticDiagnostics.recursiveStructLayout, location, [toDisplayString(), route.joined(separator: " → ")])
         }
     }
@@ -398,19 +460,23 @@ extension SourceNamedTypeSymbol {
         if let array = type as? ArrayTypeSymbol {
             return closesOn(array.elementType, &route, &visited)
         }
+
         if let tuple = type as? TupleTypeSymbol {
             for element in tuple.elementTypes {
                 if closesOn(element, &route, &visited) {
                     return true
                 }
             }
+
             return false
         }
+
         if let named = type as? NamedTypeSymbol {
             if named.typeKind == .Struct {
                 return closesOnStruct(named, &route, &visited)
             }
         }
+
         return false
     }
 
@@ -419,19 +485,24 @@ extension SourceNamedTypeSymbol {
         if definition === self {
             return true
         }
+
         if !visited.insert(definition) {
             return false
         }
+
         for field in SourceNamedTypeSymbol.layoutStorage(named) {
             if field.type.isErrorType {
                 continue
             }
+
             route.append(SourceNamedTypeSymbol.step(named, field))
             if closesOn(field.type, &route, &visited) {
                 return true
             }
+
             _ = route.removeLast()
         }
+
         return false
     }
 
@@ -446,12 +517,15 @@ extension SourceNamedTypeSymbol {
             if !seen.insert(base) {
                 break
             }
+
             if base.isErrorType || base.typeKind == .Protocol {
                 break
             }
+
             chain.append(base)
             current = base.baseType
         }
+
         chain.reverse()
         chain.append(type)
         var fields: FieldSymbol[>..] = []
@@ -464,6 +538,7 @@ extension SourceNamedTypeSymbol {
                 }
             }
         }
+
         return fields
     }
 
@@ -472,16 +547,20 @@ extension SourceNamedTypeSymbol {
             if DeclarationFacts.hasFormat(field.attributeLists) {
                 add(SemanticDiagnostics.formatOnNonImage, location, [field.name])
             }
+
             return
         }
+
         guard let declared = DeclarationFacts.imageFormat(field.attributeLists) else {
             add(SemanticDiagnostics.storageImageNeedsFormat, location, [field.name, ImageFormats.names])
             return
         }
+
         guard let format = ImageFormats.lookup(declared) else {
             add(SemanticDiagnostics.storageImageFormatMismatch, location, [field.name, declared, "is not a format Raven admits. One of: \(ImageFormats.names)"])
             return
         }
+
         let texel = ImageFormats.elementType(format)
         if !texel.equals(image.elementType) {
             add(SemanticDiagnostics.storageImageFormatMismatch, location, [field.name, declared, "is read as '\(texel.toDisplayString())' rather than the '\(image.elementType.toDisplayString())' it is declared with"])
@@ -492,10 +571,12 @@ extension SourceNamedTypeSymbol {
         if !markers.isEmpty {
             add(SemanticDiagnostics.pushConstantHasNoSet, location, [field.name, markers[0].0])
         }
+
         if !field.isBinding {
             add(SemanticDiagnostics.resourceSetOnNonBinding, location, [field.name, "PushConstant"])
             return
         }
+
         let kind = field.resourceKind
         if kind != .None && kind != .Uniform {
             add(SemanticDiagnostics.pushConstantMustBeAValue, location, [field.name, field.type.toDisplayString()])
@@ -508,9 +589,11 @@ extension SourceNamedTypeSymbol {
             guard let syntax = member.declaringSyntax else {
                 continue
             }
+
             guard let declared = MemberDeclarationSyntax.cast(syntax) else {
                 continue
             }
+
             var allowed: RavenKind[>..] = []
             var description: String? = none
             if member is FieldSymbol {
@@ -530,10 +613,12 @@ extension SourceNamedTypeSymbol {
                 allowed = [.StaticKeyword, .OverrideKeyword]
                 description = "property"
             }
+
             // A nested type reports its own modifiers when its own checks run.
             if let what = description {
                 reportUselessModifiers(declared.modifiers, allowed, what, member.name, syntax)
             }
+
             if let method = member as? MethodSymbol {
                 reportParameterDirectionIssues(method)
             }
@@ -545,18 +630,22 @@ extension SourceNamedTypeSymbol {
             if parameter.refKind != .InOut {
                 continue
             }
+
             var location = SourceLocation.nowhere
             if let syntax = parameter.declaringSyntax {
                 location = outerBinder.location(syntax)
             } else if let syntax = method.declaringSyntax {
                 location = outerBinder.location(syntax)
             }
+
             if parameter.hasDefaultValue {
                 add(SemanticDiagnostics.inOutCannotHaveDefault, location, [parameter.name])
             }
+
             if method.methodKind == .Operator {
                 add(SemanticDiagnostics.inOutOnOperator, location, [parameter.name, method.name])
             }
+
             if method.stage != .None {
                 add(SemanticDiagnostics.inOutOnEntryPoint, location, [parameter.name, method.name])
             }
@@ -569,14 +658,17 @@ extension SourceNamedTypeSymbol {
             if member is NamedTypeSymbol {
                 continue
             }
+
             if let syntax = member.declaringSyntax {
                 if let declared = MemberDeclarationSyntax.cast(syntax) {
                     reportUnknownAttributes(declared.attributeLists)
                 }
             }
+
             guard let method = member as? MethodSymbol else {
                 continue
             }
+
             for parameter in method.parameters {
                 if let syntax = parameter.declaringSyntax {
                     if let declared = ParameterSyntax.cast(syntax) {
@@ -601,6 +693,7 @@ extension SourceNamedTypeSymbol {
             guard let kind = modifier.ravenKind else {
                 continue
             }
+
             if !allowed.contains(kind) {
                 add(SemanticDiagnostics.modifierHasNoEffect, outerBinder.location(syntax), [SyntaxFacts.text(of: kind), description, memberName])
             }
@@ -627,6 +720,7 @@ extension SourceNamedTypeSymbol {
                     continue
                 }
             }
+
             // A resource binds to the pipeline, so it is only shader state.
             if let field = member as? FieldSymbol {
                 if field.type.resourceKind != .None && typeKind != .Shader {
@@ -635,26 +729,32 @@ extension SourceNamedTypeSymbol {
                     continue
                 }
             }
+
             guard let method = member as? MethodSymbol else {
                 continue
             }
+
             if method.stage == .None {
                 continue
             }
+
             let location = locationOf(method)
             if typeKind != .Shader {
                 add(SemanticDiagnostics.stageAttributeOutsideShader, location, ["\(method.stage)Shader"])
                 continue
             }
+
             if method.arity > 0 {
                 add(SemanticDiagnostics.entryPointCannotBeGeneric, location, [method.name])
             }
+
             reportWorkgroupSizeIssues(method, location)
             if method.stage == .Compute {
                 reportComputeInterfaceIssues(method, location)
             } else {
                 reportStageBuiltInIssues(method)
             }
+
             if stages.contains(method.stage) {
                 add(SemanticDiagnostics.duplicateEntryPoint, location, [name, "\(method.stage)"])
             } else {
@@ -669,12 +769,15 @@ extension SourceNamedTypeSymbol {
             if size != none {
                 add(SemanticDiagnostics.workgroupSizeOnGraphicsStage, location, [method.name, method.stage.name])
             }
+
             return
         }
+
         guard let given = size else {
             add(SemanticDiagnostics.computeNeedsWorkgroupSize, location, [method.name])
             return
         }
+
         if given.isInvalid {
             add(SemanticDiagnostics.workgroupSizeNotValid, location, [method.name])
         }
@@ -685,6 +788,7 @@ extension SourceNamedTypeSymbol {
             guard let builtIn = StageBuiltIns.of(parameter.semanticName, method.stage) else {
                 continue
             }
+
             if !parameter.type.isErrorType && !(parameter.type === builtIn.type) {
                 add(SemanticDiagnostics.computeSemanticTypeMismatch, locationOf(parameter), [builtIn.semantic, builtIn.type.toDisplayString(), parameter.name, parameter.type.toDisplayString()])
             }
@@ -695,19 +799,23 @@ extension SourceNamedTypeSymbol {
         if !(method.returnType === BuiltInTypes.void) && !method.returnType.isErrorType {
             add(SemanticDiagnostics.computeHasNoStageInterface, location, ["A return type of '\(method.returnType.toDisplayString())'", method.name, "framebuffer to write it to; write the result to a resource instead"])
         }
+
         for parameter in method.parameters {
             var parameterLocation = location
             if let syntax = parameter.declaringSyntax {
                 parameterLocation = outerBinder.location(syntax)
             }
+
             guard let semantic = parameter.semanticName else {
                 add(SemanticDiagnostics.computeHasNoStageInterface, parameterLocation, ["The parameter '\(parameter.name)'", method.name, "vertex attributes to feed it; mark it with a dispatch built-in (\(StageBuiltIns.names(.Compute)))"])
                 continue
             }
+
             guard let builtIn = StageBuiltIns.of(semantic, .Compute) else {
                 add(SemanticDiagnostics.unknownComputeSemantic, parameterLocation, [semantic, StageBuiltIns.names(.Compute)])
                 continue
             }
+
             // An error type was already reported as unresolved.
             if !parameter.type.isErrorType && !(parameter.type === builtIn.type) {
                 add(SemanticDiagnostics.computeSemanticTypeMismatch, parameterLocation, [semantic, builtIn.type.toDisplayString(), parameter.name, parameter.type.toDisplayString()])

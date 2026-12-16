@@ -83,16 +83,19 @@ public final class Lowerer {
     let compilation: Compilation
     let diagnostics: DiagnosticBag
     var globals: [FieldSymbol: IrVariable] = [:]
+
     // Which field each global was made for: the way back C# took by
     // searching `globals`.
     var globalFields: [IrVariable: FieldSymbol] = [:]
     let irModule: IrModule
     var structs: [NamedTypeSymbol: IrStructType] = [:]
+
     // The lowered shader of each shader type, so a compose slot's
     // implementation is found.
     var shaders: [NamedTypeSymbol: IrShader] = [:]
     var tuples: [TupleTypeSymbol: IrStructType] = [:]
     var typeCache: [TypeSymbol: IrType] = [:]
+
     // The structs whose name is their identity: tuples and instantiations.
     var structuralStructs: Set<IrStructType> = Set<IrStructType>()
     var currentBlock: IrBlock = IrBlock()
@@ -101,8 +104,10 @@ public final class Lowerer {
     var monomorphiser: Monomorphiser? = none
     var instantiationNames: [ConstructedNamedTypeSymbol: String] = [:]
     var instantiationNamesUsed: Set<String> = Set<String>()
+
     // The substitution in force while an instantiation's bodies are lowered.
     var substitution: TypeMap? = none
+
     // The type a body is emitted for, when that is not the type that
     // declared it: an inherited copy, an instantiation.
     var currentSelfType: NamedTypeSymbol? = none
@@ -113,12 +118,14 @@ public final class Lowerer {
     var shells: [FunctionKey: FunctionShell] = [:]
     var inherited: [InheritedKey: IrFunction] = [:]
     var inheritedShells: [InheritedKey: FunctionShell] = [:]
+
     // Where each function's first discard, barrier and derivative-implied
     // sample were written: whether a stage may have one is known only once
     // every body is lowered, and one function is one mistake however often.
     var discards: [IrFunction: SyntaxNode] = [:]
     var barriers: [IrFunction: SyntaxNode] = [:]
     var implicitSamples: [IrFunction: SyntaxNode] = [:]
+
     // What linking a referenced library brings (Lowerer+Linking.sb).
     var importedFunctionNames: [IrFunction: String] = [:]
     var importedFunctions: Set<IrFunction> = Set<IrFunction>()
@@ -151,9 +158,11 @@ public final class Lowerer {
             if let parameter = selfParameter {
                 return IrPlace(parameter)
             }
+
             if let local = selfLocal {
                 return IrPlace(local)
             }
+
             return none
         }
     }
@@ -178,6 +187,7 @@ public final class Lowerer {
                 irModule.add(structType)
             }
         }
+
         // An instantiation's shell beside them, as a body may name
         // `Box<float4>` before its fields are filled.
         for instantiation in instantiations {
@@ -188,6 +198,7 @@ public final class Lowerer {
                 irModule.add(structType)
             }
         }
+
         // Fields before any body, as a field access lowers to an index into
         // them; apart from the shells, as a field's type can reach another
         // struct.
@@ -196,17 +207,20 @@ public final class Lowerer {
                 declareStructFields(type)
             }
         }
+
         for instantiation in instantiations {
             if let constructed = instantiation.type {
                 declareStructFields(constructed)
             }
         }
+
         // Function shells, as a body can call a function declared later.
         for type in types {
             if type.typeKind == .Shader || type.typeKind == .Struct {
                 declareMemberFunctions(type)
             }
         }
+
         // After every type's own members: an inherited copy's name is made
         // unique against them, and a call in one may reach any of them.
         for type in types {
@@ -214,14 +228,17 @@ public final class Lowerer {
                 declareInheritedFunctions(type)
             }
         }
+
         for instantiation in instantiations {
             declareInstantiation(instantiation)
         }
+
         // The libraries' functions after the compilation's own shells, so a
         // name a source declaration uses keeps it and the library's gives way.
         if let link = link {
             link.linkFunctions()
         }
+
         // Storage before code, over every shader: a body may read a global of
         // a shader it composes, wherever that is.
         for type in types {
@@ -231,14 +248,17 @@ public final class Lowerer {
                 lowerStruct(type)
             }
         }
+
         for type in types {
             if type.typeKind == .Shader {
                 lowerShaderBodies(type)
             }
         }
+
         for instantiation in instantiations {
             lowerInstantiation(instantiation)
         }
+
         // After every shader exists, as a slot's implementation may come
         // later in the file; inheritance first, so a composed shader brings
         // what it inherits too.
@@ -272,13 +292,16 @@ public final class Lowerer {
         if type.typeKind != .Shader || !merged.insert(type) {
             return
         }
+
         for member in type.getMembers() {
             guard let field = member as? FieldSymbol, field.isCompose else {
                 continue
             }
+
             guard let bound = field.composedType, bound.typeKind == .Shader else {
                 continue
             }
+
             mergeComposed(bound, &merged)
             if let shader = shaders[type], let source = shaders[bound] {
                 Lowerer.mergeInterface(shader, source, true)
@@ -296,10 +319,12 @@ public final class Lowerer {
             _ = present.insert(binding.variable)
             slots[binding.kind] = (slots[binding.kind] ?? 0) + 1
         }
+
         for binding in source.bindings {
             if !present.insert(binding.variable) {
                 continue
             }
+
             let slot = slots[binding.kind] ?? 0
             slots[binding.kind] = slot + 1
             // A composed contribution is named for the shader that declares
@@ -311,16 +336,19 @@ public final class Lowerer {
             let name = qualify && !binding.isShared ? "\(source.name).\(binding.name)" : binding.name
             target.add(IrBinding(binding.variable, binding.kind, slot, binding.semantic, resourceSet: binding.resourceSet, name: name, writable: binding.isWritable, defaultValue: binding.defaultValue, shared: binding.isShared, materialIndex: binding.isMaterialIndex, dynamicOffset: binding.isDynamicOffset))
         }
+
         // Streams too, appended, so the consumer's own keep their locations.
         var streams = Set<IrVariable>()
         for stream in target.streams {
             _ = streams.insert(stream.variable)
         }
+
         for stream in source.streams {
             if streams.insert(stream.variable) {
                 target.add(stream)
             }
         }
+
         // And the permutations and value parameters, for inheritance only: a
         // derived shader varies by what its base does, but a composed
         // feature's keys stay its own.
@@ -329,15 +357,18 @@ public final class Lowerer {
             for permutation in target.permutations {
                 _ = permutations.insert(permutation.name)
             }
+
             for permutation in source.permutations {
                 if permutations.insert(permutation.name) {
                     target.add(permutation)
                 }
             }
+
             var values = Set<String>()
             for parameter in target.valueParameters {
                 _ = values.insert(parameter.name)
             }
+
             for parameter in source.valueParameters {
                 if values.insert(parameter.name) {
                     target.add(parameter)
@@ -357,10 +388,12 @@ public final class Lowerer {
                 made.seed(type)
             }
         }
+
         made.close()
         if made.overflowed {
             diagnostics.add(LoweringDiagnostics.constructNotSupported, SourceLocation.nowhere, ["A generic instantiation nested deeper than the compiler expands"])
         }
+
         return made.instantiations
     }
 
@@ -370,6 +403,7 @@ public final class Lowerer {
         if let existing = instantiationNames[type] {
             return existing
         }
+
         let name = Lowerer.unique(&instantiationNamesUsed, Lowerer.mangle(flatten(type)))
         instantiationNames[type] = name
         return name
@@ -392,6 +426,7 @@ public final class Lowerer {
                 parts.append(argument.toDisplayString())
             }
         }
+
         return parts.joined(separator: "_")
     }
 
@@ -400,6 +435,7 @@ public final class Lowerer {
         for c in name {
             result += c.isLetter || c.isDigit || c == '_' ? "\(c)" : "_"
         }
+
         return result
     }
 
@@ -414,6 +450,7 @@ public final class Lowerer {
                 declareFunction(mangledName(method), body, method, Lowerer.containerOf(method), none)
             }
         }
+
         substitution = none
         currentSelfType = none
     }
@@ -429,6 +466,7 @@ public final class Lowerer {
                 irModule.add(lowerFunction(mangledName(method), body, method, Lowerer.containerOf(method), none))
             }
         }
+
         substitution = none
         currentSelfType = none
     }
@@ -439,6 +477,7 @@ public final class Lowerer {
         if let made = monomorphiser {
             return made.canonical(member)
         }
+
         return member
     }
 
@@ -448,9 +487,11 @@ public final class Lowerer {
         guard let type = owner else {
             return false
         }
+
         guard let declaring = member.containingSymbol as? NamedTypeSymbol else {
             return false
         }
+
         return !declaring.equals(type)
     }
 
@@ -458,9 +499,11 @@ public final class Lowerer {
         if let container = method.containingSymbol as? NamedTypeSymbol {
             return container
         }
+
         if let substituted = method as? SubstitutedMethodSymbol {
             return substituted.originalDefinition.containingSymbol as? NamedTypeSymbol
         }
+
         return none
     }
 
@@ -486,14 +529,17 @@ public final class Lowerer {
         } else if let field = member as? SubstitutedFieldSymbol {
             definition = field.originalDefinition
         }
+
         guard let list = bodies[definition] else {
             return none
         }
+
         for body in list {
             if body.kind == kind {
                 return body
             }
         }
+
         return none
     }
 
@@ -516,10 +562,12 @@ public final class Lowerer {
             guard let field = member as? FieldSymbol, field.isBinding else {
                 continue
             }
+
             let irType = lowerType(field.type, field.declaringSyntax)
             if irType.isVoid {
                 continue
             }
+
             let kind = Lowerer.bindingKind(field)
             let slot = slots[kind] ?? 0
             slots[kind] = slot + 1
@@ -537,6 +585,7 @@ public final class Lowerer {
         if field.isPushConstant {
             return .PushConstant
         }
+
         return match field.resourceKind {
             case .Texture               => IrBindingKind.Texture
             case .Sampler               => IrBindingKind.Sampler
@@ -562,6 +611,7 @@ public final class Lowerer {
             guard let method = member as? MethodSymbol, method.stage != .None else {
                 continue
             }
+
             if let entry = functions[FunctionKey(method, .Method)] {
                 shader.add(Lowerer.buildEntryPoint(method, entry))
             }
@@ -578,9 +628,11 @@ public final class Lowerer {
                 constants.append(binding.type)
             }
         }
+
         if constants.isEmpty {
             return
         }
+
         let size = ShaderLayout.members(constants, .Std430).1
         if size > guaranteed {
             diagnostics.add(LoweringDiagnostics.pushConstantsOverGuaranteedSize, locationOf(type.declaringSyntax), [shader.name, "\(size)"])
@@ -594,6 +646,7 @@ public final class Lowerer {
             guard let field = member as? FieldSymbol else {
                 continue
             }
+
             if field.isValueParameter {
                 let irType = lowerType(field.type, field.declaringSyntax)
                 if !irType.isVoid {
@@ -614,10 +667,12 @@ public final class Lowerer {
             guard let field = member as? FieldSymbol, field.isStream, !field.isConst, !field.isCompose else {
                 continue
             }
+
             let irType = lowerType(field.type, field.declaringSyntax)
             if irType.isVoid {
                 continue
             }
+
             let variable = IrVariable(field.name, irType, .Global)
             addGlobal(field, variable)
             shader.add(IrStream(variable, field.interpolation))
@@ -630,10 +685,12 @@ public final class Lowerer {
             guard let field = member as? FieldSymbol, field.isGroupShared, !field.isConst, !field.isCompose else {
                 continue
             }
+
             let irType = lowerType(field.type, field.declaringSyntax)
             if irType.isVoid {
                 continue
             }
+
             let variable = IrVariable(field.name, irType, .Global)
             addGlobal(field, variable)
             shader.add(IrSharedVariable(variable))
@@ -645,6 +702,7 @@ public final class Lowerer {
         for (i, parameter) in method.parameters.enumerated() {
             inputs.append(IrStageIo(parameter.name, entry.parameters[i].type, parameter.semanticName, interpolation: parameter.interpolation))
         }
+
         // Only on the stage that has workgroups: a size the binder warned
         // about (RVN2106) is dropped.
         let workgroupSize = method.stage == .Compute ? method.workgroupSize : none
@@ -657,13 +715,16 @@ public final class Lowerer {
         if entry.returnType.isVoid {
             return []
         }
+
         guard method.stage == .Fragment, let targets = entry.returnType.structType else {
             return [IrStageIo("result", entry.returnType, method.semanticName)]
         }
+
         var outputs: IrStageIo[>..] = []
         for (index, field) in targets.fields.enumerated() {
             outputs.append(IrStageIo(field.name, field.type, "SV_Target\(index)", member: index))
         }
+
         return outputs
     }
 
@@ -676,16 +737,20 @@ public final class Lowerer {
             guard let field = member as? FieldSymbol, !field.isConst, !field.isCompose else {
                 continue
             }
+
             guard let variable = globals[field], let body = findBody(field, .FieldInitializer) else {
                 continue
             }
+
             // The initialiser's body is `return <expression>`.
             guard let expression = Lowerer.singleReturnValue(body) else {
                 continue
             }
+
             let value = lowerExpression(expression)
             emit(.Store(IrStoreInstruction(IrPlace(variable), value)))
         }
+
         endFunction()
         shader.initializer.add(contentsOf: initializer.body.statements)
     }
@@ -695,9 +760,11 @@ public final class Lowerer {
         if statements.count != 1 {
             return none
         }
+
         if let returned = statements[0] as? BoundReturnStatement {
             return returned.expression
         }
+
         return none
     }
 
@@ -713,6 +780,7 @@ public final class Lowerer {
                 fields.append(IrField(field.name, irType))
             }
         }
+
         structs[type]!.setFields(fields)
     }
 
@@ -735,6 +803,7 @@ public final class Lowerer {
                 if !method.typeParameters.isEmpty {
                     continue
                 }
+
                 let kind = method.methodKind
                 if kind == .Ordinary || kind == .Constructor || kind == .Operator {
                     let bodyKind = method.isConstructor ? BoundBodyKind.Constructor : BoundBodyKind.Method
@@ -742,8 +811,10 @@ public final class Lowerer {
                         if report {
                             diagnostics.add(LoweringDiagnostics.missingBody, locationOf(method.declaringSyntax), [method.toDisplayString()])
                         }
+
                         continue
                     }
+
                     result.append(MemberBody(name: Lowerer.unique(&used, functionName(type, method)), member: method, body: body))
                 } else if report {
                     diagnostics.add(LoweringDiagnostics.constructNotSupported, locationOf(method.declaringSyntax), ["A \(Lowerer.describe(kind)) declaration"])
@@ -752,11 +823,13 @@ public final class Lowerer {
                 if let getter = findBody(property, .PropertyGetter) {
                     result.append(MemberBody(name: Lowerer.unique(&used, "get_" + property.name), member: property, body: getter))
                 }
+
                 if let setter = findBody(property, .PropertySetter) {
                     result.append(MemberBody(name: Lowerer.unique(&used, "set_" + property.name), member: property, body: setter))
                 }
             }
         }
+
         return result
     }
 
@@ -772,9 +845,11 @@ public final class Lowerer {
         if currentSelfType == none {
             currentSelfType = type
         }
+
         for entry in memberBodies(type, true) {
             add(lowerFunction(entry.name, entry.body, entry.member, type, Lowerer.selfTypeFor(entry.body, selfType)))
         }
+
         currentSelfType = previous
     }
 
@@ -786,9 +861,11 @@ public final class Lowerer {
                 return none
             }
         }
+
         if body.member.isStatic {
             return none
         }
+
         return selfType
     }
 
@@ -800,9 +877,11 @@ public final class Lowerer {
         if currentSelfType == none {
             currentSelfType = type
         }
+
         for entry in memberBodies(type, false) {
             declareFunction(entry.name, entry.body, entry.member, type, Lowerer.selfTypeFor(entry.body, selfType))
         }
+
         currentSelfType = previous
     }
 
@@ -818,6 +897,7 @@ public final class Lowerer {
         if declaration == none {
             declaration = body.member as? MethodSymbol
         }
+
         let made = IrFunction(name, returnType)
         made.noContraction = declaration?.noContraction ?? false
         var shellSelfParameter: IrVariable? = none
@@ -830,11 +910,13 @@ public final class Lowerer {
                 shellSelfParameter = made.addParameter("self", .Struct(receiver))
             }
         }
+
         var parameters: ShellParameter[>..] = []
         for parameter in body.parameters {
             let parameterType = lowerType(parameter.type, parameter.declaringSyntax)
             parameters.append(ShellParameter(symbol: parameter, variable: made.addParameter(parameter.name, parameterType, byReference: parameter.refKind == .InOut)))
         }
+
         let shell = FunctionShell(function: made, selfParameter: shellSelfParameter, selfLocal: shellSelfLocal, parameters: parameters)
         // A copy for a type that did not declare the member is keyed by the
         // pair, as the member alone names the base's own function.
@@ -844,6 +926,7 @@ public final class Lowerer {
             inheritedShells[key] = shell
             return
         }
+
         let key = FunctionKey(canonical(member), body.kind)
         functions[key] = made
         shells[key] = shell
@@ -860,10 +943,12 @@ public final class Lowerer {
         for parameter in shell.parameters {
             variables[parameter.symbol] = parameter.variable
         }
+
         lowerStatement(body.body)
         if constructsSelf {
             emit(IrStatement.Return(load(selfPlace!)))
         }
+
         endFunction()
         return lowered
     }
@@ -895,11 +980,13 @@ public final class Lowerer {
         if method.isConstructor {
             return "\(typeName).init"
         }
+
         if method.methodKind != .Operator {
             // Qualified when the type inherits: a derived type's override and
             // the base member it replaces are two functions.
             return instantiation == none && Lowerer.baseChain(type).isEmpty ? method.name : "\(typeName)_\(method.name)"
         }
+
         let symbol = method.name.hasPrefix("operator") ? method.name.slice(from: 8, to: method.name.count) : method.name
         return "\(typeName)_\(Lowerer.operatorWord(symbol))"
     }
@@ -940,6 +1027,7 @@ public final class Lowerer {
             candidate = "\(name)#\(suffix)"
             suffix += 1
         }
+
         return candidate
     }
 
@@ -993,6 +1081,7 @@ public final class Lowerer {
         guard let node = syntax else {
             return SourceLocation.nowhere
         }
+
         return compilation.location(of: node)
     }
 

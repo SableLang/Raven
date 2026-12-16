@@ -22,10 +22,12 @@ extension Lowerer {
             if shader.sharedVariables.isEmpty {
                 continue
             }
+
             var declared = Set<IrVariable>()
             for shared in shader.sharedVariables {
                 _ = declared.insert(shared.variable)
             }
+
             for entryPoint in shader.entryPoints {
                 var touched = Set<IrVariable>()
                 for reached in CallGraph.reachable(entryPoint.function) {
@@ -37,11 +39,13 @@ extension Lowerer {
                         }
                     }
                 }
+
                 // Declaration order, as the author wrote them.
                 entryPoint.setSharedVariables(shader.sharedVariables.filter({ touched.contains($0.variable) }))
                 if entryPoint.stage == .Compute {
                     continue
                 }
+
                 for shared in entryPoint.sharedVariables {
                     diagnostics.add(LoweringDiagnostics.workgroupStorageOutsideCompute, locationOf(syntaxOf(shared.variable)), ["the group-shared variable '\(shared.name)'", entryPoint.stage.name, entryPoint.function.name])
                 }
@@ -57,10 +61,12 @@ extension Lowerer {
                 if entryPoint.stage == .Compute {
                     continue
                 }
+
                 for reached in CallGraph.reachable(entryPoint.function) {
                     if !Lowerer.containsIntrinsic(reached.body, [.ControlBarrier, .MemoryBarrierShared]) || !said.insert(reached) {
                         continue
                     }
+
                     diagnostics.add(LoweringDiagnostics.workgroupStorageOutsideCompute, locationOf(barriers[reached]), ["a barrier", entryPoint.stage.name, entryPoint.function.name])
                 }
             }
@@ -77,10 +83,12 @@ extension Lowerer {
                 if entryPoint.stage == .Fragment {
                     continue
                 }
+
                 for reached in CallGraph.reachable(entryPoint.function) {
                     if !Lowerer.containsIntrinsic(reached.body, [.SampleTexture, .SampleTextureCompare]) || !said.insert(reached) {
                         continue
                     }
+
                     diagnostics.add(LoweringDiagnostics.implicitLodOutsideFragmentStage, locationOf(implicitSamples[reached]), [entryPoint.stage.name, entryPoint.function.name])
                 }
             }
@@ -95,6 +103,7 @@ extension Lowerer {
                 }
             }
         }
+
         return false
     }
 
@@ -106,10 +115,12 @@ extension Lowerer {
             if shader.streams.isEmpty {
                 continue
             }
+
             var streams = Set<IrVariable>()
             for stream in shader.streams {
                 _ = streams.insert(stream.variable)
             }
+
             // Every stage's answer first: whether anything reads a stream is
             // the shader's question, not one stage's.
             var resolved: ResolvedStreams[>..] = []
@@ -125,6 +136,7 @@ extension Lowerer {
                     }
                 }
             }
+
             for entry in resolved {
                 // A stream nothing reads is still written, so it becomes a
                 // private global rather than disappearing.
@@ -132,6 +144,7 @@ extension Lowerer {
                 if Lowerer.hasDownstreamStage(shader, entry.entryPoint.stage) {
                     privates = entry.outputs.filter({ !readSomewhere.contains($0.variable) })
                 }
+
                 entry.entryPoint.setStreams(entry.inputs, entry.outputs.filter({ !privates.contains($0) }), privates)
                 reportUnusableStreams(shader, entry.entryPoint)
                 reportUnconsumedStreams(shader, entry.entryPoint)
@@ -147,9 +160,11 @@ extension Lowerer {
                 if entryPoint.stage != .Fragment || entryPoint.outputs.count < 2 {
                     continue
                 }
+
                 guard let targets = entryPoint.function.returnType.structType else {
                     continue
                 }
+
                 var written = Set<Int>()
                 var wholesale = false
                 for reached in CallGraph.reachable(entryPoint.function) {
@@ -157,11 +172,13 @@ extension Lowerer {
                         guard case .Store(let store) = instruction else {
                             continue
                         }
+
                         // By name, so a linked library's copy of the struct
                         // counts too; the looser match only keeps targets.
                         guard let rooted = store.place.root.type.structType, rooted.name == targets.name else {
                             continue
                         }
+
                         if !store.place.chain.isEmpty, case .Field(let index) = store.place.chain[0] {
                             _ = written.insert(index)
                         } else {
@@ -169,9 +186,11 @@ extension Lowerer {
                         }
                     }
                 }
+
                 if wholesale || written.isEmpty || written.count == entryPoint.outputs.count {
                     continue
                 }
+
                 entryPoint.setOutputs(entryPoint.outputs.filter({ $0.member != none && written.contains($0.member!) }))
             }
         }
@@ -185,6 +204,7 @@ extension Lowerer {
                 if parameters.isEmpty {
                     continue
                 }
+
                 var touched = Set<IrVariable>()
                 for instruction in entryPoint.function.body.instructions() {
                     if let place = instruction.place {
@@ -197,11 +217,13 @@ extension Lowerer {
                         }
                     }
                 }
+
                 // By position: an input is its parameter.
                 var read: Bool[>..] = []
                 for i in 0..<entryPoint.inputs.count {
                     read.append(touched.contains(parameters[i]))
                 }
+
                 entryPoint.setInputsRead(read)
             }
         }
@@ -215,6 +237,7 @@ extension Lowerer {
                 return true
             }
         }
+
         return false
     }
 
@@ -234,6 +257,7 @@ extension Lowerer {
         if entryPoint.stage != .Compute {
             return
         }
+
         var all = entryPoint.streamInputs
         all.append(contentsOf: entryPoint.streamOutputs)
         all.append(contentsOf: entryPoint.privateStreams)
@@ -248,6 +272,7 @@ extension Lowerer {
         if entryPoint.stage != .Fragment {
             return
         }
+
         var all = entryPoint.streamOutputs
         all.append(contentsOf: entryPoint.privateStreams)
         for stream in Lowerer.distinct(all) {
@@ -263,6 +288,7 @@ extension Lowerer {
                 result.append(stream)
             }
         }
+
         return result
     }
 
@@ -274,10 +300,12 @@ extension Lowerer {
                 if entryPoint.stage == .Fragment {
                     continue
                 }
+
                 for reached in CallGraph.reachable(entryPoint.function) {
                     if !reached.discards || !said.insert(reached) {
                         continue
                     }
+
                     diagnostics.add(LoweringDiagnostics.discardOutsideFragmentStage, locationOf(discards[reached]), [entryPoint.stage.name, entryPoint.function.name])
                 }
             }
@@ -316,6 +344,7 @@ final class StreamUses {
         if firstUseIsRead[root] == none {
             firstUseIsRead[root] = isRead
         }
+
         if !isRead {
             _ = written.insert(root)
         }

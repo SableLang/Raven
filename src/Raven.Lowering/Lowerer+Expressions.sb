@@ -29,62 +29,79 @@ extension Lowerer {
         if let literal = expression as? BoundLiteralExpression {
             return constant(type, literal.constantValue)
         }
+
         if let conversion = expression as? BoundConversionExpression {
             return lowerConversion(conversion, type)
         }
+
         if expression is BoundLocalExpression || expression is BoundParameterExpression || expression is BoundFieldExpression || expression is BoundArrayAccessExpression {
             return lowerAccess(expression, type)
         }
+
         if expression is BoundSelfExpression {
             guard let receiver = selfPlace else {
                 reportUnsupported(expression, "'self' as a value outside a struct method")
                 return constant(type, none)
             }
+
             return load(receiver)
         }
+
         if let unary = expression as? BoundUnaryExpression {
             return lowerUnary(unary, type)
         }
+
         if let binary = expression as? BoundBinaryExpression {
             return lowerBinary(binary, type)
         }
+
         if let assignment = expression as? BoundAssignmentExpression {
             return lowerAssignment(assignment)
         }
+
         if let invocation = expression as? BoundInvocationExpression {
             return lowerInvocation(invocation, type)
         }
+
         if let creation = expression as? BoundObjectCreationExpression {
             return lowerObjectCreation(creation, type)
         }
+
         if let property = expression as? BoundPropertyExpression {
             return lowerPropertyGet(property, type)
         }
+
         if let conditional = expression as? BoundConditionalExpression {
             // Only one arm runs when running the other would be unsafe or
             // seen; otherwise a select, which does not branch. As for `&&`.
             if Lowerer.needsGuarding(conditional.whenTrue) || Lowerer.needsGuarding(conditional.whenFalse) {
                 return lowerGuardedConditional(conditional, type)
             }
+
             let condition = lowerExpression(conditional.condition)
             let whenTrue = lowerExpression(conditional.whenTrue)
             let whenFalse = lowerExpression(conditional.whenFalse)
             return emit(type, { .Select(IrSelectInstruction($0, condition, whenTrue, whenFalse)) })
         }
+
         if let tuple = expression as? BoundTupleExpression {
             var elements: IrValue[>..] = []
             for element in tuple.elements {
                 elements.append(lowerExpression(element))
             }
+
             return emit(type, { .Construct(IrConstructInstruction($0, elements)) })
         }
+
         if let collection = expression as? BoundCollectionExpression {
             return lowerCollection(collection, type)
         }
+
         if expression is BoundErrorExpression {
             // The binder reported it.
             return constant(type, none)
         }
+
         reportUnsupported(expression, Lowerer.describe(expression))
         return constant(type, none)
     }
@@ -97,11 +114,13 @@ extension Lowerer {
                 elements.append(lowerExpression(element.expression))
                 continue
             }
+
             let expression = element.expression
             guard let array = expression.type as? ArrayTypeSymbol, let length = array.length else {
                 reportUnsupported(expression, "A spread of an unsized array — the number of elements it contributes is not known, so it")
                 continue
             }
+
             // Lowered once and indexed: the operand may be a call.
             let source = lowerExpression(expression)
             let elementType = lowerType(array.elementType, expression.syntax)
@@ -110,6 +129,7 @@ extension Lowerer {
                 elements.append(emit(elementType, { .Extract(IrExtractInstruction($0, source, [IrAccess.Index(index)])) }))
             }
         }
+
         return emit(type, { .Construct(IrConstructInstruction($0, elements)) })
     }
 
@@ -120,6 +140,7 @@ extension Lowerer {
             _ = lowerCall(invocation)
             return
         }
+
         _ = lowerExpression(expression)
     }
 
@@ -127,9 +148,11 @@ extension Lowerer {
         if expression is BoundRangeExpression {
             return "A range outside a 'for' loop"
         }
+
         if expression is BoundTypeExpression {
             return "A type used as a value"
         }
+
         return "This expression"
     }
 
@@ -142,24 +165,31 @@ extension Lowerer {
             if let variable = variables[local.local] {
                 return IrPlace(variable)
             }
+
             return none
         }
+
         if let parameter = expression as? BoundParameterExpression {
             if let variable = variables[parameter.parameter] {
                 return IrPlace(variable)
             }
+
             return none
         }
+
         if let field = expression as? BoundFieldExpression {
             return tryGetFieldPlace(field)
         }
+
         if let access = expression as? BoundArrayAccessExpression, access.indices.count == 1 {
             guard let target = tryGetPlace(access.receiver) else {
                 return none
             }
+
             let index = lowerExpression(access.indices[0])
             return target.with(.Index(index))
         }
+
         return none
     }
 
@@ -170,19 +200,24 @@ extension Lowerer {
             guard let swizzled = expression.receiver, let place = tryGetPlace(swizzled) else {
                 return none
             }
+
             return place.with(.Swizzle(components))
         }
+
         // A shader's fields are globals: no receiver at run time.
         if let global = globals[field] {
             return IrPlace(global)
         }
+
         guard let structType = structOf(field) else {
             return none
         }
+
         let index = structType.indexOf(field.name)
         if index < 0 {
             return none
         }
+
         var basePlace: IrPlace? = none
         if let receiver = expression.receiver {
             if receiver is BoundSelfExpression, let receiving = selfPlace {
@@ -194,6 +229,7 @@ extension Lowerer {
         } else {
             basePlace = selfPlace
         }
+
         return basePlace?.with(.Field(index))
     }
 
@@ -203,18 +239,22 @@ extension Lowerer {
         guard field is SynthesizedFieldSymbol, let vector = field.containingSymbol as? PrimitiveTypeSymbol, vector.typeKind == .Vector else {
             return none
         }
+
         let name = field.name
         if name.isEmpty {
             return none
         }
+
         let lanes = "xyzw".contains(character: name.at(index: 0)) ? "xyzw" : "rgba"
         var indices: Int[>..] = []
         for c in name {
             guard let index = lanes.indexOf(character: c) else {
                 return none
             }
+
             indices.append(index)
         }
+
         return indices
     }
 
@@ -225,6 +265,7 @@ extension Lowerer {
             if field.isConst, let value = field.constantValue {
                 return constant(type, value)
             }
+
             // `buffer.Length` works on the place: an unsized array cannot be
             // loaded. A sized array's is a constant, taken above.
             if field.name == "Length", let receiver = fieldExpression.receiver, receiver.type is ArrayTypeSymbol || receiver.type is BufferTypeSymbol {
@@ -232,19 +273,24 @@ extension Lowerer {
                     reportUnsupported(receiver, "The length of an array with no storage")
                     return constant(IrType.int, .Int(0))
                 }
+
                 return emit(IrType.int, { .ArrayLength(IrArrayLengthInstruction($0, source)) })
             }
         }
+
         if let place = tryGetPlace(expression) {
             return load(place)
         }
+
         // No storage: the part is read out of the value it is in.
         if let field = expression as? BoundFieldExpression, let receiver = field.receiver, let chain = extractChain(field) {
             return emit(type, { .Extract(IrExtractInstruction($0, self.lowerExpression(receiver), chain)) })
         }
+
         if let access = expression as? BoundArrayAccessExpression {
             return emit(type, { .Extract(IrExtractInstruction($0, self.lowerExpression(access.receiver), [IrAccess.Index(self.lowerExpression(access.indices[0]))])) })
         }
+
         return constant(type, none)
     }
 
@@ -252,12 +298,14 @@ extension Lowerer {
         if let components = Lowerer.swizzle(expression.field) {
             return [IrAccess.Swizzle(components)]
         }
+
         if let structType = structOf(expression.field) {
             let index = structType.indexOf(expression.field.name)
             if index >= 0 {
                 return [IrAccess.Field(index)]
             }
         }
+
         return none
     }
 
@@ -269,11 +317,14 @@ extension Lowerer {
             if let receiving = currentSelfType, Lowerer.redirects(named, receiving) {
                 return structs[receiving]
             }
+
             return structs[named]
         }
+
         if let tuple = field.containingSymbol as? TupleTypeSymbol {
             return tuples[tuple]
         }
+
         return none
     }
 
@@ -285,6 +336,7 @@ extension Lowerer {
                 return true
             }
         }
+
         return isSelfOrBase(declaring, receiving)
     }
 
@@ -296,10 +348,12 @@ extension Lowerer {
         if let value = conversion.operand.constantValue, type.isScalar {
             return constant(type, value)
         }
+
         let operand = lowerExpression(conversion.operand)
         if sourceType == type {
             return operand
         }
+
         var kind: IrConversionKind? = none
         let conversionKind = conversion.conversion.kind
         if conversionKind == .ImplicitSplat {
@@ -307,14 +361,17 @@ extension Lowerer {
         } else if conversionKind == .ImplicitNumeric || conversionKind == .ExplicitNumeric || conversionKind == .ImplicitConstant || conversionKind == .Identity {
             kind = .Numeric
         }
+
         if kind == none {
             reportUnsupported(conversion, "A '\(conversionKind)' conversion")
             return operand
         }
+
         // A scalar widened into a vector or matrix is a broadcast.
         if sourceType.isScalar && (type.kind == .Vector || type.kind == .Matrix) {
             kind = .Splat
         }
+
         let made = kind!
         return emit(type, { .Convert(IrConvertInstruction($0, made, operand)) })
     }
@@ -339,6 +396,7 @@ extension Lowerer {
             diagnostics.add(LoweringDiagnostics.notAddressable, compilation.location(of: unary.syntax))
             return constant(type, none)
         }
+
         let kind = unary.operatorKind
         let isIncrement = kind == .PreIncrement || kind == .PostIncrement
         let isPrefix = kind == .PreIncrement || kind == .PreDecrement
@@ -357,6 +415,7 @@ extension Lowerer {
         if (kind == .LogicalAnd || kind == .LogicalOr) && Lowerer.needsGuarding(binary.right) {
             return lowerShortCircuit(binary, type)
         }
+
         let left = lowerExpression(binary.left)
         let right = lowerExpression(binary.right)
         // A product with a matrix in it is a matrix product, not lane-wise.
@@ -397,6 +456,7 @@ extension Lowerer {
                 return instantiated
             }
         }
+
         // Which type's copy a call reaches is the receiver's static type, or
         // with no receiver the type the body is emitted for: `override`
         // chosen once per derived type at compile time. `self` is typed as
@@ -405,14 +465,17 @@ extension Lowerer {
         if let value = receiver, !(value is BoundSelfExpression) {
             owner = value.type as? NamedTypeSymbol
         }
+
         if let type = owner, Lowerer.isSelfOrBase(definition.containingType, type) {
             if let implementation = Lowerer.findImplementation(type, definition), implementation !== definition, let overridden = functions[FunctionKey(implementation, .Method)] {
                 return overridden
             }
+
             if let copy = inherited[InheritedKey(type, definition, .Method)] {
                 return copy
             }
         }
+
         return functions[FunctionKey(definition, .Method)]
     }
 
@@ -453,6 +516,7 @@ extension Lowerer {
             if node is BoundArrayAccessExpression || node is BoundAssignmentExpression || node is BoundPropertyExpression {
                 return true
             }
+
             if let creation = node as? BoundObjectCreationExpression {
                 if creation.constructor != none {
                     return true
@@ -468,6 +532,7 @@ extension Lowerer {
                 }
             }
         }
+
         return false
     }
 
@@ -475,6 +540,7 @@ extension Lowerer {
         if let substituted = method as? SubstitutedMethodSymbol {
             return substituted.originalDefinition
         }
+
         return method
     }
 
@@ -484,11 +550,13 @@ extension Lowerer {
         if let property = assignment.target as? BoundPropertyExpression {
             return lowerPropertySet(assignment, property)
         }
+
         let type = lowerType(assignment.target.type, assignment.syntax)
         guard let place = tryGetPlace(assignment.target) else {
             diagnostics.add(LoweringDiagnostics.notAddressable, compilation.location(of: assignment.syntax))
             return constant(type, none)
         }
+
         var value: IrValue? = none
         // `x += y` is load, operate, store, the target read before the right
         // side runs.
@@ -500,6 +568,7 @@ extension Lowerer {
         } else {
             value = lowerExpression(assignment.value)
         }
+
         emit(.Store(IrStoreInstruction(place, value!)))
         return value!
     }
@@ -510,6 +579,7 @@ extension Lowerer {
             reportUnsupported(assignment, "Assigning to '\(property.property.name)'")
             return constant(type, none)
         }
+
         var value = lowerExpression(assignment.value)
         if let op = assignment.operatorKind {
             let current = lowerPropertyGet(property, type)
@@ -517,6 +587,7 @@ extension Lowerer {
             let binaryOp = Lowerer.mapBinary(op)
             value = emit(type, { .Binary(IrBinaryInstruction($0, binaryOp, current, operand)) })
         }
+
         let lowered = buildArguments(property.receiver, property.property, property.arguments, none)
         var arguments = lowered.arguments
         arguments.append(IrArgument.of(value))
@@ -529,6 +600,7 @@ extension Lowerer {
             reportUnsupported(property, "Reading '\(property.property.name)'")
             return constant(type, none)
         }
+
         let lowered = buildArguments(property.receiver, property.property, property.arguments, none)
         return emit(getter.returnType, { .Call(IrCallInstruction($0, getter, lowered.arguments)) })
     }
@@ -539,6 +611,7 @@ extension Lowerer {
         if let value = lowerCall(invocation) {
             return value
         }
+
         return constant(type, none)
     }
 
@@ -550,6 +623,7 @@ extension Lowerer {
         if definition.methodKind == .Intrinsic {
             return lowerIntrinsic(invocation, definition, type)
         }
+
         var receiver = invocation.receiver
         // A call through a compose slot was bound against the protocol, whose
         // method has no body: the bound shader's implementation stands in,
@@ -561,14 +635,17 @@ extension Lowerer {
                 reportUnsupported(invocation, "A call to '\(method.name)' through compose slot '\(slot.name)'")
                 return none
             }
+
             definition = implementation
             callee = implementation
             receiver = none
         }
+
         guard let target = resolveFunction(callee, definition, receiver) else {
             reportUnsupported(invocation, "A call to '\(method.name)'")
             return none
         }
+
         // The callee rather than the definition: a receiver is passed when
         // the member's type has a struct, which `Box<T>` has not.
         let arguments = buildArguments(receiver, callee, invocation.arguments, callee.parameters)
@@ -577,6 +654,7 @@ extension Lowerer {
             emitCopyOut(arguments)
             return none
         }
+
         let result = emit(target.returnType, { .Call(IrCallInstruction($0, target, arguments.arguments)) })
         // After the call, before the result is used, so a caller passing the
         // storage it reads the result into sees the copy-out.
@@ -589,38 +667,46 @@ extension Lowerer {
         if Intrinsics.isAtomic(method.name) {
             return lowerAtomic(invocation, method, type)
         }
+
         // A member intrinsic (`texture.Sample(…)`) takes its receiver first,
         // evaluated before the arguments.
         var arguments: IrValue[>..] = []
         if method.containingSymbol != none, let receiver = invocation.receiver {
             arguments.append(lowerExpression(receiver))
         }
+
         for argument in invocation.arguments {
             arguments.append(lowerExpression(argument))
         }
+
         // `mul` is a matrix product, which the IR has as an operator.
         if method.name == "mul" && arguments.count == 2 {
             let left = arguments[0]
             let right = arguments[1]
             return emit(type, { .Binary(IrBinaryInstruction($0, .MatrixMultiply, left, right)) })
         }
+
         guard let intrinsic = Lowerer.mapIntrinsic(method.name, method.containingSymbol) else {
             reportUnsupported(invocation, "The intrinsic '\(method.name)'")
             return constant(type, none)
         }
+
         // A texel store and the barriers have no result: statements.
         if type.isVoid {
             if Intrinsics.isBarrier(method.name) && barriers[function] == none {
                 barriers[function] = invocation.syntax
             }
+
             emit(.Intrinsic(IrIntrinsicInstruction(none, intrinsic, arguments)))
             return none
         }
+
         // Where the level of detail was left to the derivatives, for the
         // stage check.
         if (intrinsic == .SampleTexture || intrinsic == .SampleTextureCompare) && implicitSamples[function] == none {
             implicitSamples[function] = invocation.syntax
         }
+
         return emit(type, { .Intrinsic(IrIntrinsicInstruction($0, intrinsic, arguments)) })
     }
 
@@ -630,19 +716,23 @@ extension Lowerer {
             reportUnsupported(invocation, "The intrinsic '\(method.name)'")
             return constant(type, none)
         }
+
         guard !invocation.arguments.isEmpty, let place = tryGetPlace(invocation.arguments[0]) else {
             reportUnsupported(invocation, "'\(method.name)' on something with no storage")
             return constant(type, none)
         }
+
         var values: IrValue[>..] = []
         for i in 1..<invocation.arguments.count {
             values.append(lowerExpression(invocation.arguments[i]))
         }
+
         // The comparand first as the author writes it (GLSL's
         // atomicCompSwap); SPIR-V's emitter turns them over.
         if op == .CompareExchange {
             return emit(type, { .Atomic(IrAtomicInstruction($0, op, place, values[1], values[0])) })
         }
+
         return emit(type, { .Atomic(IrAtomicInstruction($0, op, place, values[0])) })
     }
 
@@ -671,10 +761,12 @@ extension Lowerer {
                 default              => none
             }
         }
+
         if let builtIn = container as? BuiltInNamedTypeSymbol {
             if builtIn.specialType == .AccelerationStructure {
                 return name == "Trace" ? IrIntrinsic.TraceRayQuery : none
             }
+
             if builtIn.specialType == .DepthTexture2D {
                 return match name {
                     case "SampleCompare"          => IrIntrinsic.SampleTextureCompare
@@ -684,6 +776,7 @@ extension Lowerer {
                 }
             }
         }
+
         return mapIntrinsic(name)
     }
 
@@ -754,10 +847,12 @@ extension Lowerer {
                 guard let candidate = member as? MethodSymbol else {
                     continue
                 }
+
                 let parameters = candidate.parameters
                 if parameters.count != wanted.count {
                     continue
                 }
+
                 var matches = true
                 for i in 0..<parameters.count {
                     if !parameters[i].type.equals(wanted[i].type) {
@@ -765,12 +860,15 @@ extension Lowerer {
                         break
                     }
                 }
+
                 if matches {
                     return candidate
                 }
             }
+
             current = type.baseType
         }
+
         return none
     }
 
@@ -784,10 +882,12 @@ extension Lowerer {
             if let list = parameters, i < list.count {
                 direction = list[i].refKind
             }
+
             if direction != .InOut {
                 lowered.append(IrArgument.of(lowerExpression(argument)))
                 continue
             }
+
             let type = lowerType(argument.type, argument.syntax)
             // The binder refused anything with no storage (RVN2110), so none
             // here means the two disagree about what is addressable.
@@ -796,23 +896,28 @@ extension Lowerer {
                 lowered.append(IrArgument.of(constant(type, none)))
                 continue
             }
+
             let temp = function.addLocal("\(parameters![i].name)#inout", type)
             emit(.Store(IrStoreInstruction(IrPlace(temp), load(place))))
             lowered.append(IrArgument.byReference(temp))
             copyOut.append(CopyOut(place: place, temp: temp))
         }
+
         guard let containing = member.containingType, structs[containing] != none else {
             return LoweredArguments(arguments: lowered, copyOut: copyOut)
         }
+
         // An operator takes every operand as a parameter and a static member
         // has no receiver, so neither gets one: as `selfTypeFor` decides the
         // signature.
         if let method = member as? MethodSymbol, method.methodKind == .Operator {
             return LoweredArguments(arguments: lowered, copyOut: copyOut)
         }
+
         if member.isStatic {
             return LoweredArguments(arguments: lowered, copyOut: copyOut)
         }
+
         var receiverValue: IrValue? = none
         if let value = receiver {
             if value is BoundSelfExpression, let place = selfPlace {
@@ -825,9 +930,11 @@ extension Lowerer {
         } else if let place = selfPlace {
             receiverValue = load(place)
         }
+
         guard let receiving = receiverValue else {
             return LoweredArguments(arguments: lowered, copyOut: copyOut)
         }
+
         var all: IrArgument[>..] = [IrArgument.of(receiving)]
         all.append(contentsOf: lowered)
         return LoweredArguments(arguments: all, copyOut: copyOut)
@@ -847,34 +954,42 @@ extension Lowerer {
                 reportUnsupported(creation, "A call to '\(constructor.containingType?.name ?? "")' constructor")
                 return constant(type, none)
             }
+
             var arguments: IrArgument[>..] = []
             for argument in creation.arguments {
                 arguments.append(IrArgument.of(lowerExpression(argument)))
             }
+
             return emit(target.returnType, { .Call(IrCallInstruction($0, target, arguments)) })
         }
+
         if let structType = type.structType, creation.arguments.isEmpty {
             // A struct with no constructor is zeroed.
             var zeros: IrValue[>..] = []
             for field in structType.fields {
                 zeros.append(constant(field.type, none))
             }
+
             return emit(type, { .Construct(IrConstructInstruction($0, zeros)) })
         }
+
         let kind = type.kind
         if kind != .Vector && kind != .Matrix && kind != .Struct && kind != .Array {
             reportUnsupported(creation, "Constructing a value of type '\(creation.type.toDisplayString())'")
             return constant(type, none)
         }
+
         var parts: IrValue[>..] = []
         for argument in creation.arguments {
             parts.append(lowerExpression(argument))
         }
+
         // `float3(0)` broadcasts rather than builds from parts.
         if parts.count == 1 && parts[0].type.isScalar && (kind == .Vector || kind == .Matrix) {
             let part = parts[0]
             return emit(type, { .Convert(IrConvertInstruction($0, .Splat, part)) })
         }
+
         return emit(type, { .Construct(IrConstructInstruction($0, parts)) })
     }
 
@@ -896,6 +1011,7 @@ extension Lowerer {
         guard let constant = value else {
             return none
         }
+
         var special = SpecialType.None
         match type.kind {
             case .Bool            => special = .Bool
@@ -908,6 +1024,7 @@ extension Lowerer {
             case .Vector, .Matrix => return coerce(constant, IrType.Scalar(type.componentType))
             default               => return constant
         }
+
         let converted = ConstantEvaluator.convert(constant, BuiltInTypes.fromSpecialType(special))
         return converted ?? constant
     }

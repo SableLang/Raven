@@ -33,6 +33,7 @@ public enum ReflectionBuilder {
         for entryPoint in shader.entryPoints {
             stageFlags = stageFlags | ShaderStages.of(entryPoint.stage)
         }
+
         var stages: ShaderStage[>..] = []
         let order: ShaderStage[>..] = [.None, .Vertex, .Fragment, .Geometry, .Compute]
         for stage in order {
@@ -61,6 +62,7 @@ public enum ReflectionBuilder {
                 used.append(key)
             }
         }
+
         used.sort()
         reflection.usedPermutationKeys = used
         reflection.stages = stages
@@ -73,6 +75,7 @@ public enum ReflectionBuilder {
         for shader in irModule.shaders {
             described[shader.name] = ReflectionBuilder.describe(shader, usedPermutationKeys)
         }
+
         return described
     }
 
@@ -89,6 +92,7 @@ public enum ReflectionBuilder {
                     bindings = []
                 }
             }
+
             current = planned.resourceSet
             if let resource = planned.resource {
                 if planned.kind == .StorageBuffer {
@@ -100,9 +104,11 @@ public enum ReflectionBuilder {
                 bindings.append(ReflectionBuilder.describeBlock(planned, stages))
             }
         }
+
         if let last = current {
             sets.append(DescriptorSetInfo(ReflectionBuilder.number(last), bindings))
         }
+
         return sets
     }
 
@@ -124,11 +130,13 @@ public enum ReflectionBuilder {
         if constants.isEmpty {
             return []
         }
+
         let (offsets, size) = ShaderLayout.members(constants.map({ $0.type }), .Std430)
         var members: MemberInfo[>..] = []
         for (i, constant) in constants.enumerated() {
             ReflectionBuilder.flatten(constant.name, constant.type, offsets[i], .Std430, &members, 0)
         }
+
         return [PushConstantInfo(BindingPlan.pushConstantBlockName(shader), 0, size, stages, members)]
     }
 
@@ -151,12 +159,14 @@ public enum ReflectionBuilder {
                 members[top] = members[top].withDefault(ReflectionBuilder.format(declared))
             }
         }
+
         // A record is a storage buffer (a uniform-buffer descriptor against a
         // shader reading a BufferBlock is a frame lit by whatever the bytes
         // meant), its count 0 as every storage buffer's: the host decides.
         if planned.isRecord {
             return BindingInfo(planned.binding, planned.name, .StorageBuffer, 0, stages, members, size: size)
         }
+
         return BindingInfo(planned.binding, planned.name, .UniformBuffer, 1, stages, members, size: size, isDynamicOffset: uniforms.contains(where: { $0.isDynamicOffset }))
     }
 
@@ -170,6 +180,7 @@ public enum ReflectionBuilder {
             stride = ShaderLayout.arrayStride(buffer.type, .Std430)
             ReflectionBuilder.flatten(buffer.name, element, 0, .Std430, &members, 0)
         }
+
         return BindingInfo(planned.binding, buffer.name, .StorageBuffer, 0, stages, members, size: stride, isWritable: buffer.isWritable)
     }
 
@@ -181,6 +192,7 @@ public enum ReflectionBuilder {
             count = length ?? 0
             type = element
         }
+
         let descriptor: DescriptorType = match type {
             case .Sampler               => .Sampler
             case .Texture(_, _)         => .SampledTexture
@@ -190,6 +202,7 @@ public enum ReflectionBuilder {
             case .AccelerationStructure => .AccelerationStructure
             case _                      => ReflectionBuilder.byKind(resource.kind)
         }
+
         return BindingInfo(planned.binding, resource.name, descriptor, count, stages, [])
     }
 
@@ -213,10 +226,12 @@ public enum ReflectionBuilder {
         if case .Array(_, _) = type {
             stride = ShaderLayout.arrayStride(type, rule)
         }
+
         var matrixStride = 0
         if case .Matrix(_, _, _) = type {
             matrixStride = ShaderLayout.matrixStride(type, rule)
         }
+
         members.append(MemberInfo(path, ShaderDataType.from(type), offset, ShaderLayout.size(type, rule), stride, matrixStride))
         if case .Struct(let structType) = type {
             ReflectionBuilder.fields(path, structType, offset, rule, &members, enclosingStride)
@@ -243,19 +258,23 @@ public enum ReflectionBuilder {
         guard let vertex = shader.entryPoints.first(where: { $0.stage == .Vertex }) else {
             return []
         }
+
         let locations = StreamPlan.inputLocations(shader, vertex)
         var inputs: VertexInputInfo[>..] = []
         for stream in vertex.streamInputs {
             inputs.append(VertexInputInfo(StreamPlan.locationOf(shader, stream), stream.name, ShaderDataType.from(stream.type), none))
         }
+
         for (i, io) in vertex.inputs.enumerated() {
             if !vertex.readsInput(i) {
                 continue
             }
+
             if let location = locations[i] {
                 inputs.append(VertexInputInfo(location, io.name, ShaderDataType.from(io.type), io.semantic))
             }
         }
+
         return inputs
     }
 
@@ -266,10 +285,12 @@ public enum ReflectionBuilder {
         guard let fragment = shader.entryPoints.first(where: { $0.stage == .Fragment }) else {
             return []
         }
+
         var outputs: FragmentOutputInfo[>..] = []
         for (index, output) in fragment.outputs.enumerated() {
             outputs.append(FragmentOutputInfo(output.member ?? index, output.name, ShaderDataType.from(output.type), output.semantic))
         }
+
         return outputs
     }
 
@@ -283,10 +304,12 @@ public enum ReflectionBuilder {
                     if member.type.isStruct {
                         continue
                     }
+
                     parameters.append(ParameterInfo(member.name, member.type, described.resourceSet, binding.binding, member.offset, member.size, member.arrayStride, member.matrixStride, defaultValue: member.defaultValue))
                 }
             }
         }
+
         return parameters
     }
 
@@ -305,6 +328,7 @@ public enum ReflectionBuilder {
         guard let value = value else {
             return ""
         }
+
         return match value {
             case .Bool(let flag)    => flag ? "true" : "false"
             case .Vector(let lanes) => lanes.map({ ReflectionBuilder.format($0) }).joined(separator: ", ")

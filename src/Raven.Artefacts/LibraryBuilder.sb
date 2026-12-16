@@ -47,10 +47,12 @@ public enum LibraryBuilder {
         for key in compilation.usedPermutationKeys {
             diagnostics.add(LibraryDiagnostics.permutationBakedIn, SourceLocation.nowhere, [key])
         }
+
         var exported: LibraryType[>..] = []
         for type in types {
             exported.append(builder.buildType(type))
         }
+
         // Every struct the compilation lowered, not only those a declared
         // type maps to: a function returning a tuple names a struct lowering
         // made, which would otherwise decode as an empty aggregate.
@@ -60,6 +62,7 @@ public enum LibraryBuilder {
                 ownStructs.append(structType)
             }
         }
+
         let ir = LibraryIrEncoder.encode(ownStructs, builder.functions, { lowered.artefactKey($0) }, { $0.name }, { builder.key($0) })
         return CompiledLibrary(name: compilation.assemblyName, types: exported, ir: ir, sourceHash: LibraryBuilder.hashSources(compilation))
     }
@@ -74,10 +77,12 @@ public enum LibraryBuilder {
             for stream in shader.streams {
                 _ = streams.insert(stream.variable)
             }
+
             for variable in shader.sharedVariables {
                 _ = shared.insert(variable.variable)
             }
         }
+
         var unexportable: [IrFunction: Unexportable] = [:]
         let functions = lowered.irModule.allFunctions
         for function in functions {
@@ -88,9 +93,11 @@ public enum LibraryBuilder {
                 } else if shared.contains(root) {
                     kind = .GroupShared
                 }
+
                 unexportable[function] = Unexportable(name: root.name, kind: kind)
             }
         }
+
         // To a fixed point, so the pass does not depend on the order the
         // functions come in.
         var changed = true
@@ -100,6 +107,7 @@ public enum LibraryBuilder {
                 if unexportable[function] != none {
                     continue
                 }
+
                 for callee in CallGraph.calls(function.body) {
                     if let reason = unexportable[callee] {
                         unexportable[function] = reason
@@ -109,6 +117,7 @@ public enum LibraryBuilder {
                 }
             }
         }
+
         return unexportable
     }
 
@@ -121,6 +130,7 @@ public enum LibraryBuilder {
                 return root
             }
         }
+
         return none
     }
 
@@ -138,30 +148,37 @@ public enum LibraryBuilder {
                 } else if case .ArrayLength(let i) = instruction {
                     place = i.place
                 }
+
                 if let place = place, place.root.kind == .Global {
                     return place.root
                 }
+
                 return none
             }
             case .If(let conditional) => {
                 if let root = LibraryBuilder.firstGlobal(conditional.then) {
                     return root
                 }
+
                 if let otherwise = conditional.otherwise {
                     return LibraryBuilder.firstGlobal(otherwise)
                 }
+
                 return none
             }
             case .Loop(let loop) => {
                 if let root = LibraryBuilder.firstGlobal(loop.condition) {
                     return root
                 }
+
                 if let root = LibraryBuilder.firstGlobal(loop.body) {
                     return root
                 }
+
                 if let step = loop.step {
                     return LibraryBuilder.firstGlobal(step)
                 }
+
                 return none
             }
             default => return none
@@ -176,10 +193,12 @@ public enum LibraryBuilder {
         for tree in compilation.syntaxTrees {
             texts.append(tree.text?.text ?? "")
         }
+
         let joined = texts.joined(separator: "\n")
         if joined.isEmpty {
             return ""
         }
+
         return "\(Sha256.hash(utf8: joined))"
     }
 }
@@ -205,6 +224,7 @@ final class LibraryTypeBuilder {
     let lowered: LoweringResult
     let unexportable: [IrFunction: Unexportable]
     let diagnostics: DiagnosticBag
+
     // The IR functions to put in the artefact, in the order the types named
     // them, and the key each was given.
     var functions: IrFunction[>..] = []
@@ -232,22 +252,27 @@ final class LibraryTypeBuilder {
         if let structType = lowered.structOf(type), !lowered.importedStructs.contains(structType) {
             irStruct = lowered.artefactKey(structType)
         }
+
         var containing: String? = none
         if let outer = type.containingType {
             containing = LibraryTypeBuilder.qualifiedName(outer)
         }
+
         var base: LibraryTypeReference? = none
         if let baseType = type.baseType {
             base = LibraryTypeBuilder.reference(baseType)
         }
+
         var interfaces: LibraryTypeReference[>..] = []
         for proto in type.interfaces {
             interfaces.append(LibraryTypeBuilder.reference(proto))
         }
+
         var typeParameters: LibraryTypeParameter[>..] = []
         for parameter in type.typeParameters {
             typeParameters.append(LibraryTypeBuilder.typeParameter(parameter))
         }
+
         let members = type.getMembers()
         var fields: LibraryField[>..] = []
         for member in members {
@@ -255,6 +280,7 @@ final class LibraryTypeBuilder {
                 fields.append(LibraryTypeBuilder.field(field))
             }
         }
+
         // Properties before methods, as C#'s initializer made them: the
         // order the bodies are exported in.
         var properties: LibraryProperty[>..] = []
@@ -263,12 +289,14 @@ final class LibraryTypeBuilder {
                 properties.append(self.property(property))
             }
         }
+
         var methods: LibraryMethod[>..] = []
         for member in members {
             if let method = member as? MethodSymbol {
                 methods.append(self.method(type, method))
             }
         }
+
         return LibraryType(namespace: type.containingNamespace?.qualifiedName ?? "", name: type.name, containingType: containing, kind: type.typeKind, baseType: base, interfaces: interfaces, typeParameters: typeParameters, fields: fields, methods: methods, properties: properties, irStruct: irStruct)
     }
 
@@ -292,6 +320,7 @@ final class LibraryTypeBuilder {
         if stage != .None {
             diagnostics.add(LibraryDiagnostics.entryPointNotExported, SourceLocation.nowhere, ["\(declaringType.name).\(method.name)", "\(stage)"])
         }
+
         let kind = method.isConstructor ? BoundBodyKind.Constructor : BoundBodyKind.Method
         // The qualified signature is both the key and the diagnostic's
         // subject: it names one declaration and no other.
@@ -300,10 +329,12 @@ final class LibraryTypeBuilder {
         for parameter in method.parameters {
             parameters.append(LibraryTypeBuilder.parameter(parameter))
         }
+
         var typeParameters: LibraryTypeParameter[>..] = []
         for parameter in method.typeParameters {
             typeParameters.append(LibraryTypeBuilder.typeParameter(parameter))
         }
+
         let function = stage != .None ? none : export(method, kind, signature, signature)
         return LibraryMethod(name: method.name, methodKind: method.methodKind, returnType: LibraryTypeBuilder.reference(method.returnType), parameters: parameters, typeParameters: typeParameters, isStatic: method.isStatic, stage: stage, semanticName: method.semanticName, irFunction: function)
     }
@@ -318,31 +349,37 @@ final class LibraryTypeBuilder {
         guard let function = lowered.function(member, kind) else {
             return none
         }
+
         // Already an import, a member of a referenced library a compose slot
         // reached: its own artefact exports it, and a call to it travels by
         // that artefact's key (`key`).
         if lowered.importedFunctions.contains(function) {
             return none
         }
+
         if let reason = unexportable[function] {
             let descriptor = match reason.kind {
                 case .Stream      => LibraryDiagnostics.streamNotExportable
                 case .GroupShared => LibraryDiagnostics.groupSharedNotExportable
                 case .Binding     => LibraryDiagnostics.bindingNotExportable
             }
+
             var location = SourceLocation.nowhere
             if let syntax = member.declaringSyntax {
                 location = compilation.location(of: syntax)
             }
+
             diagnostics.add(descriptor, location, [description, reason.name])
             return none
         }
+
         // Once, however many types name it: a member reached through an
         // inheriting type as well as its own is one body.
         if keys[function] == none {
             keys[function] = key
             functions.append(function)
         }
+
         return keys[function]
     }
 
@@ -355,6 +392,7 @@ final class LibraryTypeBuilder {
         for constraint in parameter.constraintTypes {
             constraints.append(reference(constraint))
         }
+
         return LibraryTypeParameter(name: parameter.name, ordinal: parameter.ordinal, constraints: constraints)
     }
 
@@ -365,38 +403,49 @@ final class LibraryTypeBuilder {
         if let primitive = type as? PrimitiveTypeSymbol {
             return LibraryTypeReference.primitive(primitive.specialType)
         }
+
         if let builtIn = type as? BuiltInNamedTypeSymbol {
             return LibraryTypeReference(kind: .BuiltIn, special: builtIn.specialType)
         }
+
         if let parameter = type as? TypeParameterSymbol {
             return LibraryTypeReference(kind: .TypeParameter, name: parameter.name)
         }
+
         if let array = type as? ArrayTypeSymbol {
             return LibraryTypeReference(kind: .Array, element: reference(array.elementType), rank: array.rank, length: array.length)
         }
+
         if let buffer = type as? BufferTypeSymbol {
             return LibraryTypeReference(kind: .Buffer, element: reference(buffer.elementType), writable: buffer.isWritable)
         }
+
         if let tuple = type as? TupleTypeSymbol {
             var elements: LibraryTypeReference[>..] = []
             for element in tuple.elementTypes {
                 elements.append(reference(element))
             }
+
             return LibraryTypeReference(kind: .Tuple, elements: elements, elementNames: tuple.elementNames)
         }
+
         if let named = type as? NamedTypeSymbol {
             if named.isErrorType {
                 return LibraryTypeReference.errorType
             }
+
             if named.isConstructed {
                 var arguments: LibraryTypeReference[>..] = []
                 for argument in named.typeArguments {
                     arguments.append(reference(argument))
                 }
+
                 return LibraryTypeReference(kind: .Named, name: qualifiedName(named.originalDefinition), typeArguments: arguments)
             }
+
             return LibraryTypeReference(kind: .Named, name: qualifiedName(named))
         }
+
         return LibraryTypeReference.errorType
     }
 
@@ -416,14 +465,17 @@ final class LibraryTypeBuilder {
                     parts.append(ns.name)
                 }
             }
+
             symbol = current.containingSymbol
         }
+
         var ordered: String[>..] = []
         var i = parts.count - 1
         while i >= 0 {
             ordered.append(parts[i])
             i -= 1
         }
+
         return ordered.joined(separator: ".")
     }
 }

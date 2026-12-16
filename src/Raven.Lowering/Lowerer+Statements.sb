@@ -16,6 +16,7 @@ extension Lowerer {
                 if currentBlockIsTerminated {
                     break
                 }
+
                 lowerStatement(nested)
             }
         } else if let declaration = statement as? BoundLocalDeclarationStatement {
@@ -29,6 +30,7 @@ extension Lowerer {
             if let known = loop.condition.constantValue?.asBool, !known {
                 return
             }
+
             emitLoop({ self.lowerExpression(loop.condition) }, { self.lowerStatement(loop.body) }, none, true)
         } else if let loop = statement as? BoundRepeatStatement {
             emitLoop({ self.lowerExpression(loop.condition) }, { self.lowerStatement(loop.body) }, none, false)
@@ -53,6 +55,7 @@ extension Lowerer {
             if discards[function] == none {
                 discards[function] = statement.syntax
             }
+
             emit(IrStatement.Discard)
         } else if statement is BoundNoOpStatement {
             return
@@ -74,14 +77,17 @@ extension Lowerer {
             } else if let live = conditional.alternative {
                 lowerStatement(live)
             }
+
             return
         }
+
         let condition = lowerExpression(conditional.condition)
         let then = emitInto({ self.lowerStatement(conditional.consequence) })
         var otherwise: IrBlock? = none
         if let alternative = conditional.alternative {
             otherwise = emitInto({ self.lowerStatement(alternative) })
         }
+
         emit(IrStatement.If(IrIfStatement(condition, then, otherwise)))
     }
 
@@ -90,6 +96,7 @@ extension Lowerer {
         if type.isVoid {
             return
         }
+
         let variable = function.addLocal(declaration.local.name, type)
         variables[declaration.local] = variable
         if let initializer = declaration.initializer {
@@ -109,6 +116,7 @@ extension Lowerer {
         if let continueStep = step {
             stepBlock = emitInto(continueStep)
         }
+
         emit(IrStatement.Loop(IrLoopStatement(conditionBlock, conditionValue, bodyBlock, stepBlock, testBeforeBody)))
     }
 
@@ -119,16 +127,19 @@ extension Lowerer {
         if elementType.isVoid {
             return
         }
+
         let iteration = function.addLocal(loop.iterationVariable.name, elementType)
         variables[loop.iterationVariable] = iteration
         if let range = loop.sequence as? BoundRangeExpression {
             lowerRangeFor(range, iteration, elementType, loop)
             return
         }
+
         if loop.sequence.type is ArrayTypeSymbol {
             lowerArrayFor(iteration, loop)
             return
         }
+
         reportUnsupported(loop, "Iterating a value of type '\(loop.sequence.type.toDisplayString())'")
     }
 
@@ -157,6 +168,7 @@ extension Lowerer {
         if arrayType.isVoid {
             return
         }
+
         // The sequence gets storage, so the loop can index it again and
         // again.
         var source = tryGetPlace(loop.sequence)
@@ -165,6 +177,7 @@ extension Lowerer {
             emit(.Store(IrStoreInstruction(IrPlace(temporary), lowerExpression(loop.sequence))))
             source = IrPlace(temporary)
         }
+
         let index = function.addLocal("\(iteration.name)#index", IrType.int)
         emit(.Store(IrStoreInstruction(IrPlace(index), constant(IrType.int, .Int(0)))))
         let sequence = source!
@@ -205,11 +218,13 @@ extension Lowerer {
                 cases.append(section)
             }
         }
+
         // Built back to front, so each section's else is the chain so far.
         var otherwise: IrBlock? = none
         if let last = fallback {
             otherwise = emitInto({ self.lowerSection(last) })
         }
+
         var i = cases.count - 1
         while i >= 0 {
             let section = cases[i]
@@ -217,6 +232,7 @@ extension Lowerer {
             otherwise = emitInto({ self.lowerCase(section, subject, tail) })
             i -= 1
         }
+
         if let chain = otherwise {
             emit(IrStatement.Block(chain))
         }
@@ -229,8 +245,10 @@ extension Lowerer {
             if let rest = tail {
                 emit(IrStatement.Block(rest))
             }
+
             return
         }
+
         var test: IrValue? = none
         for label in section.labels {
             let equal = emit(IrType.bool, { .Binary(IrBinaryInstruction($0, .Equal, self.load(IrPlace(subject)), self.lowerExpression(label))) })
@@ -240,6 +258,7 @@ extension Lowerer {
                 test = equal
             }
         }
+
         let body = emitInto({ self.lowerSection(section) })
         emit(IrStatement.If(IrIfStatement(test!, body, tail)))
     }
@@ -251,6 +270,7 @@ extension Lowerer {
         if count > 0 && statements[count - 1] is BoundBreakStatement {
             count -= 1
         }
+
         for i in 0..<count {
             lowerStatement(statements[i])
         }

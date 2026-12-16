@@ -32,6 +32,7 @@ public enum FlowAnalysis {
         for parameter in body.parameters {
             _ = state.assigned.insert(parameter)
         }
+
         let exit = state.walk(body.body)
         // A value-returning function whose end is reachable returns whatever
         // the register held. A constructor hands back the value it built.
@@ -56,25 +57,31 @@ final class FlowState {
         if let block = statement as? BoundBlockStatement {
             return walkBlock(block.statements)
         }
+
         if let declaration = statement as? BoundLocalDeclarationStatement {
             if let initializer = declaration.initializer {
                 read(initializer)
                 _ = assigned.insert(declaration.local)
             }
+
             return .FallsThrough
         }
+
         if let expression = statement as? BoundExpressionStatement {
             read(expression.expression)
             return .FallsThrough
         }
+
         if let conditional = statement as? BoundIfStatement {
             return walkIf(conditional)
         }
+
         if let loop = statement as? BoundWhileStatement {
             read(loop.condition)
             walkMaybe(loop.body)
             return .FallsThrough
         }
+
         // The body runs before the first test, so what it assigns is assigned
         // after.
         if let loop = statement as? BoundRepeatStatement {
@@ -82,30 +89,38 @@ final class FlowState {
             read(loop.condition)
             return FlowAnalysis.leaves(exit) ? exit : .FallsThrough
         }
+
         if let loop = statement as? BoundForStatement {
             read(loop.sequence)
             _ = assigned.insert(loop.iterationVariable)
             walkMaybe(loop.body)
             return .FallsThrough
         }
+
         if let switchStatement = statement as? BoundSwitchStatement {
             return walkSwitch(switchStatement)
         }
+
         if let returnStatement = statement as? BoundReturnStatement {
             if let value = returnStatement.expression {
                 read(value)
             }
+
             return .Returns
         }
+
         if statement is BoundBreakStatement {
             return .Breaks
         }
+
         if statement is BoundContinueStatement {
             return .Continues
         }
+
         if statement is BoundDiscardStatement {
             return .Discards
         }
+
         return .FallsThrough
     }
 
@@ -124,14 +139,18 @@ final class FlowState {
                         case .Breaks   => "a 'break'"
                         default        => "a 'continue'"
                     }
+
                     diagnostics.add(SemanticDiagnostics.unreachableStatement, compilation.location(of: statement.syntax), [what])
                 }
+
                 // Walked anyway: a mistake inside unreachable code is still one.
                 _ = walk(statement)
                 continue
             }
+
             exit = walk(statement)
         }
+
         return exit
     }
 
@@ -145,6 +164,7 @@ final class FlowState {
             // No else arm: nothing survives but what was assigned before.
             return .FallsThrough
         }
+
         let elseExit = walk(alternative)
         merge(thenState, thenExit, elseExit)
         return FlowState.combine(thenExit, elseExit)
@@ -162,11 +182,13 @@ final class FlowState {
             for label in section.labels {
                 read(label)
             }
+
             let sectionExit = walkBlock(section.statements)
             if FlowAnalysis.leaves(sectionExit) {
                 anySectionReturns = anySectionReturns || sectionExit == .Returns
                 continue
             }
+
             // A section that leaves by `break`, or by running out, reaches the
             // code after the switch.
             everySectionLeaves = false
@@ -176,6 +198,7 @@ final class FlowState {
                 common = assigned
             }
         }
+
         assigned = entry
         // Without a `default` the value may match nothing, a path that
         // assigns nothing.
@@ -186,9 +209,11 @@ final class FlowState {
                 }
             }
         }
+
         if !hasDefault || !everySectionLeaves {
             return .FallsThrough
         }
+
         return anySectionReturns ? .Returns : .Discards
     }
 
@@ -203,10 +228,12 @@ final class FlowState {
             require(local.local, local)
             return
         }
+
         if let parameter = expression as? BoundParameterExpression {
             require(parameter.parameter, parameter)
             return
         }
+
         if let assignment = expression as? BoundAssignmentExpression {
             read(assignment.value)
             // A compound assignment reads the target first; a plain one does
@@ -216,13 +243,16 @@ final class FlowState {
             } else {
                 readIndices(assignment.target)
             }
+
             assign(assignment.target)
             return
         }
+
         if let invocation = expression as? BoundInvocationExpression {
             readArguments(invocation)
             return
         }
+
         for child in expression.children {
             if let value = child as? BoundExpression {
                 read(value)
@@ -234,6 +264,7 @@ final class FlowState {
         if let receiver = invocation.receiver {
             read(receiver)
         }
+
         let parameters = invocation.method.parameters
         for (i, argument) in invocation.arguments.enumerated() {
             if i < parameters.count && parameters[i].refKind == .InOut {
@@ -241,6 +272,7 @@ final class FlowState {
                 assign(argument)
                 continue
             }
+
             read(argument)
         }
     }
@@ -250,8 +282,10 @@ final class FlowState {
             if let receiver = field.receiver {
                 readIndices(receiver)
             }
+
             return
         }
+
         if let access = target as? BoundArrayAccessExpression {
             readIndices(access.receiver)
             for index in access.indices {
@@ -279,11 +313,14 @@ final class FlowState {
             if let receiver = field.receiver {
                 return FlowState.root(receiver)
             }
+
             return expression
         }
+
         if let access = expression as? BoundArrayAccessExpression {
             return FlowState.root(access.receiver)
         }
+
         return expression
     }
 
@@ -291,10 +328,12 @@ final class FlowState {
         if thenExit != .FallsThrough {
             return
         }
+
         if elseExit != .FallsThrough {
             assigned = thenState
             return
         }
+
         assigned = thenState.intersection(assigned)
     }
 
@@ -305,15 +344,19 @@ final class FlowState {
         if left == right {
             return left
         }
+
         if left == .FallsThrough || right == .FallsThrough {
             return .FallsThrough
         }
+
         if left == .Returns || right == .Returns {
             return .Returns
         }
+
         if FlowAnalysis.leaves(left) || FlowAnalysis.leaves(right) {
             return .Discards
         }
+
         return .Breaks
     }
 }

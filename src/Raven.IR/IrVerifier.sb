@@ -34,13 +34,16 @@ public enum IrVerifier {
                 }
             }
         }
+
         StructLayoutWalk(diagnostics).run(irModule)
         for function in irModule.allFunctions {
             FunctionVerifier(function, diagnostics).verify()
         }
+
         for shader in irModule.shaders {
             verifyShader(shader, diagnostics)
         }
+
         return diagnostics.count == before
     }
 
@@ -51,6 +54,7 @@ public enum IrVerifier {
                 report(diagnostics, "shader '\(shader.name)' reuses \(binding.kind) slot \(binding.slot) for '\(binding.name)'")
             }
         }
+
         // A shared binding is one resource however many features declare it,
         // so two declarations that disagree about kind or set are not one.
         var groups: [String: String[>..]] = [:]
@@ -59,6 +63,7 @@ public enum IrVerifier {
             if !binding.isShared {
                 continue
             }
+
             let shape = "\(binding.kind) in \(binding.resourceSet)"
             if var shapes = groups[binding.name] {
                 if !shapes.contains(shape) {
@@ -70,23 +75,28 @@ public enum IrVerifier {
                 order.append(binding.name)
             }
         }
+
         for name in order {
             let shapes = groups[name]!
             if shapes.count > 1 {
                 diagnostics.add(LoweringDiagnostics.sharedBindingsDisagree, SourceLocation.nowhere, [name, shader.name, shapes.joined(separator: ", ")])
             }
         }
+
         var stages = Set<ShaderStage>()
         for entryPoint in shader.entryPoints {
             if !stages.insert(entryPoint.stage) {
                 report(diagnostics, "shader '\(shader.name)' has two \(entryPoint.stage) entry points")
             }
+
             if !shader.functions.contains(entryPoint.function) {
                 report(diagnostics, "entry point '\(entryPoint.function.name)' is not a function of shader '\(shader.name)'")
             }
+
             if entryPoint.inputs.count != entryPoint.function.parameters.count {
                 report(diagnostics, "entry point '\(entryPoint.function.name)' declares \(entryPoint.inputs.count) inputs but takes \(entryPoint.function.parameters.count) parameters")
             }
+
             verifyWorkgroupSize(entryPoint, diagnostics)
         }
     }
@@ -99,12 +109,15 @@ public enum IrVerifier {
             if entryPoint.workgroupSize != none {
                 report(diagnostics, "\(entryPoint.stage) entry point '\(name)' carries a workgroup size")
             }
+
             return
         }
+
         guard let size = entryPoint.workgroupSize else {
             report(diagnostics, "compute entry point '\(name)' has no workgroup size")
             return
         }
+
         if size.isInvalid {
             report(diagnostics, "compute entry point '\(name)' has workgroup size \(size)")
         }
@@ -141,10 +154,12 @@ final class StructLayoutWalk {
         if !settled.insert(structType) {
             return
         }
+
         _ = opened.insert(structType)
         for field in structType.fields {
             descend(structType, field, field.type)
         }
+
         _ = opened.remove(structType)
     }
 
@@ -159,6 +174,7 @@ final class StructLayoutWalk {
                 } else {
                     walk(held)
                 }
+
                 _ = owners.removeLast()
                 _ = hops.removeLast()
             }
@@ -170,6 +186,7 @@ final class StructLayoutWalk {
         if !reported.insert(held) {
             return
         }
+
         var start = 0
         for (i, owner) in owners.enumerated() {
             if owner === held {
@@ -177,10 +194,12 @@ final class StructLayoutWalk {
                 break
             }
         }
+
         var route: String[>..] = []
         for i in start..<hops.count {
             route.append(hops[i])
         }
+
         IrVerifier.report(diagnostics, "laying out struct '\(held.name)' never terminates: " + route.joined(separator: " → "))
     }
 }
@@ -212,6 +231,7 @@ final class FunctionVerifier {
         for statement in block.statements {
             verifyStatement(statement, &introduced)
         }
+
         for id in introduced {
             _ = defined.remove(id)
         }
@@ -235,6 +255,7 @@ final class FunctionVerifier {
                 for nested in loop.condition.statements {
                     verifyStatement(nested, &conditionValues)
                 }
+
                 requireDefined(loop.conditionValue)
                 requireType(loop.conditionValue, IrType.bool, "loop condition")
                 loopDepth += 1
@@ -242,6 +263,7 @@ final class FunctionVerifier {
                 if let step = loop.step {
                     verifyBlock(step)
                 }
+
                 loopDepth -= 1
                 for id in conditionValues {
                     _ = defined.remove(id)
@@ -273,6 +295,7 @@ final class FunctionVerifier {
         for operand in instruction.operands {
             requireDefined(operand)
         }
+
         match instruction {
             case .Load(let load) => {
                 verifyPlace(load.place)
@@ -291,9 +314,11 @@ final class FunctionVerifier {
                 if case .Array(_, let n) = length.place.type {
                     isBuffer = n == none
                 }
+
                 if !isBuffer {
                     report("\(length.result) takes the length of \(length.place.type.name), which is not a buffer")
                 }
+
                 requireSame(IrType.int, length.result.type, "array length result")
             }
             case .Binary(let binary) => verifyBinary(binary)
@@ -315,16 +340,20 @@ final class FunctionVerifier {
                 for access in extract.chain {
                     type = access.resultType(type)
                 }
+
                 requireSame(extract.result.type, type, "'extract' result")
             }
             default => { }
         }
+
         guard let result = instruction.result else {
             return
         }
+
         if !everDefined.insert(result.id) {
             report("%\(result.id) is defined more than once in '\(function.name)'")
         }
+
         _ = defined.insert(result.id)
         introduced.append(result.id)
     }
@@ -337,6 +366,7 @@ final class FunctionVerifier {
         if !(placeType.isScalar && placeType.isInteger) {
             report("\(atomic.result) is an atomic on \(placeType.name), which is not a scalar integer")
         }
+
         requireSame(placeType, atomic.value.type, "atomic '\(atomic.op)' operand")
         requireSame(placeType, atomic.result.type, "atomic '\(atomic.op)' result")
         if let comparand = atomic.comparand {
@@ -372,6 +402,7 @@ final class FunctionVerifier {
             report("call to '\(callee.name)' passes \(call.arguments.count) arguments but it takes \(callee.parameters.count)")
             return
         }
+
         for (i, argument) in call.arguments.enumerated() {
             let parameter = callee.parameters[i]
             requireSame(parameter.type, argument.type, "argument \(i) of '\(callee.name)'")
@@ -381,6 +412,7 @@ final class FunctionVerifier {
             if parameter.isByReference != argument.isByReference {
                 report("argument \(i) of '\(callee.name)' is passed \(argument.isByReference ? "by reference" : "by value") but the parameter is \(parameter.isByReference ? "by reference" : "by value")")
             }
+
             // Copy-in, copy-out goes through a function's temporary.
             if let reference = argument.reference {
                 if reference.kind != .Local {
@@ -388,6 +420,7 @@ final class FunctionVerifier {
                 }
             }
         }
+
         if let result = call.result {
             requireSame(result.type, callee.returnType, "result of '\(callee.name)'")
         } else if !callee.returnType.isVoid {
@@ -406,6 +439,7 @@ final class FunctionVerifier {
                         lanes += 1
                     }
                 }
+
                 if lanes != size {
                     report("\(construct.result) builds a \(construct.result.type.name) from \(lanes) components")
                 }
@@ -432,6 +466,7 @@ final class FunctionVerifier {
                 report("access '\(access)' is not valid on \(type.name) in '\(function.name)'")
                 return
             }
+
             type = next
         }
     }
@@ -476,6 +511,7 @@ final class FunctionVerifier {
                 default => { }
             }
         }
+
         return false
     }
 

@@ -94,6 +94,7 @@ public enum SpirvCrossTranspiler {
                 found.append(named)
             }
         }
+
         var names: String[>..] = []
         if Platform.os == "windows" {
             names = ["spirv-cross-c-shared.dll", "libspirv-cross-c-shared.dll", "spirv-cross.dll", "libspirv-cross.dll"]
@@ -102,6 +103,7 @@ public enum SpirvCrossTranspiler {
         } else {
             names = ["libspirv-cross-c-shared.so", "libspirv-cross-c-shared.so.0", "libspirv-cross.so"]
         }
+
         found.append(contentsOf: names)
         if Platform.os != "windows" {
             for directory in ["/opt/homebrew/lib", "/usr/local/lib"] {
@@ -110,6 +112,7 @@ public enum SpirvCrossTranspiler {
                 }
             }
         }
+
         return found
     }
 
@@ -122,25 +125,30 @@ public enum SpirvCrossTranspiler {
         if spirv.count == 0 || spirv.count % 4 != 0 {
             throw SpirvCrossError("A SPIR-V module is a whole number of 32-bit words; this is \(spirv.count) bytes.")
         }
+
         var words: U32[>..] = []
         var at = 0
         while at < spirv.count {
             words.append(U32(spirv[at]) | (U32(spirv[at + 1]) << 8) | (U32(spirv[at + 2]) << 16) | (U32(spirv[at + 3]) << 24))
             at += 4
         }
+
         let api = try SpirvCross.load()
         let created = writing({ api.contextCreate($0) })
         if created.result != 0 || created.value.isNull {
             throw SpirvCrossError("SPIRV-Cross would not create a context.")
         }
+
         let context = created.value
         defer {
             api.contextDestroy(context)
         }
+
         let count = CSize(words.count)
         let parsed = words.withPointer { first in
             return writing({ api.parseSpirv(context, first, count, $0) })
         }
+
         try check(api, context, parsed.result, "parse")
         let made = writing({ api.createCompiler(context, SpirvCross.backendGlsl, parsed.value, SpirvCross.takeOwnership, $0) })
         try check(api, context, made.result, "create the GLSL compiler for")
@@ -169,6 +177,7 @@ public enum SpirvCrossTranspiler {
         if compiled.value.isNull {
             throw SpirvCrossError("SPIRV-Cross returned no source and no error.")
         }
+
         return TranspiledShader(source: text(compiled.value), combinedSamplers: combined)
     }
 
@@ -212,6 +221,7 @@ public enum SpirvCrossTranspiler {
                 return api.getCombined(compiler, list, size)
             }
         }
+
         try check(api, context, result, "list the combined samplers of")
         var raw: (id: U32, image: String, sampler: String)[>..] = []
         var imageUses: [String: Int] = [:]
@@ -227,18 +237,21 @@ public enum SpirvCrossTranspiler {
                 imageId = fields.load(at: index * 3 + 1)
                 samplerId = fields.load(at: index * 3 + 2)
             }
+
             let image = nameOf(api, compiler, imageId, "texture")
             let sampler = samplerId == 0 ? "" : nameOf(api, compiler, samplerId, "sampler")
             raw.append((id: combinedId, image: image, sampler: sampler))
             imageUses[image] = (imageUses[image] ?? 0) + 1
             index += 1
         }
+
         var named: CombinedSampler[>..] = []
         for pair in raw {
             let name = imageUses[pair.image] == 1 || pair.sampler.isEmpty ? pair.image : "\(pair.image)_\(pair.sampler)"
             setName(api, compiler, pair.id, name)
             named.append(CombinedSampler(name: name, image: pair.image, sampler: pair.sampler))
         }
+
         return named
     }
 
@@ -257,11 +270,13 @@ public enum SpirvCrossTranspiler {
         if stage == .Compute {
             return
         }
+
         let made = writing({ api.createResources(compiler, $0) })
         try check(api, context, made.result, "reflect the interface of")
         if stage != .Vertex {
             try renameByLocation(api, context, compiler, made.value, SpirvCross.resourceStageInput)
         }
+
         if stage != .Fragment {
             try renameByLocation(api, context, compiler, made.value, SpirvCross.resourceStageOutput)
         }
@@ -276,6 +291,7 @@ public enum SpirvCrossTranspiler {
                 return api.resourceList(resources, type, items, size)
             }
         }
+
         try check(api, context, result, "list the stage interface of")
         var index = 0
         while index < Int(count) {
@@ -285,6 +301,7 @@ public enum SpirvCrossTranspiler {
             unsafe {
                 id = list.load(as: U32.self, byteOffset: index * SpirvCross.reflectedResourceSize)
             }
+
             let location = api.getDecoration(compiler, id, SpirvCross.decorationLocation)
             setName(api, compiler, id, "vary_\(location)")
             index += 1
@@ -308,6 +325,7 @@ public enum SpirvCrossTranspiler {
         if result == 0 {
             return
         }
+
         let error = api.lastError(context)
         let message = error.isNull ? "" : text(error.cast(to: Opaque.self))
         let said = message.trimmed().isEmpty ? ", and said nothing about why." : ": \(message)"
@@ -357,6 +375,7 @@ struct SpirvCross {
     // SPVC_BACKEND_GLSL and SPVC_CAPTURE_MODE_TAKE_OWNERSHIP.
     static let backendGlsl: CInt = 1
     static let takeOwnership: CInt = 1
+
     // SPVC_COMPILER_OPTION_GLSL_*: the GLSL bit (0x2000000) and the number.
     static let optionGlslSeparateShaderObjects: CInt = 0x2000006
     static let optionGlslEnable420Pack: CInt = 0x2000007
@@ -364,11 +383,14 @@ struct SpirvCross {
     static let optionGlslEs: CInt = 0x2000009
     static let optionGlslEsDefaultFloatPrecisionHighp: CInt = 0x200000B
     static let optionGlslEsDefaultIntPrecisionHighp: CInt = 0x200000C
+
     // SPVC_RESOURCE_TYPE_STAGE_INPUT, _STAGE_OUTPUT.
     static let resourceStageInput: CInt = 3
     static let resourceStageOutput: CInt = 4
+
     // SpvDecorationLocation.
     static let decorationLocation: CInt = 30
+
     // sizeof(spvc_reflected_resource): three U32s and a pointer, aligned.
     static let reflectedResourceSize: Int = Platform.pointerWidth == 64 ? 24 : 16
 
@@ -395,11 +417,13 @@ struct SpirvCross {
                 unsafe {
                     library = try DynamicLibrary.open(candidate)
                 }
+
                 return try SpirvCross.bind(library)
             } catch let error {
                 reasons.append(error.description())
             }
         }
+
         throw SpirvCrossError("SPIRV-Cross's C library could not be loaded (set \(SpirvCrossTranspiler.libraryVariable) to its file): \(reasons.joined(separator: "; "))")
     }
 

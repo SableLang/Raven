@@ -46,12 +46,16 @@ public final class Compilation {
 
     /// Its name.
     public let assemblyName: String
+
     /// Its trees, in order.
     public let syntaxTrees: RavenSyntaxTree[>..]
+
     /// What its permutation keys and value parameters are given.
     public let permutationValues: PermutationValues
+
     /// Which shader each compose slot is bound to.
     public let composeBindings: ComposeBindings
+
     /// The compiled libraries it binds against, in the order given. A
     /// library named twice is reported (RVN5005) and the first is used: two
     /// loads of one library would give its types two identities.
@@ -122,6 +126,7 @@ public final class Compilation {
             if let made = declarationContextValue {
                 return made
             }
+
             let made = BindingContext(self, declarationDiagnostics)
             declarationContextValue = made
             return made
@@ -134,6 +139,7 @@ public final class Compilation {
             if let made = globalBinderValue {
                 return made
             }
+
             let made = GlobalBinder(declarationContext)
             globalBinderValue = made
             return made
@@ -146,6 +152,7 @@ public final class Compilation {
                 return i
             }
         }
+
         fatalError("the tree is not one of the compilation's")
     }
 
@@ -158,6 +165,7 @@ public final class Compilation {
         if let made = semanticModels[index] {
             return made
         }
+
         let made = SemanticModel(self, syntaxTrees[index])
         semanticModels[index] = made
         return made
@@ -172,6 +180,7 @@ public final class Compilation {
                 Compilation.collect(type, &result)
             }
         }
+
         return result
     }
 
@@ -194,6 +203,7 @@ public final class Compilation {
                 Compilation.collect(type, &result)
             }
         }
+
         return result
     }
 
@@ -223,6 +233,7 @@ public final class Compilation {
         for type in typesByTree[index] ?? [] {
             result.append(type)
         }
+
         return result
     }
 
@@ -238,6 +249,7 @@ public final class Compilation {
             if type.typeKind != .Shader {
                 continue
             }
+
             for member in type.getMembers() {
                 if let method = member as? MethodSymbol {
                     if method.stage != .None {
@@ -246,6 +258,7 @@ public final class Compilation {
                 }
             }
         }
+
         return result
     }
 
@@ -256,11 +269,13 @@ public final class Compilation {
         for tree in syntaxTrees {
             all.append(contentsOf: tree.diagnostics)
         }
+
         // Binding a tree can force declarations it had not needed yet, so the
         // trees' diagnostics come before the declarations' are taken.
         for i in 0..<syntaxTrees.count {
             all.append(contentsOf: model(i).diagnostics)
         }
+
         reportRecursion()
         reportGlslBuiltInNames()
         all.append(contentsOf: declarationDiagnostics.toArray())
@@ -272,9 +287,11 @@ public final class Compilation {
         if a.location.path != b.location.path {
             return a.location.path < b.location.path
         }
+
         if a.location.span.start != b.location.span.start {
             return a.location.span.start < b.location.span.start
         }
+
         return a.code < b.code
     }
 
@@ -282,11 +299,13 @@ public final class Compilation {
         if recursionChecked {
             return
         }
+
         recursionChecked = true
         var bodies: BoundBody[>..] = []
         for i in 0..<syntaxTrees.count {
             bodies.append(contentsOf: model(i).getBoundBodies())
         }
+
         RecursionCheck.report(bodies, declarationDiagnostics, self)
     }
 
@@ -294,18 +313,22 @@ public final class Compilation {
         if reservedNamesChecked {
             return
         }
+
         reservedNamesChecked = true
         for type in getAllTypes() {
             guard let source = type as? SourceNamedTypeSymbol else {
                 continue
             }
+
             if GlslBuiltIns.isFunctionName(source.name) {
                 declarationDiagnostics.add(SemanticDiagnostics.nameIsAGlslBuiltIn, location(of: source.declaration.identifier), [source.name])
             }
+
             for member in source.getMembers() {
                 if !GlslBuiltIns.isFunctionName(member.name) {
                     continue
                 }
+
                 // Which shader fields reach global scope, measured on the
                 // emitted ESSL: a resource binding and a groupshared variable do;
                 // a uniform value is a member of the instanced block, and a
@@ -318,12 +341,15 @@ public final class Compilation {
                         global = field.isGroupShared || field.type.resourceKind != .None
                     }
                 }
+
                 if !global {
                     continue
                 }
+
                 guard let syntax = member.declaringSyntax else {
                     continue
                 }
+
                 declarationDiagnostics.add(SemanticDiagnostics.nameIsAGlslBuiltIn, location(of: syntax), [member.name])
             }
         }
@@ -333,6 +359,7 @@ public final class Compilation {
         if declarationsBuilt {
             return
         }
+
         // Published before building: making a type symbol can look names up,
         // and lookup reads the (still growing) global namespace.
         declarationsBuilt = true
@@ -346,17 +373,20 @@ public final class Compilation {
             let packageNamespace = ns.getOrAddNamespace(path: ImportBinder.flattenName(unit.`package`.packageName))
             importBinders[i] = ImportBinder(globalBinder, packageNamespace, unit)
         }
+
         // Pass 2: the types.
         for (i, tree) in syntaxTrees.enumerated() {
             guard let binder = importBinders[i] else {
                 continue
             }
+
             var declared: SourceNamedTypeSymbol[>..] = []
             for member in tree.compilationUnit.members {
                 guard let declaration = TypeDeclarationInfo.from(member) else {
                     reportMemberOutsideAType(member)
                     continue
                 }
+
                 let symbol = SourceNamedTypeSymbol(binder.packageNamespace, declaration, binder)
                 let arity = declaration.typeParameterList?.parameters?.count ?? 0
                 let existing = binder.packageNamespace.getTypeMember(symbol.name, arity)
@@ -370,13 +400,16 @@ public final class Compilation {
                     declared.append(symbol)
                     continue
                 }
+
                 if existing != none {
                     declarationDiagnostics.add(SemanticDiagnostics.duplicateDeclaration, location(of: declaration.identifier), [symbol.name])
                     continue
                 }
+
                 binder.packageNamespace.addType(symbol)
                 declared.append(symbol)
             }
+
             typesByTree[i] = declared
         }
     }
@@ -390,6 +423,7 @@ public final class Compilation {
         if references.isEmpty {
             return
         }
+
         let made = MetadataLoader(declarationDiagnostics)
         loader = made
         var loaded = Set<String>()
@@ -398,6 +432,7 @@ public final class Compilation {
                 declarationDiagnostics.add(LibraryDiagnostics.duplicateReference, SourceLocation.nowhere, [reference.name])
                 continue
             }
+
             _ = made.load(reference.library, ns)
         }
     }
@@ -427,6 +462,7 @@ public final class Compilation {
             kind = "operator"
             at = location(of: op.operatorKeyword)
         }
+
         declarationDiagnostics.add(SemanticDiagnostics.memberOutsideAType, at, [name, kind])
     }
 
@@ -446,6 +482,7 @@ public final class Compilation {
         guard let parent = token.parent else {
             return SourceLocation.nowhere
         }
+
         return location(parent.root, token.span)
     }
 
@@ -453,10 +490,12 @@ public final class Compilation {
         guard let index = treeByRoot[root] else {
             return SourceLocation.nowhere
         }
+
         let tree = syntaxTrees[index]
         guard let text = tree.text else {
             return SourceLocation.nowhere
         }
+
         return SourceLocation(tree.filePath, span, text)
     }
 }

@@ -22,15 +22,18 @@ extension Lowerer {
                 type = map.substitute(type)
             }
         }
+
         // Two uses of one instantiation reach one struct, and a constructed
         // symbol is made at each use: the canonical one keys the table.
         if let constructed = type as? ConstructedNamedTypeSymbol, let made = monomorphiser {
             type = made.canonical(constructed)
         }
+
         let key = type
         if let cached = typeCache[key] {
             return cached
         }
+
         let lowered = lowerTypeCore(type, syntax)
         typeCache[key] = lowered
         return lowered
@@ -41,9 +44,11 @@ extension Lowerer {
         if type.isErrorType {
             return IrType.void
         }
+
         if let primitive = type as? PrimitiveTypeSymbol {
             return lowerPrimitive(primitive, syntax)
         }
+
         if let builtIn = type as? BuiltInNamedTypeSymbol {
             return match builtIn.specialType {
                 case .Texture2D             => IrType.Texture(.Texture2D, Lowerer.float4)
@@ -56,22 +61,26 @@ extension Lowerer {
                 default                     => notRepresentable(type, syntax)
             }
         }
+
         if let array = type as? ArrayTypeSymbol, array.rank == 1 {
             let element = lowerType(array.elementType, syntax)
             return element.isVoid ? notRepresentable(type, syntax) : IrType.Array(element, array.length)
         }
+
         // A storage buffer is a runtime-sized array in the IR; its block is
         // the backends', its layout the binding kind's.
         if let buffer = type as? BufferTypeSymbol {
             let element = lowerType(buffer.elementType, syntax)
             return element.isVoid ? notRepresentable(type, syntax) : IrType.Array(element, none)
         }
+
         // The texture type the built-in Texture2D is, the element its sampled
         // type.
         if let sampled = type as? SampledTextureTypeSymbol {
             let element = lowerType(sampled.elementType, syntax)
             return element.isVoid ? notRepresentable(type, syntax) : IrType.Texture(.Texture2D, element)
         }
+
         // The format is on the symbol (the binder folded `[Format]` in), and
         // travels in the type to both backends. With none, RVN2123 refused
         // the declaration.
@@ -79,20 +88,25 @@ extension Lowerer {
             guard let format = image.format else {
                 return notRepresentable(type, syntax)
             }
+
             return IrType.StorageImage(image.isVolume ? .Texture3D : .Texture2D, lowerType(image.elementType, syntax), format)
         }
+
         if let named = type as? NamedTypeSymbol {
             // An enum is its underlying integer, its constants folded.
             if named.typeKind == .Enum {
                 return IrType.int
             }
+
             if let structType = structs[named] {
                 return .Struct(structType)
             }
         }
+
         if let tuple = type as? TupleTypeSymbol {
             return lowerTuple(tuple, syntax)
         }
+
         return notRepresentable(type, syntax)
     }
 
@@ -101,15 +115,19 @@ extension Lowerer {
         if kind == .Void {
             return IrType.void
         }
+
         if kind == .Scalar {
             return lowerScalarType(type.specialType, type, syntax)
         }
+
         if kind == .Vector || kind == .Matrix {
             guard let component = Lowerer.lowerScalar(type.componentSpecialType) else {
                 return notRepresentable(type, syntax)
             }
+
             return kind == .Vector ? IrType.Vector(component, type.componentCount) : IrType.Matrix(component, type.rows, type.columns)
         }
+
         return notRepresentable(type, syntax)
     }
 
@@ -117,6 +135,7 @@ extension Lowerer {
         if let scalar = Lowerer.lowerScalar(special) {
             return .Scalar(scalar)
         }
+
         return notRepresentable(type, syntax)
     }
 
@@ -140,18 +159,22 @@ extension Lowerer {
         if let existing = tuples[key] {
             return .Struct(existing)
         }
+
         var fields: IrField[>..] = []
         for member in tuple.getMembers() {
             guard let field = member as? FieldSymbol else {
                 continue
             }
+
             let elementType = lowerType(field.type, syntax)
             if elementType.isVoid {
                 // The element's own diagnostic is reported.
                 return IrType.void
             }
+
             fields.append(IrField(field.name, elementType))
         }
+
         let name = Lowerer.tupleName(fields)
         // A linked library's copy of the shape, reused: a tuple has no
         // declaration to match on, and its name is its structural identity.
@@ -159,6 +182,7 @@ extension Lowerer {
             tuples[key] = linked
             return .Struct(linked)
         }
+
         let structType = IrStructType(name)
         structType.setFields(fields)
         tuples[key] = structType
@@ -177,9 +201,11 @@ extension Lowerer {
         for c in name {
             cleaned += c.isLetter || c.isDigit ? "\(c)" : "_"
         }
+
         while cleaned.contains("__") {
             cleaned = cleaned.replacing("__", with: "_")
         }
+
         return cleaned.trimmed(where: { $0 == '_' })
     }
 

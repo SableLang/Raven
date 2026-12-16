@@ -94,6 +94,7 @@ public final class GlslEmitter {
     let options: GlslOptions
     let shader: IrShader
     let writer: GlslWriter = GlslWriter()
+
     // What this stage does to each storage image: one walk of its call graph,
     // before the declarations are emitted in one pass over the plan.
     let imageAccess: ImageAccessResult
@@ -101,17 +102,20 @@ public final class GlslEmitter {
     var functionNames: [IrFunction: String] = [:]
     var globalNames: Set<String> = Set<String>()
     var inputNames: String[>..] = []
+
     // The declared `out` variables, in the order of the entry point's
     // outputs.
     var outputNames: String[>..] = []
     var variableNames: [IrVariable: String] = [:]
     var values: [Int: String] = [:]
+
     // The `in` and `out` a stream resolves to, by direction: GLSL splits
     // what the IR does not (an `in` is read-only, an `out` write-only), and a
     // stream a stage both reads and writes has both.
     var streamReads: [IrVariable: String] = [:]
     var streamWrites: [IrVariable: String] = [:]
     var recordMembers: [IrVariable: RecordMember] = [:]
+
     // The function being emitted, for naming a by-reference argument's
     // variable: a name is unique only within one function.
     var currentFunction: IrFunction? = none
@@ -120,11 +124,13 @@ public final class GlslEmitter {
     var discardCounter: Int = 0
     var samplerlessFetch: Bool = false
     var nonUniformIndexing: Bool = false
+
     // Two extensions, separately optional as the two SPIR-V capabilities
     // are: the 64-bit types, and the atomics on them. Declaring one a unit
     // does not use is something a driver may reject.
     var wideIntegers: Bool = false
     var wideAtomics: Bool = false
+
     // Declaring an acceleration structure needs only the extension; tracing
     // also needs the helper and GLSL 4.60, where glslang first admits
     // `rayQueryEXT`.
@@ -162,11 +168,13 @@ public final class GlslEmitter {
             if structType.fields.isEmpty {
                 continue
             }
+
             writer.line("struct \(GlslTypes.identifier(structType.name)) {")
             writer.indent()
             for field in structType.fields {
                 writer.line(declare(field.type, GlslTypes.identifier(field.name), field.name) + ";")
             }
+
             writer.outdent()
             writer.line("};")
             writer.blank()
@@ -203,6 +211,7 @@ public final class GlslEmitter {
             fields.append(field)
             writer.line(declare(uniform.type, field, uniform.name) + ";" + GlslEmitter.comment(uniform.semantic))
         }
+
         writer.outdent()
         writer.line("};")
         writer.blank()
@@ -226,12 +235,14 @@ public final class GlslEmitter {
         if constants.isEmpty {
             return
         }
+
         writer.line("layout(push_constant, std430) uniform \(reserve(BindingPlan.pushConstantBlockName(shader))) {")
         writer.indent()
         for constant in constants {
             let name = reserveVariable(constant.variable)
             writer.line(declare(constant.type, name, constant.name) + ";" + GlslEmitter.comment(constant.semantic))
         }
+
         writer.outdent()
         writer.line("};")
         writer.blank()
@@ -261,6 +272,7 @@ public final class GlslEmitter {
                     continue
                 }
             }
+
             if let resource = planned.resource {
                 let name = reserveVariable(resource.variable)
                 // A shared binding is one declaration, and each feature that
@@ -269,6 +281,7 @@ public final class GlslEmitter {
                 for aliased in planned.aliases {
                     variableNames[aliased.variable] = name
                 }
+
                 var format = ""
                 var access = ""
                 if case .StorageImage(_, _, let imageFormat) = resource.type {
@@ -285,10 +298,12 @@ public final class GlslEmitter {
                         access = "readonly "
                     }
                 }
+
                 // The declaration alone needs the extension.
                 if case .AccelerationStructure = resource.type {
                     rayQueryDeclared = true
                 }
+
                 // A descriptor array has an empty extent, the one place
                 // outside a storage block GLSL allows one.
                 let declaration = GlslEmitter.isDescriptorArray(resource.type) ? declareRuntime(resource.type, name, resource.name) : declare(resource.type, name, resource.name)
@@ -296,29 +311,35 @@ public final class GlslEmitter {
                 opaque = true
                 continue
             }
+
             if opaque {
                 // A set's block comes before its resources, so this is between
                 // sets; the blank line keeps them apart.
                 writer.blank()
                 opaque = false
             }
+
             if planned.isRecord {
                 emitMaterialRecords(planned, layout)
                 continue
             }
+
             writer.line("layout(std140, \(layout)) uniform \(reserve(planned.name)) {")
             writer.indent()
             for uniform in planned.members {
                 let name = reserveVariable(uniform.variable)
                 writer.line(declare(uniform.type, name, uniform.name) + ";" + GlslEmitter.comment(uniform.semantic))
             }
+
             writer.outdent()
             writer.line("};")
             writer.blank()
         }
+
         if opaque {
             writer.blank()
         }
+
         if !shader.initializer.statements.isEmpty {
             writer.line("// Binding defaults are host-side data: a GLSL uniform cannot be initialized here.")
             writer.blank()
@@ -333,6 +354,7 @@ public final class GlslEmitter {
             emitComputeInterface()
             return
         }
+
         emitStreamInterface()
         let locations = StreamPlan.inputLocations(shader, entryPoint)
         var declared = 0
@@ -342,6 +364,7 @@ public final class GlslEmitter {
                 inputNames.append(builtIn.glslName)
                 continue
             }
+
             // Before the skip below: a type Vulkan cannot carry is wrong in
             // every variant, and RVN4001 should not come and go with a
             // permutation.
@@ -352,6 +375,7 @@ public final class GlslEmitter {
                 inputNames.append(GlslEmitter.zero(input.type))
                 continue
             }
+
             let name = reserve("in_" + input.name)
             inputNames.append(name)
             declared += 1
@@ -360,12 +384,15 @@ public final class GlslEmitter {
             let flat = entryPoint.stage == .Fragment ? GlslEmitter.qualifier(input.type, input.interpolation) : ""
             writer.line("layout(location = \(locations[i]!)) \(flat)in \(declare(input.type, name, input.name));" + GlslEmitter.comment(input.semantic))
         }
+
         if declared > 0 {
             writer.blank()
         }
+
         if outputGoesToBuiltIn() {
             return
         }
+
         let outputBase = StreamPlan.outputBase(shader, entryPoint.stage)
         for (i, output) in entryPoint.outputs.enumerated() {
             requireCarryable(output, false)
@@ -380,6 +407,7 @@ public final class GlslEmitter {
             let location = outputBase + (output.member ?? i)
             writer.line("layout(location = \(location)) \(flat)out \(declare(output.type, name, output.name));" + GlslEmitter.comment(output.semantic))
         }
+
         if !entryPoint.outputs.isEmpty {
             writer.blank()
         }
@@ -428,10 +456,12 @@ public final class GlslEmitter {
         if entryPoint.sharedVariables.isEmpty {
             return
         }
+
         for shared in entryPoint.sharedVariables {
             let name = reserveVariable(shared.variable)
             writer.line("shared \(declare(shared.type, name, shared.name));" + GlslEmitter.comment("groupshared"))
         }
+
         writer.blank()
     }
 
@@ -439,6 +469,7 @@ public final class GlslEmitter {
         if entryPoint.streamInputs.isEmpty && entryPoint.streamOutputs.isEmpty && entryPoint.privateStreams.isEmpty {
             return
         }
+
         for stream in entryPoint.streamInputs {
             let name = reserve("in_" + stream.name)
             streamReads[stream.variable] = name
@@ -446,6 +477,7 @@ public final class GlslEmitter {
             let flat = entryPoint.stage == .Fragment ? GlslEmitter.qualifier(stream.type, stream.interpolation) : ""
             writer.line("layout(location = \(StreamPlan.locationOf(shader, stream))) \(flat)in \(declare(stream.type, name, stream.name));" + GlslEmitter.comment("stream"))
         }
+
         for stream in entryPoint.streamOutputs {
             let name = reserve("out_" + stream.name)
             streamWrites[stream.variable] = name
@@ -456,6 +488,7 @@ public final class GlslEmitter {
             let flat = entryPoint.stage != .Fragment ? GlslEmitter.qualifier(stream.type, stream.interpolation) : ""
             writer.line("layout(location = \(StreamPlan.locationOf(shader, stream))) \(flat)out \(declare(stream.type, name, stream.name));" + GlslEmitter.comment("stream"))
         }
+
         // A stream nothing reads: a plain module-scope global with no location.
         // Both the read and the write name, as one variable serves a stage that
         // writes a stream and reads its own value back.
@@ -465,6 +498,7 @@ public final class GlslEmitter {
             streamReads[stream.variable] = name
             writer.line("\(declare(stream.type, name, stream.name));" + GlslEmitter.comment("stream, unread"))
         }
+
         writer.blank()
     }
 
@@ -474,15 +508,18 @@ public final class GlslEmitter {
         if entryPoint.stage != .Vertex {
             return false
         }
+
         guard let output = entryPoint.output else {
             return false
         }
+
         if let semantic = output.semantic {
             let lower = semantic.lowercased()
             if lower != "sv_position" && lower != "position" {
                 return false
             }
         }
+
         return output.type == IrType.Vector(.Float, 4)
     }
 
@@ -497,16 +534,20 @@ public final class GlslEmitter {
             rayQueryTraced = true
             emitTraceHelper()
         }
+
         for function in functions {
             functionNames[function] = reserve(function.name)
         }
+
         // Everything declared first, so call order never matters.
         if functions.count > 1 {
             for function in functions {
                 writer.line(signature(function) + ";")
             }
+
             writer.blank()
         }
+
         for function in functions {
             emitFunction(function)
         }
@@ -520,6 +561,7 @@ public final class GlslEmitter {
         for function in CallGraph.reachable(entryPoint.function) {
             _ = reached.insert(function)
         }
+
         return irModule.allFunctions.filter({ reached.contains($0) })
     }
 
@@ -532,14 +574,17 @@ public final class GlslEmitter {
                         return true
                     }
                 }
+
                 continue
             }
+
             for nested in statement.blocks {
                 if GlslEmitter.traces(nested) {
                     return true
                 }
             }
         }
+
         return false
     }
 
@@ -571,6 +616,7 @@ public final class GlslEmitter {
         for parameter in function.parameters {
             parameters.append(GlslEmitter.direction(parameter) + declare(parameter.type, localName(function, parameter), parameter.name))
         }
+
         let returnType = GlslTypes.name(function.returnType) ?? unsupported(function.returnType, function.name)
         return "\(returnType) \(functionNames[function]!)(\(parameters.joined(separator: ", ")))"
     }
@@ -590,14 +636,17 @@ public final class GlslEmitter {
         if function.noContraction {
             report(BackendDiagnostics.dropped, "'\(function.name)' is [NoContraction], which the GLSL backend does not emit: GLSL expresses it as 'precise' on the values an expression contributes to, which is a different rule, so this body's arithmetic may be fused on this target")
         }
+
         writer.line(signature(function) + " {")
         writer.indent()
         for local in function.locals {
             writer.line(declare(local.type, localName(function, local), local.name) + ";")
         }
+
         if !function.locals.isEmpty {
             writer.blank()
         }
+
         emitBlock(function.body)
         emitUnreachableReturn(function)
         writer.outdent()
@@ -628,6 +677,7 @@ public final class GlslEmitter {
                 writer.line("\(outputNames[i]) = \(result).\(GlslTypes.identifier(outputs[i].name));")
             }
         }
+
         writer.outdent()
         writer.line("}")
     }
@@ -655,6 +705,7 @@ public final class GlslEmitter {
                     emitBlock(otherwise)
                     writer.outdent()
                 }
+
                 writer.line("}")
             }
             case .Loop(let loop) => emitLoop(loop)
@@ -682,6 +733,7 @@ public final class GlslEmitter {
         if function.returnType.isVoid || !function.discards {
             return
         }
+
         let name = reserve("_discarded\(discardCounter)")
         discardCounter += 1
         writer.line(declare(function.returnType, name, name) + ";")
@@ -700,6 +752,7 @@ public final class GlslEmitter {
             loopCounter += 1
             writer.line("bool \(flag) = true;")
         }
+
         writer.line("while (true) {")
         writer.indent()
         if needsFlag {
@@ -712,15 +765,19 @@ public final class GlslEmitter {
             if let step = loop.step {
                 emitBlock(step)
             }
+
             if !loop.testBeforeBody {
                 emitCondition(loop)
             }
+
             writer.outdent()
             writer.line("}")
         }
+
         if loop.testBeforeBody {
             emitCondition(loop)
         }
+
         emitBlock(loop.body)
         writer.outdent()
         writer.line("}")
@@ -763,9 +820,11 @@ public final class GlslEmitter {
             }
             default => { }
         }
+
         guard let result = instruction.result else {
             return
         }
+
         // GLSL forbids locals of opaque type, so such a value is never
         // materialised: uses name the uniform. Every opaque type, which is
         // why this is IrType.isOpaque, the list the SPIR-V emitter's
@@ -776,8 +835,10 @@ public final class GlslEmitter {
             } else {
                 values[result.id] = "/* opaque */"
             }
+
             return
         }
+
         let text = expression(instruction)
         let declaration = declare(result.type, GlslEmitter.valueName(result), "%\(result.id)")
         writer.line("\(declaration) = \(text);")
@@ -791,12 +852,14 @@ public final class GlslEmitter {
             // extension adds; the prologue declares it where it is used.
             samplerlessFetch = true
         }
+
         let resultType = intrinsic.result?.type ?? IrType.void
         let arguments = intrinsic.arguments.map({ value($0) })
         let types = intrinsic.arguments.map({ $0.type })
         if let call = GlslIntrinsics.call(intrinsic.intrinsic, arguments, types, typeName(resultType), resultType) {
             return call
         }
+
         report(BackendDiagnostics.notImplemented, "The '\(intrinsic.intrinsic)' intrinsic")
         return "0"
     }
@@ -835,9 +898,11 @@ public final class GlslEmitter {
         if atomic.place.type.is64Bit {
             wideAtomics = true
         }
+
         if let comparand = atomic.comparand {
             return "atomicCompSwap(\(place(atomic.place)), \(value(comparand)), \(value(atomic.value)))"
         }
+
         return "\(GlslEmitter.atomicName(atomic.op))(\(place(atomic.place)), \(value(atomic.value)))"
     }
 
@@ -861,6 +926,7 @@ public final class GlslEmitter {
                 return "\(function)(\(left), \(right))"
             }
         }
+
         let op = match binary.op {
             case .Add                             => "+"
             case .Subtract                        => "-"
@@ -881,6 +947,7 @@ public final class GlslEmitter {
             case .GreaterThan                     => ">"
             case .GreaterThanOrEqual              => ">="
         }
+
         return "(\(left) \(op) \(right))"
     }
 
@@ -927,6 +994,7 @@ public final class GlslEmitter {
                 parts.append(value(argument.value!))
             }
         }
+
         return parts.joined(separator: ", ")
     }
 
@@ -943,12 +1011,14 @@ public final class GlslEmitter {
         if let name = names[root] {
             return name
         }
+
         // A missing name in this direction is a stream used one way only;
         // the other direction's variable is the one.
         let other = write ? streamReads : streamWrites
         if let fallback = other[root] {
             return fallback
         }
+
         return variableName(root)
     }
 
@@ -984,8 +1054,10 @@ public final class GlslEmitter {
                 }
                 default => { }
             }
+
             type = access.resultType(type)
         }
+
         return builder.build()
     }
 
@@ -1010,6 +1082,7 @@ public final class GlslEmitter {
         if let record = recordMembers[variable] {
             return "\(record.buffer).records[\(variableName(record.index.variable))].\(record.field)"
         }
+
         return variableNames[variable] ?? variable.name
     }
 
@@ -1022,6 +1095,7 @@ public final class GlslEmitter {
             candidate = base + "\(suffix)"
             suffix += 1
         }
+
         return candidate
     }
 
@@ -1037,6 +1111,7 @@ public final class GlslEmitter {
         if let existing = variableNames[variable] {
             return existing
         }
+
         var taken = Set<String>()
         var all = function.parameters
         all.append(contentsOf: function.locals)
@@ -1044,8 +1119,10 @@ public final class GlslEmitter {
             if other === variable {
                 break
             }
+
             _ = taken.insert(variableNames[other] ?? GlslTypes.identifier(other.name))
         }
+
         let base = GlslTypes.identifier(variable.name)
         var candidate = base
         var suffix = 1
@@ -1053,6 +1130,7 @@ public final class GlslEmitter {
             candidate = base + "\(suffix)"
             suffix += 1
         }
+
         variableNames[variable] = candidate
         return candidate
     }
@@ -1085,6 +1163,7 @@ public final class GlslEmitter {
             case .Array(let element, _) => element.isInteger && element.is64Bit
             default                     => false
         }
+
         if wide {
             wideIntegers = true
         }
@@ -1101,6 +1180,7 @@ public final class GlslEmitter {
                 }
             }
         }
+
         return false
     }
 
@@ -1109,6 +1189,7 @@ public final class GlslEmitter {
         if case .Array(_, let length) = type {
             unsized = length == none
         }
+
         report(BackendDiagnostics.notExpressible, unsized ? "The unsized array type of '\(what)'" : "The type '\(type.name)' of '\(what)'")
         return "float"
     }
@@ -1121,6 +1202,7 @@ public final class GlslEmitter {
         guard let text = semantic else {
             return ""
         }
+
         return "  // \(text)"
     }
 
@@ -1132,6 +1214,7 @@ public final class GlslEmitter {
         guard let value = constant else {
             return GlslEmitter.zero(type)
         }
+
         return match value {
             case .Bool(let flag)     => flag ? "true" : "false"
             case .Int(let number)    => "\(number)"
@@ -1173,20 +1256,25 @@ public final class GlslEmitter {
         if samplerlessFetch {
             prologue.line("#extension GL_EXT_samplerless_texture_functions : require")
         }
+
         if rayQueryDeclared {
             prologue.line("#extension GL_EXT_ray_query : require")
         }
+
         // Only where something indexed a descriptor array.
         if nonUniformIndexing {
             prologue.line("#extension GL_EXT_nonuniform_qualifier : require")
         }
+
         // The types, then the atomics on them.
         if wideIntegers {
             prologue.line("#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require")
         }
+
         if wideAtomics {
             prologue.line("#extension GL_EXT_shader_atomic_int64 : require")
         }
+
         prologue.blank()
         prologue.line("// Generated by Raven from shader '\(shader.name)' (\(entryPoint.stage) stage).")
         prologue.line("// Vulkan GLSL: explicit sets and bindings, separate textures and samplers.")
