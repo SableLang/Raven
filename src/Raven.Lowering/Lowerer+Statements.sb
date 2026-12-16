@@ -38,17 +38,17 @@ extension Lowerer {
             lowerFor(loop)
         } else if let returned = statement as? BoundReturnStatement {
             if let value = returned.expression {
-                emit(IrStatement.Return(lowerExpression(value)))
+                emit(.Return(lowerExpression(value)))
             } else if isConstructingSelf {
                 // A bare `return` in a constructor hands back the value built.
-                emit(IrStatement.Return(load(selfPlace!)))
+                emit(.Return(load(selfPlace!)))
             } else {
-                emit(IrStatement.Return(none))
+                emit(.Return(none))
             }
         } else if statement is BoundBreakStatement {
-            emit(IrStatement.Break)
+            emit(.Break)
         } else if statement is BoundContinueStatement {
-            emit(IrStatement.Continue)
+            emit(.Continue)
         } else if statement is BoundDiscardStatement {
             // Noted against the function: whether its stage may discard is
             // known once every body is lowered.
@@ -56,7 +56,7 @@ extension Lowerer {
                 discards[function] = statement.syntax
             }
 
-            emit(IrStatement.Discard)
+            emit(.Discard)
         } else if statement is BoundNoOpStatement {
             return
         } else if let switchStatement = statement as? BoundSwitchStatement {
@@ -88,7 +88,7 @@ extension Lowerer {
             otherwise = emitInto({ self.lowerStatement(alternative) })
         }
 
-        emit(IrStatement.If(IrIfStatement(condition, then, otherwise)))
+        emit(.If(IrIfStatement(condition, then, otherwise)))
     }
 
     fn lowerLocalDeclaration(_ declaration: BoundLocalDeclarationStatement) {
@@ -117,7 +117,7 @@ extension Lowerer {
             stepBlock = emitInto(continueStep)
         }
 
-        emit(IrStatement.Loop(IrLoopStatement(conditionBlock, conditionValue, bodyBlock, stepBlock, testBeforeBody)))
+        emit(.Loop(IrLoopStatement(conditionBlock, conditionValue, bodyBlock, stepBlock, testBeforeBody)))
     }
 
     // `for (i in …)`: a range is a counted loop over its bounds, an array a
@@ -154,7 +154,7 @@ extension Lowerer {
         emitLoop({
             let current = self.load(IrPlace(iteration))
             let bound = self.load(IrPlace(limit))
-            return self.emit(IrType.bool, { .Binary(IrBinaryInstruction($0, .LessThanOrEqual, current, bound)) })
+            return self.emit(.bool, { .Binary(IrBinaryInstruction($0, .LessThanOrEqual, current, bound)) })
         }, { self.lowerStatement(loop.body) }, {
             let current = self.load(IrPlace(iteration))
             let one = self.constant(elementType, .Int(1))
@@ -178,13 +178,13 @@ extension Lowerer {
             source = IrPlace(temporary)
         }
 
-        let index = function.addLocal("\(iteration.name)#index", IrType.int)
-        emit(.Store(IrStoreInstruction(IrPlace(index), constant(IrType.int, .Int(0)))))
+        let index = function.addLocal("\(iteration.name)#index", .int)
+        emit(.Store(IrStoreInstruction(IrPlace(index), constant(.int, .Int(0)))))
         let sequence = source!
         emitLoop({
             let current = self.load(IrPlace(index))
-            let length = self.emit(IrType.int, { .Intrinsic(IrIntrinsicInstruction($0, .ArrayLength, [self.load(sequence)])) })
-            return self.emit(IrType.bool, { .Binary(IrBinaryInstruction($0, .LessThan, current, length)) })
+            let length = self.emit(.int, { .Intrinsic(IrIntrinsicInstruction($0, .ArrayLength, [self.load(sequence)])) })
+            return self.emit(.bool, { .Binary(IrBinaryInstruction($0, .LessThan, current, length)) })
         }, {
             let current = self.load(IrPlace(index))
             let element = self.load(sequence.with(.Index(current)))
@@ -192,8 +192,8 @@ extension Lowerer {
             self.lowerStatement(loop.body)
         }, {
             let current = self.load(IrPlace(index))
-            let one = self.constant(IrType.int, .Int(1))
-            let next = self.emit(IrType.int, { .Binary(IrBinaryInstruction($0, .Add, current, one)) })
+            let one = self.constant(.int, .Int(1))
+            let next = self.emit(.int, { .Binary(IrBinaryInstruction($0, .Add, current, one)) })
             self.emit(.Store(IrStoreInstruction(IrPlace(index), next)))
         }, true)
     }
@@ -234,7 +234,7 @@ extension Lowerer {
         }
 
         if let chain = otherwise {
-            emit(IrStatement.Block(chain))
+            emit(.Block(chain))
         }
     }
 
@@ -243,7 +243,7 @@ extension Lowerer {
         // without a constant false.
         if section.labels.isEmpty {
             if let rest = tail {
-                emit(IrStatement.Block(rest))
+                emit(.Block(rest))
             }
 
             return
@@ -251,16 +251,16 @@ extension Lowerer {
 
         var test: IrValue? = none
         for label in section.labels {
-            let equal = emit(IrType.bool, { .Binary(IrBinaryInstruction($0, .Equal, self.load(IrPlace(subject)), self.lowerExpression(label))) })
+            let equal = emit(.bool, { .Binary(IrBinaryInstruction($0, .Equal, self.load(IrPlace(subject)), self.lowerExpression(label))) })
             if let sofar = test {
-                test = emit(IrType.bool, { .Binary(IrBinaryInstruction($0, .LogicalOr, sofar, equal)) })
+                test = emit(.bool, { .Binary(IrBinaryInstruction($0, .LogicalOr, sofar, equal)) })
             } else {
                 test = equal
             }
         }
 
         let body = emitInto({ self.lowerSection(section) })
-        emit(IrStatement.If(IrIfStatement(test!, body, tail)))
+        emit(.If(IrIfStatement(test!, body, tail)))
     }
 
     // A section's body, its trailing `break` dropped.

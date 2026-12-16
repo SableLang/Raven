@@ -193,6 +193,10 @@ public final class ArrayTypeSymbol: TypeSymbol {
         return [SynthesizedFieldSymbol(self, "Length", BuiltInTypes.int, isReadOnly: true, constantValue: value)]
     }
 
+    override fn letGo(_ release: SymbolRelease) {
+        release.reach(elementType)
+    }
+
     public override fn toDisplayString() -> String {
         if let count = length {
             return "\(elementType.toDisplayString())[\(count)]"
@@ -257,6 +261,11 @@ public final class TupleTypeSymbol: TypeSymbol {
         return elements
     }
 
+    override fn letGo(_ release: SymbolRelease) {
+        release.reach(elementTypes)
+        elements = []
+    }
+
     public override fn toDisplayString() -> String {
         var parts: String[>..] = []
         for (index, type) in elementTypes.enumerated() {
@@ -319,6 +328,10 @@ public final class SequenceTypeSymbol: TypeSymbol {
         return "\(elementType.toDisplayString()).."
     }
 
+    override fn letGo(_ release: SymbolRelease) {
+        release.reach(elementType)
+    }
+
     public override fn equals(_ other: Symbol) -> Bool {
         guard let sequence = other as? SequenceTypeSymbol else {
             return false
@@ -356,6 +369,10 @@ public final class BufferTypeSymbol: TypeSymbol {
 
     public override fn getMembers() -> Symbol[>..] {
         return [SynthesizedFieldSymbol(self, "Length", BuiltInTypes.int, isReadOnly: true)]
+    }
+
+    override fn letGo(_ release: SymbolRelease) {
+        release.reach(elementType)
     }
 
     public override fn toDisplayString() -> String {
@@ -407,6 +424,14 @@ public final class SampledTextureTypeSymbol: TypeSymbol {
         ]
         members = made
         return made
+    }
+
+    override fn letGo(_ _release: SymbolRelease) {
+        for member in members ?? [] {
+            (member as? SynthesizedMethodSymbol)?.letGoOfParameters()
+        }
+
+        members = none
     }
 
     public override fn toDisplayString() -> String {
@@ -471,6 +496,14 @@ public final class StorageImageTypeSymbol: TypeSymbol {
         ]
         members = made
         return made
+    }
+
+    override fn letGo(_ _release: SymbolRelease) {
+        for member in members ?? [] {
+            (member as? SynthesizedMethodSymbol)?.letGoOfParameters()
+        }
+
+        members = none
     }
 
     /// The same image with that format.
@@ -566,6 +599,13 @@ public final class ConstructedNamedTypeSymbol: NamedTypeSymbol {
         return made
     }
 
+    override fn letGo(_ release: SymbolRelease) {
+        release.reach(definition)
+        release.reach(arguments)
+        release.reach(members ?? [])
+        members = none
+    }
+
     public override fn equals(_ other: Symbol) -> Bool {
         guard let constructed = other as? ConstructedNamedTypeSymbol else {
             return false
@@ -603,6 +643,7 @@ public final class ConstructedNamedTypeSymbol: NamedTypeSymbol {
 /// assert(t.name == "T" && t.ordinal == 0 && t.typeKind == .TypeParameter)
 /// ```
 public final class TypeParameterSymbol: TypeSymbol {
+    // Cycles S3460 reports, on purpose: 'Compilation.release' lets go of them.
     var constraints: TypeSymbol[>..] = []
     let syntax: SyntaxNode?
 
@@ -642,6 +683,11 @@ public final class TypeParameterSymbol: TypeSymbol {
         }
 
         return []
+    }
+
+    override fn letGo(_ release: SymbolRelease) {
+        release.reach(constraints)
+        constraints = []
     }
 
     fn setConstraintTypes(_ types: TypeSymbol[>..]) {

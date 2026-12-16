@@ -1,0 +1,94 @@
+# Checks Raven is formatted, type-checks, passes its tests and doc examples
+# and builds in release, on Linux, macOS and Windows: on every push to
+# master and every pull request.
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  test:
+    name: test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            spirv-cross: linux-x64/native/libspirv-cross.so
+          - os: macos-latest
+            spirv-cross: osx-arm64/native/libspirv-cross.dylib
+          - os: windows-latest
+            spirv-cross: win-x64/native/spirv-cross.dll
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      # The version comes from the sable-toolchain pin at the root.
+      - uses: Rikarin/Sable@v0.17.0
+
+      # What the tests hold the output to: spirv-val, and a GLSL compiler.
+      # A test that finds none is skipped, as on Windows, with the reason.
+      - name: the SPIR-V and GLSL tools (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y spirv-tools glslang-tools
+
+      - name: the SPIR-V and GLSL tools (macOS)
+        if: runner.os == 'macOS'
+        run: brew install spirv-tools shaderc
+
+      # The essl target's SPIRV-Cross: the build the snapshots were written
+      # with, since another version may write other GLSL.
+      - name: SPIRV-Cross
+        env:
+          URL: https://api.nuget.org/v3-flatcontainer/silk.net.spirv.cross.native/2.23.0/silk.net.spirv.cross.native.2.23.0.nupkg
+          SHA256: 5c8ea3fcf588584950be018cd47e728ac2d7d4cbbe07b205c0cc6a47c53a06a9
+          LIBRARY: runtimes/${{ matrix.spirv-cross }}
+        run: |
+          dir=$RUNNER_TEMP/spirv-cross
+          mkdir "$dir"
+          cd "$dir"
+          curl -fsSL --retry 3 -o package.zip "$URL"
+          if command -v sha256sum > /dev/null; then
+            echo "$SHA256 *package.zip" | sha256sum -c -
+          else
+            echo "$SHA256  package.zip" | shasum -a 256 -c -
+          fi
+          path=$dir/$LIBRARY
+          # Git Bash has no unzip, and its tar reads no zip; Windows' does.
+          if [ "$RUNNER_OS" = Windows ]; then
+            "$SYSTEMROOT/System32/tar.exe" -xf package.zip "$LIBRARY"
+            path=$(cygpath -w "$path")
+          else
+            unzip -q package.zip "$LIBRARY"
+          fi
+          echo "RAVEN_SPIRV_CROSS=$path" >> "$GITHUB_ENV"
+
+      - name: format
+        run: sable fmt --check
+
+      - name: check
+        run: sable check
+
+      # The tests and the doc examples, and the executable one test runs.
+      - name: test
+        run: sable test --doc
+
+      - name: release build
+        run: |
+          sable build --release
+          target/release/raven compile --target spirv tests/fixtures/lambert.rvn out --emit-effect

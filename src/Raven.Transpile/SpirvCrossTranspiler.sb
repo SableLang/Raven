@@ -6,6 +6,7 @@ module Raven.Transpile
 import Raven.Binding
 import Sable.IO
 import Sable.Interop
+import Sable.Concurrency
 
 /// SPIRV-Cross said "no", in its own words: C#'s `SpirvCrossException`. An
 /// error rather than a diagnostic, because the transpiler does not know
@@ -67,8 +68,8 @@ public enum SpirvCrossTranspiler {
     /// Whether SPIRV-Cross's C library can be loaded here, and what the
     /// loader said when it could not. Loading rather than looking for a
     /// file, because "the file is there" and "the loader took it" are
-    /// different claims and only the second matters. Not cached: the system
-    /// loader caches.
+    /// different claims and only the second matters. Once loaded it stays so;
+    /// a library that was not found is looked for again.
     public static fn tryLoad() -> (loaded: Bool, reason: String?) {
         do {
             _ = try SpirvCross.load()
@@ -122,7 +123,7 @@ public enum SpirvCrossTranspiler {
     /// throws SPIRV-Cross's refusal, or the loader's when there is no
     /// library.
     public static fn transpile(_ spirv: U8[:], _ dialect: GlslDialect, _ stage: ShaderStage) throws(SpirvCrossError) -> TranspiledShader {
-        if spirv.count == 0 || spirv.count % 4 != 0 {
+        if spirv.isEmpty || spirv.count % 4 != 0 {
             throw SpirvCrossError("A SPIR-V module is a whole number of 32-bit words; this is \(spirv.count) bytes.")
         }
 
@@ -352,7 +353,6 @@ fn writing(_ body: (RawPtr<RawPtr<Opaque>>) -> CInt) -> (result: CInt, value: Ra
 // in the library. Handles are pointers; enums are C ints; spvc_bool is an
 // unsigned char; a SpvId is a U32.
 struct SpirvCross {
-    let library: DynamicLibrary
     let contextCreate: (RawPtr<RawPtr<Opaque>>) -> CInt
     let contextDestroy: (RawPtr<Opaque>) -> ()
     let lastError: (RawPtr<Opaque>) -> RawPtr<CChar>
@@ -407,24 +407,54 @@ struct SpirvCross {
         }
     }
 
+    // Loaded once, as C# loaded it.
+    static let loaded: Mutex<SpirvCross?> = Mutex(none)
+
+    static fn load() throws(SpirvCrossError) -> SpirvCross {
+        return try loaded.withLock { kept in
+            if let api = kept {
+                return api
+            }
+
+            let api = try find()
+            kept = api
+            return api
+        }
+    }
+
     // The first of the candidates that loads and has the C API, or why
     // none did: each file and what the loader said of it.
-    static fn load() throws(SpirvCrossError) -> SpirvCross {
+    static fn find() throws(SpirvCrossError) -> SpirvCross {
         var reasons: String[>..] = []
         for candidate in SpirvCrossTranspiler.candidates() {
             do {
                 var library = DynamicLibrary.program
                 unsafe {
-                    library = try DynamicLibrary.open(candidate)
+                    library = try .open(candidate)
                 }
 
-                return try SpirvCross.bind(library)
+                neverClose(library)
+
+                return try .bind(library)
             } catch let error {
                 reasons.append(error.description())
             }
         }
 
         throw SpirvCrossError("SPIRV-Cross's C library could not be loaded (set \(SpirvCrossTranspiler.libraryVariable) to its file): \(reasons.joined(separator: "; "))")
+    }
+
+    // Holds the library for good, with a reference in memory never freed. A
+    // global does not do: a program frees its globals as it ends, which
+    // closes the library just before the C library runs what is registered
+    // for the exit. Silk.NET's Linux build registers its clean-up there and
+    // does not take it back when closed, so the exit calls code that has gone
+    // (a C program that only opens, uses and closes it crashes the same way).
+    // Until DynamicLibrary can be opened to stay (Rikarin/Sable#1067).
+    static fn neverClose(_ library: DynamicLibrary) {
+        unsafe {
+            RawPtr<DynamicLibrary>.allocate(count: 1).initialize(to: library)
+        }
     }
 
     static fn bind(_ library: DynamicLibrary) throws(LibraryError) -> SpirvCross {
@@ -447,7 +477,7 @@ struct SpirvCross {
             let resourceList: (RawPtr<Opaque>, CInt, RawPtr<RawPtr<Opaque>>, RawPtr<CSize>) -> CInt = try library.function("spvc_resources_get_resource_list_for_type")
             let getDecoration: (RawPtr<Opaque>, U32, CInt) -> CUnsignedInt = try library.function("spvc_compiler_get_decoration")
             let compile: (RawPtr<Opaque>, RawPtr<RawPtr<Opaque>>) -> CInt = try library.function("spvc_compiler_compile")
-            return SpirvCross(library: library, contextCreate: contextCreate, contextDestroy: contextDestroy, lastError: lastError, parseSpirv: parseSpirv, createCompiler: createCompiler, createOptions: createOptions, setUint: setUint, setBool: setBool, installOptions: installOptions, buildDummySampler: buildDummySampler, buildCombined: buildCombined, getCombined: getCombined, getName: getName, setName: setName, createResources: createResources, resourceList: resourceList, getDecoration: getDecoration, compile: compile)
+            return SpirvCross(contextCreate: contextCreate, contextDestroy: contextDestroy, lastError: lastError, parseSpirv: parseSpirv, createCompiler: createCompiler, createOptions: createOptions, setUint: setUint, setBool: setBool, installOptions: installOptions, buildDummySampler: buildDummySampler, buildCombined: buildCombined, getCombined: getCombined, getName: getName, setName: setName, createResources: createResources, resourceList: resourceList, getDecoration: getDecoration, compile: compile)
         }
     }
 }

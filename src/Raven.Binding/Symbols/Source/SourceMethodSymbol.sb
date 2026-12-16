@@ -12,12 +12,13 @@ import Sable.Syntax
 public final class SourceMethodSymbol: MethodSymbol {
     let binder: Binder
     var foldingWorkgroupSize: Bool = false
-    var methodScope: Binder? = none
     var parameterList: ParameterSymbol[>..]? = none
     var resolvingReturnType: Bool = false
     var result: TypeSymbol? = none
     var typeParameterConstraintsResolved: Bool = false
     var typeParameterList: TypeParameterSymbol[>..]? = none
+
+    // A cycle S3460 reports, on purpose: 'Compilation.release' lets go of it.
     var typeScope: Binder? = none
     var size: WorkgroupSize? = none
     var workgroupSizeComputed: Bool = false
@@ -49,7 +50,7 @@ public final class SourceMethodSymbol: MethodSymbol {
 
     var modifiers: SyntaxTokenList => member?.modifiers ?? SyntaxTokenList(none)
 
-    var attributeLists: SyntaxList<AttributeListSyntax> => member?.attributeLists ?? SyntaxList<AttributeListSyntax>(none)
+    var attributeLists: SyntaxList<AttributeListSyntax> => member?.attributeLists ?? SyntaxList(none)
 
     var parameterListSyntax: ParameterListSyntax? {
         get {
@@ -71,7 +72,7 @@ public final class SourceMethodSymbol: MethodSymbol {
 
     var typeParameterListSyntax: TypeParameterListSyntax? => MethodDeclarationSyntax.cast(syntax)?.typeParameterList
 
-    var constraintClauses: SyntaxList<TypeParameterConstraintClauseSyntax> => MethodDeclarationSyntax.cast(syntax)?.constraintClauses ?? SyntaxList<TypeParameterConstraintClauseSyntax>(none)
+    var constraintClauses: SyntaxList<TypeParameterConstraintClauseSyntax> => MethodDeclarationSyntax.cast(syntax)?.constraintClauses ?? SyntaxList(none)
 
     var returnTypeSyntax: TypeSyntax? {
         get {
@@ -175,19 +176,6 @@ public final class SourceMethodSymbol: MethodSymbol {
         }
     }
 
-    /// The scope its body binds in.
-    var methodBinder: Binder {
-        get {
-            if let made = methodScope {
-                return made
-            }
-
-            let made = MemberBinder(binder, self, returnType, parameters, typeParameters)
-            methodScope = made
-            return made
-        }
-    }
-
     // The scope its signature binds in: its own type parameters, if any.
     var typeScopedBinder: Binder {
         get {
@@ -195,7 +183,7 @@ public final class SourceMethodSymbol: MethodSymbol {
                 return made
             }
 
-            let made: Binder = typeParameters.isEmpty ? binder : MemberBinder(binder, self, none, [], typeParameters)
+            let made = typeParameters.isEmpty ? binder : MemberBinder(binder, self, none, [], typeParameters)
             typeScope = made
             return made
         }
@@ -294,6 +282,16 @@ public final class SourceMethodSymbol: MethodSymbol {
             _ = parameter.type
         }
     }
+
+    override fn letGo(_ release: SymbolRelease) {
+        release.reach(typeParameterList ?? [])
+        release.reach(parameterList ?? [])
+        release.reach(result)
+        typeParameterList = none
+        parameterList = none
+        result = none
+        typeScope = none
+    }
 }
 
 /// A parameter a source method declares.
@@ -386,6 +384,11 @@ public final class SourceParameterSymbol: ParameterSymbol {
 
         binder.diagnostics.add(SemanticDiagnostics.missingTypeOrInitializer, binder.location(syntax.identifier), [name])
         return ErrorTypeSymbol.instance
+    }
+
+    override fn letGo(_ release: SymbolRelease) {
+        release.reach(resolvedType)
+        resolvedType = none
     }
 }
 
@@ -495,6 +498,11 @@ public final class SourcePropertySymbol: PropertySymbol {
             _ = parameter.type
         }
     }
+
+    override fn letGo(_ release: SymbolRelease) {
+        release.reach(resolvedType)
+        resolvedType = none
+    }
 }
 
 /// A shader's `val` parameter: `shader Blur<val TapCount: int>`. A constant
@@ -595,5 +603,10 @@ public final class SourceValueParameterSymbol: FieldSymbol {
             case .UInt => .UInt(0)
             default    => none
         }
+    }
+
+    override fn letGo(_ release: SymbolRelease) {
+        release.reach(resolvedType)
+        resolvedType = none
     }
 }

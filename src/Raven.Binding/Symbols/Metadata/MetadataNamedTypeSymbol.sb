@@ -20,6 +20,8 @@ module Raven.Binding
 /// ```
 public final class MetadataNamedTypeSymbol: NamedTypeSymbol {
     let loader: MetadataLoader
+
+    // Cycles S3460 reports, on purpose: 'Compilation.release' lets go of them.
     var nested: MetadataNamedTypeSymbol[>..] = []
     var resolvedBase: NamedTypeSymbol? = none
     var protocols: NamedTypeSymbol[>..] = []
@@ -114,6 +116,20 @@ public final class MetadataNamedTypeSymbol: NamedTypeSymbol {
         return loader.resolve(reference, MetadataScope(self, method), libraryName)
     }
 
+    override fn letGo(_ release: SymbolRelease) {
+        release.reach(nested)
+        release.reach(resolvedBase)
+        release.reach(protocols)
+        release.reach(typeParameterList ?? [])
+        release.reach(memberList ?? [])
+        nested = []
+        resolvedBase = none
+        protocols = []
+        typeParameterList = none
+        memberList = none
+        membersByName = [:]
+    }
+
     fn addNestedType(_ type: MetadataNamedTypeSymbol) {
         nested.append(type)
     }
@@ -171,9 +187,7 @@ public final class MetadataNamedTypeSymbol: NamedTypeSymbol {
 
         var byName: [String: Symbol[>..]] = [:]
         for member in built {
-            var list = byName[member.name] ?? []
-            list.append(member)
-            byName[member.name] = list
+            byName[member.name, default: []].append(member)
         }
 
         membersByName = byName

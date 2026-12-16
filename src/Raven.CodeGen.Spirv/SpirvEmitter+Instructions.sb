@@ -191,7 +191,7 @@ extension SpirvEmitter {
         beginBlock(body)
         emitBlock(loop.body)
         _ = branch(step)
-        _ = loops.removeLast()
+        loops.removeLast()
         beginBlock(step)
         if let stepBlock = loop.step {
             emitBlock(stepBlock)
@@ -253,7 +253,7 @@ extension SpirvEmitter {
             case .Call(let call) => {
                 // Even a void call has a result id in SPIR-V.
                 let returnType = types.of(call.function.returnType)
-                var operands: SpirvOperand[>..] = [SpirvOperand.id(functions[call.function]!)]
+                var operands: SpirvOperand[>..] = [.id(functions[call.function]!)]
                 for argument in call.arguments {
                     operands.append(self.argument(argument))
                 }
@@ -313,9 +313,9 @@ extension SpirvEmitter {
         let operand = SpirvOperand.id(value(unary.operand))
         let component = unary.operand.type.componentType.kind
         let op = match unary.op {
-            case .Negate => SpirvEmitter.real(component) ? SpirvOp.FNegate : SpirvOp.SNegate
-            case .Not    => SpirvOp.LogicalNot
-            default      => SpirvOp.Not
+            case .Negate => SpirvEmitter.real(component) ? .FNegate : SpirvOp.SNegate
+            case .Not    => .LogicalNot
+            default      => .Not
         }
 
         return emit(op, resultType, [operand])
@@ -335,26 +335,26 @@ extension SpirvEmitter {
         let real = SpirvEmitter.real(component)
         let unsigned = SpirvEmitter.unsigned(component)
         let op = match binary.op {
-            case .Add      => real ? SpirvOp.FAdd : SpirvOp.IAdd
-            case .Subtract => real ? SpirvOp.FSub : SpirvOp.ISub
-            case .Multiply => real ? SpirvOp.FMul : SpirvOp.IMul
-            case .Divide   => real ? SpirvOp.FDiv : unsigned ? SpirvOp.UDiv : SpirvOp.SDiv
+            case .Add      => real ? .FAdd : SpirvOp.IAdd
+            case .Subtract => real ? .FSub : .ISub
+            case .Multiply => real ? .FMul : .IMul
+            case .Divide   => real ? .FDiv : unsigned ? .UDiv : .SDiv
             // `%` keeps the dividend's sign: the remainder, not the modulus
             // (the `mod` intrinsic).
-            case .Modulo             => real ? SpirvOp.FRem : unsigned ? SpirvOp.UMod : SpirvOp.SRem
-            case .ShiftLeft          => SpirvOp.ShiftLeftLogical
-            case .ShiftRight         => unsigned ? SpirvOp.ShiftRightLogical : SpirvOp.ShiftRightArithmetic
-            case .UnsignedShiftRight => SpirvOp.ShiftRightLogical
-            case .BitwiseAnd         => SpirvOp.BitwiseAnd
-            case .BitwiseOr          => SpirvOp.BitwiseOr
-            case .BitwiseXor         => SpirvOp.BitwiseXor
-            case .LogicalAnd         => SpirvOp.LogicalAnd
-            case .LogicalOr          => SpirvOp.LogicalOr
-            case .Equal              => component == .Bool ? SpirvOp.LogicalEqual : real ? SpirvOp.FOrdEqual : SpirvOp.IEqual
+            case .Modulo             => real ? .FRem : unsigned ? .UMod : .SRem
+            case .ShiftLeft          => .ShiftLeftLogical
+            case .ShiftRight         => unsigned ? .ShiftRightLogical : .ShiftRightArithmetic
+            case .UnsignedShiftRight => .ShiftRightLogical
+            case .BitwiseAnd         => .BitwiseAnd
+            case .BitwiseOr          => .BitwiseOr
+            case .BitwiseXor         => .BitwiseXor
+            case .LogicalAnd         => .LogicalAnd
+            case .LogicalOr          => .LogicalOr
+            case .Equal              => component == .Bool ? .LogicalEqual : real ? .FOrdEqual : .IEqual
             // Unordered, so `a != b` is the negation of `a == b` on a NaN, as
             // C, GLSL, HLSL and MSL mean it (#1226: OpFOrdNotEqual is false on
             // a NaN, and the two targets took different branches).
-            case .NotEqual        => component == .Bool ? SpirvOp.LogicalNotEqual : real ? SpirvOp.FUnordNotEqual : SpirvOp.INotEqual
+            case .NotEqual        => component == .Bool ? .LogicalNotEqual : real ? .FUnordNotEqual : .INotEqual
             case .LessThan        => SpirvEmitter.comparison(component, .FOrdLessThan, .SLessThan, .ULessThan)
             case .LessThanOrEqual => SpirvEmitter.comparison(component, .FOrdLessThanEqual, .SLessThanEqual, .ULessThanEqual)
             case .GreaterThan     => SpirvEmitter.comparison(component, .FOrdGreaterThan, .SGreaterThan, .UGreaterThan)
@@ -375,13 +375,13 @@ extension SpirvEmitter {
 
     // The same operation on each column of two matrices, gathered again.
     fn columnwise(_ component: IrScalarType, _ rows: Int, _ columns: Int, _ op: SpirvOp, _ resultType: U32, _ left: SpirvOperand, _ right: SpirvOperand) -> U32 {
-        let columnType = types.of(IrType.Vector(component, rows))
+        let columnType = types.of(.Vector(component, rows))
         var parts: SpirvOperand[>..] = []
         for column in 0..<columns {
             let index = SpirvOperand.literal(column)
             let a = emit(.CompositeExtract, columnType, [left, index])
             let b = emit(.CompositeExtract, columnType, [right, index])
-            parts.append(SpirvOperand.id(emit(op, columnType, [SpirvOperand.id(a), SpirvOperand.id(b)])))
+            parts.append(.id(emit(op, columnType, [SpirvOperand.id(a), SpirvOperand.id(b)])))
         }
 
         return emit(.CompositeConstruct, resultType, parts)
@@ -399,26 +399,26 @@ extension SpirvEmitter {
         let rightVector = right.kind == .Vector
         if binary.op == .MatrixMultiply {
             if leftMatrix && rightMatrix {
-                return (SpirvOp.MatrixTimesMatrix, false)
+                return (.MatrixTimesMatrix, false)
             }
 
             if leftMatrix && rightVector {
-                return (SpirvOp.MatrixTimesVector, false)
+                return (.MatrixTimesVector, false)
             }
 
             if leftVector && rightMatrix {
-                return (SpirvOp.VectorTimesMatrix, false)
+                return (.VectorTimesMatrix, false)
             }
 
             // A matrix scaled: lowering calls `*` on a matrix a matrix
             // multiply whatever the other side, and without these it would
             // fall to the default, which is a comparison.
             if leftMatrix && right.isScalar {
-                return (SpirvOp.MatrixTimesScalar, false)
+                return (.MatrixTimesScalar, false)
             }
 
             if left.isScalar && rightMatrix {
-                return (SpirvOp.MatrixTimesScalar, true)
+                return (.MatrixTimesScalar, true)
             }
 
             return none
@@ -430,31 +430,31 @@ extension SpirvEmitter {
 
         // A scalar operand comes second in SPIR-V, whichever side it was on.
         if leftVector && right.isScalar {
-            return (SpirvOp.VectorTimesScalar, false)
+            return (.VectorTimesScalar, false)
         }
 
         if left.isScalar && rightVector {
-            return (SpirvOp.VectorTimesScalar, true)
+            return (.VectorTimesScalar, true)
         }
 
         if leftMatrix && right.isScalar {
-            return (SpirvOp.MatrixTimesScalar, false)
+            return (.MatrixTimesScalar, false)
         }
 
         if left.isScalar && rightMatrix {
-            return (SpirvOp.MatrixTimesScalar, true)
+            return (.MatrixTimesScalar, true)
         }
 
         if leftMatrix && rightVector {
-            return (SpirvOp.MatrixTimesVector, false)
+            return (.MatrixTimesVector, false)
         }
 
         if leftVector && rightMatrix {
-            return (SpirvOp.VectorTimesMatrix, false)
+            return (.VectorTimesMatrix, false)
         }
 
         if leftMatrix && rightMatrix {
-            return (SpirvOp.MatrixTimesMatrix, false)
+            return (.MatrixTimesMatrix, false)
         }
 
         return none
@@ -488,7 +488,7 @@ extension SpirvEmitter {
         let source = convert.operand.type
         let target = convert.result.type
         if convert.conversionKind == .Splat {
-            return splat(target, emitNumericConvert(convert, converted, source, IrType.Scalar(target.componentType)))
+            return splat(target, emitNumericConvert(convert, converted, source, .Scalar(target.componentType)))
         }
 
         return emitNumericConvert(convert, converted, source, target)
@@ -550,8 +550,8 @@ extension SpirvEmitter {
         }
 
         let fromUnsigned = SpirvEmitter.unsigned(from)
-        let widened = fromUnsigned ? IrScalarType.UInt64 : IrScalarType.Int64
-        let narrowed = fromUnsigned ? IrScalarType.UInt : IrScalarType.Int
+        let widened = fromUnsigned ? .UInt64 : IrScalarType.Int64
+        let narrowed = fromUnsigned ? .UInt : IrScalarType.Int
         let intermediate = SpirvEmitter.wide(to) ? widened : narrowed
         // The width change, in the source's signedness.
         let resized = emit(fromUnsigned ? .UConvert : .SConvert, types.of(SpirvEmitter.componentwise(target, intermediate)), [SpirvOperand.id(converted)])
@@ -573,10 +573,10 @@ extension SpirvEmitter {
     // The shape of `type` with another component.
     static fn componentwise(_ type: IrType, _ component: IrScalarType) -> IrType {
         if case .Vector(_, let size) = type {
-            return IrType.Vector(component, size)
+            return .Vector(component, size)
         }
 
-        return IrType.Scalar(component)
+        return .Scalar(component)
     }
 
     /// Builds an aggregate. A vector takes scalars and shorter vectors and
@@ -587,7 +587,7 @@ extension SpirvEmitter {
         guard case .Matrix(let component, let rows, let columns) = construct.result.type else {
             var parts: SpirvOperand[>..] = []
             for argument in construct.arguments {
-                parts.append(SpirvOperand.id(value(argument)))
+                parts.append(.id(value(argument)))
             }
 
             return emit(.CompositeConstruct, resultType, parts)
@@ -597,7 +597,7 @@ extension SpirvEmitter {
         if construct.arguments.count == columns && construct.arguments.allSatisfy({ $0.type == columnType }) {
             var parts: SpirvOperand[>..] = []
             for argument in construct.arguments {
-                parts.append(SpirvOperand.id(value(argument)))
+                parts.append(.id(value(argument)))
             }
 
             return emit(.CompositeConstruct, resultType, parts)
@@ -605,7 +605,7 @@ extension SpirvEmitter {
 
         // Flatten what came in, then take `rows` per column: the order a
         // GLSL matrix constructor fills.
-        let componentType = types.of(IrType.Scalar(component))
+        let componentType = types.of(.Scalar(component))
         var scalars: U32[>..] = []
         for argument in construct.arguments {
             if case .Vector(_, let size) = argument.type {
@@ -626,10 +626,10 @@ extension SpirvEmitter {
             let type = types.of(columnType)
             var lanes: SpirvOperand[>..] = []
             for row in 0..<rows {
-                lanes.append(SpirvOperand.id(scalars[column * rows + row]))
+                lanes.append(.id(scalars[column * rows + row]))
             }
 
-            parts.append(SpirvOperand.id(emit(.CompositeConstruct, type, lanes)))
+            parts.append(.id(emit(.CompositeConstruct, type, lanes)))
         }
 
         return emit(.CompositeConstruct, resultType, parts)
@@ -639,11 +639,11 @@ extension SpirvEmitter {
     fn splat(_ target: IrType, _ scalar: U32) -> U32 {
         match target {
             case .Vector(_, let size) => {
-                return emit(.CompositeConstruct, types.of(target), SpirvEmitter.repeated(SpirvOperand.id(scalar), size))
+                return emit(.CompositeConstruct, types.of(target), SpirvEmitter.repeated(.id(scalar), size))
             }
             case .Matrix(let component, let rows, let columns) => {
-                let column = emit(.CompositeConstruct, types.of(IrType.Vector(component, rows)), SpirvEmitter.repeated(SpirvOperand.id(scalar), rows))
-                return emit(.CompositeConstruct, types.of(target), SpirvEmitter.repeated(SpirvOperand.id(column), columns))
+                let column = emit(.CompositeConstruct, types.of(.Vector(component, rows)), SpirvEmitter.repeated(.id(scalar), rows))
+                return emit(.CompositeConstruct, types.of(target), SpirvEmitter.repeated(.id(column), columns))
             }
             default => {
                 return scalar
@@ -666,7 +666,7 @@ extension SpirvEmitter {
         // scalar test is broadcast.
         if case .Vector(_, let size) = select.result.type {
             if select.condition.type.isScalar {
-                condition = emit(.CompositeConstruct, types.of(IrType.Vector(.Bool, size)), SpirvEmitter.repeated(SpirvOperand.id(condition), size))
+                condition = emit(.CompositeConstruct, types.of(.Vector(.Bool, size)), SpirvEmitter.repeated(.id(condition), size))
             }
         }
 
@@ -693,16 +693,16 @@ extension SpirvEmitter {
             }
         }
 
-        var operands: SpirvOperand[>..] = [SpirvOperand.id(source)]
+        var operands: SpirvOperand[>..] = [.id(source)]
         for access in extract.chain {
             match access {
-                case .Field(let index) => operands.append(SpirvOperand.literal(index))
+                case .Field(let index) => operands.append(.literal(index))
                 case .Swizzle(let components) => {
                     if components.count != 1 {
                         return unimplemented("Indexing a value that has no address", extract.result.type)
                     }
 
-                    operands.append(SpirvOperand.literal(components[0]))
+                    operands.append(.literal(components[0]))
                 }
                 // A constant index is a literal one, all OpCompositeExtract
                 // takes: what flattens a spread of an array and reads any part
@@ -712,7 +712,7 @@ extension SpirvEmitter {
                         return unimplemented("Indexing a value that has no address", extract.result.type)
                     }
 
-                    operands.append(SpirvOperand.literal(literal))
+                    operands.append(.literal(literal))
                 }
                 default => {
                     return unimplemented("Indexing a value that has no address", extract.result.type)
@@ -730,7 +730,7 @@ extension SpirvEmitter {
         let resultType = types.of(result.type)
         var arguments: SpirvOperand[>..] = []
         for argument in intrinsic.arguments {
-            arguments.append(SpirvOperand.id(value(argument)))
+            arguments.append(.id(value(argument)))
         }
 
         match intrinsic.intrinsic {
@@ -798,7 +798,7 @@ extension SpirvEmitter {
     }
 
     fn extInst(_ instruction: GlslStd450, _ resultType: U32, _ operands: SpirvOperand[:]) -> U32 {
-        var all: SpirvOperand[>..] = [SpirvOperand.id(extendedInstructions), SpirvOperand.literal(instruction as U32)]
+        var all: SpirvOperand[>..] = [.id(extendedInstructions), .literal(instruction as U32)]
         all.append(contentsOf: operands)
         return emit(.ExtInst, resultType, all)
     }
@@ -814,7 +814,7 @@ extension SpirvEmitter {
             return false
         }
 
-        return arguments[1].type == IrType.Sampler
+        return arguments[1].type == .Sampler
     }
 
     /// Pairs an image with a sampler and samples it: SPIR-V keeps the two
@@ -842,7 +842,7 @@ extension SpirvEmitter {
     /// form's level is always zero.
     fn emitSampleCompare(_ intrinsic: IrIntrinsicInstruction, _ resultType: U32, _ arguments: SpirvOperand[:]) -> U32 {
         let given = intrinsic.arguments
-        if given.count != 4 || given[0].type != IrType.DepthTexture || given[1].type != IrType.ComparisonSampler {
+        if given.count != 4 || given[0].type != .DepthTexture || given[1].type != .ComparisonSampler {
             return unimplemented("This form of depth comparison", intrinsic.result!.type)
         }
 
@@ -890,7 +890,7 @@ extension SpirvEmitter {
         if given.count == 2 {
             if case .Texture(_, _) = given[0].type {
                 isImage = true
-            } else if given[0].type == IrType.DepthTexture {
+            } else if given[0].type == .DepthTexture {
                 isImage = true
             }
         }
@@ -917,14 +917,14 @@ extension SpirvEmitter {
             return emit(.ImageFetch, resultType, [arguments[0], arguments[1]])
         }
 
-        let coordinateType = types.of(IrType.Vector(component, wanted))
+        let coordinateType = types.of(.Vector(component, wanted))
         var lanes: Int[>..] = []
         for lane in 0..<wanted {
             lanes.append(lane)
         }
 
         let trimmed = shuffle(value(source), value(source), lanes, coordinateType)
-        let level = emit(.CompositeExtract, types.of(IrType.Scalar(component)), [SpirvOperand.id(value(source)), SpirvOperand.literal(wanted)])
+        let level = emit(.CompositeExtract, types.of(.Scalar(component)), [SpirvOperand.id(value(source)), SpirvOperand.literal(wanted)])
         return emit(.ImageFetch, resultType, [arguments[0], SpirvOperand.id(trimmed), SpirvOperand.literal(0x2), SpirvOperand.id(level)])
     }
 
@@ -998,15 +998,15 @@ extension SpirvEmitter {
     /// whole local).
     fn argument(_ argument: IrArgument) -> SpirvOperand {
         guard let variable = argument.reference else {
-            return SpirvOperand.id(value(argument.value!))
+            return .id(value(argument.value!))
         }
 
         if let pointer = pointers[variable] {
-            return SpirvOperand.id(pointer)
+            return .id(pointer)
         }
 
         report(BackendDiagnostics.notImplemented, "Passing '\(variable.name)' by reference")
-        return SpirvOperand.id(types.constantInt(0))
+        return .id(types.constantInt(0))
     }
 
     // --- Places -----------------------------------------------------------
@@ -1064,7 +1064,7 @@ extension SpirvEmitter {
                 var members: SpirvOperand[>..] = []
                 for (i, field) in structType.fields.enumerated() {
                     let reached = step(pointer, storage, field.type, types.constantInt(i), rule)
-                    members.append(SpirvOperand.id(loadAcrossLayout(reached, storage, field.type, rule)))
+                    members.append(.id(loadAcrossLayout(reached, storage, field.type, rule)))
                 }
 
                 return emit(.CompositeConstruct, types.of(type), members)
@@ -1074,7 +1074,7 @@ extension SpirvEmitter {
                     var elements: SpirvOperand[>..] = []
                     for i in 0..<count {
                         let reached = step(pointer, storage, element, types.constantInt(i), rule)
-                        elements.append(SpirvOperand.id(loadAcrossLayout(reached, storage, element, rule)))
+                        elements.append(.id(loadAcrossLayout(reached, storage, element, rule)))
                     }
 
                     return emit(.CompositeConstruct, types.of(type), elements)
@@ -1151,12 +1151,12 @@ extension SpirvEmitter {
 
         let op = match instruction.op {
             case .Add => SpirvOp.AtomicIAdd
-            case .Min => signed ? SpirvOp.AtomicSMin : SpirvOp.AtomicUMin
-            case .Max => signed ? SpirvOp.AtomicSMax : SpirvOp.AtomicUMax
-            case .And => SpirvOp.AtomicAnd
-            case .Or  => SpirvOp.AtomicOr
-            case .Xor => SpirvOp.AtomicXor
-            default   => SpirvOp.AtomicExchange
+            case .Min => signed ? .AtomicSMin : .AtomicUMin
+            case .Max => signed ? .AtomicSMax : .AtomicUMax
+            case .And => .AtomicAnd
+            case .Or  => .AtomicOr
+            case .Xor => .AtomicXor
+            default   => .AtomicExchange
         }
 
         return emit(op, type, [SpirvOperand.id(pointer.id), SpirvOperand.id(scope), SpirvOperand.id(relaxed), SpirvOperand.id(value(instruction.value))])
@@ -1190,7 +1190,7 @@ extension SpirvEmitter {
             count = size
         }
 
-        var operands: SpirvOperand[>..] = [SpirvOperand.id(original), SpirvOperand.id(stored)]
+        var operands: SpirvOperand[>..] = [.id(original), .id(stored)]
         for i in 0..<count {
             var replacement = -1
             for (j, lane) in lanes.enumerated() {
@@ -1200,7 +1200,7 @@ extension SpirvEmitter {
                 }
             }
 
-            operands.append(SpirvOperand.literal(replacement < 0 ? i : count + replacement))
+            operands.append(.literal(replacement < 0 ? i : count + replacement))
         }
 
         let merged = emit(.VectorShuffle, whole, operands)
@@ -1226,12 +1226,12 @@ extension SpirvEmitter {
                 // The index is loaded here, a uniform like any other.
                 if let record = global.recordIndex {
                     if let slot = globals[record.variable] {
-                        indices.append(SpirvOperand.id(types.constantInt(0)))
-                        indices.append(SpirvOperand.id(loadGlobal(slot, record.type)))
+                        indices.append(.id(types.constantInt(0)))
+                        indices.append(.id(loadGlobal(slot, record.type)))
                     }
                 }
 
-                indices.append(SpirvOperand.id(types.constantInt(member)))
+                indices.append(.id(types.constantInt(member)))
             }
         } else if let pointer = pointers[place.root] {
             baseId = pointer
@@ -1250,7 +1250,7 @@ extension SpirvEmitter {
         var nonUniform = false
         for access in place.chain {
             match access {
-                case .Field(let index) => indices.append(SpirvOperand.id(types.constantInt(index)))
+                case .Field(let index) => indices.append(.id(types.constantInt(index)))
                 // A matrix indexes by column, as an array element or a lane.
                 case .Index(let index) => {
                     let id = value(index)
@@ -1263,12 +1263,12 @@ extension SpirvEmitter {
                         nonUniform = true
                     }
 
-                    indices.append(SpirvOperand.id(id))
+                    indices.append(.id(id))
                 }
                 case .Swizzle(let components) => {
                     if components.count == 1 {
                         // One lane is a component a pointer reaches.
-                        indices.append(SpirvOperand.id(types.constantInt(components[0])))
+                        indices.append(.id(types.constantInt(components[0])))
                     } else {
                         // More than one is no location: the pointer stops at
                         // the vector and the shuffle is on the value.
@@ -1289,7 +1289,7 @@ extension SpirvEmitter {
             return SpirvPointer(baseId, type, layout, storage, trailing)
         }
 
-        var operands: SpirvOperand[>..] = [SpirvOperand.id(baseId)]
+        var operands: SpirvOperand[>..] = [.id(baseId)]
         operands.append(contentsOf: indices)
         let chain = emit(.AccessChain, types.pointer(storage, types.of(type, layout)), operands)
         // The pointer as well as the index: the index says the number
@@ -1333,9 +1333,9 @@ extension SpirvEmitter {
             return emit(.CompositeExtract, resultType, [SpirvOperand.id(left), SpirvOperand.literal(components[0])])
         }
 
-        var operands: SpirvOperand[>..] = [SpirvOperand.id(left), SpirvOperand.id(right)]
+        var operands: SpirvOperand[>..] = [.id(left), .id(right)]
         for component in components {
-            operands.append(SpirvOperand.literal(component))
+            operands.append(.literal(component))
         }
 
         return emit(.VectorShuffle, resultType, operands)

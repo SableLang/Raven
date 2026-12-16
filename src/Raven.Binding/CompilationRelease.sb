@@ -1,0 +1,93 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.Binding
+
+import Raven.Parsing
+import Sable.Collections
+import Sable.Syntax
+
+// Not in the C#, whose collector frees a compilation's symbols together.
+// Under reference counting they hold one another: a type its members, each
+// member its type; a method its parameters, each parameter its method. None
+// of these can be weak, since a symbol may be all a caller kept of its
+// compilation and must still lead to the others. So they are let go of
+// when the caller says it is done with them.
+
+extension Compilation {
+    /// Frees what binding made: every type, member, scope and bound body.
+    /// They hold one another, so without this they live as long as the
+    /// program. One that compiles and exits need not call it; one that keeps
+    /// compiling (an editor, a game reloading its shaders) calls it when it
+    /// has what it wanted: the diagnostics, the IR and the generated code
+    /// are not touched.
+    ///
+    /// No symbol, semantic model or bound node of the compilation may be used
+    /// after. The compilation itself may: it is as it was when made, and
+    /// binds again when asked.
+    ///
+    /// ```sable
+    /// let tree = RavenSyntaxTree.parse("package A\n\nstruct S {\n    val x: float\n}\n")
+    /// let compilation = Compilation.create("Test", [tree])
+    /// assert(compilation.getDiagnostics().isEmpty)
+    /// compilation.release()
+    /// assert(compilation.getAllTypes()[0].name == "S")
+    /// ```
+    public fn release() {
+        let release = SymbolRelease()
+        release.reach(global)
+        for (_, types) in typesByTree {
+            release.reach(types)
+        }
+
+        declarationContextValue?.reach(by: release)
+        for (_, model) in semanticModels {
+            model.context.reach(by: release)
+        }
+
+        release.run()
+        loader?.letGo()
+        // A type's scope leads back here, through the global one.
+        declarationContextValue?.letGo()
+        importBinders = [:]
+        semanticModels = [:]
+        typesByTree = [:]
+        declarationContextValue = none
+        globalBinderValue = none
+        global = none
+        loader = none
+        declarationDiagnostics = DiagnosticBag()
+        declarationsBuilt = false
+        recursionChecked = false
+        reservedNamesChecked = false
+        usedKeys = Set()
+    }
+}
+
+/// The walk `release` makes: each symbol reached once, and emptied once what
+/// it leads to is known.
+final class SymbolRelease {
+    // By identity: two equal types are two objects, each with its own cycle.
+    var seen: Set<ObjectIdentity> = Set()
+    var pending: Symbol[>..] = []
+
+    init() { }
+
+    fn reach(_ symbol: Symbol?) {
+        if let found = symbol, seen.insert(ObjectIdentity(found)) {
+            pending.append(found)
+        }
+    }
+
+    fn reach<S: Symbol>(_ symbols: S[>..]) {
+        for symbol in symbols {
+            reach(symbol as Symbol?)
+        }
+    }
+
+    fn run() {
+        while !pending.isEmpty {
+            pending.removeLast().letGo(self)
+        }
+    }
+}

@@ -30,8 +30,11 @@ import Sable.Syntax
 /// assert("\(broken.getDiagnostics()[0])" == "S.rvn(4,12): error RVN2002: The type or namespace name 'flaot' could not be found")
 /// ```
 public final class Compilation {
-    let declarationDiagnostics: DiagnosticBag = DiagnosticBag()
+    var declarationDiagnostics: DiagnosticBag = DiagnosticBag()
     var importBinders: [Int: ImportBinder] = [:]
+
+    // A model and its compilation hold one another: a cycle S3460 reports, on
+    // purpose; 'release' lets go of it (CompilationRelease.sb).
     var semanticModels: [Int: SemanticModel] = [:]
     var typesByTree: [Int: SourceNamedTypeSymbol[>..]] = [:]
     var treeByRoot: [SyntaxNode: Int] = [:]
@@ -41,7 +44,7 @@ public final class Compilation {
     var declarationsBuilt: Bool = false
     var recursionChecked: Bool = false
     var reservedNamesChecked: Bool = false
-    var usedKeys: Set<String> = Set<String>()
+    var usedKeys: Set<String> = Set()
     var loader: MetadataLoader? = none
 
     /// Its name.
@@ -74,12 +77,12 @@ public final class Compilation {
 
     /// A compilation of the trees.
     public static fn create(_ assemblyName: String, _ syntaxTrees: RavenSyntaxTree[:]) -> Compilation {
-        return Compilation(assemblyName, syntaxTrees.toArray(), PermutationValues.empty, ComposeBindings.empty)
+        return Compilation(assemblyName, syntaxTrees.toArray(), .empty, .empty)
     }
 
     /// A compilation of the trees, its permutation keys given those values.
     public static fn create(_ assemblyName: String, _ permutationValues: PermutationValues, _ syntaxTrees: RavenSyntaxTree[:]) -> Compilation {
-        return Compilation(assemblyName, syntaxTrees.toArray(), permutationValues, ComposeBindings.empty)
+        return Compilation(assemblyName, syntaxTrees.toArray(), permutationValues, .empty)
     }
 
     /// A compilation of the trees, with values and compose bindings.
@@ -89,7 +92,7 @@ public final class Compilation {
 
     /// A compilation of the trees that binds against compiled libraries.
     public static fn create(_ assemblyName: String, references: RavenReference[:], _ syntaxTrees: RavenSyntaxTree[:]) -> Compilation {
-        return Compilation(assemblyName, syntaxTrees.toArray(), PermutationValues.empty, ComposeBindings.empty, references.toArray())
+        return Compilation(assemblyName, syntaxTrees.toArray(), .empty, .empty, references.toArray())
     }
 
     /// A compilation of the trees, with values, compose bindings and
@@ -109,7 +112,7 @@ public final class Compilation {
     }
 
     fn recordPermutationUse(_ key: String) {
-        _ = usedKeys.insert(key)
+        usedKeys.insert(key)
     }
 
     /// The global namespace, every package's namespace in it.
@@ -429,7 +432,7 @@ public final class Compilation {
         var loaded = Set<String>()
         for reference in references {
             if !loaded.insert(reference.name) {
-                declarationDiagnostics.add(LibraryDiagnostics.duplicateReference, SourceLocation.nowhere, [reference.name])
+                declarationDiagnostics.add(LibraryDiagnostics.duplicateReference, .nowhere, [reference.name])
                 continue
             }
 
@@ -466,11 +469,6 @@ public final class Compilation {
         declarationDiagnostics.add(SemanticDiagnostics.memberOutsideAType, at, [name, kind])
     }
 
-    fn importBinder(_ index: Int) -> ImportBinder {
-        ensureDeclarations()
-        return importBinders[index]!
-    }
-
     /// Where the node is: its tree's file and text, or nowhere for a node of
     /// no tree of this compilation.
     public fn location(of node: SyntaxNode) -> SourceLocation {
@@ -480,7 +478,7 @@ public final class Compilation {
     /// Where the token is.
     public fn location(of token: SyntaxToken) -> SourceLocation {
         guard let parent = token.parent else {
-            return SourceLocation.nowhere
+            return .nowhere
         }
 
         return location(parent.root, token.span)
@@ -488,12 +486,12 @@ public final class Compilation {
 
     fn location(_ root: SyntaxNode, _ span: TextSpan) -> SourceLocation {
         guard let index = treeByRoot[root] else {
-            return SourceLocation.nowhere
+            return .nowhere
         }
 
         let tree = syntaxTrees[index]
         guard let text = tree.text else {
-            return SourceLocation.nowhere
+            return .nowhere
         }
 
         return SourceLocation(tree.filePath, span, text)

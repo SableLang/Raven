@@ -97,13 +97,12 @@ public final class Lowerer {
     var typeCache: [TypeSymbol: IrType] = [:]
 
     // The structs whose name is their identity: tuples and instantiations.
-    var structuralStructs: Set<IrStructType> = Set<IrStructType>()
+    var structuralStructs: Set<IrStructType> = Set()
     var currentBlock: IrBlock = IrBlock()
     var currentFunction: IrFunction? = none
-    var currentType: NamedTypeSymbol? = none
     var monomorphiser: Monomorphiser? = none
     var instantiationNames: [ConstructedNamedTypeSymbol: String] = [:]
-    var instantiationNamesUsed: Set<String> = Set<String>()
+    var instantiationNamesUsed: Set<String> = Set()
 
     // The substitution in force while an instantiation's bodies are lowered.
     var substitution: TypeMap? = none
@@ -128,9 +127,9 @@ public final class Lowerer {
 
     // What linking a referenced library brings (Lowerer+Linking.sb).
     var importedFunctionNames: [IrFunction: String] = [:]
-    var importedFunctions: Set<IrFunction> = Set<IrFunction>()
+    var importedFunctions: Set<IrFunction> = Set()
     var importedStructKeys: [IrStructType: String] = [:]
-    var importedStructs: Set<IrStructType> = Set<IrStructType>()
+    var importedStructs: Set<IrStructType> = Set()
     var importedStructsByName: [String: IrStructType] = [:]
 
     init(_ compilation: Compilation, _ diagnostics: DiagnosticBag) {
@@ -194,7 +193,7 @@ public final class Lowerer {
             if let constructed = instantiation.type {
                 let structType = IrStructType(mangledName(constructed))
                 structs[constructed] = structType
-                _ = structuralStructs.insert(structType)
+                structuralStructs.insert(structType)
                 irModule.add(structType)
             }
         }
@@ -316,7 +315,7 @@ public final class Lowerer {
         // The target's own numbering goes on: a slot counts per kind.
         var slots: [IrBindingKind: Int] = [:]
         for binding in target.bindings {
-            _ = present.insert(binding.variable)
+            present.insert(binding.variable)
             slots[binding.kind] = (slots[binding.kind] ?? 0) + 1
         }
 
@@ -340,7 +339,7 @@ public final class Lowerer {
         // Streams too, appended, so the consumer's own keep their locations.
         var streams = Set<IrVariable>()
         for stream in target.streams {
-            _ = streams.insert(stream.variable)
+            streams.insert(stream.variable)
         }
 
         for stream in source.streams {
@@ -355,7 +354,7 @@ public final class Lowerer {
         if !qualify {
             var permutations = Set<String>()
             for permutation in target.permutations {
-                _ = permutations.insert(permutation.name)
+                permutations.insert(permutation.name)
             }
 
             for permutation in source.permutations {
@@ -366,7 +365,7 @@ public final class Lowerer {
 
             var values = Set<String>()
             for parameter in target.valueParameters {
-                _ = values.insert(parameter.name)
+                values.insert(parameter.name)
             }
 
             for parameter in source.valueParameters {
@@ -381,7 +380,7 @@ public final class Lowerer {
 
     // Which instantiations of the compilation's generics are used.
     fn planInstantiations(_ declared: NamedTypeSymbol[:]) -> Instantiation[>..] {
-        let made = Monomorphiser({ (member: Symbol) -> BoundBody[>..] in self.bodies[member] ?? [] })
+        let made = Monomorphiser([unowned self] { member in self.bodies[member] ?? [] })
         monomorphiser = made
         for type in declared {
             if type.typeParameters.isEmpty {
@@ -391,7 +390,7 @@ public final class Lowerer {
 
         made.close()
         if made.overflowed {
-            diagnostics.add(LoweringDiagnostics.constructNotSupported, SourceLocation.nowhere, ["A generic instantiation nested deeper than the compiler expands"])
+            diagnostics.add(LoweringDiagnostics.constructNotSupported, .nowhere, ["A generic instantiation nested deeper than the compiler expands"])
         }
 
         return made.instantiations
@@ -510,10 +509,7 @@ public final class Lowerer {
     fn collectBodies() {
         for tree in compilation.syntaxTrees {
             for body in compilation.getSemanticModel(tree).getBoundBodies() {
-                let key = body.member
-                var list = bodies[key] ?? []
-                list.append(body)
-                bodies[key] = list
+                bodies[body.member, default: []].append(body)
             }
         }
     }
@@ -587,12 +583,12 @@ public final class Lowerer {
         }
 
         return match field.resourceKind {
-            case .Texture               => IrBindingKind.Texture
-            case .Sampler               => IrBindingKind.Sampler
-            case .StorageBuffer         => IrBindingKind.StorageBuffer
-            case .StorageImage          => IrBindingKind.StorageImage
-            case .AccelerationStructure => IrBindingKind.AccelerationStructure
-            default                     => IrBindingKind.Uniform
+            case .Texture               => .Texture
+            case .Sampler               => .Sampler
+            case .StorageBuffer         => .StorageBuffer
+            case .StorageImage          => .StorageImage
+            case .AccelerationStructure => .AccelerationStructure
+            default                     => .Uniform
         }
     }
 
@@ -731,8 +727,8 @@ public final class Lowerer {
     // The stores that give bindings their declared defaults, as one block
     // the shader runs first.
     fn lowerBindingInitializers(_ type: NamedTypeSymbol, _ shader: IrShader) {
-        let initializer = IrFunction("\(type.name).<init>", IrType.void)
-        beginFunction(initializer, type)
+        let initializer = IrFunction("\(type.name).<init>", .void)
+        beginFunction(initializer)
         for member in type.getMembers() {
             guard let field = member as? FieldSymbol, !field.isConst, !field.isCompose else {
                 continue
@@ -806,7 +802,7 @@ public final class Lowerer {
 
                 let kind = method.methodKind
                 if kind == .Ordinary || kind == .Constructor || kind == .Operator {
-                    let bodyKind = method.isConstructor ? BoundBodyKind.Constructor : BoundBodyKind.Method
+                    let bodyKind = method.isConstructor ? .Constructor : BoundBodyKind.Method
                     guard let body = findBody(method, bodyKind) else {
                         if report {
                             diagnostics.add(LoweringDiagnostics.missingBody, locationOf(method.declaringSyntax), [method.toDisplayString()])
@@ -888,7 +884,7 @@ public final class Lowerer {
     fn declareFunction(_ name: String, _ body: BoundBody, _ member: Symbol, _ type: NamedTypeSymbol?, _ selfType: IrStructType?) {
         // A struct's constructor builds a value and hands it back.
         let constructsSelf = body.kind == .Constructor && selfType != none
-        let returnType = constructsSelf ? IrType.Struct(selfType!) : lowerType(body.returnType, body.member.declaringSyntax)
+        let returnType = constructsSelf ? .Struct(selfType!) : lowerType(body.returnType, body.member.declaringSyntax)
         // Off the symbol being lowered (`member`, not `body.member`, which is
         // the open definition for an instantiation), so an inherited copy, an
         // instantiation and a composed body keep what the declaration said;
@@ -932,11 +928,11 @@ public final class Lowerer {
         shells[key] = shell
     }
 
-    fn lowerFunction(_ name: String, _ body: BoundBody, _ member: Symbol, _ type: NamedTypeSymbol?, _ selfType: IrStructType?) -> IrFunction {
+    fn lowerFunction(_ _name: String, _ body: BoundBody, _ member: Symbol, _ type: NamedTypeSymbol?, _ selfType: IrStructType?) -> IrFunction {
         let constructsSelf = body.kind == .Constructor && selfType != none
         let shell = Lowerer.isInheritedCopy(member, type) ? inheritedShells[InheritedKey(type!, member, body.kind)]! : shells[FunctionKey(canonical(member), body.kind)]!
         let lowered = shell.function
-        beginFunction(lowered, type)
+        beginFunction(lowered)
         // The shell made the parameters; the body needs only the mapping.
         selfParameter = shell.selfParameter
         selfLocal = shell.selfLocal
@@ -946,7 +942,7 @@ public final class Lowerer {
 
         lowerStatement(body.body)
         if constructsSelf {
-            emit(IrStatement.Return(load(selfPlace!)))
+            emit(.Return(load(selfPlace!)))
         }
 
         endFunction()
@@ -954,9 +950,8 @@ public final class Lowerer {
     }
 
     // Points emission at the function, the per-function state cleared.
-    fn beginFunction(_ target: IrFunction, _ type: NamedTypeSymbol?) {
+    fn beginFunction(_ target: IrFunction) {
         currentFunction = target
-        currentType = type
         currentBlock = target.body
         variables = [:]
         selfParameter = none
@@ -965,7 +960,6 @@ public final class Lowerer {
 
     fn endFunction() {
         currentFunction = none
-        currentType = none
         selfParameter = none
         selfLocal = none
         variables = [:]
@@ -1079,7 +1073,7 @@ public final class Lowerer {
 
     fn locationOf(_ syntax: SyntaxNode?) -> SourceLocation {
         guard let node = syntax else {
-            return SourceLocation.nowhere
+            return .nowhere
         }
 
         return compilation.location(of: node)
