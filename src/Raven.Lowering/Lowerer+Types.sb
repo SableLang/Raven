@@ -9,7 +9,7 @@ import Raven.IR
 import Sable.Syntax
 
 extension Lowerer {
-    static var float4: IrType => IrType.Vector(.Float, 4)
+    static var float4: IrType => .Vector(.Float, 4)
 
     // A semantic type, lowered; one with no GPU representation is reported
     // (RVN3001) and is void.
@@ -42,7 +42,7 @@ extension Lowerer {
     fn lowerTypeCore(_ type: TypeSymbol, _ syntax: SyntaxNode?) -> IrType {
         // The binder reported this one.
         if type.isErrorType {
-            return IrType.void
+            return .void
         }
 
         if let primitive = type as? PrimitiveTypeSymbol {
@@ -51,34 +51,34 @@ extension Lowerer {
 
         if let builtIn = type as? BuiltInNamedTypeSymbol {
             return match builtIn.specialType {
-                case .Texture2D             => IrType.Texture(.Texture2D, Lowerer.float4)
-                case .Texture3D             => IrType.Texture(.Texture3D, Lowerer.float4)
-                case .TextureCube           => IrType.Texture(.Cube, Lowerer.float4)
-                case .Sampler               => IrType.Sampler
-                case .AccelerationStructure => IrType.AccelerationStructure
-                case .DepthTexture2D        => IrType.DepthTexture
-                case .ComparisonSampler     => IrType.ComparisonSampler
+                case .Texture2D             => .Texture(.Texture2D, Lowerer.float4)
+                case .Texture3D             => .Texture(.Texture3D, Lowerer.float4)
+                case .TextureCube           => .Texture(.Cube, Lowerer.float4)
+                case .Sampler               => .Sampler
+                case .AccelerationStructure => .AccelerationStructure
+                case .DepthTexture2D        => .DepthTexture
+                case .ComparisonSampler     => .ComparisonSampler
                 default                     => notRepresentable(type, syntax)
             }
         }
 
         if let array = type as? ArrayTypeSymbol, array.rank == 1 {
             let element = lowerType(array.elementType, syntax)
-            return element.isVoid ? notRepresentable(type, syntax) : IrType.Array(element, array.length)
+            return element.isVoid ? notRepresentable(type, syntax) : .Array(element, array.length)
         }
 
         // A storage buffer is a runtime-sized array in the IR; its block is
         // the backends', its layout the binding kind's.
         if let buffer = type as? BufferTypeSymbol {
             let element = lowerType(buffer.elementType, syntax)
-            return element.isVoid ? notRepresentable(type, syntax) : IrType.Array(element, none)
+            return element.isVoid ? notRepresentable(type, syntax) : .Array(element, none)
         }
 
         // The texture type the built-in Texture2D is, the element its sampled
         // type.
         if let sampled = type as? SampledTextureTypeSymbol {
             let element = lowerType(sampled.elementType, syntax)
-            return element.isVoid ? notRepresentable(type, syntax) : IrType.Texture(.Texture2D, element)
+            return element.isVoid ? notRepresentable(type, syntax) : .Texture(.Texture2D, element)
         }
 
         // The format is on the symbol (the binder folded `[Format]` in), and
@@ -89,13 +89,13 @@ extension Lowerer {
                 return notRepresentable(type, syntax)
             }
 
-            return IrType.StorageImage(image.isVolume ? .Texture3D : .Texture2D, lowerType(image.elementType, syntax), format)
+            return .StorageImage(image.isVolume ? .Texture3D : .Texture2D, lowerType(image.elementType, syntax), format)
         }
 
         if let named = type as? NamedTypeSymbol {
             // An enum is its underlying integer, its constants folded.
             if named.typeKind == .Enum {
-                return IrType.int
+                return .int
             }
 
             if let structType = structs[named] {
@@ -113,7 +113,7 @@ extension Lowerer {
     fn lowerPrimitive(_ type: PrimitiveTypeSymbol, _ syntax: SyntaxNode?) -> IrType {
         let kind = type.typeKind
         if kind == .Void {
-            return IrType.void
+            return .void
         }
 
         if kind == .Scalar {
@@ -125,7 +125,7 @@ extension Lowerer {
                 return notRepresentable(type, syntax)
             }
 
-            return kind == .Vector ? IrType.Vector(component, type.componentCount) : IrType.Matrix(component, type.rows, type.columns)
+            return kind == .Vector ? .Vector(component, type.componentCount) : .Matrix(component, type.rows, type.columns)
         }
 
         return notRepresentable(type, syntax)
@@ -142,13 +142,13 @@ extension Lowerer {
     // Every scalar Raven has maps straight through.
     static fn lowerScalar(_ type: SpecialType) -> IrScalarType? {
         return match type {
-            case .Bool   => IrScalarType.Bool
-            case .Int    => IrScalarType.Int
-            case .UInt   => IrScalarType.UInt
-            case .Float  => IrScalarType.Float
-            case .Double => IrScalarType.Double
-            case .Int64  => IrScalarType.Int64
-            case .UInt64 => IrScalarType.UInt64
+            case .Bool   => .Bool
+            case .Int    => .Int
+            case .UInt   => .UInt
+            case .Float  => .Float
+            case .Double => .Double
+            case .Int64  => .Int64
+            case .UInt64 => .UInt64
             default      => none
         }
     }
@@ -169,7 +169,7 @@ extension Lowerer {
             let elementType = lowerType(field.type, syntax)
             if elementType.isVoid {
                 // The element's own diagnostic is reported.
-                return IrType.void
+                return .void
             }
 
             fields.append(IrField(field.name, elementType))
@@ -186,7 +186,7 @@ extension Lowerer {
         let structType = IrStructType(name)
         structType.setFields(fields)
         tuples[key] = structType
-        _ = structuralStructs.insert(structType)
+        structuralStructs.insert(structType)
         irModule.add(structType)
         return .Struct(structType)
     }
@@ -211,6 +211,6 @@ extension Lowerer {
 
     fn notRepresentable(_ type: TypeSymbol, _ syntax: SyntaxNode?) -> IrType {
         diagnostics.add(LoweringDiagnostics.typeNotRepresentable, locationOf(syntax), [type.toDisplayString()])
-        return IrType.void
+        return .void
     }
 }
