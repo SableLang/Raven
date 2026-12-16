@@ -501,9 +501,10 @@ Deliberate, and each tested:
   dropped `.0`; the IR snapshots found the difference (a constant of the library), and phase 3
   fixed it.
 - The symbol graph has cycles (a type and its namespace, a compilation and its semantic models),
-  which ARC does not free: a compilation is never released. C# had a garbage collector. A
-  host that compiles again and again (hot reload) will want this broken (weak back references),
-  which is left for the phase that has such a host.
+  which ARC does not free; C# had a garbage collector. None can be weak, as a caller may keep a
+  symbol alone and reach the rest from it, so a host that compiles again and again (hot reload)
+  calls `Compilation.release()`, after which nothing is left (`CompilationReleaseTests`). The
+  compiler still warns of them (S3460).
 
 - An IR constant that is a vector (a `const` field of vector type, never a literal) is printed as
   the `ConstantValue` writes it (`[1, 0.5]`); C# printed the boxed array's type name. None is in
@@ -511,8 +512,7 @@ Deliberate, and each tested:
 - An identifier is mangled by `Char.isLetter || isDigit` where C# had `char.IsLetterOrDigit`
   (Unicode decimal digits beyond ASCII would differ; Raven's names are ASCII).
 - A call graph with a cycle (`IrFunction.body` holding a call to itself) is an ARC cycle that is
-  never freed (the compiler warns S3460 on the type); the binder refuses recursion, so none is
-  made, and a module is not freed anyway while its compilation lives (phase 2's note).
+  never freed; the binder refuses recursion, so none is made (`IrBlock.items` is `@sideways`).
 
 Kept although odd, to be the same:
 
@@ -780,7 +780,7 @@ where it is used, marked `// GAP: <name>`, and described here.
   LibraryReflectionTests was not exercised; the error paths for a header or payload that parses
   but is badly shaped are only partly exercised; the spirv-val skip path of the new tests was not
   exercised (the tools are installed). The metadata loader and the library builder add reference
-  cycles of the kind phase 2 notes (S3460 on `MetadataLoader`), not broken. Phase 5 found two gaps
+  cycles of the kind phase 2 notes, which `Compilation.release()` lets go of too. Phase 5 found two gaps
   (`flags-enum-conformance`, and one since fixed). Only 9 corpus files bind alone, so the
   corpus compares 9 effects and libraries; the library's 34 variants and the exported packages
   carry the weight.
@@ -800,7 +800,7 @@ where it is used, marked `// GAP: <name>`, and described here.
 - No benchmark of the parser or the binder against the C# ones yet.
 - Coverage of `src/` was not measured for phases 2 and 3.
 - Phase 2: the binding halves of the mixed test files were ported in phase 3 (the tests table
-  names them). The symbol graph's reference cycles (departures) are not broken.
+  names them).
 - Phase 2's tests were ported from the C# with a script (a draft of each test method: its
   strings, asserts and names rewritten) and fixed by hand; every ported test passes, but a test
   the script dropped as "needs lowering" was judged by the helpers it calls, not read one by one.
