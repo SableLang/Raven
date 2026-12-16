@@ -100,7 +100,6 @@ public final class Lowerer {
     var structuralStructs: Set<IrStructType> = Set()
     var currentBlock: IrBlock = IrBlock()
     var currentFunction: IrFunction? = none
-    var currentType: NamedTypeSymbol? = none
     var monomorphiser: Monomorphiser? = none
     var instantiationNames: [ConstructedNamedTypeSymbol: String] = [:]
     var instantiationNamesUsed: Set<String> = Set()
@@ -381,7 +380,7 @@ public final class Lowerer {
 
     // Which instantiations of the compilation's generics are used.
     fn planInstantiations(_ declared: NamedTypeSymbol[:]) -> Instantiation[>..] {
-        let made = Monomorphiser({ member in self.bodies[member] ?? [] })
+        let made = Monomorphiser([unowned self] { member in self.bodies[member] ?? [] })
         monomorphiser = made
         for type in declared {
             if type.typeParameters.isEmpty {
@@ -510,10 +509,7 @@ public final class Lowerer {
     fn collectBodies() {
         for tree in compilation.syntaxTrees {
             for body in compilation.getSemanticModel(tree).getBoundBodies() {
-                let key = body.member
-                var list = bodies[key] ?? []
-                list.append(body)
-                bodies[key] = list
+                bodies[body.member, default: []].append(body)
             }
         }
     }
@@ -732,7 +728,7 @@ public final class Lowerer {
     // the shader runs first.
     fn lowerBindingInitializers(_ type: NamedTypeSymbol, _ shader: IrShader) {
         let initializer = IrFunction("\(type.name).<init>", .void)
-        beginFunction(initializer, type)
+        beginFunction(initializer)
         for member in type.getMembers() {
             guard let field = member as? FieldSymbol, !field.isConst, !field.isCompose else {
                 continue
@@ -936,7 +932,7 @@ public final class Lowerer {
         let constructsSelf = body.kind == .Constructor && selfType != none
         let shell = Lowerer.isInheritedCopy(member, type) ? inheritedShells[InheritedKey(type!, member, body.kind)]! : shells[FunctionKey(canonical(member), body.kind)]!
         let lowered = shell.function
-        beginFunction(lowered, type)
+        beginFunction(lowered)
         // The shell made the parameters; the body needs only the mapping.
         selfParameter = shell.selfParameter
         selfLocal = shell.selfLocal
@@ -954,9 +950,8 @@ public final class Lowerer {
     }
 
     // Points emission at the function, the per-function state cleared.
-    fn beginFunction(_ target: IrFunction, _ type: NamedTypeSymbol?) {
+    fn beginFunction(_ target: IrFunction) {
         currentFunction = target
-        currentType = type
         currentBlock = target.body
         variables = [:]
         selfParameter = none
@@ -965,7 +960,6 @@ public final class Lowerer {
 
     fn endFunction() {
         currentFunction = none
-        currentType = none
         selfParameter = none
         selfLocal = none
         variables = [:]

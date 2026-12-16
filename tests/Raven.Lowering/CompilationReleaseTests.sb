@@ -1,0 +1,160 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module CompilationReleaseTests
+
+// Not in the C#, whose collector frees what binding made. Here the symbols
+// hold one another until `Compilation.release`: after it, nothing that
+// compiling made may be left but what the caller kept.
+
+import ArtefactTestSupport
+import LibraryTreeTests
+import Raven.Binding
+import Raven.Diagnostics
+import Raven.IR
+import Raven.Lowering
+import Raven.Parsing
+import Sable.Diagnostics
+import Sable.Syntax
+import Sable.Testing
+
+// What compiling leaves once released. Done once unwatched, for what is made
+// once and kept: the built-in types' members, the intrinsics.
+fn left(_ make: @escaping () -> Compilation) -> HeapReport {
+    let run = {
+        let compilation = make()
+        let diagnostics = compilation.getDiagnostics()
+        require(!diagnostics.contains(where: { $0.isError }), diagnostics.map({ "\($0)" }).joined(separator: "\n"))
+        _ = Lowerer.lower(compilation, DiagnosticBag())
+        compilation.release()
+    }
+
+    run()
+    return Heap.watch { run() }
+}
+
+let generic = """
+    package A
+
+    protocol Scaled {
+        func Scale(): float
+    }
+
+    struct Half: Scaled {
+        var x: float
+
+        func Scale(): float => 0.5f
+    }
+
+    struct Box<T> {
+        var value: T
+
+        func Get(): T {
+            return value
+        }
+    }
+
+    struct Pair<T> {
+        var first: Box<T>
+        var second: Box<T>
+    }
+
+    struct Doubled<T> where T: Scaled {
+        var of: T
+
+        func Scale(): float => of.Scale() * 2f
+    }
+
+    shader S {
+        [Format("rgba16f")]
+        var image: RWTexture2D<float4>
+        var tint: float4
+
+        func Both(): (float, float) => (1f, 2f)
+
+        [ComputeShader(1, 1, 1)]
+        func Main() {
+            var p: Pair<float4>
+            p.first.value = tint
+            var h: Doubled<Half>
+            h.of.x = 1f
+            val both = Both()
+            val scale = h.Scale() * both.Item1
+            image.Store(int2(0, 0), p.first.Get() * scale)
+        }
+    }
+
+    """
+
+@test
+fn aReleasedCompilationLeavesNothing() {
+    let tree = RavenSyntaxTree.parse(generic, path: "Generic.rvn")
+    require(tree.diagnostics.isEmpty, tree.diagnostics.map({ "\($0)" }).joined(separator: "\n"))
+    let report = left({ Compilation.create("Test", [tree]) })
+    expect(report.isEmpty, report.description())
+}
+
+@test
+fn aReleasedLibraryCompilationLeavesNothing() {
+    let trees = libraryTrees()
+    let report = left({ Compilation.create("Library", PermutationValues.empty, libraryComposition([]), trees) })
+    expect(report.isEmpty, report.description())
+}
+
+@test
+fn aReleasedConsumerOfALibraryLeavesNothing() {
+    let reference = throughTheContainer(buildLibrary("Boxes", """
+        package Boxes
+
+        struct Box<T> {
+            var value: T
+
+            func Get(): T {
+                return value
+            }
+        }
+
+        struct Base {
+            var weight: float
+        }
+
+        struct Derived: Base {
+            var box: Box<float>
+
+            func Total(scale: float): float => box.value * scale + weight
+        }
+
+        """))
+    let tree = RavenSyntaxTree.parse("""
+        package A
+
+        import Boxes
+
+        shader S {
+            [FragmentShader]
+            [Semantic("SV_Target")]
+            func Fragment(): float4 {
+                var d: Derived
+                d.weight = 1f
+                d.box.value = 2f
+                return float4(d.Total(2f), 0, 0, 1)
+            }
+        }
+
+        """, path: "Consumer.rvn")
+    require(tree.diagnostics.isEmpty, tree.diagnostics.map({ "\($0)" }).joined(separator: "\n"))
+    let report = left({ Compilation.create("Consumer", references: [reference], [tree]) })
+    expect(report.isEmpty, report.description())
+}
+
+/// Released, a compilation is as it was when made: it binds again, and says
+/// the same.
+@test
+fn aReleasedCompilationBindsAgain() {
+    let tree = RavenSyntaxTree.parse("package A\n\nstruct S {\n    val x: Missing\n}\n", path: "Test.rvn")
+    let compilation = Compilation.create("Test", [tree])
+    let before = compilation.getDiagnostics().map({ "\($0)" })
+    compilation.release()
+    expect(!before.isEmpty)
+    expect(compilation.getDiagnostics().map({ "\($0)" }) == before)
+}
