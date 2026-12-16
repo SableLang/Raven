@@ -24,6 +24,21 @@ sable test                  # the tests
 
 `sable build` without `--release` makes `target/dev/raven`, unoptimised and with debug information.
 
+## As a Sable command
+
+A Sable project can run Raven as `sable raven`, at a version its lock file holds. Name it in the
+project's `package.sb`:
+
+```swift
+tools: [.package(.git("raven", "https://github.com/SableLang/Raven", branch: "master"), executables: ["sable-raven"])],
+```
+
+```sh
+sable raven compile shader.rvn out
+```
+
+Sable builds it the first time it is run. The arguments and exit codes are those of `raven`, below.
+
 ## The command line
 
 ```sh
