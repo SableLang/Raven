@@ -25,10 +25,10 @@ public struct BoundArgument {
 /// converted, and what the conversions cost.
 public struct Candidate {
     public let method: MethodSymbol
-    public let arguments: BoundExpression[>..]
+    public let arguments: BoundExpression[]
     public let cost: Int
 
-    public init(_ method: MethodSymbol, _ arguments: BoundExpression[>..], _ cost: Int) {
+    public init(_ method: MethodSymbol, _ arguments: BoundExpression[], _ cost: Int) {
         self.method = method
         self.arguments = arguments
         self.cost = cost
@@ -36,7 +36,7 @@ public struct Candidate {
 }
 
 extension Binder {
-    fn expressions(_ arguments: BoundArgument[>..]) -> BoundExpression[>..] {
+    fn expressions(_ arguments: BoundArgument[]) -> BoundExpression[] {
         return arguments.map({ $0.expression })
     }
 
@@ -71,8 +71,8 @@ extension Binder {
         return BoundErrorExpression(node, expressions(arguments))
     }
 
-    fn bindArguments(_ arguments: SeparatedSyntaxList<ArgumentSyntax>) -> BoundArgument[>..] {
-        var result: BoundArgument[>..] = []
+    fn bindArguments(_ arguments: SeparatedSyntaxList<ArgumentSyntax>) -> BoundArgument[] {
+        var result: BoundArgument[] = []
         for argument in arguments {
             result.append(BoundArgument(argument.nameColon?.name?.identifier?.text, bindValue(argument.expression), argument.expression.node))
         }
@@ -81,7 +81,7 @@ extension Binder {
     }
 
     // The first of the cheapest.
-    static fn cheapest(_ candidates: Candidate[>..]) -> Candidate {
+    static fn cheapest(_ candidates: Candidate[]) -> Candidate {
         var best = candidates[0]
         for candidate in candidates {
             if candidate.cost < best.cost {
@@ -92,8 +92,8 @@ extension Binder {
         return best
     }
 
-    fn bindCall(_ group: BoundMethodGroupExpression, _ arguments: BoundArgument[>..], _ syntax: SyntaxNode) -> BoundExpression {
-        var applicable: Candidate[>..] = []
+    fn bindCall(_ group: BoundMethodGroupExpression, _ arguments: BoundArgument[], _ syntax: SyntaxNode) -> BoundExpression {
+        var applicable: Candidate[] = []
         for candidate in group.methods {
             var method = candidate
             if !group.typeArguments.isEmpty {
@@ -121,7 +121,7 @@ extension Binder {
         }
 
         let best = Binder.cheapest(applicable)
-        var tied: Candidate[>..] = []
+        var tied: Candidate[] = []
         for candidate in applicable {
             if candidate.cost == best.cost {
                 tied.append(candidate)
@@ -141,7 +141,7 @@ extension Binder {
     // The argument as written for a mapped one, found by identity (a named
     // argument may be in any order); a conversion is overload resolution's
     // wrapper around a widened one.
-    static fn writtenSyntax(_ mapped: BoundExpression, _ arguments: BoundArgument[>..]) -> SyntaxNode? {
+    static fn writtenSyntax(_ mapped: BoundExpression, _ arguments: BoundArgument[]) -> SyntaxNode? {
         for supplied in arguments {
             if supplied.expression === mapped {
                 return supplied.syntax
@@ -157,7 +157,7 @@ extension Binder {
         return none
     }
 
-    fn checkAtomicTarget(_ method: MethodSymbol, _ mapped: BoundExpression[>..], _ arguments: BoundArgument[>..]) {
+    fn checkAtomicTarget(_ method: MethodSymbol, _ mapped: BoundExpression[], _ arguments: BoundArgument[]) {
         if method.methodKind != .Intrinsic || !Intrinsics.isAtomic(method.name) || mapped.isEmpty {
             return
         }
@@ -186,7 +186,7 @@ extension Binder {
         checkAssignable(target, location)
     }
 
-    fn checkInOutArguments(_ method: MethodSymbol, _ mapped: BoundExpression[>..], _ arguments: BoundArgument[>..]) {
+    fn checkInOutArguments(_ method: MethodSymbol, _ mapped: BoundExpression[], _ arguments: BoundArgument[]) {
         let parameters = method.parameters
         for i in 0..<parameters.count {
             let parameter = parameters[i]
@@ -237,7 +237,7 @@ extension Binder {
         return false
     }
 
-    fn reportNoOverload(_ candidates: MethodSymbol[>..], _ arguments: BoundArgument[>..], _ name: String, _ syntax: SyntaxNode) {
+    fn reportNoOverload(_ candidates: MethodSymbol[], _ arguments: BoundArgument[], _ name: String, _ syntax: SyntaxNode) {
         // One candidate of the wrong arity gets the more specific message.
         if candidates.count == 1 && (arguments.count > candidates[0].parameters.count || arguments.count < candidates[0].minimumArgumentCount) {
             report(SemanticDiagnostics.wrongArgumentCount, syntax, [candidates[0].toDisplayString(), "\(candidates[0].parameters.count)", "\(arguments.count)"])
@@ -250,9 +250,9 @@ extension Binder {
 
     /// The arguments in the method's parameter order, converted, with what
     /// the conversions cost; none when they do not fit.
-    public static fn tryMapArguments(_ method: MethodSymbol, _ arguments: BoundArgument[>..], _ syntax: SyntaxNode) -> Candidate? {
+    public static fn tryMapArguments(_ method: MethodSymbol, _ arguments: BoundArgument[], _ syntax: SyntaxNode) -> Candidate? {
         let parameters = method.parameters
-        var slots: BoundArgument?[>..] = []
+        var slots: BoundArgument?[] = []
         for _ in 0..<parameters.count {
             slots.append(none)
         }
@@ -284,7 +284,7 @@ extension Binder {
             slots[index] = argument
         }
 
-        var result: BoundExpression[>..] = []
+        var result: BoundExpression[] = []
         var cost = 0
         for i in 0..<parameters.count {
             let parameter = parameters[i]
@@ -311,7 +311,7 @@ extension Binder {
 
     // ---- Construction ---------------------------------------------------------
 
-    fn bindConstruction(_ type: TypeSymbol, _ arguments: BoundArgument[>..], _ syntax: SyntaxNode) -> BoundExpression {
+    fn bindConstruction(_ type: TypeSymbol, _ arguments: BoundArgument[], _ syntax: SyntaxNode) -> BoundExpression {
         let values = expressions(arguments)
         if type.isErrorType {
             return BoundErrorExpression(syntax, values)
@@ -335,7 +335,7 @@ extension Binder {
             return bindPositionalConstruction(named, arguments, syntax)
         }
 
-        var applicable: Candidate[>..] = []
+        var applicable: Candidate[] = []
         for constructor in constructors {
             if let mapped = Binder.tryMapArguments(constructor, arguments, syntax) {
                 applicable.append(mapped)
@@ -353,14 +353,14 @@ extension Binder {
 
     // Only a struct is data: a shader is a pipeline, a protocol has no
     // storage, an enum's members are constants. Positional only.
-    fn bindPositionalConstruction(_ type: NamedTypeSymbol, _ arguments: BoundArgument[>..], _ syntax: SyntaxNode) -> BoundExpression {
+    fn bindPositionalConstruction(_ type: NamedTypeSymbol, _ arguments: BoundArgument[], _ syntax: SyntaxNode) -> BoundExpression {
         let values = expressions(arguments)
         if type.typeKind != .Struct {
             report(SemanticDiagnostics.noConstructor, syntax, [type.toDisplayString()])
             return BoundErrorExpression(syntax, values)
         }
 
-        var fields: FieldSymbol[>..] = []
+        var fields: FieldSymbol[] = []
         for member in type.getMembers() {
             if let field = member as? FieldSymbol {
                 if !field.isConst && !field.isCompose {
@@ -374,7 +374,7 @@ extension Binder {
             return BoundErrorExpression(syntax, values)
         }
 
-        var converted: BoundExpression[>..] = []
+        var converted: BoundExpression[] = []
         for i in 0..<fields.count {
             if arguments[i].name != none {
                 report(SemanticDiagnostics.noConstructor, syntax, [type.toDisplayString()])
@@ -393,7 +393,7 @@ extension Binder {
         return BoundObjectCreationExpression(syntax, type, none, converted)
     }
 
-    fn bindPrimitiveConstruction(_ type: PrimitiveTypeSymbol, _ arguments: BoundArgument[>..], _ syntax: SyntaxNode) -> BoundExpression {
+    fn bindPrimitiveConstruction(_ type: PrimitiveTypeSymbol, _ arguments: BoundArgument[], _ syntax: SyntaxNode) -> BoundExpression {
         let values = expressions(arguments)
         // A single scalar broadcasts across every lane: `float3(0)`, `mat3(1)`.
         if values.count == 1 && (type.typeKind == .Vector || type.typeKind == .Matrix) {
@@ -416,7 +416,7 @@ extension Binder {
 
         let component = type.componentType
         var supplied = 0
-        var converted: BoundExpression[>..] = []
+        var converted: BoundExpression[] = []
         for argument in arguments {
             let argumentType = argument.expression.type
             var lanes = 1
@@ -504,7 +504,7 @@ extension Binder {
         return BoundErrorExpression(node, indices)
     }
 
-    fn checkConstantIndex(_ array: ArrayTypeSymbol, _ indices: BoundExpression[>..]) {
+    fn checkConstantIndex(_ array: ArrayTypeSymbol, _ indices: BoundExpression[]) {
         guard let length = array.length else {
             return
         }
@@ -531,8 +531,8 @@ extension Binder {
         return value as Int
     }
 
-    fn convertIndices(_ indices: BoundExpression[>..], _ arguments: BoundArgument[>..]) -> BoundExpression[>..] {
-        var result: BoundExpression[>..] = []
+    fn convertIndices(_ indices: BoundExpression[], _ arguments: BoundArgument[]) -> BoundExpression[] {
+        var result: BoundExpression[] = []
         for i in 0..<indices.count {
             result.append(indices[i].type is SequenceTypeSymbol ? indices[i] : convert(indices[i], BuiltInTypes.int, arguments[i].syntax))
         }
@@ -540,13 +540,13 @@ extension Binder {
         return result
     }
 
-    static fn tryMapIndexerArguments(_ indexer: PropertySymbol, _ arguments: BoundArgument[>..]) -> BoundExpression[>..]? {
+    static fn tryMapIndexerArguments(_ indexer: PropertySymbol, _ arguments: BoundArgument[]) -> BoundExpression[]? {
         let parameters = indexer.parameters
         if parameters.count != arguments.count {
             return none
         }
 
-        var result: BoundExpression[>..] = []
+        var result: BoundExpression[] = []
         for i in 0..<arguments.count {
             let conversion = Binder.classifyConversion(arguments[i].expression, parameters[i].type)
             if !conversion.exists || !conversion.isImplicit {

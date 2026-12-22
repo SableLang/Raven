@@ -372,7 +372,7 @@ The counts with `--doc` after phase 6: see "Not done, not verified".
 - **Phase 4: a backend is a `TargetBackend`** (C#'s `ITargetBackend`): `name`, `fileExtension`,
   `generate(irModule, bag)`; `TargetBackends.create("glsl")` makes one by name (matched ignoring
   case; a registered name is kept lower-cased), `register` adds one. `GeneratedSource.binary` is
-  `U8[>..]?`. C#'s `internal` emitters and tables are `public` where the tests or another module
+  `U8[]?`. C#'s `internal` emitters and tables are `public` where the tests or another module
   use them (`GlslEmitter`, `GlslTypes`, `GlslIntrinsics`, `SpirvNames`, `SpirvModule.magicNumber`).
   `SpirvTypes` reports RVN4001 into the bag itself, where C# called back into the emitter (that
   would be an ARC cycle); `SpirvOpNames.Of` is `SpirvOp.name`, `SpirvBuiltIns.Of` is
@@ -722,7 +722,7 @@ where it is used, marked `// GAP: <name>`, and described here.
 
 ### Not gaps
 
-- `T[>..]` has no `insert(_:at:)` or `remove(at:)` by design: a grow-only array grows
+- `T[]` has no `insert(_:at:)` or `remove(at:)` by design: a grow-only array grows
   (docs/03 §3.9), and `Sable.Collections.List` is the type for inserting and removing at an
   index. Phase 1 listed this as `array-insert`; its two uses stay as they are (an empty range
   replaced is an insertion, Sable.Syntax's `TokenStream.split` now; the lines either side joined,
@@ -733,7 +733,11 @@ where it is used, marked `// GAP: <name>`, and described here.
 
 ## Not done, not verified
 
-- Raven is pinned to Sable 0.17.0 (`sable-toolchain`). The compiler's unspecialised mode is gone
+- Raven is pinned to Sable 0.24.0 (`sable-toolchain`), whose growable array is written `T[]`
+  (`T[>..]` before). Checked on macOS: 3287 passing and 11 skipped with `--doc`, without
+  `RAVEN_SPIRV_CROSS`; the release build. Not run for this pin: the essl tests, the comparison
+  with the C# command line, the timing.
+- Before that it was pinned to Sable 0.17.0. The compiler's unspecialised mode is gone
   and `sable test` always checks shared references, so there is one way to run the tests; the runs
   below in three modes were with earlier compilers. Checked on macOS: 3118 passing and 11 skipped
   without `RAVEN_SPIRV_CROSS`, 3128 and 1 with it, 3292 and 1 of the doc examples; the library
