@@ -241,6 +241,17 @@ public enum CompileDriver {
 
         let directory = single ? CompileDriver.directoryOf(request.output) : request.output
 
+        // The shaders to describe: those asked for, and with one file to
+        // write to, the one whose unit is in it.
+        let wanted = Set(request.shaders)
+        let shaders = irModule.shaders.filter({ shader in
+            if single {
+                return generated.contains(where: { CompileDriver.shaderOf($0.name) == shader.name })
+            }
+
+            return wanted.isEmpty || wanted.contains(shader.name)
+        })
+
         do {
             try CompileDriver.createDirectory(directory)
 
@@ -272,14 +283,14 @@ public enum CompileDriver {
             if request.emitEffect {
                 let sources = compilation.syntaxTrees.map({ $0.text?.text ?? "" })
 
-                for shader in irModule.shaders {
+                for shader in shaders {
                     let path = single ? CompileDriver.changeExtension(request.output, ".rvnfx") : Path.join(request.output, shader.name + ".rvnfx")
 
                     // The backend names each unit "<shader>.<stage>", which is
                     // how a unit is attributed back to its shader.
                     let units = generated.filter({ $0.name.hasPrefix(shader.name + ".") })
 
-                    let compiled = CompiledEffect.create(shader.name, request.target, units, ReflectionBuilder.describe(shader, compilation.usedPermutationKeys), permutations, sources)
+                    let compiled = CompiledEffect.create(shader.name, request.target, units, ReflectionBuilder.describe(shader, compilation.usedPermutationKeys), permutations, sources, compositions: shader.compositions, references: compilation.references)
 
                     try CompileDriver.attempt({ try CompiledEffectWriter.writeFile(path, compiled) })
 
@@ -290,7 +301,7 @@ public enum CompileDriver {
             }
 
             if request.emitReflection {
-                for shader in irModule.shaders {
+                for shader in shaders {
                     let path = single ? CompileDriver.changeExtension(request.output, ".reflect.json") : Path.join(request.output, shader.name + ".reflect.json")
 
                     // Indented, with enums as names, nulls written, and LF on

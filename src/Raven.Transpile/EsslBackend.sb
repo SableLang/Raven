@@ -8,6 +8,7 @@ import Raven.CodeGen
 import Raven.CodeGen.Targets
 import Raven.Diagnostics
 import Raven.IR
+import Raven.Reflection
 import Sable.Syntax
 
 /// The `essl` target: SPIR-V, then SPIRV-Cross, then GLSL ES.
@@ -97,7 +98,7 @@ public final class EsslBackend: TargetBackend {
             }
 
             do {
-                let transpiled = try SpirvCrossTranspiler.transpile(binary, dialect, unit.stage)
+                let transpiled = try SpirvCrossTranspiler.transpile(binary, dialect, unit.stage, EsslBackend.interpolations(shaders[unit.name], unit.stage))
                 generated.append(GeneratedSource(unit.name, unit.stage, EsslBackend.annotate(transpiled, unit)))
             } catch {
                 diagnostics.add(BackendDiagnostics.notImplemented, .nowhere, ["'\(unit.name)' (\(error.message))", EsslBackend.targetName])
@@ -105,6 +106,32 @@ public final class EsslBackend: TargetBackend {
         }
 
         return generated
+    }
+
+    // How each varying a stage writes is interpolated, by its location, as
+    // the stage that reads it says too.
+    static fn interpolations(_ shader: IrShader?, _ stage: ShaderStage) -> [U32: InterpolationMode] {
+        var modes: [U32: InterpolationMode] = [:]
+        guard let given = shader, stage != .Fragment else {
+            return modes
+        }
+
+        for entryPoint in given.entryPoints {
+            if entryPoint.stage != stage {
+                continue
+            }
+
+            for stream in entryPoint.streamOutputs {
+                modes[U32(StreamPlan.locationOf(given, stream))] = StageInterface.interpolation(stream.type, stream.interpolation)
+            }
+
+            let base = StreamPlan.outputBase(given, stage)
+            for (i, output) in entryPoint.outputs.enumerated() {
+                modes[U32(base + (output.member ?? i))] = StageInterface.interpolation(output.type, output.interpolation)
+            }
+        }
+
+        return modes
     }
 
     // What this dialect cannot express of a unit, as RVN4001's {0}, or none.

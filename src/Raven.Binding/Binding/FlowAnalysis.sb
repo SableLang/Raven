@@ -42,11 +42,30 @@ public enum FlowAnalysis {
     }
 }
 
+// A place jumps go to, and what is assigned on every one of them; none when
+// nothing gets there.
+final class JumpTarget {
+    var assigned: Set<Symbol>? = none
+
+    fn reach(_ state: Set<Symbol>) {
+        if let so = assigned {
+            assigned = so.intersection(state)
+        } else {
+            assigned = state
+        }
+    }
+}
+
 // What is assigned at a point of the walk.
 final class FlowState {
     let diagnostics: DiagnosticBag
     let compilation: Compilation
     var assigned: Set<Symbol> = Set()
+
+    // Where a `break` goes (the loops and switches around the statement) and
+    // where a `continue` does (the loops), the innermost last.
+    var breaks: JumpTarget[] = []
+    var continues: JumpTarget[] = []
 
     init(_ diagnostics: DiagnosticBag, _ compilation: Compilation) {
         self.diagnostics = diagnostics
@@ -78,22 +97,18 @@ final class FlowState {
 
         if let loop = statement as? BoundWhileStatement {
             read(loop.condition)
-            walkMaybe(loop.body)
+            walkLoop(loop.body)
             return .FallsThrough
         }
 
-        // The body runs before the first test, so what it assigns is assigned
-        // after.
         if let loop = statement as? BoundRepeatStatement {
-            let exit = walk(loop.body)
-            read(loop.condition)
-            return FlowAnalysis.leaves(exit) ? exit : .FallsThrough
+            return walkRepeat(loop)
         }
 
         if let loop = statement as? BoundForStatement {
             read(loop.sequence)
             assigned.insert(loop.iterationVariable)
-            walkMaybe(loop.body)
+            walkLoop(loop.body)
             return .FallsThrough
         }
 
@@ -110,10 +125,12 @@ final class FlowState {
         }
 
         if statement is BoundBreakStatement {
+            breaks.last?.reach(assigned)
             return .Breaks
         }
 
         if statement is BoundContinueStatement {
+            continues.last?.reach(assigned)
             return .Continues
         }
 
@@ -183,19 +200,27 @@ final class FlowState {
                 read(label)
             }
 
+            let after = JumpTarget()
+            breaks.append(after)
             let sectionExit = walkBlock(section.statements)
+            breaks.removeLast()
+            // A section that leaves by a `break`, wherever in it, or by running
+            // out, reaches the code after the switch.
             if FlowAnalysis.leaves(sectionExit) {
                 anySectionReturns = anySectionReturns || sectionExit == .Returns
+            } else {
+                after.reach(assigned)
+            }
+
+            guard let reaching = after.assigned else {
                 continue
             }
 
-            // A section that leaves by `break`, or by running out, reaches the
-            // code after the switch.
             everySectionLeaves = false
             if let so = common {
-                common = so.intersection(assigned)
+                common = so.intersection(reaching)
             } else {
-                common = assigned
+                common = reaching
             }
         }
 
@@ -217,10 +242,45 @@ final class FlowState {
         return anySectionReturns ? .Returns : .Discards
     }
 
-    fn walkMaybe(_ body: BoundStatement) {
+    // A body that may not run: nothing it assigns is sure to be assigned.
+    fn walkLoop(_ body: BoundStatement) {
         let entry = assigned
+        breaks.append(JumpTarget())
+        continues.append(JumpTarget())
         _ = walk(body)
+        breaks.removeLast()
+        continues.removeLast()
         assigned = entry
+    }
+
+    // The body runs before the first test, so what it assigns on every way to
+    // the test is assigned there, and after the loop what is on every way out.
+    fn walkRepeat(_ loop: BoundRepeatStatement) -> Exit {
+        let broken = JumpTarget()
+        let tested = JumpTarget()
+        breaks.append(broken)
+        continues.append(tested)
+        let exit = walk(loop.body)
+        breaks.removeLast()
+        continues.removeLast()
+        if exit == .FallsThrough {
+            tested.reach(assigned)
+        }
+
+        if let atTest = tested.assigned {
+            assigned = atTest
+            read(loop.condition)
+            broken.reach(assigned)
+        } else {
+            read(loop.condition)
+        }
+
+        guard let after = broken.assigned else {
+            return exit
+        }
+
+        assigned = after
+        return .FallsThrough
     }
 
     fn read(_ expression: BoundExpression) {

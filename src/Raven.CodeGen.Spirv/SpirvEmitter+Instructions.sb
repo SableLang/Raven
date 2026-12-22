@@ -318,13 +318,32 @@ extension SpirvEmitter {
             default      => .Not
         }
 
+        if case .Matrix(let scalar, let rows, let columns) = unary.result.type {
+            let columnType = types.of(.Vector(scalar, rows))
+            var parts: SpirvOperand[] = []
+            for column in 0..<columns {
+                let taken = emit(.CompositeExtract, columnType, [operand, SpirvOperand.literal(column)])
+                parts.append(.id(emit(op, columnType, [SpirvOperand.id(taken)])))
+            }
+
+            return emit(.CompositeConstruct, resultType, parts)
+        }
+
         return emit(op, resultType, [operand])
     }
 
     fn emitBinary(_ binary: IrBinaryInstruction) -> U32 {
         let resultType = types.of(binary.result.type)
         let left = SpirvOperand.id(value(binary.left))
-        let right = SpirvOperand.id(value(binary.right))
+        var right = SpirvOperand.id(value(binary.right))
+        // A vector is shifted by a vector: the one count, in every lane.
+        let isShift = binary.op == .ShiftLeft || binary.op == .ShiftRight || binary.op == .UnsignedShiftRight
+        if case .Vector(_, let lanes) = binary.left.type {
+            if isShift && binary.right.type.isScalar {
+                right = .id(splat(.Vector(binary.right.type.componentType, lanes), value(binary.right)))
+            }
+        }
+
         // The operands decide the instruction, not the result: a comparison
         // yields a bool but compares floats.
         let component = binary.left.type.componentType.kind
@@ -366,25 +385,43 @@ extension SpirvEmitter {
         // column.
         if case .Matrix(let scalar, let rows, let columns) = binary.result.type {
             if binary.left.type.kind == .Matrix && binary.right.type.kind == .Matrix {
-                return columnwise(scalar, rows, columns, op, resultType, left, right)
+                let parts = columnwise(scalar, rows, columns, op, scalar, left, right)
+                return emit(.CompositeConstruct, resultType, parts.map({ SpirvOperand.id($0) }))
+            }
+        }
+
+        // Two matrices are equal when every lane of every column is.
+        if case .Matrix(_, let rows, let columns) = binary.left.type {
+            if binary.op == .Equal || binary.op == .NotEqual {
+                let equal = binary.op == .Equal
+                let lanes = columnwise(binary.left.type.componentType, rows, columns, op, none, left, right)
+                let reduced = lanes.map({ self.emit(equal ? .All : .Any, resultType, [SpirvOperand.id($0)]) })
+                var sofar = reduced[0]
+                for i in 1..<reduced.count {
+                    sofar = emit(equal ? .LogicalAnd : .LogicalOr, resultType, [SpirvOperand.id(sofar), SpirvOperand.id(reduced[i])])
+                }
+
+                return sofar
             }
         }
 
         return emit(op, resultType, [left, right])
     }
 
-    // The same operation on each column of two matrices, gathered again.
-    fn columnwise(_ component: IrScalarType, _ rows: Int, _ columns: Int, _ op: SpirvOp, _ resultType: U32, _ left: SpirvOperand, _ right: SpirvOperand) -> U32 {
+    // The same operation on each column of two matrices, whose result has
+    // the component given, or is a truth per lane.
+    fn columnwise(_ component: IrScalarType, _ rows: Int, _ columns: Int, _ op: SpirvOp, _ result: IrScalarType?, _ left: SpirvOperand, _ right: SpirvOperand) -> U32[] {
         let columnType = types.of(.Vector(component, rows))
-        var parts: SpirvOperand[] = []
+        let resultType = types.of(.Vector(result ?? .Bool, rows))
+        var parts: U32[] = []
         for column in 0..<columns {
             let index = SpirvOperand.literal(column)
             let a = emit(.CompositeExtract, columnType, [left, index])
             let b = emit(.CompositeExtract, columnType, [right, index])
-            parts.append(.id(emit(op, columnType, [SpirvOperand.id(a), SpirvOperand.id(b)])))
+            parts.append(emit(op, resultType, [SpirvOperand.id(a), SpirvOperand.id(b)]))
         }
 
-        return emit(.CompositeConstruct, resultType, parts)
+        return parts
     }
 
     /// The products whose operands have different shapes: SPIR-V has an
@@ -662,6 +699,26 @@ extension SpirvEmitter {
 
     fn emitSelect(_ select: IrSelectInstruction) -> U32 {
         var condition = value(select.condition)
+        // Nor does it take a matrix, a struct or an array: those are chosen
+        // by a branch, and the value by which way it went.
+        let kind = select.result.type.kind
+        if kind == .Matrix || kind == .Struct || kind == .Array {
+            let whenTrue = value(select.whenTrue)
+            let whenFalse = value(select.whenFalse)
+            let then = spirvModule.allocateId()
+            let otherwise = spirvModule.allocateId()
+            let merge = spirvModule.allocateId()
+            add(SpirvInstruction(.SelectionMerge, none, none, [SpirvOperand.id(merge), SpirvSelectionControl.None.operand]))
+            add(SpirvInstruction(.BranchConditional, none, none, [SpirvOperand.id(condition), SpirvOperand.id(then), SpirvOperand.id(otherwise)]))
+            terminated = true
+            beginBlock(then)
+            _ = branch(merge)
+            beginBlock(otherwise)
+            _ = branch(merge)
+            beginBlock(merge)
+            return emit(.Phi, types.of(select.result.type), [SpirvOperand.id(whenTrue), SpirvOperand.id(then), SpirvOperand.id(whenFalse), SpirvOperand.id(otherwise)])
+        }
+
         // Before 1.4 a select over vectors takes a condition per lane, so a
         // scalar test is broadcast.
         if case .Vector(_, let size) = select.result.type {
@@ -1131,7 +1188,7 @@ extension SpirvEmitter {
     /// than needed is correct, and it keeps one spelling. The pointer is the
     /// one a store resolves.
     fn emitAtomic(_ instruction: IrAtomicInstruction) -> U32 {
-        let pointer = resolve(instruction.place, true)
+        let pointer = resolve(instruction.place)
         let type = types.of(instruction.result.type)
         let scope = types.constantUInt(SpirvScope.Device as U32)
         let relaxed = types.constantUInt(0)
@@ -1163,7 +1220,7 @@ extension SpirvEmitter {
     }
 
     fn emitStore(_ place: IrPlace, _ stored: U32) {
-        let pointer = resolve(place, true)
+        let pointer = resolve(place)
         guard let lanes = pointer.swizzle else {
             // A whole aggregate written into a descriptor goes in member by
             // member, its laid-out form being another type.
@@ -1179,9 +1236,7 @@ extension SpirvEmitter {
         }
 
         // Writing some lanes reads the vector, shuffles the new lanes in and
-        // writes it back. For a stream the read is of the input variable (an
-        // Output cannot be loaded), which is why lowering marks a partial
-        // write as a read.
+        // writes it back.
         let whole = types.of(pointer.type)
         let reread = resolve(place)
         let original = emit(.Load, whole, [SpirvOperand.id(reread.id)])
@@ -1207,17 +1262,12 @@ extension SpirvEmitter {
         add(SpirvInstruction(.Store, none, none, [SpirvOperand.id(pointer.id), SpirvOperand.id(merged)]))
     }
 
-    /// A place as a pointer, with an access chain when it needs one. `write`
-    /// is the direction a stream resolves in: every other root has one
-    /// variable either way, a stream an `Input` and an `Output`.
-    fn resolve(_ place: IrPlace, _ write: Bool = false) -> SpirvPointer {
+    /// A place as a pointer, with an access chain when it needs one.
+    fn resolve(_ place: IrPlace) -> SpirvPointer {
         var baseId: U32 = 0
         var storage = SpirvStorageClass.Function
         var indices: SpirvOperand[] = []
-        if let stream = resolveStream(place.root, write) {
-            baseId = stream
-            storage = write ? .Output : .Input
-        } else if let global = globals[place.root] {
+        if let global = globals[place.root] {
             baseId = global.variable
             storage = global.storage
             if let member = global.member {

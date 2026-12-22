@@ -15,6 +15,8 @@ import Sable.Text
 /// assert(type === BuiltInTypes.uint && value == .UInt(31))
 /// assert(LiteralParser.parseNumeric("4.5f").1 == .Float(4.5))
 /// assert(LiteralParser.parseNumeric("3000000000").0 === BuiltInTypes.uint)
+/// assert(LiteralParser.parseNumeric("5000000000").1 == .Int64(5000000000))
+/// assert(LiteralParser.parseNumeric("5000000000u").1 == none && LiteralParser.parseNumeric("1e40f").1 == none)
 /// assert(LiteralParser.parseString("\"a\\tb\"") == "a\tb")
 /// ```
 public enum LiteralParser {
@@ -33,9 +35,10 @@ public enum LiteralParser {
         }
     }
 
-    /// A number's type and value: an untyped integer is `int`, or `uint` when
-    /// `int` cannot hold it; `u` makes it `uint`, `f` a `float`, `d` (or `m`)
-    /// and a point or an exponent a `double`.
+    /// A number's type and value: an untyped integer is the first of `int`,
+    /// `uint`, `int64` and `uint64` that holds it; `u` makes it `uint`, `f` a
+    /// `float`, `d` (or `m`) and a point or an exponent a `double`. A number
+    /// its type cannot hold has the error type and no value.
     public static fn parseNumeric(_ text: String) -> (TypeSymbol, ConstantValue?) {
         let digits = text.replacing("_", with: "")
         let bytes = digits.utf8
@@ -50,20 +53,50 @@ public enum LiteralParser {
         let (body, suffix) = splitSuffix(digits, "uUfFdDmM")
         let isReal = suffix == "f" || suffix == "d" || suffix == "m" || body.contains(character: '.') || body.contains(character: 'e') || body.contains(character: 'E')
         if isReal {
-            let value = body.toF64() ?? 0
-            if suffix == "f" {
-                return (BuiltInTypes.float, .Float(value as F32))
+            guard let value = body.toF64() else {
+                return LiteralParser.tooLarge
             }
 
-            return (BuiltInTypes.double, .Double(value))
+            if suffix == "f" {
+                let single = value as F32
+                return single.isInfinite ? LiteralParser.tooLarge : (BuiltInTypes.float, .Float(single))
+            }
+
+            return value.isInfinite ? LiteralParser.tooLarge : (BuiltInTypes.double, .Double(value))
         }
 
-        return fromInteger(body.toU64() ?? 0, suffix)
+        return fromInteger(body.toU64(), suffix)
     }
 
-    static fn fromInteger(_ value: U64, _ suffix: String) -> (TypeSymbol, ConstantValue?) {
+    static var tooLarge: (TypeSymbol, ConstantValue?) => (ErrorTypeSymbol.instance, none)
+
+    /// What a numeric literal of that text was to fit in, for a message.
+    public static fn intendedType(_ text: String) -> String {
+        let lower = text.lowercased()
+        let isPrefixed = lower.hasPrefix("0x") || lower.hasPrefix("0b")
+        if lower.hasSuffix("u") {
+            return "a 'uint'"
+        }
+
+        if !isPrefixed && lower.hasSuffix("f") {
+            return "a 'float'"
+        }
+
+        if !isPrefixed && (lower.hasSuffix("d") || lower.hasSuffix("m") || lower.contains(character: '.') || lower.contains(character: 'e')) {
+            return "a 'double'"
+        }
+
+        return "any integer type"
+    }
+
+    // A value of none did not fit in 64 bits.
+    static fn fromInteger(_ parsed: U64?, _ suffix: String) -> (TypeSymbol, ConstantValue?) {
+        guard let value = parsed else {
+            return LiteralParser.tooLarge
+        }
+
         if suffix.contains(character: 'u') {
-            return (BuiltInTypes.uint, .UInt(value unchecked as U32))
+            return value <= 4294967295 ? (BuiltInTypes.uint, .UInt(value as U32)) : LiteralParser.tooLarge
         }
 
         if suffix == "f" {
@@ -74,12 +107,20 @@ public enum LiteralParser {
             return (BuiltInTypes.double, .Double(value as F64))
         }
 
-        return value <= 2147483647 ? (BuiltInTypes.int, .Int(value unchecked as I32)) : (BuiltInTypes.uint, .UInt(value unchecked as U32))
+        if value <= 2147483647 {
+            return (BuiltInTypes.int, .Int(value as I32))
+        }
+
+        if value <= 4294967295 {
+            return (BuiltInTypes.uint, .UInt(value as U32))
+        }
+
+        return value <= 9223372036854775807 ? (BuiltInTypes.int64, .Int64(value as I64)) : (BuiltInTypes.uint64, .UInt64(value))
     }
 
     // Each character read as a hexadecimal digit, as C#'s Convert.ToInt32(c, 16)
-    // does, whatever the radix; the sum wraps.
-    static fn parseUnsigned(_ digits: String, _ radix: U64) -> U64 {
+    // does, whatever the radix; none past 64 bits.
+    static fn parseUnsigned(_ digits: String, _ radix: U64) -> U64? {
         var value: U64 = 0
         for byte in digits.utf8 {
             var digit: U64 = 0
@@ -89,6 +130,12 @@ public enum LiteralParser {
                 digit = (byte - 0x61 + 10) as U64
             } else if byte >= 0x41 && byte <= 0x46 {
                 digit = (byte - 0x41 + 10) as U64
+            }
+
+            // A digit is under 16, so a product that fits leaves its low bits
+            // clear for a digit of the radix.
+            if value > U64.max / radix {
+                return none
             }
 
             value = value &* radix &+ digit

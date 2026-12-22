@@ -19,6 +19,9 @@ public final class SourceFieldSymbol: FieldSymbol {
     var resolvedType: TypeSymbol? = none
     var composed: NamedTypeSymbol? = none
     var composeResolved: Bool = false
+
+    // The types a compose binding's name fits, when it is more than one.
+    var ambiguousCompositions: NamedTypeSymbol[] = []
     var declared: ConstantValue? = none
     var declaredValueComputed: Bool = false
     var evaluatingDeclaredValue: Bool = false
@@ -59,16 +62,29 @@ public final class SourceFieldSymbol: FieldSymbol {
                 return none
             }
 
-            guard let boundName = binder.compilation.composeBindings.resolve(containing.name, name) ?? defaultComposition else {
+            var boundName = ""
+            if let given = binder.compilation.composeBindings.resolve(containing.name, name) {
+                boundName = given
+            } else if let written = defaultComposition {
+                // A name in the source means what it means there.
+                if let found = binder.lookupType(written, 0) as? NamedTypeSymbol {
+                    composed = found
+                    return found
+                }
+
+                boundName = written
+            } else {
                 return none
             }
 
-            guard let bound = SourceFieldSymbol.find(binder.compilation.getAllTypes(), boundName) ?? SourceFieldSymbol.find(binder.compilation.getReferencedTypes(), boundName) else {
-                return none
+            var candidates = SourceFieldSymbol.find(binder.compilation.getAllTypes(), boundName)
+            if candidates.isEmpty {
+                candidates = SourceFieldSymbol.find(binder.compilation.getReferencedTypes(), boundName)
             }
 
-            composed = bound
-            return bound
+            ambiguousCompositions = candidates.count > 1 ? candidates : []
+            composed = candidates.first
+            return composed
         }
     }
 
@@ -91,14 +107,9 @@ public final class SourceFieldSymbol: FieldSymbol {
         }
     }
 
-    static fn find(_ types: NamedTypeSymbol[], _ name: String) -> NamedTypeSymbol? {
-        for type in types {
-            if type.name == name {
-                return type
-            }
-        }
-
-        return none
+    // The types of that name, written alone or with its package.
+    static fn find(_ types: NamedTypeSymbol[], _ name: String) -> NamedTypeSymbol[] {
+        return types.filter({ $0.name == name || $0.toDisplayString() == name })
     }
 
     public override var isConst: Bool => isPermutation || DeclarationFacts.has(syntax.modifiers, .ConstKeyword)
@@ -174,8 +185,7 @@ public final class SourceFieldSymbol: FieldSymbol {
                 return value
             }
 
-            binder.compilation.recordPermutationUse(name)
-            guard let supplied = binder.compilation.permutationValues.value(of: name) else {
+            guard let supplied = binder.compilation.usePermutation(name, of: containingType) else {
                 return value
             }
 
@@ -214,6 +224,16 @@ public final class SourceFieldSymbol: FieldSymbol {
 
     public override var isDynamicOffset: Bool => DeclarationFacts.isDynamicOffset(syntax.attributeLists)
 
+    public override var materialIndexDefine: String? {
+        get {
+            guard let condition = DeclarationFacts.materialIndexCondition(syntax.attributeLists) else {
+                return none
+            }
+
+            return binder.compilation.permutationDefine(condition, of: containingType)
+        }
+    }
+
     /// `[MaterialIndex]` is unconditional; `[MaterialIndex("Key")]` holds in
     /// the variants where that permutation is true, an unsupplied key false.
     public override var isMaterialIndex: Bool {
@@ -226,7 +246,7 @@ public final class SourceFieldSymbol: FieldSymbol {
                 return true
             }
 
-            return binder.compilation.permutationValues.value(of: condition)?.asBool ?? false
+            return binder.compilation.usePermutation(condition, of: containingType)?.asBool ?? false
         }
     }
 
@@ -272,6 +292,8 @@ public final class SourceFieldSymbol: FieldSymbol {
     override fn letGo(_ release: SymbolRelease) {
         release.reach(resolvedType)
         release.reach(composed)
+        release.reach(ambiguousCompositions)
+        ambiguousCompositions = []
         resolvedType = none
         composed = none
     }
@@ -306,6 +328,8 @@ public final class SourceEnumMemberSymbol: FieldSymbol {
 
     public override var isStatic: Bool => true
 
+    public override var declaredValue: ConstantValue? => constantValue
+
     public override var constantValue: ConstantValue? {
         get {
             if constantComputed {
@@ -328,12 +352,23 @@ public final class SourceEnumMemberSymbol: FieldSymbol {
 
     fn evaluate() -> ConstantValue {
         guard let initializer = syntax.value else {
-            return ordinal == 0 ? .Int(0) : SourceEnumMemberSymbol.successor(previousMember()?.constantValue)
+            return ordinal == 0 ? .Int(0) : successor(previousMember()?.constantValue)
         }
 
         if let folded = ConstantEvaluator.evaluate(binder.bindValue(initializer.value)) {
-            if folded.asInt != none || folded.asUInt != none {
-                return folded
+            // Stored as an int on both targets, whatever the literal's type.
+            let isInteger = match folded {
+                case .Int(_), .UInt(_), .Int64(_), .UInt64(_) => true
+                default                                       => false
+            }
+
+            if isInteger {
+                if let stored = ConstantEvaluator.convert(folded, BuiltInTypes.int) {
+                    return stored
+                }
+
+                reportOutOfRange()
+                return .Int(0)
             }
         }
 
@@ -353,15 +388,20 @@ public final class SourceEnumMemberSymbol: FieldSymbol {
         return none
     }
 
-    static fn successor(_ previous: ConstantValue?) -> ConstantValue {
-        guard let value = previous else {
+    fn successor(_ previous: ConstantValue?) -> ConstantValue {
+        guard let value = previous?.asInt else {
             return .Int(0)
         }
 
-        return match value {
-            case .Int(let i)  => .Int(i &+ 1)
-            case .UInt(let u) => .UInt(u &+ 1)
-            default           => .Int(0)
+        if value == 2147483647 {
+            reportOutOfRange()
+            return .Int(0)
         }
+
+        return .Int(value + 1)
+    }
+
+    fn reportOutOfRange() {
+        binder.diagnostics.add(SemanticDiagnostics.enumMemberOutOfRange, binder.location(syntax.identifier), [name])
     }
 }

@@ -1,0 +1,161 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.Lowering
+
+// Which members of a struct change the value they are called on. Those take
+// `self` by reference, copied in and out as an `inout` argument is, so the
+// caller sees the change; the rest take a copy, which nothing can tell from
+// the value itself.
+
+import Raven.Binding
+import Sable.Collections
+
+extension Lowerer {
+    // Fills `changesReceiver`: a member changes `self` when it writes to a
+    // part of it, or calls a member that does on a part of it. Worked out to
+    // a fixed point, as a body may call one declared later.
+    fn findChangedReceivers() {
+        var imported = Set<String>()
+        if let loader = compilation.metadata {
+            for library in loader.libraries {
+                for function in library.ir.functions {
+                    if !function.parameters.isEmpty && function.parameters[0].name == "self" && function.parameters[0].byReference {
+                        imported.insert(function.key)
+                    }
+                }
+            }
+        }
+
+        var candidates: BoundBody[] = []
+        for (_, list) in bodies {
+            for body in list {
+                if body.kind == .Constructor || body.kind == .FieldInitializer || body.member.isStatic {
+                    continue
+                }
+
+                if let type = body.member.containingType, type.typeKind == .Struct {
+                    candidates.append(body)
+                }
+            }
+        }
+
+        var isSettled = false
+        while !isSettled {
+            isSettled = true
+            for body in candidates {
+                let key = FunctionKey(body.member, body.kind)
+                if !changesReceiver.contains(key) && changesSelf(body.body, imported) {
+                    changesReceiver.insert(key)
+                    isSettled = false
+                }
+            }
+        }
+    }
+
+    fn changesSelf(_ body: BoundNode, _ imported: Set<String>) -> Bool {
+        for node in body.descendantsAndSelf() {
+            if let assignment = node as? BoundAssignmentExpression {
+                if let property = assignment.target as? BoundPropertyExpression {
+                    if Lowerer.isPartOfSelf(property.receiver) && changes(property.property, .PropertySetter, imported) {
+                        return true
+                    }
+                } else if Lowerer.isPartOfSelf(assignment.target) {
+                    return true
+                }
+            } else if let property = node as? BoundPropertyExpression {
+                if Lowerer.isPartOfSelf(property.receiver) && changes(property.property, .PropertyGetter, imported) {
+                    return true
+                }
+            } else if let unary = node as? BoundUnaryExpression {
+                let kind = unary.operatorKind
+                let writes = kind == .PreIncrement || kind == .PreDecrement || kind == .PostIncrement || kind == .PostDecrement
+                if writes && Lowerer.isPartOfSelf(unary.operand) {
+                    return true
+                }
+            } else if let invocation = node as? BoundInvocationExpression {
+                if Lowerer.passesSelf(invocation.arguments, invocation.method.parameters) {
+                    return true
+                }
+
+                if !invocation.method.isStatic && Lowerer.isPartOfSelf(invocation.receiver) && changes(invocation.method, .Method, imported) {
+                    return true
+                }
+            } else if let creation = node as? BoundObjectCreationExpression {
+                if let constructor = creation.constructor, Lowerer.passesSelf(creation.arguments, constructor.parameters) {
+                    return true
+                }
+            }
+        }
+
+        return false
+    }
+
+    // Whether a part of `self` is passed `inout`.
+    static fn passesSelf(_ arguments: BoundExpression[:], _ parameters: ParameterSymbol[:]) -> Bool {
+        for (i, argument) in arguments.enumerated() {
+            if i < parameters.count && parameters[i].refKind == .InOut && isPartOfSelf(argument) {
+                return true
+            }
+        }
+
+        return false
+    }
+
+    // Whether an expression is `self` or storage in it; no receiver is `self`
+    // left out.
+    static fn isPartOfSelf(_ expression: BoundExpression?) -> Bool {
+        guard let given = expression else {
+            return true
+        }
+
+        if given is BoundSelfExpression {
+            return true
+        }
+
+        if let field = given as? BoundFieldExpression {
+            return !field.field.isStatic && isPartOfSelf(field.receiver)
+        }
+
+        if let access = given as? BoundArrayAccessExpression {
+            return isPartOfSelf(access.receiver)
+        }
+
+        return false
+    }
+
+    // Whether a call of the member may change its receiver: it does, or an
+    // override of it that a derived type's copy of the caller reaches does.
+    fn changes(_ member: Symbol, _ kind: BoundBodyKind, _ imported: Set<String>) -> Bool {
+        var definition = member
+        if let method = member as? MethodSymbol {
+            definition = Lowerer.definition(method)
+            if let made = definition as? MetadataMethodSymbol, let name = made.irFunctionName {
+                return imported.contains(name)
+            }
+        } else if let property = member as? SubstitutedPropertySymbol {
+            definition = property.originalDefinition
+        } else if let property = member as? MetadataPropertySymbol {
+            let name = kind == .PropertyGetter ? property.irGetterName : property.irSetterName
+            return name != none && imported.contains(name!)
+        }
+
+        if changesReceiver.contains(FunctionKey(definition, kind)) {
+            return true
+        }
+
+        guard let declared = definition as? MethodSymbol, let owner = declared.containingType else {
+            return false
+        }
+
+        for key in changesReceiver {
+            if key.kind == kind && key.member.name == declared.name {
+                if let type = key.member.containingType, Lowerer.isSelfOrBase(owner, type) {
+                    return true
+                }
+            }
+        }
+
+        return false
+    }
+}

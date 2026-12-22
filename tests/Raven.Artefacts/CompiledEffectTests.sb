@@ -16,6 +16,7 @@ import Raven.Diagnostics
 import Raven.IR
 import Raven.Lowering
 import Raven.Reflection
+import Sable.Collections
 import Sable.Syntax
 import SemanticTestSupport
 import Sable.IO
@@ -50,8 +51,8 @@ let source = """
     """
 
 // The effect of `Lit` compiled for a target: C#'s `Build`.
-fn build(_ text: String = source, target: String = "spirv", values: PermutationValues? = none) -> CompiledEffect {
-    let compilation = compileCleanly(text, values ?? PermutationValues.empty, ComposeBindings.empty)
+fn build(_ text: String = source, target: String = "spirv", values: PermutationValues? = none, compose: ComposeBindings = ComposeBindings.empty) -> CompiledEffect {
+    let compilation = compileCleanly(text, values ?? PermutationValues.empty, compose)
     let bag = DiagnosticBag()
     let irModule = Lowerer.lower(compilation, bag)
     _ = IrVerifier.verify(irModule, bag)
@@ -61,7 +62,7 @@ fn build(_ text: String = source, target: String = "spirv", values: PermutationV
     expectDoesNotContain(bag.toArray(), { $0.isError })
 
     let shader = findShader(irModule, "Lit")
-    return CompiledEffect.create(shader.name, target, generated, ReflectionBuilder.describe(shader, compilation.usedPermutationKeys), values, [text])
+    return CompiledEffect.create(shader.name, target, generated, ReflectionBuilder.describe(shader, compilation.usedPermutationKeys), values, [text], compositions: shader.compositions)
 }
 
 fn roundTrip(_ compiled: CompiledEffect) -> CompiledEffect {
@@ -204,6 +205,63 @@ fn theSourceHashIsStableForTheSameSourceAndChangesWithIt() {
 
     let edited = build(source.replacing("2.0f", with: "3.0f"))
     expect(edited.sourceHash != first.sourceHash)
+}
+
+/// SableLang/Raven#7: what fills a compose slot is in the key.
+@test
+fn whatFillsAComposeSlotIsInTheKey() {
+    let text = "package A\n\nprotocol ILight {\n    func Get(): float4\n}\n\nshader P1: ILight {\n    func Get(): float4 => float4(1f)\n}\n\nshader P2: ILight {\n    func Get(): float4 => float4(2f)\n}\n\nshader Lit {\n    compose var light: ILight\n\n    [FragmentShader]\n    func Fragment(): float4 => light.Get()\n}\n"
+    var keys: SortedDictionary<String, String>[] = []
+    for name in ["P1", "P2"] {
+        keys.append(build(text, compose: ComposeBindings.parse(["light=\(name)"])).permutationKey)
+    }
+
+    expect(keys[0] != keys[1])
+}
+
+/// SableLang/Raven#8: a key an attribute names is read, as one an `if` does.
+@test
+fn aKeyAnAttributeNamesIsInTheKey() {
+    let text = "package A\n\nshader Lit {\n    [MaterialIndex(\"UseTable\")]\n    [PushConstant]\n    var index: uint\n    var tint: float4\n\n    [FragmentShader]\n    func Fragment(): float4 => tint\n}\n"
+    let on = build(text, values: PermutationValues.parse(["UseTable=true"]))
+    let off = build(text, values: PermutationValues.parse(["UseTable=false"]))
+    expect(on.permutationKey != off.permutationKey)
+}
+
+/// SableLang/Raven#14: a value for one shader's key is that shader's, and
+/// wins over the bare name.
+@test
+fn aQualifiedValueIsItsShadersOwn() {
+    let text = "package A\n\nshader Lit {\n    [Permutation] val Taps: int = 1\n\n    [FragmentShader]\n    func Fragment(): float4 => float4(float(Taps))\n}\n\nshader Other {\n    [Permutation] val Taps: int = 1\n\n    [FragmentShader]\n    func Fragment(): float4 => float4(float(Taps))\n}\n"
+    let compiled = build(text, target: "glsl", values: PermutationValues.parse(["Taps=3", "Lit.Taps=5"]))
+    let units = compiled.modules.map({ String.fromUtf8Lossy($0.bytes) }).joined(separator: "\n")
+    expectContains("vec4(5.0)", units)
+    assertEqual(compiled.permutationKey["Lit.Taps"], "5")
+}
+
+/// SableLang/Raven#16: a number of the header that is out of range, or not
+/// whole, is an error and not a trap.
+@test
+fn aNumberOutOfRangeIsRejected() {
+    let bytes = CompiledEffectWriter.write(build())
+    let start = CompiledEffectFormat.magic.count
+    let size = Int(bytes[start + 4]) | (Int(bytes[start + 5]) << 8) | (Int(bytes[start + 6]) << 16) | (Int(bytes[start + 7]) << 24)
+    let header = String.fromUtf8Lossy(bytes.slice(from: start + 8, to: start + 8 + size))
+    for field in ["Offset", "Length"] {
+        for number in ["1e300", "9223372036854775807", "-1", "0.5"] {
+            let pieces = header.split("\"\(field)\":")
+            let digits = pieces[1].split(",")[0].split("}")[0]
+            let edited = header.replacing("\"\(field)\":\(digits)", with: "\"\(field)\":\(number)").utf8.toArray()
+            var made = bytes[0..<(start + 4)].toArray()
+            for shift in [0, 8, 16, 24] {
+                made.append(U8.truncating((edited.count >> shift) & 0xFF))
+            }
+
+            made.append(contentsOf: edited)
+            made.append(contentsOf: bytes[(start + 8 + size)..<bytes.count])
+            _ = expectThrows(ArtefactError.self) { _ = try CompiledEffectReader.read(made) }
+        }
+    }
 }
 
 // --- Rejecting bad input -----------------------------------------------------

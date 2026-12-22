@@ -88,7 +88,9 @@ public enum LibraryBuilder {
         for function in functions {
             if let root = LibraryBuilder.firstGlobal(function.body) {
                 var kind = UnexportableKind.Binding
-                if streams.contains(root) {
+                if root.kind != .Global {
+                    kind = .Parameter
+                } else if streams.contains(root) {
                     kind = .Stream
                 } else if shared.contains(root) {
                     kind = .GroupShared
@@ -123,7 +125,8 @@ public enum LibraryBuilder {
 
     // The first shader-level variable a body reaches: a binding, a stream or
     // workgroup storage. An atomic and a length query reach their storage
-    // without loading it, so they count as well.
+    // without loading it, so they count as well, and on a parameter too: a
+    // buffer is no value to pass.
     static fn firstGlobal(_ block: IrBlock) -> IrVariable? {
         for statement in block.statements {
             if let root = LibraryBuilder.firstGlobal(statement) {
@@ -149,7 +152,12 @@ public enum LibraryBuilder {
                     place = i.place
                 }
 
-                if let place = place, place.root.kind == .Global {
+                let needsBinding = match instruction {
+                    case .Atomic(_), .ArrayLength(_) => true
+                    default                          => false
+                }
+
+                if let place = place, needsBinding || place.root.kind == .Global {
                     return place.root
                 }
 
@@ -210,6 +218,9 @@ enum UnexportableKind {
     Binding
     Stream
     GroupShared
+
+    // An atomic on a parameter, or the length of one.
+    Parameter
 }
 
 // What stops a body from being exported: the shader-level name it reaches.
@@ -362,6 +373,7 @@ final class LibraryTypeBuilder {
                 case .Stream      => LibraryDiagnostics.streamNotExportable
                 case .GroupShared => LibraryDiagnostics.groupSharedNotExportable
                 case .Binding     => LibraryDiagnostics.bindingNotExportable
+                case .Parameter   => LibraryDiagnostics.bufferParameterNotExportable
             }
 
             var location = SourceLocation.nowhere

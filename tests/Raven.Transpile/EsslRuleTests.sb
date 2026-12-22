@@ -1,0 +1,100 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module EsslRuleTests
+
+// What the two stages of a program and its host have to agree on in GLSL ES:
+// how a varying is interpolated, and the names of varyings and textures. The
+// number is the issue's (github.com/SableLang/Raven).
+
+import CrossCompilerRequirement
+import EsslOracle
+import Raven.Binding
+import Raven.CodeGen
+import Raven.Diagnostics
+import Raven.Lowering
+import Raven.Parsing
+import Raven.Transpile
+import Sable.Syntax
+import Sable.Testing
+import Sable.Text
+
+// The two stages of a shader at ES 3.00, each accepted by the oracle where it
+// is installed.
+fn stages(_ source: String) async -> (vertex: String, fragment: String) {
+    let tree = RavenSyntaxTree.parse(source, path: "Test.rvn")
+    let compilation = Compilation.create("Test", [tree])
+    require(compilation.getDiagnostics().isEmpty, "\(compilation.getDiagnostics())")
+    let bag = DiagnosticBag()
+    let units = EsslBackend(.Essl300).generate(Lowerer.lower(compilation, bag), bag)
+    require(!bag.hasErrors && units.count == 2, bag.toArray().map({ "\($0)" }).joined(separator: "\n"))
+    if validator() != none {
+        for unit in units {
+            let verdict = await validate(unit.code, unit.stage)
+            expect(verdict.accepted, "\(verdict.log)\n\(unit.code)")
+        }
+    }
+
+    let vertex = units.filter({ $0.stage == .Vertex })[0].code
+    return (vertex: vertex, fragment: units.filter({ $0.stage == .Fragment })[0].code)
+}
+
+fn shader(_ members: String, write: String, read: String) -> String {
+    return "package A\n\nshader S {\n\(members)\n    [VertexShader]\n    func Vertex(position: float3): float4 {\n\(write)\n        return float4(position, 1f)\n    }\n\n    [FragmentShader]\n    func Fragment(): float4 {\n        val at = float2(0.5f)\n        return \(read)\n    }\n}\n"
+}
+
+fn pairs(_ code: String) -> String[] {
+    return code.split("\n", omittingEmpty: false).filter({ $0.hasPrefix("//   ") }).map({ String($0.dropFirst(5)) })
+}
+
+/// #61: both ends of a varying say how it is interpolated.
+@test
+fn bothEndsOfAVaryingAreInterpolatedAlike() async throws {
+    try requireSpirvCross()
+    let made = await stages(shader("    stream var id: int\n    stream var pair: uint2\n    stream var tint: float", write: "id = 5\npair = uint2(1u, 2u)\ntint = 1f", read: "float4(float(id), float(pair.y), tint, 1f)"))
+    for i in 0..<2 {
+        expect(made.vertex.contains("flat out ") && made.vertex.contains(" vary_\(i);"), made.vertex)
+    }
+
+    assertEqual(made.vertex.split("flat out ").count, made.fragment.split("flat in ").count)
+    assertEqual(made.vertex.split("flat out ").count, 3)
+}
+
+/// #62: two pairs have two names, the ones the header says.
+@test
+fn aCombinedNameIsNobodyElses() async throws {
+    try requireSpirvCross()
+    let made = await stages(shader("    var a: Texture2D\n    var a_x: Texture2D\n    var x: Sampler\n    var y: Sampler", write: "", read: "a.Sample(x, at) + a.Sample(y, at) + a_x.Sample(x, at)"))
+    let names = pairs(made.fragment).map({ $0.split(" = ")[0] })
+    assertEqual(names.count, 3)
+    expect(names[0] != names[1] && names[1] != names[2] && names[0] != names[2], made.fragment)
+    for pair in pairs(made.fragment) {
+        expect(made.fragment.contains("sampler2D \(pair.split(" = ")[0]);"), pair)
+    }
+
+    expect(pairs(made.fragment).contains("a_x = a_x + x"), made.fragment)
+}
+
+/// #62: nothing takes a varying's name.
+@test
+fn aTextureDoesNotTakeAVaryingsName() async throws {
+    try requireSpirvCross()
+    let made = await stages(shader("    var vary_0: Texture2D\n    var vary_1: Texture2D\n    var s: Sampler\n    stream var uv: float2", write: "uv = position.xy", read: "vary_0.Sample(s, uv) + vary_1.Load(int3(0, 0, 0))"))
+    expect(made.vertex.contains("out vec2 vary_0;"), made.vertex)
+    expect(made.fragment.contains("in vec2 vary_0;"), made.fragment)
+    expect(made.fragment.contains("sampler2D vary_0_;"), made.fragment)
+}
+
+/// #63: a fetch is paired with no sampler, beside a sample of the same
+/// texture too.
+@test
+fn aFetchHasNoSampler() async throws {
+    try requireSpirvCross()
+    let members = "    var t: Texture2D\n    var s: Sampler"
+    let alone = await stages(shader(members, write: "", read: "t.Load(int3(0, 0, 0))"))
+    assertEqual(pairs(alone.fragment), ["t = t (no sampler \u{2014} a fetch)"])
+    let both = await stages(shader(members, write: "", read: "t.Load(int3(0, 0, 0)) + t.Sample(s, at)"))
+    assertEqual(pairs(both.fragment).count, 2)
+    expect(pairs(both.fragment).contains("t_s = t + s"), both.fragment)
+    expect(!both.fragment.contains("DummySampler"), both.fragment)
+}

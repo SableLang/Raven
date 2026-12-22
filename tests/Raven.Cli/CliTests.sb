@@ -15,6 +15,7 @@ import Sable.CommandLine
 import Sable.IO
 import Sable.Process
 import Sable.Testing
+import Sable.Text
 
 // The fixture, by its path from the package's root, where the tests run.
 let lambert = "tests/fixtures/lambert.rvn"
@@ -542,6 +543,23 @@ fn shaderPicksWhatIsWritten() {
     assertEqual(scratch.invoke(["compile", lambert, scratch.at("none"), "--shader", "Sky"]), 2)
     expectContains(scratch.errors, "error: --shader named Sky, and this compilation generates Lambert. Nothing was written.")
     expect(!Directory.exists(scratch.at("none")))
+    scratch.remove()
+}
+
+/// SableLang/Raven#15: the effect and the reflection of a shader that was
+/// not asked for are not written, and those of a named file are the shader's
+/// that is in it.
+@test
+fn shaderPicksTheEffectToo() {
+    let scratch = Scratch()
+    let input = scratch.write("a.rvn", "package A\n\nshader One {\n    [FragmentShader]\n    func Fragment(): float4 => float4(1f)\n}\n\nshader Two {\n    [FragmentShader]\n    func Fragment(): float4 => float4(2f)\n}\n")
+    assertEqual(scratch.invoke(["compile", input, scratch.at("out"), "-t", "spirv", "--emit-effect", "--emit-reflection", "--shader", "One"]), 0)
+    expect(File.exists(scratch.at("out/One.rvnfx")))
+    assertEqual((try! Directory.list(scratch.at("out"))).filter({ $0.contains("Two") }), [])
+
+    assertEqual(scratch.invoke(["compile", input, scratch.at("one.spv"), "-t", "spirv", "--emit-reflection", "--shader", "One", "--emit-effect"]), 0)
+    let effect = String.fromUtf8Lossy(try! File.readBytes(scratch.at("one.rvnfx")))
+    expect(effect.contains("\"Name\":\"One\"") && !effect.contains("\"Name\":\"Two\""))
     scratch.remove()
 }
 

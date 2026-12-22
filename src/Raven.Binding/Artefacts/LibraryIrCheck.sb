@@ -1,0 +1,95 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.Binding
+
+// Whether the numbers in a library's bodies name what is there: every root is
+// a parameter or a local, every argument is a value or a root. The linker
+// indexes by them, so a damaged artefact is refused where it is read, which
+// is where the caller can say which file it was. What a type or a value is
+// wrong about is `IrVerifier`'s, once the body is linked.
+struct LibraryIrCheck {
+    let function: LibraryIrFunction
+    let rootCount: Int
+
+    static fn check(_ ir: LibraryIr) throws(ArtefactError) {
+        for function in ir.functions {
+            let check = LibraryIrCheck(function: function, rootCount: function.parameters.count + function.locals.count)
+            if function.valueCount < 0 {
+                throw check.damaged("a count of \(function.valueCount) values")
+            }
+
+            try check.block(function.body)
+        }
+    }
+
+    fn damaged(_ what: String) -> ArtefactError {
+        return ArtefactError("Compiled library is damaged: the function '\(function.name)' has \(what).")
+    }
+
+    fn block(_ block: LibraryIrBlock?) throws(ArtefactError) {
+        guard let given = block else {
+            return
+        }
+
+        for statement in given.statements {
+            try self.statement(statement)
+        }
+    }
+
+    fn statement(_ statement: LibraryIrStatement) throws(ArtefactError) {
+        if case .Block(let inner) = statement {
+            try block(inner)
+        } else if case .Load(_, let place) = statement {
+            try self.place(place)
+        } else if case .Store(let place, _) = statement {
+            try self.place(place)
+        } else if case .Extract(_, _, let chain) = statement {
+            try accesses(chain)
+        } else if case .Call(_, _, let arguments) = statement {
+            for argument in arguments {
+                try self.argument(argument)
+            }
+        } else if case .If(_, let then, let otherwise) = statement {
+            try block(then)
+            try block(otherwise)
+        } else if case .Loop(let condition, _, let body, let step, _) = statement {
+            try block(condition)
+            try block(body)
+            try block(step)
+        }
+    }
+
+    fn argument(_ argument: LibraryIrArgument) throws(ArtefactError) {
+        if let reference = argument.reference {
+            try root(reference)
+        } else if argument.value == none {
+            throw damaged("a call argument with no value")
+        }
+    }
+
+    fn place(_ place: LibraryIrPlace) throws(ArtefactError) {
+        try root(place.root)
+        try accesses(place.chain)
+    }
+
+    fn root(_ index: Int) throws(ArtefactError) {
+        if index < 0 || index >= rootCount {
+            throw damaged("the storage index \(index), and it has \(rootCount) parameters and locals")
+        }
+    }
+
+    fn accesses(_ chain: LibraryIrAccess[]) throws(ArtefactError) {
+        for access in chain {
+            if case .Field(let index) = access, index < 0 {
+                throw damaged("the field index \(index)")
+            }
+
+            if case .Swizzle(let components) = access {
+                if components.isEmpty || components.count > 4 || components.contains(where: { $0 < 0 || $0 > 3 }) {
+                    throw damaged("a swizzle of lanes a vector does not have")
+                }
+            }
+        }
+    }
+}

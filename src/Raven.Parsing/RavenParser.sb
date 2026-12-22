@@ -51,6 +51,27 @@ public final class RavenParser {
     // The type argument lists the parser is inside of, now.
     var typeArgumentDepth: Int = 0
 
+    // How deep the source may nest. Every pass over a tree recurses, so past
+    // this the file is refused (RVN1003) and not read further.
+    static let maximumNesting: Int = 256
+
+    // How deep one expression's tree may be: 'a + b + c' nests to the left
+    // though nothing in the source does.
+    static let maximumExpressionDepth: Int = 1000
+
+    // The constructs being parsed around the current token.
+    var nesting: Int = 0
+
+    // The types a scan is inside of.
+    var scanNesting: Int = 0
+
+    // The depth of the deepest expression parsed since it was last reset.
+    var expressionDepth: Int = 0
+
+    // Whether the source went past a limit: the rest was skipped, and what
+    // is missing because of it is not reported.
+    var isTooDeep: Bool = false
+
     /// For each member parsed, by where it starts (its trivia counted), how
     /// far its parse looked: the end of the furthest token it consumed,
     /// peeked or scanned. What the next reparse tests an edit against.
@@ -169,10 +190,56 @@ public final class RavenParser {
         report("expected \(expectation), found \(RavenParser.describe(current))")
     }
 
-    fn report(_ message: String) {
-        let token = current
+    // Goes one construct deeper; false, with the rest of the file skipped,
+    // when that is too deep. Every true is answered by a 'leave'.
+    fn enter() -> Bool {
+        if isTooDeep {
+            return false
+        }
+
+        if nesting >= RavenParser.maximumNesting {
+            stopTooDeep(RavenParser.maximumNesting)
+            return false
+        }
+
+        nesting += 1
+        return true
+    }
+
+    fn leave() {
+        nesting -= 1
+    }
+
+    // Makes the expression just parsed one node deeper than its operands.
+    // Whether there is room for more.
+    fn deepen(_ operand: Int) -> Bool {
+        expressionDepth = operand.max(other: expressionDepth) + 1
+        if expressionDepth > RavenParser.maximumExpressionDepth && !isTooDeep {
+            stopTooDeep(RavenParser.maximumExpressionDepth)
+        }
+
+        return !isTooDeep
+    }
+
+    fn stopTooDeep(_ limit: Int) {
+        diagnostics.add(SyntaxDiagnostics.nestedTooDeeply, location(of: current), ["\(limit)"])
+        isTooDeep = true
+        while !stream.isAtEnd {
+            stream.skip()
+        }
+    }
+
+    fn location(of token: LexedToken<RavenTokenKind>) -> SourceLocation {
         let span = token.width > 0 ? TextSpan(start: token.position, length: token.width) : TextSpan(start: token.position.min(other: text.length), length: 0)
-        diagnostics.add(SyntaxDiagnostics.syntaxError, SourceLocation(filePath, span, text), [message])
+        return SourceLocation(filePath, span, text)
+    }
+
+    fn report(_ message: String) {
+        if isTooDeep {
+            return
+        }
+
+        diagnostics.add(SyntaxDiagnostics.syntaxError, location(of: current), [message])
     }
 
     static fn describe(_ token: LexedToken<RavenTokenKind>) -> String {
@@ -189,6 +256,11 @@ public final class RavenParser {
 
     // Skips a token in recovery: it becomes trivia of the next one taken.
     fn skipCurrent() {
+        // `stopTooDeep` went to the end and said why.
+        if isTooDeep && stream.isAtEnd {
+            return
+        }
+
         report("unexpected \(RavenParser.describe(current))")
         stream.skip()
     }
@@ -284,7 +356,14 @@ public final class RavenParser {
     // qualified name, as the left-recursive rule of the grammar folds it.
     fn parseName() -> GreenNode {
         var name = parseSimpleName()
+        var depth = 0
         while stream.at(.Dot) {
+            depth += 1
+            if depth > RavenParser.maximumExpressionDepth {
+                stopTooDeep(RavenParser.maximumExpressionDepth)
+                break
+            }
+
             let dot = take(.DotToken)
             let right = parseSimpleName()
             name = QualifiedNameSyntax.make(left: name, dotToken: dot, right: right)
@@ -356,6 +435,14 @@ public final class RavenParser {
     // no, so that 'a[i]' stays an element access. Where they are is the whole
     // of how the two are told apart.
     fn parseType(allowSizes: Bool = true) -> GreenNode {
+        if !enter() {
+            return IdentifierNameSyntax.make(identifier: missing(.IdentifierToken))
+        }
+
+        defer {
+            leave()
+        }
+
         let type = parseCoreType()
         // 'type array_rank_specifier+': every rank in one ArrayType.
         if stream.at(.OpenBracket) && scanArrayRank(allowSizes) {
@@ -562,6 +649,15 @@ public final class RavenParser {
 
     // The recursive half of tryScanType, sharing its scan's credit of '>'s.
     fn scanTypeCore(_ allowSizes: Bool) -> Bool {
+        if scanNesting >= RavenParser.maximumNesting {
+            return false
+        }
+
+        scanNesting += 1
+        defer {
+            scanNesting -= 1
+        }
+
         if kind.isPredefinedType {
             _ = stream.advance()
         } else if stream.at(.Identifier) {

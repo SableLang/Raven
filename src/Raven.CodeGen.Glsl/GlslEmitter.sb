@@ -107,13 +107,18 @@ public final class GlslEmitter {
     // outputs.
     var outputNames: String[] = []
     var variableNames: [IrVariable: String] = [:]
+
+    // The names each function's parameters and locals have taken.
+    var localNames: [IrFunction: LocalNames] = [:]
+    var fieldNames: [IrStructType: String[]] = [:]
+
+    // What each struct is called: two packages may each have one of a name.
+    var structNames: [IrStructType: String] = [:]
     var values: [Int: String] = [:]
 
-    // The `in` and `out` a stream resolves to, by direction: GLSL splits
-    // what the IR does not (an `in` is read-only, an `out` write-only), and a
-    // stream a stage both reads and writes has both.
-    var streamReads: [IrVariable: String] = [:]
-    var streamWrites: [IrVariable: String] = [:]
+    // The `in` of each stream that arrives. A stream the stage also writes
+    // is a variable of its own, which `main` fills from this one.
+    var streamInputs: [IrVariable: String] = [:]
     var recordMembers: [IrVariable: RecordMember] = [:]
 
     // The function being emitted, for naming a by-reference argument's
@@ -162,23 +167,50 @@ public final class GlslEmitter {
 
     fn emitStructs() {
         for structType in irModule.structs {
-            // GLSL has no empty struct, and a field-less struct is how Raven
-            // spells a namespace of free functions; nothing can reference it
-            // as a value, so dropping it loses nothing.
-            if structType.fields.isEmpty {
-                continue
+            if !structType.fields.isEmpty {
+                structNames[structType] = reserve(structType.name)
             }
-
-            writer.line("struct \(GlslTypes.identifier(structType.name)) {")
-            writer.indent()
-            for field in structType.fields {
-                writer.line(declare(field.type, GlslTypes.identifier(field.name), field.name) + ";")
-            }
-
-            writer.outdent()
-            writer.line("};")
-            writer.blank()
         }
+
+        var declared = Set<IrStructType>()
+        for structType in irModule.structs {
+            emitStruct(structType, &declared)
+        }
+    }
+
+    // A struct after those its fields are of, as GLSL reads top down.
+    fn emitStruct(_ structType: IrStructType, _ declared: inout Set<IrStructType>) {
+        if !declared.insert(structType) {
+            return
+        }
+
+        for field in structType.fields {
+            var type = field.type
+            while case .Array(let element, _) = type {
+                type = element
+            }
+
+            if let nested = type.structType {
+                emitStruct(nested, &declared)
+            }
+        }
+
+        // GLSL has no empty struct, and a field-less struct is how Raven
+        // spells a namespace of free functions; nothing can reference it
+        // as a value, so dropping it loses nothing.
+        if structType.fields.isEmpty {
+            return
+        }
+
+        writer.line("struct \(structNames[structType]!) {")
+        writer.indent()
+        for (i, field) in structType.fields.enumerated() {
+            writer.line(declare(field.type, fieldName(structType, i), field.name) + ";")
+        }
+
+        writer.outdent()
+        writer.line("};")
+        writer.blank()
     }
 
     // A storage buffer: a block of its own holding one unsized array, std430
@@ -205,11 +237,9 @@ public final class GlslEmitter {
         let instance = GlslTypes.identifier(lowerFirst(planned.name))
         writer.line("struct \(structName) {")
         writer.indent()
-        var fields: String[] = []
-        for uniform in planned.members {
-            let field = GlslTypes.identifier(uniform.name)
-            fields.append(field)
-            writer.line(declare(uniform.type, field, uniform.name) + ";" + GlslEmitter.comment(uniform.semantic))
+        let fields = GlslTypes.members(planned.members.map({ $0.name }))
+        for (i, uniform) in planned.members.enumerated() {
+            writer.line(declare(uniform.type, fields[i], uniform.name) + ";" + GlslEmitter.comment(uniform.semantic))
         }
 
         writer.outdent()
@@ -372,7 +402,7 @@ public final class GlslEmitter {
             // Declared but never read: `main` hands the function a zero,
             // which nothing in the folded body looks at.
             if !entryPoint.readsInput(i) {
-                inputNames.append(GlslEmitter.zero(input.type))
+                inputNames.append(zero(input.type))
                 continue
             }
 
@@ -472,7 +502,8 @@ public final class GlslEmitter {
 
         for stream in entryPoint.streamInputs {
             let name = reserve("in_" + stream.name)
-            streamReads[stream.variable] = name
+            streamInputs[stream.variable] = name
+            variableNames[stream.variable] = name
             // An integer has no interpolation: GLSL requires `flat` here.
             let flat = entryPoint.stage == .Fragment ? GlslEmitter.qualifier(stream.type, stream.interpolation) : ""
             writer.line("layout(location = \(StreamPlan.locationOf(shader, stream))) \(flat)in \(declare(stream.type, name, stream.name));" + GlslEmitter.comment("stream"))
@@ -480,7 +511,7 @@ public final class GlslEmitter {
 
         for stream in entryPoint.streamOutputs {
             let name = reserve("out_" + stream.name)
-            streamWrites[stream.variable] = name
+            variableNames[stream.variable] = name
             // And on the producing side, where GLSL and SPIR-V part: SPIR-V's
             // decoration is on the receiving input only, but a GL program is
             // linked from both strings and its halves must agree. `!=
@@ -489,13 +520,11 @@ public final class GlslEmitter {
             writer.line("layout(location = \(StreamPlan.locationOf(shader, stream))) \(flat)out \(declare(stream.type, name, stream.name));" + GlslEmitter.comment("stream"))
         }
 
-        // A stream nothing reads: a plain module-scope global with no location.
-        // Both the read and the write name, as one variable serves a stage that
-        // writes a stream and reads its own value back.
+        // A stream no later stage reads: a plain module-scope global with no
+        // location.
         for stream in entryPoint.privateStreams {
             let name = reserve("out_" + stream.name)
-            streamWrites[stream.variable] = name
-            streamReads[stream.variable] = name
+            variableNames[stream.variable] = name
             writer.line("\(declare(stream.type, name, stream.name));" + GlslEmitter.comment("stream, unread"))
         }
 
@@ -617,7 +646,7 @@ public final class GlslEmitter {
             parameters.append(GlslEmitter.direction(parameter) + declare(parameter.type, localName(function, parameter), parameter.name))
         }
 
-        let returnType = GlslTypes.name(function.returnType) ?? unsupported(function.returnType, function.name)
+        let returnType = GlslTypes.name(function.returnType, structNames) ?? unsupported(function.returnType, function.name)
         return "\(returnType) \(functionNames[function]!)(\(parameters.joined(separator: ", ")))"
     }
 
@@ -657,6 +686,16 @@ public final class GlslEmitter {
     fn emitMain() {
         writer.line("void main() {")
         writer.indent()
+        // What arrives in a stream the stage also writes, so a path that
+        // does not write it still has it.
+        var passed = entryPoint.streamOutputs
+        passed.append(contentsOf: entryPoint.privateStreams)
+        for stream in passed {
+            if let arriving = streamInputs[stream.variable] {
+                writer.line("\(variableNames[stream.variable]!) = \(arriving);")
+            }
+        }
+
         // The stage inputs are globals; `main` threads them into the function.
         let call = "\(functionNames[entryPoint.function]!)(\(inputNames.joined(separator: ", ")))"
         let outputs = entryPoint.outputs
@@ -674,7 +713,7 @@ public final class GlslEmitter {
             writer.line("\(typeName(entryPoint.function.returnType)) \(result) = \(call);")
             let count = outputs.count < outputNames.count ? outputs.count : outputNames.count
             for i in 0..<count {
-                writer.line("\(outputNames[i]) = \(result).\(GlslTypes.identifier(outputs[i].name));")
+                writer.line("\(outputNames[i]) = \(result).\(outputField(entryPoint.function.returnType, outputs[i], i));")
             }
         }
 
@@ -798,11 +837,11 @@ public final class GlslEmitter {
         match instruction {
             // Constants are pure: inlined at every use, never named.
             case .Constant(let constant) => {
-                values[constant.result.id] = GlslEmitter.formatConstant(constant.value, constant.result.type)
+                values[constant.result.id] = formatConstant(constant.value, constant.result.type)
                 return
             }
             case .Store(let store) => {
-                writer.line("\(place(store.place, true)) = \(value(store.value));")
+                writer.line("\(place(store.place)) = \(value(store.value));")
                 return
             }
             case .Call(let call) => {
@@ -869,12 +908,11 @@ public final class GlslEmitter {
             case .Load(let load) => place(load.place)
             // `.length()` on a storage block's runtime array, the only array
             // GLSL answers for at run time.
-            case .ArrayLength(let length) => "\(place(length.place)).length()"
-            case .Atomic(let atomic)      => atomicExpression(atomic)
-            case .Unary(let unary)        => unaryExpression(unary)
-            case .Binary(let binary)      => binaryExpression(binary)
-            // A GLSL constructor is both the numeric conversion and the splat.
-            case .Convert(let convert)     => "\(typeName(convert.result.type))(\(value(convert.operand)))"
+            case .ArrayLength(let length)  => "\(place(length.place)).length()"
+            case .Atomic(let atomic)       => atomicExpression(atomic)
+            case .Unary(let unary)         => unaryExpression(unary)
+            case .Binary(let binary)       => binaryExpression(binary)
+            case .Convert(let convert)     => conversion(convert)
             case .Intrinsic(let intrinsic) => intrinsicCall(intrinsic)
             case .Call(let call)           => "\(functionNames[call.function]!)(\(callArguments(call.arguments)))"
             case .Construct(let construct) => "\(typeName(construct.result.type))(\(arguments(construct.arguments)))"
@@ -906,11 +944,25 @@ public final class GlslEmitter {
         return "\(GlslEmitter.atomicName(atomic.op))(\(place(atomic.place)), \(value(atomic.value)))"
     }
 
+    // A GLSL constructor is both the numeric conversion and the splat, but
+    // for a matrix of one scalar, which it puts on the diagonal alone: every
+    // column is spelled.
+    fn conversion(_ convert: IrConvertInstruction) -> String {
+        let type = typeName(convert.result.type)
+        let operand = value(convert.operand)
+        if case .Matrix(let component, let rows, let columns) = convert.result.type, convert.operand.type.isScalar {
+            let column = "\(typeName(.Vector(component, rows)))(\(operand))"
+            return "\(type)(\((0..<columns).map({ _ in column }).joined(separator: ", ")))"
+        }
+
+        return "\(type)(\(operand))"
+    }
+
     fn unaryExpression(_ unary: IrUnaryInstruction) -> String {
         let operand = value(unary.operand)
         let isVector = unary.operand.type.kind == .Vector
         return match unary.op {
-            case .Negate => "-\(operand)"
+            case .Negate => operand.hasPrefix("-") ? "-(\(operand))" : "-\(operand)"
             // GLSL spells a vector's boolean negation as a function.
             case .Not        => isVector ? "not(\(operand))" : "!\(operand)"
             case .BitwiseNot => "~\(operand)"
@@ -925,6 +977,25 @@ public final class GlslEmitter {
             if let function = GlslEmitter.comparisonFunction(binary.op) {
                 return "\(function)(\(left), \(right))"
             }
+        }
+
+        if binary.op == .UnsignedShiftRight {
+            if let unsigned = GlslEmitter.unsigned(binary.left.type) {
+                return "\(typeName(binary.result.type))(\(typeName(unsigned))(\(left)) >> \(right))"
+            }
+        }
+
+        // GLSL's `%` is for integers: the remainder with the dividend's sign,
+        // as OpFRem is.
+        let component = binary.result.type.componentType
+        if binary.op == .Modulo && (component == .Float || component == .Double) {
+            return "(\(left) - \(right) * trunc(\(left) / \(right)))"
+        }
+
+        // And GLSL leaves `%` undefined where an operand is negative: glslang
+        // gives it the divisor's sign (OpSMod) and SPIR-V's OpSRem does not.
+        if binary.op == .Modulo && (component == .Int || component == .Int64) {
+            return "(\(left) - \(right) * (\(left) / \(right)))"
         }
 
         let op = match binary.op {
@@ -949,6 +1020,21 @@ public final class GlslEmitter {
         }
 
         return "(\(left) \(op) \(right))"
+    }
+
+    // A signed integer type's unsigned counterpart, or none for another type.
+    static fn unsigned(_ type: IrType) -> IrType? {
+        let component = type.componentType
+        if component != .Int && component != .Int64 {
+            return none
+        }
+
+        let counterpart = component == .Int ? IrScalarType.UInt : .UInt64
+        if case .Vector(_, let size) = type {
+            return .Vector(counterpart, size)
+        }
+
+        return .Scalar(counterpart)
     }
 
     // One name per operation whatever the signedness, where SPIR-V has
@@ -1000,26 +1086,8 @@ public final class GlslEmitter {
 
     // --- Places, values and names ---
 
-    // A place; `write` picks the direction a stream resolves in (every
-    // other root has one name).
-    fn place(_ target: IrPlace, _ write: Bool = false) -> String {
-        return streamName(target.root, write) + chain(target.root.type, target.chain)
-    }
-
-    fn streamName(_ root: IrVariable, _ write: Bool) -> String {
-        let names = write ? streamWrites : streamReads
-        if let name = names[root] {
-            return name
-        }
-
-        // A missing name in this direction is a stream used one way only;
-        // the other direction's variable is the one.
-        let other = write ? streamReads : streamWrites
-        if let fallback = other[root] {
-            return fallback
-        }
-
-        return variableName(root)
+    fn place(_ target: IrPlace) -> String {
+        return variableName(target.root) + chain(target.root.type, target.chain)
     }
 
     fn chain(_ rootType: IrType, _ steps: IrAccess[:]) -> String {
@@ -1031,7 +1099,7 @@ public final class GlslEmitter {
                     if let structType = type.structType {
                         if index < structType.fields.count {
                             builder.append(".")
-                            builder.append(GlslTypes.identifier(structType.fields[index].name))
+                            builder.append(fieldName(structType, index))
                         }
                     }
                 }
@@ -1086,9 +1154,29 @@ public final class GlslEmitter {
         return variableNames[variable] ?? variable.name
     }
 
+    // A field's name in the struct's declaration.
+    fn fieldName(_ structType: IrStructType, _ index: Int) -> String {
+        if let known = fieldNames[structType] {
+            return known[index]
+        }
+
+        let names = GlslTypes.members(structType.fields.map({ $0.name }))
+        fieldNames[structType] = names
+        return names[index]
+    }
+
+    // The field of a returned struct that an output is.
+    fn outputField(_ type: IrType, _ output: IrStageIo, _ position: Int) -> String {
+        if let structType = type.structType {
+            return fieldName(structType, output.member ?? position)
+        }
+
+        return GlslTypes.identifier(output.name)
+    }
+
     // The mangled form of a global name, kept unique.
     fn reserve(_ name: String) -> String {
-        let base = GlslTypes.identifier(name)
+        let base = GlslTypes.declared(name)
         var candidate = base
         var suffix = 1
         while !globalNames.insert(candidate) {
@@ -1112,24 +1200,17 @@ public final class GlslEmitter {
             return existing
         }
 
-        var taken = Set<String>()
-        var all = function.parameters
-        all.append(contentsOf: function.locals)
-        for other in all {
-            if other === variable {
-                break
-            }
-
-            taken.insert(variableNames[other] ?? GlslTypes.identifier(other.name))
-        }
-
-        let base = GlslTypes.identifier(variable.name)
+        let base = GlslTypes.declared(variable.name)
         var candidate = base
-        var suffix = 1
-        while taken.contains(candidate) || globalNames.contains(candidate) {
+        let names = localNames[function] ?? LocalNames()
+        localNames[function] = names
+        var suffix = names.suffixes[base] ?? 1
+        while globalNames.contains(candidate) || !names.taken.insert(candidate) {
             candidate = base + "\(suffix)"
             suffix += 1
         }
+
+        names.suffixes[base] = suffix
 
         variableNames[variable] = candidate
         return candidate
@@ -1139,18 +1220,18 @@ public final class GlslEmitter {
 
     fn typeName(_ type: IrType) -> String {
         note(type)
-        return GlslTypes.name(type) ?? unsupported(type, type.name)
+        return GlslTypes.name(type, structNames) ?? unsupported(type, type.name)
     }
 
     fn declare(_ type: IrType, _ name: String, _ what: String) -> String {
         note(type)
-        return GlslTypes.declare(type, name) ?? "\(unsupported(type, what)) \(name)"
+        return GlslTypes.declare(type, name, structs: structNames) ?? "\(unsupported(type, what)) \(name)"
     }
 
     // As `declare`, but an unsized outer extent is legal here.
     fn declareRuntime(_ type: IrType, _ name: String, _ what: String) -> String {
         note(type)
-        return GlslTypes.declare(type, name, allowUnsizedOuter: true) ?? "\(unsupported(type, what)) \(name)"
+        return GlslTypes.declare(type, name, allowUnsizedOuter: true, structs: structNames) ?? "\(unsupported(type, what)) \(name)"
     }
 
     // Records that the unit spells a 64-bit integer, so the prologue asks
@@ -1210,9 +1291,9 @@ public final class GlslEmitter {
     // GL_EXT_shader_explicit_arithmetic_types_int64 spells 64-bit literals
     // (unsuffixed, the literal is 32 bits); `lf` for a double. A real is
     // written as .NET's "R" format writes it (ConstantValue's format).
-    static fn formatConstant(_ constant: ConstantValue?, _ type: IrType) -> String {
+    fn formatConstant(_ constant: ConstantValue?, _ type: IrType) -> String {
         guard let value = constant else {
-            return GlslEmitter.zero(type)
+            return zero(type)
         }
 
         return match value {
@@ -1223,7 +1304,7 @@ public final class GlslEmitter {
             case .UInt64(let number) => "\(number)UL"
             case .Float(_)           => GlslEmitter.real("\(value)")
             case .Double(_)          => GlslEmitter.real("\(value)") + "lf"
-            default                  => GlslEmitter.zero(type)
+            default                  => zero(type)
         }
     }
 
@@ -1232,7 +1313,17 @@ public final class GlslEmitter {
         return text.contains(".") || text.contains("e") || text.contains("E") || text.contains("Infinity") ? text : text + ".0"
     }
 
-    static fn zero(_ type: IrType) -> String {
+    fn zero(_ type: IrType) -> String {
+        // Neither has a constructor from one scalar.
+        if let structType = type.structType {
+            return "\(typeName(type))(\(structType.fields.map({ self.zero($0.type) }).joined(separator: ", ")))"
+        }
+
+        if case .Array(let element, let length) = type {
+            let one = zero(element)
+            return "\(typeName(type))(\((0..<(length ?? 0)).map({ _ in one }).joined(separator: ", ")))"
+        }
+
         return match type.kind {
             case .Bool   => "false"
             case .Int    => "0"
@@ -1241,7 +1332,7 @@ public final class GlslEmitter {
             case .UInt64 => "0UL"
             case .Float  => "0.0"
             case .Double => "0.0lf"
-            default      => "\(GlslTypes.name(type) ?? "float")(0.0)"
+            default      => "\(typeName(type))(0.0)"
         }
     }
 
@@ -1281,4 +1372,12 @@ public final class GlslEmitter {
         prologue.blank()
         return prologue.text()
     }
+}
+
+// The names one function's parameters and locals have, and the next number
+// to try for each name asked for twice, so many locals of one name do not
+// each try every number before theirs.
+final class LocalNames {
+    var taken: Set<String> = Set()
+    var suffixes: [String: Int] = [:]
 }

@@ -1,0 +1,329 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module OutputRuleTests
+
+// Programs whose GLSL or SPIR-V a reference tool refused, or that computed
+// otherwise than they read, each once for both targets. The number is the
+// issue's (github.com/SableLang/Raven).
+
+import CodeGenTestSupport
+import Raven.CodeGen
+import Raven.Diagnostics
+import Raven.IR
+import Raven.Lowering
+import ReferenceTools
+import Sable.Syntax
+import SemanticTestSupport
+import Sable.Testing
+import Sable.Text
+
+fn program(_ body: String, members: String = "", types: String = "") -> String {
+    return "package A\n\n\(types)\nshader S {\n    var k: int\n    var f: float\n    var bf: RWBuffer<float>\n    var bi: RWBuffer<int>\n\(members)\n    [ComputeShader(1)]\n    func Main() {\n\(body)\n    }\n}\n"
+}
+
+// What a source generates, which the reference tools accept where they are
+// installed: the GLSL and the SPIR-V listing, the units one after another. A
+// warning of the lowering is let by.
+fn both(_ source: String) async -> (glsl: String, spirv: String) {
+    var texts: String[] = []
+    for target in ["glsl", "spirv"] {
+        let generation = generateWithLowering(source, target)
+        var all = generation.lowering
+        all.append(contentsOf: generation.diagnostics)
+        require(!all.contains(where: { $0.isError }), listing(all))
+        require(!generation.units.isEmpty, emptyResult(target))
+        for unit in generation.units {
+            if target == "spirv" {
+                await validate(unit)
+            } else if glslCompiler() != none {
+                _ = await glslToSpirv(unit.code, unit.stage)
+            }
+        }
+
+        texts.append(generation.units.map({ $0.code }).joined(separator: "\n"))
+    }
+
+    return (glsl: texts[0], spirv: texts[1])
+}
+
+/// #3: a `break` nested in a section leaves the switch and not the loop
+/// around it; outside a loop there is none to leave.
+@test
+fn aNestedBreakLeavesTheSwitch() async {
+    let section = "switch (k) {\ncase 1:\nif (f > 1f) {\nbreak\n}\nbi[0] = 5\nbreak\ndefault:\nbi[0] = 7\n}"
+    let alone = await both(program(section))
+    expectDoesNotContain("break;", alone.glsl)
+    let looped = await both(program("for (i in 0 .. 3) {\n\(section)\nbi[1] = i\n}"))
+    // The loop's own, where its condition is false.
+    assertEqual(looped.glsl.split("break;").count, 2)
+    expectContains("switch_left = true;", looped.glsl)
+}
+
+/// #4: a method that writes a field writes the caller's.
+@test
+fn aMethodChangesItsReceiver() async {
+    let types = "struct Counter {\n    var x: float\n\n    func Inc() {\n        x = x + 1f\n    }\n\n    func Twice() {\n        Inc()\n        Inc()\n    }\n\n    func Get(): float => x\n}\n"
+    let made = await both(program("var c = Counter()\nc.Twice()\nbf[0] = c.Get()", types: types))
+    expectContains("void Inc(inout Counter self)", made.glsl)
+    expectContains("void Twice(inout Counter self)", made.glsl)
+    // One that only reads takes a copy, as it did.
+    expectContains("float Get(Counter self)", made.glsl)
+}
+
+/// #4, properties: a struct's setter is such a method.
+@test
+fn aSetterChangesItsReceiver() async {
+    let made = await both(program("var c = C()\nc.Twice = f\nbf[0] = c.x", types: "struct C {\n    var x: float\n\n    var Twice: float {\n        get => x * 2f\n        set => x = value * 0.5f\n    }\n}\n"))
+    expectContains("(inout C self, float value)", made.glsl)
+}
+
+/// #4: a receiver that nothing can write to is refused.
+@test
+fn aReceiverThatCannotBeWrittenIsAnError() {
+    let types = "struct C {\n    var x: float\n\n    func Inc() {\n        x = x + 1f\n    }\n}\n"
+    let made = generateWithLowering(program("u.Inc()\nbf[0] = u.x", members: "    var u: C", types: types))
+    assertEqual(ids(made.lowering), ["RVN3015"])
+}
+
+let streamHead: String = "package A\n\nshader S {\n    var k: int\n    stream var uv: float2\n\n    [VertexShader]\n    func Vertex(position: float3): float4 {\n        uv = position.xy\n        return float4(position, 1f)\n    }\n\n    [FragmentShader]\n    func Fragment(): float4 {\n"
+
+/// #5, #21: a stream that some path reads unwritten is an input, and what a
+/// fragment stage writes to it stays inside the stage.
+@test
+fn aStreamWrittenOnSomePathsStartsAsItsInput() async {
+    for write in ["if (k > 0) {\nuv = float2(0f)\n}", "for (i in 0 .. k) {\nuv = float2(0f)\n}", "switch (k) {\ncase 1:\nuv = float2(0f)\nbreak\ndefault:\nbreak\n}"] {
+        let made = await both("\(streamHead)\(write)\nreturn float4(uv, 0f, 1f)\n}\n}\n")
+        expectContains("in vec2 in_uv;", made.glsl)
+        expectContains("out_uv = in_uv;", made.glsl)
+        expectContains(" Private", made.spirv)
+    }
+
+    let always = await both("\(streamHead)uv = float2(0f)\nreturn float4(uv, 0f, 1f)\n}\n}\n")
+    expectDoesNotContain("in_uv", always.glsl)
+}
+
+/// #6: a lane that was written reads as it was.
+@test
+fn aStreamsLaneReadsAsItWasWritten() async {
+    let made = await both("package A\n\nshader S {\n    stream var n: float3\n\n    [VertexShader]\n    func Vertex(position: float3): float4 {\n        n.xy = position.xy\n        n.z = 1f\n        return float4(position.xy, n.z, 1f)\n    }\n\n    [FragmentShader]\n    func Fragment(): float4 => float4(n, 1f)\n}\n")
+    expectContains("= out_n.z;", made.glsl)
+    expectDoesNotContain("= in_n.z;", made.glsl)
+}
+
+/// #9: a logical shift of a signed operand fills with zeros.
+@test
+fn aLogicalShiftIsUnsigned() async {
+    let made = await both(program("bi[0] = k >>> 1\nval v = int2(k, 2) >>> 1\nbi[1] = v.x + (v << 2).y + (v >> 1).x\nvar w = int64(k)\nw >>>= 1\nbi[2] = int(w)"))
+    expectContains("int(uint(", made.glsl)
+    expectContains("ivec2(uvec2(", made.glsl)
+    expectContains("int64_t(uint64_t(", made.glsl)
+}
+
+/// #10: a matrix from one scalar is that scalar in every element, on both.
+@test
+fn aMatrixFromAScalarIsFilledWithIt() async {
+    let made = await both(program("val a = mat4(2f)\nval b = mat2x3(3f)\nbf[0] = a[1].x + b[1].y"))
+    expectContains("mat4(vec4(2.0), vec4(2.0), vec4(2.0), vec4(2.0))", made.glsl)
+    // Two rows and three columns: GLSL counts columns first.
+    expectContains("mat3x2(vec2(3.0), vec2(3.0), vec2(3.0))", made.glsl)
+}
+
+/// #22: a two-row matrix has the stride of the block it is in.
+@test
+fn aMatrixInABufferHasTheBuffersStride() async {
+    for type in ["mat2", "mat2x3", "mat3x2"] {
+        let made = await both(program("bf[0] = mb[2].b + mb[2].a[1].x + p.b", members: "    var mb: RWBuffer<MB>\n    [PushConstant]\n    var p: MB", types: "struct MB {\n    var a: \(type)\n    var b: float\n}\n"))
+        expectContains("MatrixStride \(type == "mat3x2" ? 16 : 8)", made.spirv)
+    }
+}
+
+/// #23: a conditional chooses anything.
+@test
+fn aConditionalChoosesAStructAMatrixOrAnArray() async {
+    let made = await both(program("val p = P(1f)\nval q = P(2f)\nval r = f > 0f ? p : q\nval a = f > 0f ? m : m * m\nbf[0] = r.x + a[1].x", members: "    var m: mat4", types: "struct P {\n    var x: float\n}\n"))
+    expectContains("OpPhi", made.spirv)
+}
+
+/// #24: SPIR-V negates and compares a matrix by its columns.
+@test
+fn aMatrixIsNegatedAndCompared() async {
+    _ = await both(program("val a = -m\nif (m == a) {\nbf[0] = 1f\n}\nif (m != a) {\nbf[1] = a[1].x\n}", members: "    var m: mat4"))
+}
+
+/// #25: a vector among a vector's arguments is converted as a scalar is.
+@test
+fn aVectorArgumentIsConverted() async {
+    let made = await both(program("val i = int2(k, 2)\nval w = float3(i, 1f)\nbf[0] = w.x"))
+    expectContains("vec2(", made.glsl)
+}
+
+/// #27, #57: a constant conversion has the value and the type it says.
+@test
+fn aConstantConversionIsConverted() async {
+    let made = await both(program("bi[0] = int(4294967295u)\nb[0] = uint(-1)\nbf[0] = float(int(3.9f))\nval y: float = int(1.4f)\nbf[1] = y", members: "    var b: RWBuffer<uint>"))
+    expectContains("bi[0] = -1;", made.glsl)
+    expectContains("uint(", made.glsl)
+    // Half to even, as ConstantEvaluator says.
+    expectContains("bf[0] = 4.0;", made.glsl)
+    expectContains("y = 1.0;", made.glsl)
+}
+
+/// #28: the sign of a vector is a vector.
+@test
+fn theSignOfAnIntegerVectorIsAVector() async {
+    _ = await both(program("bi[0] = sign(int2(k, 1)).x + sign(int3(k, 0, 7)).y + sign(int4(k, 0, 7, 1)).z"))
+}
+
+/// #29: GLSL has no `%` of floats, so it is written out, as `OpFRem` is.
+@test
+fn aRemainderOfFloatsIsWrittenOut() async {
+    let made = await both(program("var g = f\ng %= 3f\nval v = float2(f, 1f) % float2(2f, 3f)\nbf[0] = f % 3f + g + v.x"))
+    expectContains("- 3.0 * trunc(", made.glsl)
+    expectDoesNotContain(" % ", made.glsl)
+}
+
+/// #64: the remainder of a signed integer has the dividend's sign; GLSL's `%`
+/// says nothing of a negative one.
+@test
+fn aRemainderOfSignedIntegersIsWrittenOut() async {
+    let made = await both(program("bi[0] = k % 4\nval v = int2(k, 2) % int2(3, 5)\nbi[1] = v.x\nb[0] = b[1] % 4u", members: "    var b: RWBuffer<uint>"))
+    expectContains("- 4 * (", made.glsl)
+    // An unsigned one is GLSL's.
+    expectContains(" % 4u)", made.glsl)
+    expectContains("OpSRem", made.spirv)
+}
+
+/// #65: a vector is shifted by a scalar in every lane.
+@test
+fn aVectorIsShiftedByAScalar() async {
+    _ = await both(program("val v = int2(k, 2)\nval u = uint3(uint(k))\nbi[0] = (v << 1).x + (v >> k).y + (v >>> 1).x + int((u >> 2).z)"))
+}
+
+/// #30, #33, #34, #59: a local may have a name GLSL keeps, one a temporary
+/// has, one Metal keeps, or one that is not ASCII.
+@test
+fn aLocalMayHaveAnyName() async {
+    for name in ["vec2", "sampler2D", "dmat4", "int64_t", "texture", "main", "common", "and", "or", "not", "xor", "_1", "_2", "caf\u{E9}", "gl_x"] {
+        let made = await both(program("val \(name) = f * 2f\nval other = \(name) + 3f\nbf[0] = other + \(name)"))
+        expectDoesNotContain("float \(name);", made.glsl)
+    }
+
+    // Two names stay two.
+    _ = await both(program("val caf\u{E9} = f\nval cafue9 = 2f\nval vec2 = 1f\nval vec2_ = 3f\nbf[0] = caf\u{E9} + cafue9 + vec2 + vec2_"))
+    _ = await both(program("bf[0] = p.caf\u{E9} + p.cafue9 + p.vec2 + p.vec2_", members: "    var p: P", types: "struct P {\n    var caf\u{E9}: float\n    var cafue9: float\n    var vec2: float\n    var vec2_: float\n}\n"))
+    _ = await both(program("bf[0] = F(f) + n\u{E9}", members: "    var n\u{E9}: float\n    func F(_1: float): float => _1 * 2f"))
+}
+
+/// #59: the lowering's own names too.
+@test
+fn aShortCircuitHasNoReservedName() async {
+    let made = await both(program("bi[0] = bi[0] > 1 || bi[1] > 1 ? 1 : 0\nbi[1] = bi[0] > 1 && bi[1] > 1 ? 1 : 0"))
+    expectDoesNotContain("bool or;", made.glsl)
+    expectDoesNotContain("bool and;", made.glsl)
+}
+
+/// #32, #54: a struct has one name wherever it is used, and comes after those
+/// it holds.
+@test
+fn aStructIsDeclaredOnceAndAfterItsFields() async {
+    let named = await both(program("val h = half(1f)\nbf[0] = h.x", types: "struct half {\n    var x: float\n}\n"))
+    expectContains("half_ h;", named.glsl)
+
+    let made = await both(program("bf[0] = u.i[1].x + u.z.i[0].x", members: "    var u: O", types: "struct O {\n    var i: I[2]\n    var z: Z\n}\n\nstruct Z {\n    var i: I[2]\n}\n\nstruct I {\n    var x: float\n}\n"))
+    let at: (String) -> Int = { made.glsl.split($0)[0].count }
+    expect(at("struct I {") < at("struct Z {") && at("struct Z {") < at("struct O {"), made.glsl)
+}
+
+/// #35: two minus signs are not a decrement.
+@test
+fn aNegatedNegativeIsNotADecrement() async {
+    let made = await both(program("bi[0] = -A\nbf[0] = -B", members: "    const val A: int = -1\n    const val B: float = -2f"))
+    expectDoesNotContain("--", made.glsl)
+}
+
+/// #38: a derivative needs a fragment stage, however it is reached.
+@test
+fn aDerivativeOutsideAFragmentStageIsAnError() {
+    for (body, members) in [("bf[0] = ddx(f)", ""), ("bf[0] = G(f)", "    func G(x: float): float => ddy(x)")] {
+        assertEqual(ids(generateWithLowering(program(body, members: members)).lowering), ["RVN3014"])
+    }
+
+    _ = generatePixel("return float4(ddx(uv.x) + ddy(uv.y))", signature: "func Fragment([Semantic(\"TEXCOORD0\")] uv: float2): float4")
+}
+
+/// #40: an `inout` parameter of an `init` writes back.
+@test
+fn aConstructorHasInoutParameters() async {
+    let made = await both(program("var q = 1f\nval c = Counter(q)\nbf[0] = c.x + q", types: "struct Counter {\n    var x: float\n\n    init(inout a: float) {\n        x = a\n        a = 9f\n    }\n}\n"))
+    expectContains("(inout float a)", made.glsl)
+}
+
+/// #41: a derived struct is built base first.
+@test
+fn aDerivedStructIsBuiltFromAllItsFields() async {
+    let made = await both(program("val d = D(7f, 8f)\nbf[0] = d.a - d.b", types: "struct B {\n    var a: float\n}\n\nstruct D: B {\n    var b: float\n}\n"))
+    expectContains("D(7.0, 8.0)", made.glsl)
+}
+
+/// #43: a body that always returns needs no return after its loop.
+@test
+fn aRepeatThatReturnsReturns() async {
+    _ = await both(program("bi[0] = G(k)", members: "    func G(a: int): int {\n        repeat {\n            return 1\n        } while (a > 0)\n    }"))
+}
+
+/// #46: a default is what it says, converted to the parameter's type.
+@test
+fn aDefaultHasItsValue() async {
+    let made = await both(program("bi[0] = F()\nbi[1] = G()\nbf[0] = V()", members: "    static const val K: int = 3\n    func F(x: int = -1): int => x\n    func G(x: int = K): int => x\n    func V(x: float3 = 1f): float => x.y"))
+    expectContains("F(-1)", made.glsl)
+    expectContains("G(3)", made.glsl)
+    expectContains("vec3(1.0, 1.0, 1.0)", made.glsl)
+}
+
+/// #48: tuples of one shape are one struct, whatever their elements' names.
+@test
+fn aTuplesElementIsFoundByPosition() async {
+    for body in ["val z = (f, k)\nbf[1] = z.Item1\nval t = T()\nbf[0] = t.a", "val t = T()\nbf[0] = t.a\nval z = (f, k)\nbf[1] = z.Item1"] {
+        let made = await both(program(body, members: "    func T(): (a: float, b: int) => (1f, 2)"))
+        expectDoesNotContain("bf[1] = 0.0;", made.glsl)
+    }
+}
+
+/// #50: `==` is the struct's.
+@test
+fn aDeclaredEqualityIsCalled() async {
+    let made = await both(program("var a: V\nvar b: V\na.x = f\nb.x = 1f\nbi[0] = a == b ? 1 : 0", types: "struct V {\n    var x: float\n\n    bool operator ==(a: V, b: V) => abs(a.x - b.x) < 0.5f\n}\n"))
+    expectContains("V_Equals(", made.glsl)
+}
+
+/// #51: an assignment runs `willSet`, `set` and `didSet`, in that order
+/// however they are written.
+@test
+fn everyAccessorOfAnAssignmentRuns() async {
+    let made = await both(program("q = f", members: "    var q: float {\n        get => bf[0]\n        didSet {\n            bf[3] = 3f\n        }\n        set {\n            bf[2] = value\n        }\n        willSet {\n            bf[1] = 1f\n        }\n    }"))
+    let at: (String) -> Int = { made.glsl.split($0)[0].count }
+    expect(at("bf[1] =") < at("bf[2] =") && at("bf[2] =") < at("bf[3] =") && made.glsl.contains("bf[3] = 3.0;"), made.glsl)
+}
+
+/// #56: what a shader requires is what its structs hold too.
+@test
+fn aCapabilityIsFoundInsideAStruct() {
+    for members in ["    var s: D", "    var s: Buffer<D>"] {
+        let compilation = compileClean(program("bf[0] = 1f", members: members, types: "struct D {\n    var a: float\n    var i: I\n}\n\nstruct I {\n    var d: double\n    var n: int64\n}\n"))
+        let bag = DiagnosticBag()
+        let shader = Lowerer.lower(compilation, bag).shaders[0]
+        let needed = "\(IrCapabilities.of(shader))"
+        expectContains("Float64", needed)
+        expectContains("Int64", needed)
+    }
+}
+
+/// #58: a swizzle of a swizzle, a lane of one, and an index into one.
+@test
+fn aSwizzleIsAppliedToASwizzle() async {
+    let made = await both(program("var a = int3(bi[0], bi[1], bi[2])\nvar b = a.zyx.yzx\nbi[0] = b.x + a.zyx.x + a.zyx[1]\na.zyx.x = 9\na.zyx.xy = int2(4, 5)\nbi[1] = a.z"))
+    expectContains("a.yxz", made.glsl)
+    expectContains("a.z = 9;", made.glsl)
+    expectContains("a.zy = ", made.glsl)
+}

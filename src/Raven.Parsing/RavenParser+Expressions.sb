@@ -17,6 +17,19 @@ extension RavenParser {
         }
     }
 
+    // An operand on the right of what it nests in, one construct deeper.
+    fn nested(_ parse: (RavenParser) -> GreenNode) -> GreenNode {
+        if !enter() {
+            return IdentifierNameSyntax.make(identifier: missing(.IdentifierToken))
+        }
+
+        defer {
+            leave()
+        }
+
+        return parse(self)
+    }
+
     fn parseExpression() -> GreenNode {
         return parseAssignment()
     }
@@ -33,7 +46,8 @@ extension RavenParser {
         let left = parseConditional()
         if RavenParser.isAssignmentOperator(kind) {
             let op = take(.OperatorToken)
-            let right = parseAssignment()
+            let right = nested({ $0.parseAssignment() })
+            _ = deepen(0)
             return AssignmentExpressionSyntax.make(left: left, operatorToken: op, right: right)
         }
 
@@ -44,9 +58,10 @@ extension RavenParser {
         let condition = parseBinary(0)
         if stream.at(.Question) {
             let question = take(.QuestionToken)
-            let whenTrue = parseExpression()
+            let whenTrue = nested({ $0.parseExpression() })
             let colon = expect(.Colon, .ColonToken)
-            let whenFalse = parseConditional()
+            let whenFalse = nested({ $0.parseConditional() })
+            _ = deepen(0)
             return ConditionalExpressionSyntax.make(condition: condition, questionToken: question, whenTrue: whenTrue, colonToken: colon, whenFalse: whenFalse)
         }
 
@@ -79,17 +94,28 @@ extension RavenParser {
             return parseUnary()
         }
 
+        // The depth of what was parsed before is no part of this chain's.
+        let before = expressionDepth
+        expressionDepth = 0
+        defer {
+            expressionDepth = expressionDepth.max(other: before)
+        }
+
         var left = parseBinary(level + 1)
         while RavenParser.isBinaryOperator(kind, level: level) {
+            let depth = expressionDepth
+            expressionDepth = 0
             if kind == .DotDot {
                 let dotDot = take(.DotDotToken)
                 let rangeRight = parseBinary(level + 1)
+                _ = deepen(depth)
                 left = RangeExpressionSyntax.make(left: left, operatorToken: dotDot, right: rangeRight)
                 continue
             }
 
             let op = take(.OperatorToken)
             let right = parseBinary(level + 1)
+            _ = deepen(depth)
             left = BinaryExpressionSyntax.make(left: left, operatorToken: op, right: right)
         }
 
@@ -110,9 +136,18 @@ extension RavenParser {
     }
 
     fn parseUnary() -> GreenNode {
+        if !enter() {
+            return IdentifierNameSyntax.make(identifier: missing(.IdentifierToken))
+        }
+
+        defer {
+            leave()
+        }
+
         if let prefixKind = RavenParser.prefixKind(kind) {
             let op = take(.OperatorToken)
             let operand = parseUnary()
+            _ = deepen(0)
             return PrefixUnaryExpressionSyntax.make(prefixKind, operatorToken: op, operand: operand)
         }
 
@@ -124,6 +159,7 @@ extension RavenParser {
             let type = parseType()
             let close = expect(.CloseParen, .CloseParenToken)
             let operand = parseUnary()
+            _ = deepen(0)
             return CastExpressionSyntax.make(openParenToken: opener, type: type, closeParenToken: close, expression: operand)
         }
 
@@ -142,8 +178,14 @@ extension RavenParser {
     }
 
     fn parsePostfix() -> GreenNode {
+        let before = expressionDepth
+        expressionDepth = 0
+        defer {
+            expressionDepth = expressionDepth.max(other: before)
+        }
+
         var expression = parsePrimary()
-        while true {
+        while deepen(0) {
             let current = kind
             if current == .OpenParen {
                 expression = InvocationExpressionSyntax.make(expression: expression, argumentList: parseArgumentList())
@@ -176,6 +218,8 @@ extension RavenParser {
 
             return expression
         }
+
+        return expression
     }
 
     fn parsePrimary() -> GreenNode {

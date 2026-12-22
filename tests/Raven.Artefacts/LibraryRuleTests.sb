@@ -1,0 +1,103 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module LibraryRuleTests
+
+// What a library says is what its source says, or building it, reading it or
+// inheriting from it is an error. The number is the issue's
+// (github.com/SableLang/Raven).
+
+import ArtefactTestSupport
+import LoweringTestSupport
+import Raven.Artefacts
+import Raven.Binding
+import Raven.Diagnostics
+import Raven.IR
+import Raven.Lowering
+import Raven.Parsing
+import Sable.Syntax
+import SemanticTestSupport
+import Sable.Testing
+import Sable.Text
+
+fn consumer(_ body: String, members: String = "", base: String = "") -> String {
+    return "package A\n\nimport Lib\n\nshader S\(base) {\n    var bi: RWBuffer<int>\n    var bf: RWBuffer<float>\n\(members)\n    [ComputeShader(1)]\n    func Main() {\n\(body)\n    }\n}\n"
+}
+
+// The body of `Main`, compiled against the library and against its source.
+fn mains(_ library: String, _ source: String) -> (library: String, source: String) {
+    let linked = consume(source, [buildLibrary("Lib", library)])
+    let together = lowerTogether([("Lib.rvn", library), ("Consumer.rvn", source)])
+    return (library: printFunction(linked.irModule, "Main"), source: printFunction(together, "Main"))
+}
+
+/// #45: an enum's members have their values through a library.
+@test
+fn anEnumHasItsValuesThroughALibrary() {
+    let library = "package Lib\n\nenum Mode {\n    A = 2,\n    B,\n    C = 9\n}\n"
+    let made = mains(library, consumer("bi[0] = int(Mode.A)\nbi[1] = int(Mode.B)\nbi[2] = int(Mode.C)"))
+    assertEqualCs(made.source, made.library)
+    expectContains("9", made.library)
+}
+
+/// #49: a 64-bit constant goes through a library, at its limits.
+@test
+fn a64BitConstantGoesThroughALibrary() {
+    let library = "package Lib\n\nstruct H {\n    static func Signed(): int64 => 9223372036854775807\n    static func Unsigned(): uint64 => 18446744073709551615\n}\n"
+    let source = consumer("a[0] = H.Signed()\nb[0] = H.Unsigned()", members: "    var a: RWBuffer<int64>\n    var b: RWBuffer<uint64>")
+    let linked = consume(source, [buildLibrary("Lib", library)])
+    expectContains("9223372036854775807", printFunction(linked.irModule, "Signed"))
+    expectContains("18446744073709551615", printFunction(linked.irModule, "Unsigned"))
+}
+
+/// #47: a library carries no bindings, so a shader that has some cannot be
+/// inherited from one; one that has none can.
+@test
+fn aBindingIsNotInheritedFromALibrary() {
+    let source = consumer("bf[0] = Shade(1f)", base: ": Base")
+    let bound = "package Lib\n\nshader Base {\n    var tint: float\n\n    func Shade(x: float): float => x * tint\n}\n"
+    let tree = RavenSyntaxTree.parse(source, path: "Consumer.rvn")
+    let built = buildLibraryWithDiagnostics("Lib", bound)
+    let refused = Compilation.create("Consumer", references: [throughTheContainer(built.library)], [tree])
+    expectContains("RVN5010", ids(refused.getDiagnostics()))
+
+    let free = "package Lib\n\nshader Base {\n    func Shade(x: float): float => x * 2f\n}\n"
+    _ = consume(source, [buildLibrary("Lib", free)])
+}
+
+/// #53: a function that needs the buffer itself is not exported.
+@test
+fn aLengthOfABufferParameterIsNotExported() {
+    let built = buildLibraryWithDiagnostics("Lib", "package Lib\n\nstruct H {\n    static func Len(b: RWBuffer<float>): int {\n        return b.Length\n    }\n}\n")
+    assertEqual(ids(built.diagnostics), ["RVN5009"])
+}
+
+// A library's bytes with a piece of the payload changed, and the payload's
+// length with it.
+fn changed(_ bytes: U8[], _ old: String, _ new: String) -> U8[] {
+    let start = CompiledLibraryFormat.magic.count
+    let payload = String.fromUtf8Lossy(bytes.slice(from: start + 8, to: bytes.count))
+    require(payload.contains(old), "the library has no \(old):\n\(payload)")
+    var made = CompiledLibraryFormat.magic
+    let body = payload.replacing(old, with: new).utf8.toArray()
+    for value in [CompiledLibraryFormat.version, body.count] {
+        made.append(U8.truncating(value & 0xFF))
+        made.append(U8.truncating((value >> 8) & 0xFF))
+        made.append(U8.truncating((value >> 16) & 0xFF))
+        made.append(U8.truncating((value >> 24) & 0xFF))
+    }
+
+    made.append(contentsOf: body)
+    return made
+}
+
+/// #17: a library whose indices name nothing is refused where it is read.
+@test
+fn aDamagedLibraryIsRefused() {
+    let bytes = CompiledLibraryWriter.write(buildLibrary("Lib", "package Lib\n\nstruct H {\n    static func F(x: float): float {\n        var y = x\n        return y\n    }\n}\n"))
+    _ = try! CompiledLibraryReader.read(changed(bytes, "\"Root\":0", "\"Root\":0"))
+    for root in ["99", "-1"] {
+        let error = expectThrows(ArtefactError.self) { _ = try CompiledLibraryReader.read(changed(bytes, "\"Root\":0", "\"Root\":\(root)")) }
+        expect((error?.message ?? "").hasPrefix("Compiled library is damaged: "), error?.message ?? "")
+    }
+}

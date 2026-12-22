@@ -48,13 +48,18 @@ extension Binder {
 
         let isInt = value.asInt != none
         let isUInt = value.asUInt != none
-        let nonNegative = (value.asInt ?? -1) >= 0 || isUInt
+        var wide: I64? = none
+        if case .Int64(let v) = value {
+            wide = v
+        }
+
+        let nonNegative = (value.asInt ?? -1) >= 0 || isUInt || (wide ?? -1) >= 0
         return match destination.componentSpecialType {
             // Only a non-negative value may take an unsigned shape.
-            case .UInt => nonNegative
+            case .UInt => nonNegative && wide == none
             // A real constant never silently becomes an integer.
             case .Int    => isInt || isUInt
-            case .Int64  => isInt || isUInt
+            case .Int64  => isInt || isUInt || wide != none
             case .UInt64 => nonNegative
             case .Float, .Double => match value {
                 case .Int(_), .UInt(_), .Float(_), .Double(_) => true
@@ -327,8 +332,14 @@ extension Binder {
         return none
     }
 
+    // Only a value both targets compare: a struct has no order of its fields
+    // to compare them in, so it takes an `operator ==` of its own.
     static fn comparison(_ left: TypeSymbol, _ right: TypeSymbol) -> BinaryOperatorSignature? {
         guard let common = Conversions.findCommonType(left, right) else {
+            return none
+        }
+
+        if !(common is PrimitiveTypeSymbol) && common.typeKind != .Enum && !(common is TypeParameterSymbol) {
             return none
         }
 

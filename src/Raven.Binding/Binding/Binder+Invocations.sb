@@ -121,21 +121,24 @@ extension Binder {
         }
 
         let best = Binder.cheapest(applicable)
-        var tied: Candidate[] = []
-        for candidate in applicable {
-            if candidate.cost == best.cost {
-                tied.append(candidate)
-            }
-        }
-
-        if tied.count > 1 {
-            report(SemanticDiagnostics.ambiguousInvocation, syntax, [name, "\(tied[0].method.toDisplayString()) and \(tied[1].method.toDisplayString())"])
+        if reportTie(applicable, best, name, syntax) {
             return BoundErrorExpression(syntax, expressions(arguments))
         }
 
         checkInOutArguments(best.method, best.arguments, arguments)
         checkAtomicTarget(best.method, best.arguments, arguments)
         return BoundInvocationExpression(syntax, group.receiver, best.method, best.arguments)
+    }
+
+    // Whether another candidate costs as little as the best, reported if so.
+    fn reportTie(_ applicable: Candidate[], _ best: Candidate, _ name: String, _ syntax: SyntaxNode) -> Bool {
+        let tied = applicable.filter({ $0.cost == best.cost })
+        if tied.count < 2 {
+            return false
+        }
+
+        report(SemanticDiagnostics.ambiguousInvocation, syntax, [name, "\(tied[0].method.toDisplayString()) and \(tied[1].method.toDisplayString())"])
+        return true
     }
 
     // The argument as written for a mapped one, found by identity (a named
@@ -303,10 +306,23 @@ extension Binder {
                 return none
             }
 
-            result.append(BoundLiteralExpression(syntax, parameter.type, parameter.defaultValue))
+            result.append(Binder.defaultArgument(parameter, syntax))
         }
 
         return Candidate(method, result, cost)
+    }
+
+    // The argument a parameter's default stands for: a literal, or for a
+    // vector the construction of its lanes.
+    static fn defaultArgument(_ parameter: ParameterSymbol, _ syntax: SyntaxNode) -> BoundExpression {
+        let value = parameter.defaultValue
+        if case .Some(.Vector(let lanes)) = value {
+            if let vector = parameter.type as? PrimitiveTypeSymbol {
+                return BoundObjectCreationExpression(syntax, vector, none, lanes.map({ BoundLiteralExpression(syntax, vector.componentType, $0) as BoundExpression }))
+            }
+        }
+
+        return BoundLiteralExpression(syntax, parameter.type, value)
     }
 
     // ---- Construction ---------------------------------------------------------
@@ -348,6 +364,11 @@ extension Binder {
         }
 
         let best = Binder.cheapest(applicable)
+        if reportTie(applicable, best, named.name, syntax) {
+            return BoundErrorExpression(syntax, values)
+        }
+
+        checkInOutArguments(best.method, best.arguments, arguments)
         return BoundObjectCreationExpression(syntax, named, best.method, best.arguments)
     }
 
@@ -361,11 +382,10 @@ extension Binder {
         }
 
         var fields: FieldSymbol[] = []
-        for member in type.getMembers() {
-            if let field = member as? FieldSymbol {
-                if !field.isConst && !field.isCompose {
-                    fields.append(field)
-                }
+        // Its bases' fields first, the order a value of it is laid out in.
+        for field in SourceNamedTypeSymbol.layoutStorage(type) {
+            if !field.isStatic {
+                fields.append(field)
             }
         }
 
@@ -427,9 +447,18 @@ extension Binder {
             }
 
             supplied += lanes
-            // Each argument gives its lanes as they are; only a scalar's type
-            // has to line up.
-            converted.append(lanes == 1 ? convert(argument.expression, component, argument.syntax) : argument.expression)
+            // Each argument gives its lanes in order, converted to the result's
+            // component type; a matrix has only the one.
+            var target: TypeSymbol = component
+            if lanes > 1 && argumentType.typeKind == .Vector {
+                if let vector = BuiltInTypes.vector(type.componentSpecialType, lanes) {
+                    target = vector
+                }
+            } else if lanes > 1 {
+                target = type.componentSpecialType == .Float ? argumentType : type
+            }
+
+            converted.append(convert(argument.expression, target, argument.syntax))
         }
 
         if supplied != type.componentCount {
@@ -454,9 +483,16 @@ extension Binder {
         // `a[1..3]` slices: the result keeps the container's shape.
         let isSlice = indices.count == 1 && indices[0].type is SequenceTypeSymbol
         let type = receiver.type
+        if let dimensions = Binder.dimensions(type) {
+            if indices.count != dimensions {
+                report(SemanticDiagnostics.wrongIndexCount, syntax.argumentList.node, [type.toDisplayString(), "\(dimensions)", "\(indices.count)"])
+                return BoundErrorExpression(node, indices)
+            }
+        }
+
         if let array = type as? ArrayTypeSymbol {
             if !isSlice {
-                checkConstantIndex(array, indices)
+                checkConstantIndex(array, array.length, indices)
             }
 
             let result = isSlice ? array : array.elementType
@@ -476,12 +512,14 @@ extension Binder {
 
         if let primitive = type as? PrimitiveTypeSymbol {
             if primitive.typeKind == .Vector {
+                checkConstantIndex(primitive, primitive.componentCount, indices)
                 return BoundArrayAccessExpression(node, receiver, convertIndices(indices, arguments), primitive.componentType)
             }
 
             // A column, not a row: as many lanes as the matrix has rows. Both
             // targets index a matrix by column.
             if primitive.typeKind == .Matrix {
+                checkConstantIndex(primitive, primitive.columns, indices)
                 var column: TypeSymbol = ErrorTypeSymbol.instance
                 if let vector = BuiltInTypes.vector(primitive.componentSpecialType, primitive.rows) {
                     column = vector
@@ -504,8 +542,22 @@ extension Binder {
         return BoundErrorExpression(node, indices)
     }
 
-    fn checkConstantIndex(_ array: ArrayTypeSymbol, _ indices: BoundExpression[]) {
-        guard let length = array.length else {
+    // How many indices an element of the type takes, or none for a type that
+    // is not indexed as it is.
+    static fn dimensions(_ type: TypeSymbol) -> Int? {
+        if let array = type as? ArrayTypeSymbol {
+            return array.rank
+        }
+
+        if type is BufferTypeSymbol || type is SequenceTypeSymbol {
+            return 1
+        }
+
+        return type.typeKind == .Vector || type.typeKind == .Matrix ? 1 : none
+    }
+
+    fn checkConstantIndex(_ type: TypeSymbol, _ count: Int?, _ indices: BoundExpression[]) {
+        guard let length = count else {
             return
         }
 
@@ -518,7 +570,7 @@ extension Binder {
         }
 
         if index < 0 || index >= length {
-            report(SemanticDiagnostics.indexOutOfRange, indices[0].syntax, ["\(index)", array.toDisplayString(), "\(length)"])
+            report(SemanticDiagnostics.indexOutOfRange, indices[0].syntax, ["\(index)", type.toDisplayString(), "\(length)"])
         }
     }
 

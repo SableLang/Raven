@@ -396,6 +396,18 @@ The counts with `--doc` after phase 6: see "Not done, not verified".
 
 Deliberate, and each tested:
 
+- **What the C# compiler got wrong.** The defects of issues 3 to 65 (github.com/SableLang/Raven),
+  most of them ported with the code, are fixed here and not there: a program they touch compiles
+  otherwise than in C#, or is refused with a diagnostic C# has none for (RVN1003, 2147 to 2153,
+  3014, 3015, 5009, 5010). The tests are `LanguageRuleTests`, `OutputRuleTests`, `LibraryRuleTests`
+  and `EsslRuleTests`, and a few beside those of the part they are about, each with its issue's
+  number.
+- So some snapshots are no longer C#'s but this compiler's: the library's GLSL (`Library.glsl` and
+  its hashes: names, and `%` of an `int`), its essl (the header's pairs), every `.rvnlib` (format 5:
+  64-bit and vector values, an enum's values) and the reflection and effects (the keys that
+  attributes read). The trees, the IR and the SPIR-V are still C#'s, byte for byte.
+  `make-snapshots.sh` would write C#'s over them.
+
 - **Phase 6.** SPIRV-Cross's C API is bound as the program runs (`DynamicLibrary.open`, the
   `spvc_*` functions by name, their C signatures; the option, enum and struct values those of
   `spirv_cross_c.h`, checked against Silk.NET's binding of the same library), where C# used

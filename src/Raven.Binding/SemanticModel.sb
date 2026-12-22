@@ -3,6 +3,7 @@
 
 module Raven.Binding
 
+import Raven.Diagnostics
 import Raven.Parsing
 import Raven.Syntax
 import Sable.Syntax
@@ -54,6 +55,10 @@ public struct TypeInfo {
 /// ```
 public final class SemanticModel {
     var boundBodies: BoundBody[] = []
+
+    // The setting accessors of the property being bound, until they are one
+    // body (`joinSetters`).
+    var accessorBodies: AccessorBody[] = []
     let context: BindingContext
     var bound: Bool = false
 
@@ -244,24 +249,64 @@ public final class SemanticModel {
             return
         }
 
+        // One symbol for all, as an assignment's one body is made of them.
+        let value = SynthesizedParameterSymbol(property, "value", property.type, property.parameters.count)
         for accessor in accessors.accessors {
-            bindAccessor(type, property, accessor)
+            bindAccessor(type, property, value, accessor)
         }
+
+        joinSetters(property)
     }
 
-    fn bindAccessor(_ type: SourceNamedTypeSymbol, _ property: SourcePropertySymbol, _ accessor: AccessorDeclarationSyntax) {
+    // An assignment runs `willSet`, `set` and `didSet`, in that order: one
+    // body, so whatever takes a setter takes all three.
+    fn joinSetters(_ property: SourcePropertySymbol) {
+        let setters = accessorBodies
+        accessorBodies = []
+        if setters.isEmpty {
+            return
+        }
+
+        if setters.count == 1 {
+            boundBodies.append(setters[0].body)
+            return
+        }
+
+        var parts: BoundStatement[] = []
+        for kind in [RavenKind.WillSetAccessorDeclaration, .SetAccessorDeclaration, .DidSetAccessorDeclaration] {
+            for setter in setters {
+                if setter.kind == kind {
+                    parts.append(setter.body.body)
+                }
+            }
+        }
+
+        // A `return` in one would skip those after it.
+        for i in 0..<parts.count - 1 {
+            for node in parts[i].descendantsAndSelf() {
+                if node is BoundReturnStatement {
+                    context.diagnostics.add(SemanticDiagnostics.returnSkipsAccessor, compilation.location(of: node.syntax), [property.name])
+                }
+            }
+        }
+
+        let first = setters[0].body
+        boundBodies.append(BoundBody(property, .PropertySetter, first.parameters, first.returnType, BoundBlockStatement(first.body.syntax, parts)))
+    }
+
+    fn bindAccessor(_ type: SourceNamedTypeSymbol, _ property: SourcePropertySymbol, _ value: ParameterSymbol, _ accessor: AccessorDeclarationSyntax) {
         let isGetter = accessor.kind == .GetAccessorDeclaration
         // A setter and the two observers all see the incoming value as `value`.
         var parameters = property.parameters
         if !isGetter {
-            parameters.append(SynthesizedParameterSymbol(property, "value", property.type, parameters.count))
+            parameters.append(value)
         }
 
         let returnType = isGetter ? property.type : BuiltInTypes.void
         let binder = memberScope(type, property, returnType, parameters)
         let kind: BoundBodyKind = isGetter ? .PropertyGetter : .PropertySetter
         if let block = accessor.body {
-            record(property, kind, parameters, returnType, binder.bindBlock(block))
+            recordAccessor(property, kind, accessor, parameters, returnType, binder.bindBlock(block))
             return
         }
 
@@ -274,7 +319,18 @@ public final class SemanticModel {
             bound = binder.convert(bound, property.type, arrow.expression.node)
         }
 
-        record(property, kind, parameters, returnType, SemanticModel.wrap(bound, returnType, arrow.expression.node))
+        recordAccessor(property, kind, accessor, parameters, returnType, SemanticModel.wrap(bound, returnType, arrow.expression.node))
+    }
+
+    fn recordAccessor(_ property: SourcePropertySymbol, _ kind: BoundBodyKind, _ accessor: AccessorDeclarationSyntax, _ parameters: ParameterSymbol[], _ returnType: TypeSymbol, _ body: BoundBlockStatement) {
+        if kind == .PropertyGetter {
+            record(property, kind, parameters, returnType, body)
+            return
+        }
+
+        let made = BoundBody(property, kind, parameters, returnType, body)
+        accessorBodies.append(AccessorBody(kind: accessor.kind, body: made))
+        FlowAnalysis.analyse(made, context.diagnostics, compilation)
     }
 
     fn bindMethod(_ type: SourceNamedTypeSymbol, _ method: SourceMethodSymbol) {
@@ -325,4 +381,10 @@ public final class SemanticModel {
     fn memberScope(_ type: SourceNamedTypeSymbol, _ member: Symbol, _ returnType: TypeSymbol?, _ parameters: ParameterSymbol[] = [], _ typeParameters: TypeParameterSymbol[] = []) -> Binder {
         return MemberBinder(ContextBinder(type.typeBinder, context), member, returnType, parameters, typeParameters)
     }
+}
+
+// One accessor's bound body, with which accessor it is.
+struct AccessorBody {
+    let kind: RavenKind
+    let body: BoundBody
 }

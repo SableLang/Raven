@@ -293,7 +293,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -801,7 +801,7 @@ float SampleField(vec3 world) {
     bool found;
     int level;
     int level_limit;
-    bool and;
+    bool and_;
 
     int _2 = (4 - 1);
     float _3 = distanceFieldVolumes[_2].maxDistance;
@@ -827,16 +827,16 @@ float SampleField(vec3 world) {
         }
         bool _12 = found;
         bool _13 = !_12;
-        and = _13;
-        bool _14 = and;
+        and_ = _13;
+        bool _14 = and_;
         if (_14) {
             int _15 = level;
             DistanceFieldVolume _16 = distanceFieldVolumes[_15];
             vec3 _17 = world;
             bool _18 = Contains(_16, _17);
-            and = _18;
+            and_ = _18;
         }
-        bool _19 = and;
+        bool _19 = and_;
         if (_19) {
             int _20 = level;
             DistanceFieldVolume _21 = distanceFieldVolumes[_20];
@@ -856,10 +856,10 @@ DistanceFieldHit TraceField(vec3 origin, vec3 direction, float maxDistance1, int
     float travelled;
     DistanceFieldHit result;
     bool done;
-    int step;
+    int step_;
     int step_limit;
     vec3 position;
-    float distance;
+    float distance_;
 
     vec3 _0 = direction;
     vec3 _1 = SafeNormalize(_0);
@@ -870,7 +870,7 @@ DistanceFieldHit TraceField(vec3 origin, vec3 direction, float maxDistance1, int
     DistanceFieldHit _7 = DistanceFieldHit(false, _4, _5, 0);
     result = _7;
     done = false;
-    step = 0;
+    step_ = 0;
     int _10 = maxSteps1;
     int _12 = (_10 - 1);
     step_limit = _12;
@@ -879,11 +879,11 @@ DistanceFieldHit TraceField(vec3 origin, vec3 direction, float maxDistance1, int
         if (_loop1_first) {
             _loop1_first = false;
         } else {
-            int _56 = step;
+            int _56 = step_;
             int _58 = (_56 + 1);
-            step = _58;
+            step_ = _58;
         }
-        int _13 = step;
+        int _13 = step_;
         int _14 = step_limit;
         bool _15 = (_13 <= _14);
         if (!(_15)) {
@@ -901,11 +901,11 @@ DistanceFieldHit TraceField(vec3 origin, vec3 direction, float maxDistance1, int
             position = _23;
             vec3 _24 = position;
             float _25 = SampleField(_24);
-            distance = _25;
-            int _26 = step;
+            distance_ = _25;
+            int _26 = step_;
             int _28 = (_26 + 1);
             result.steps = _28;
-            float _29 = distance;
+            float _29 = distance_;
             float _30 = threshold;
             bool _31 = (_29 < _30);
             if (_31) {
@@ -920,7 +920,7 @@ DistanceFieldHit TraceField(vec3 origin, vec3 direction, float maxDistance1, int
             bool _37 = !_36;
             if (_37) {
                 float _38 = travelled;
-                float _39 = distance;
+                float _39 = distance_;
                 float _40 = stepScale1;
                 float _41 = (_39 * _40);
                 float _43 = max(_41, 0.0001);
@@ -953,9 +953,9 @@ float ShadowField(vec3 origin, vec3 toLight, float lightDistance, float softness
     float travelled;
     float light;
     bool done;
-    int step;
+    int step_;
     int step_limit;
-    float distance;
+    float distance_;
 
     vec3 _0 = toLight;
     vec3 _1 = SafeNormalize(_0);
@@ -965,7 +965,7 @@ float ShadowField(vec3 origin, vec3 toLight, float lightDistance, float softness
     travelled = _4;
     light = 1.0;
     done = false;
-    step = 0;
+    step_ = 0;
     int _8 = maxSteps1;
     int _10 = (_8 - 1);
     step_limit = _10;
@@ -974,11 +974,11 @@ float ShadowField(vec3 origin, vec3 toLight, float lightDistance, float softness
         if (_loop2_first) {
             _loop2_first = false;
         } else {
-            int _51 = step;
+            int _51 = step_;
             int _53 = (_51 + 1);
-            step = _53;
+            step_ = _53;
         }
-        int _11 = step;
+        int _11 = step_;
         int _12 = step_limit;
         bool _13 = (_11 <= _12);
         if (!(_13)) {
@@ -1003,8 +1003,8 @@ float ShadowField(vec3 origin, vec3 toLight, float lightDistance, float softness
             vec3 _27 = (_24 * _26);
             vec3 _28 = (_23 + _27);
             float _29 = SampleField(_28);
-            distance = _29;
-            float _30 = distance;
+            distance_ = _29;
+            float _30 = distance_;
             float _31 = threshold;
             bool _32 = (_30 < _31);
             if (_32) {
@@ -1016,14 +1016,14 @@ float ShadowField(vec3 origin, vec3 toLight, float lightDistance, float softness
             if (_36) {
                 float _37 = light;
                 float _38 = softness;
-                float _39 = distance;
+                float _39 = distance_;
                 float _40 = (_38 * _39);
                 float _41 = travelled;
                 float _42 = (_40 / _41);
                 float _43 = min(_37, _42);
                 light = _43;
                 float _44 = travelled;
-                float _45 = distance;
+                float _45 = distance_;
                 float _46 = stepScale1;
                 float _47 = (_45 * _46);
                 float _49 = max(_47, 0.0001);
@@ -1663,7 +1663,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -2327,35 +2327,35 @@ ivec4 Nearest(vec3 world) {
 }
 
 vec3 Face(int index) {
-    float sign;
-    vec3 step;
+    float sign_;
+    vec3 step_;
 
     int _2 = index;
     float _3 = float(_2);
     float _5 = mod(_3, 2.0);
     float _6 = (2.0 * _5);
     float _7 = (1.0 - _6);
-    sign = _7;
-    float _10 = sign;
+    sign_ = _7;
+    float _10 = sign_;
     vec3 _11 = vec3(0.0, 0.0, _10);
-    step = _11;
+    step_ = _11;
     int _12 = index;
     int _14 = (_12 / 2);
     bool _16 = (_14 == 0);
     if (_16) {
-        float _17 = sign;
+        float _17 = sign_;
         vec3 _20 = vec3(_17, 0.0, 0.0);
-        step = _20;
+        step_ = _20;
     }
     int _21 = index;
     int _23 = (_21 / 2);
     bool _25 = (_23 == 1);
     if (_25) {
-        float _27 = sign;
+        float _27 = sign_;
         vec3 _29 = vec3(0.0, _27, 0.0);
-        step = _29;
+        step_ = _29;
     }
-    vec3 _30 = step;
+    vec3 _30 = step_;
     return _30;
 }
 
@@ -2912,7 +2912,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -3933,7 +3933,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -5204,7 +5204,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -5917,7 +5917,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -6962,7 +6962,7 @@ void Cover(vec2 point, vec2 p0, vec2 p1, vec2 p2, float z0, float z1, float z2, 
     float e0;
     float e1;
     float e2;
-    bool or;
+    bool or_;
     bool or_1;
     float depth;
     uint64_t previous;
@@ -6999,8 +6999,8 @@ void Cover(vec2 point, vec2 p0, vec2 p1, vec2 p2, float z0, float z1, float z2, 
         or_1 = _23;
     }
     bool _24 = or_1;
-    or = _24;
-    bool _25 = or;
+    or_ = _24;
+    bool _25 = or_;
     bool _26 = !_25;
     if (_26) {
         float _27 = e2;
@@ -7008,9 +7008,9 @@ void Cover(vec2 point, vec2 p0, vec2 p1, vec2 p2, float z0, float z1, float z2, 
         vec2 _29 = p1;
         bool _30 = Inside(_27, _28, _29);
         bool _31 = !_30;
-        or = _31;
+        or_ = _31;
     }
-    bool _32 = or;
+    bool _32 = or_;
     if (_32) {
         return;
     }
@@ -7681,7 +7681,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -8105,7 +8105,7 @@ vec2 NdcToUv(vec3 ndc) {
 }
 
 bool Outside(vec4 plane, vec3 center, float radius) {
-    float distance;
+    float distance_;
     float slack;
 
     vec3 _0 = plane.xyz;
@@ -8113,7 +8113,7 @@ bool Outside(vec4 plane, vec3 center, float radius) {
     float _2 = dot(_0, _1);
     float _3 = plane.w;
     float _4 = (_2 + _3);
-    distance = _4;
+    distance_ = _4;
     float _6 = radius;
     vec3 _7 = center;
     vec3 _8 = abs(_7);
@@ -8126,7 +8126,7 @@ bool Outside(vec4 plane, vec3 center, float radius) {
     float _15 = (_12 + _14);
     float _16 = (4.7683716E-07 * _15);
     slack = _16;
-    float _17 = distance;
+    float _17 = distance_;
     float _18 = radius;
     float _19 = -_18;
     float _20 = slack;
@@ -8192,7 +8192,7 @@ void Main(uvec3 id, uvec3 group, uint lane) {
     int i_limit;
     int index;
     bool drawn;
-    bool and;
+    bool and_;
 
     uint _0 = id.y;
     int _1 = int(_0);
@@ -8268,16 +8268,16 @@ void Main(uvec3 id, uvec3 group, uint lane) {
         drawn = _46;
         bool _47 = drawn;
         bool _48 = !_47;
-        and = _48;
-        bool _49 = and;
+        and_ = _48;
+        bool _49 = and_;
         if (_49) {
             int _50 = index;
             CullObject _51 = objects[_50];
             CullView _52 = view;
             bool _53 = Visible(_51, _52);
-            and = _53;
+            and_ = _53;
         }
-        bool _54 = and;
+        bool _54 = and_;
         if (_54) {
             uint _55 = bits;
             int _57 = i;
@@ -8293,7 +8293,7 @@ void Main(uvec3 id, uvec3 group, uint lane) {
 
 bool Visible(CullObject candidate, CullView view) {
     float cutoff;
-    bool and;
+    bool and_;
     bool inside;
     int i;
     int i_limit;
@@ -8317,8 +8317,8 @@ bool Visible(CullObject candidate, CullView view) {
     cutoff = _13;
     float _14 = cutoff;
     bool _16 = (_14 > 0.0);
-    and = _16;
-    bool _17 = and;
+    and_ = _16;
+    bool _17 = and_;
     if (_17) {
         vec3 _18 = view.position;
         vec3 _19 = candidate.center;
@@ -8326,9 +8326,9 @@ bool Visible(CullObject candidate, CullView view) {
         float _21 = cutoff;
         bool _22 = WithinDistance(_18, _19, _20, _21);
         bool _23 = !_22;
-        and = _23;
+        and_ = _23;
     }
-    bool _24 = and;
+    bool _24 = and_;
     if (_24) {
         return false;
     }
@@ -8912,7 +8912,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -9313,7 +9313,7 @@ vec4 Vertex(int vertexIndex) {
     float y;
 
     int _0 = vertexIndex;
-    int _2 = (_0 % 2);
+    int _2 = (_0 - 2 * (_0 / 2));
     float _3 = float(_2);
     float _5 = (_3 * 4.0);
     float _7 = (_5 - 1.0);
@@ -9633,7 +9633,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -11128,7 +11128,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -11820,7 +11820,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -12494,7 +12494,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -12916,7 +12916,7 @@ void Main(uvec3 id) {
     word = _20;
     uint _21 = word;
     int _23 = index;
-    int _25 = (_23 % 32);
+    int _25 = (_23 - 32 * (_23 / 32));
     uint _26 = (1u << _25);
     uint _27 = (_21 & _26);
     bool _29 = (_27 != 0u);
@@ -13236,7 +13236,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -14072,7 +14072,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -14534,7 +14534,7 @@ float DepthOf(vec3 positionVS);
 vec3 ClosestOnSegment(vec3 start, vec3 finish, vec3 ray);
 vec3 ClosestOnSphere(vec3 center, float radius, vec3 ray);
 vec3 ClosestOnRect(RectLight rect, vec3 position, vec3 ray);
-float Widen(float alpha, float radius, float distance);
+float Widen(float alpha, float radius, float distance_);
 float FrontFacing(vec3 normal, vec3 toSurface);
 ShadingAngles Of(vec3 n, vec3 v, vec3 l);
 float Alpha(float perceptualRoughness);
@@ -14937,11 +14937,11 @@ vec3 ClosestOnRect(RectLight rect, vec3 position, vec3 ray) {
     return _50;
 }
 
-float Widen(float alpha, float radius, float distance) {
+float Widen(float alpha, float radius, float distance_) {
     float halfAngle;
 
     float _0 = radius;
-    float _1 = distance;
+    float _1 = distance_;
     float _3 = max(_1, 0.0001);
     float _4 = (_0 / _3);
     float _5 = clamp(_4, float(0.0), float(1.0));
@@ -15519,7 +15519,7 @@ LightSample Rect(PunctualLight light, vec3 surfacePosition, float alpha, vec3 re
 LightSample Resolve(PunctualLight light, vec3 surfacePosition, float alpha, vec3 reflected) {
     LightSample sample_;
     float cone;
-    float distance;
+    float distance_;
     float halfAngle;
 
     float _0 = light.kind;
@@ -15575,9 +15575,9 @@ LightSample Resolve(PunctualLight light, vec3 surfacePosition, float alpha, vec3
     vec3 _40 = surfacePosition;
     vec3 _41 = (_39 - _40);
     float _42 = length(_41);
-    distance = _42;
+    distance_ = _42;
     float _43 = light.radius;
-    float _44 = distance;
+    float _44 = distance_;
     float _46 = max(_44, 0.0001);
     float _47 = (_43 / _46);
     float _48 = clamp(_47, float(0.0), float(1.0));
@@ -16054,7 +16054,7 @@ vec3 ForwardPlus_Contribution(PunctualLight light, MaterialData d, ShadingPoint 
     vec3 reflected;
     LightSample sample_;
     ShadingAngles angles;
-    bool and;
+    bool and_;
     ShadingVectors s;
     float visibility;
 
@@ -16076,15 +16076,15 @@ vec3 ForwardPlus_Contribution(PunctualLight light, MaterialData d, ShadingPoint 
     angles = _12;
     float _13 = angles.NdotL;
     bool _15 = (_13 <= 0.0);
-    and = _15;
-    bool _16 = and;
+    and_ = _15;
+    bool _16 = and_;
     if (_16) {
         vec3 _17 = d.scatterColor;
         float _18 = MaxComponent(_17);
         bool _20 = (_18 <= 0.0);
-        and = _20;
+        and_ = _20;
     }
-    bool _21 = and;
+    bool _21 = and_;
     if (_21) {
         vec3 _23 = vec3(0.0);
         return _23;
@@ -16341,7 +16341,7 @@ vec4 ForwardPlus_CascadeTile(int index) {
     scale = _21;
     int _22 = index;
     int _23 = columns;
-    int _24 = (_22 % _23);
+    int _24 = (_22 - _23 * (_22 / _23));
     float _25 = float(_24);
     float _26 = scale.x;
     float _27 = (_25 * _26);
@@ -16360,7 +16360,7 @@ vec4 ForwardPlus_CascadeTile(int index) {
 float ForwardPlus_Shadow(ShadingPoint p, vec3 n, float NdotL) {
     vec3 positionVS;
     float viewDepth;
-    DirectionalShadowSample virtual;
+    DirectionalShadowSample virtual_;
     vec3 offset;
     int index;
     float shadow;
@@ -16380,11 +16380,11 @@ float ForwardPlus_Shadow(ShadingPoint p, vec3 n, float NdotL) {
     vec3 _8 = positionVS;
     float _9 = length(_8);
     DirectionalShadowSample _10 = ForwardPlus_DirectionalShadow(_5, _6, _7, _9);
-    virtual = _10;
-    float _11 = virtual.found;
+    virtual_ = _10;
+    float _11 = virtual_.found;
     bool _13 = (_11 > 0.0);
     if (_13) {
-        float _14 = virtual.visibility;
+        float _14 = virtual_.visibility;
         return _14;
     }
     vec3 _15 = p.positionWS;
@@ -16825,7 +16825,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -17604,7 +17604,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -18614,7 +18614,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -19375,7 +19375,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -19780,7 +19780,7 @@ void Main(uvec3 id) {
     MorphEntry _6 = entries[_5];
     entry = _6;
     int _7 = baseVertex;
-    uint _8 = entry.vertex;
+    uint _8 = entry.vertex_;
     int _9 = int(_8);
     int _10 = (_7 + _9);
     int _11 = stride;
@@ -20201,7 +20201,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -20932,7 +20932,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -21649,7 +21649,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -22410,7 +22410,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -23093,7 +23093,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -23782,7 +23782,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -24555,7 +24555,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -25237,7 +25237,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -25620,7 +25620,7 @@ layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
 vec2 NdcToUv(vec3 ndc);
 vec2 UvToNdc(vec2 uv);
 vec3 UvDepthToWorld(mat4 inverseViewProjection1, vec2 uv, float deviceDepth);
-float WorldTexelSize(float distance, float screenHeightScale1, int screenHeight);
+float WorldTexelSize(float distance_, float screenHeightScale1, int screenHeight);
 int LevelFor(float worldTexelSize, float firstTexel1, int levels1);
 ivec3 PageOf(mat4 viewProjection, vec3 world);
 vec3 MapUv(mat4 viewProjection, vec3 world);
@@ -25675,7 +25675,7 @@ vec3 UvDepthToWorld(mat4 inverseViewProjection1, vec2 uv, float deviceDepth) {
     return _14;
 }
 
-float WorldTexelSize(float distance, float screenHeightScale1, int screenHeight) {
+float WorldTexelSize(float distance_, float screenHeightScale1, int screenHeight) {
     float _0 = screenHeightScale1;
     bool _2 = (_0 <= 0.0);
     int _3 = screenHeight;
@@ -25684,7 +25684,7 @@ float WorldTexelSize(float distance, float screenHeightScale1, int screenHeight)
     if (_6) {
         return 0.0;
     }
-    float _9 = distance;
+    float _9 = distance_;
     float _11 = max(_9, 0.0);
     float _12 = (2.0 * _11);
     float _13 = screenHeightScale1;
@@ -25835,7 +25835,7 @@ void Main(uvec3 group, uint lane) {
     ivec2 origin;
     int word;
     uint mask;
-    int step;
+    int step_;
     int step_limit;
     ivec2 pixel;
     float depth;
@@ -25859,7 +25859,7 @@ void Main(uvec3 group, uint lane) {
     ivec2 _7 = (_4 * _6);
     uint _8 = lane;
     int _9 = int(_8);
-    int _11 = (_9 % 8);
+    int _11 = (_9 - 8 * (_9 / 8));
     uint _12 = lane;
     int _13 = int(_12);
     int _15 = (_13 / 8);
@@ -25873,7 +25873,7 @@ void Main(uvec3 group, uint lane) {
     int _23 = -1;
     word = _23;
     mask = 0u;
-    step = 0;
+    step_ = 0;
     int _28 = (4 * 4);
     int _30 = (_28 - 1);
     step_limit = _30;
@@ -25882,20 +25882,20 @@ void Main(uvec3 group, uint lane) {
         if (_loop0_first) {
             _loop0_first = false;
         } else {
-            int _143 = step;
+            int _143 = step_;
             int _145 = (_143 + 1);
-            step = _145;
+            step_ = _145;
         }
-        int _31 = step;
+        int _31 = step_;
         int _32 = step_limit;
         bool _33 = (_31 <= _32);
         if (!(_33)) {
             break;
         }
         ivec2 _34 = origin;
-        int _35 = step;
-        int _37 = (_35 % 4);
-        int _38 = step;
+        int _35 = step_;
+        int _37 = (_35 - 4 * (_35 / 4));
+        int _38 = step_;
         int _40 = (_38 / 4);
         ivec2 _41 = ivec2(_37, _40);
         ivec2 _42 = (_34 + _41);
@@ -26021,7 +26021,7 @@ void Main(uvec3 group, uint lane) {
                 }
                 uint _133 = mask;
                 int _135 = bit;
-                int _137 = (_135 % 32);
+                int _137 = (_135 - 32 * (_135 / 32));
                 uint _138 = (1u << _137);
                 uint _139 = (_133 | _138);
                 mask = _139;
@@ -26386,7 +26386,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -26908,7 +26908,7 @@ ivec2 Unindex(int index, ivec2 count);
 vec3 ClosestOnSegment(vec3 start, vec3 finish, vec3 ray);
 vec3 ClosestOnSphere(vec3 center, float radius, vec3 ray);
 vec3 ClosestOnRect(RectLight rect, vec3 position, vec3 ray);
-float Widen(float alpha, float radius, float distance);
+float Widen(float alpha, float radius, float distance_);
 float FrontFacing(vec3 normal, vec3 toSurface);
 ShadingAngles Of(vec3 n, vec3 v, vec3 l);
 float Alpha(float perceptualRoughness);
@@ -27695,7 +27695,7 @@ uint VisibleCluster(uint packed) {
 ivec2 Unindex(int index, ivec2 count) {
     int _0 = index;
     int _1 = count.x;
-    int _2 = (_0 % _1);
+    int _2 = (_0 - _1 * (_0 / _1));
     int _3 = index;
     int _4 = count.x;
     int _5 = (_3 / _4);
@@ -27846,11 +27846,11 @@ vec3 ClosestOnRect(RectLight rect, vec3 position, vec3 ray) {
     return _50;
 }
 
-float Widen(float alpha, float radius, float distance) {
+float Widen(float alpha, float radius, float distance_) {
     float halfAngle;
 
     float _0 = radius;
-    float _1 = distance;
+    float _1 = distance_;
     float _3 = max(_1, 0.0001);
     float _4 = (_0 / _3);
     float _5 = clamp(_4, float(0.0), float(1.0));
@@ -28428,7 +28428,7 @@ LightSample Rect(PunctualLight light, vec3 surfacePosition, float alpha, vec3 re
 LightSample Resolve(PunctualLight light, vec3 surfacePosition, float alpha, vec3 reflected) {
     LightSample sample_;
     float cone;
-    float distance;
+    float distance_;
     float halfAngle;
 
     float _0 = light.kind;
@@ -28484,9 +28484,9 @@ LightSample Resolve(PunctualLight light, vec3 surfacePosition, float alpha, vec3
     vec3 _40 = surfacePosition;
     vec3 _41 = (_39 - _40);
     float _42 = length(_41);
-    distance = _42;
+    distance_ = _42;
     float _43 = light.radius;
-    float _44 = distance;
+    float _44 = distance_;
     float _46 = max(_44, 0.0001);
     float _47 = (_43 / _46);
     float _48 = clamp(_47, float(0.0), float(1.0));
@@ -28815,7 +28815,7 @@ void VisibilityResolve_Main(uvec3 group, uint lane) {
     tile = _11;
     uint _12 = lane;
     int _13 = int(_12);
-    int _15 = (_13 % 8);
+    int _15 = (_13 - 8 * (_13 / 8));
     uint _16 = lane;
     int _17 = int(_16);
     int _19 = (_17 / 8);
@@ -29592,7 +29592,7 @@ uint VisibilityResolve_Short(uint at) {
 float VisibilityResolve_Half(uint at) {
     uint bits;
     uint exponent;
-    uint sign;
+    uint sign_;
     uint mantissa;
 
     uint _0 = at;
@@ -29610,12 +29610,12 @@ float VisibilityResolve_Half(uint at) {
     uint _11 = bits;
     uint _13 = (_11 & 32768u);
     uint _15 = (_13 << 16);
-    sign = _15;
+    sign_ = _15;
     uint _16 = bits;
     uint _18 = (_16 & 1023u);
     uint _20 = (_18 << 13);
     mantissa = _20;
-    uint _21 = sign;
+    uint _21 = sign_;
     uint _22 = exponent;
     uint _24 = (_22 + 112u);
     uint _26 = (_24 << 23);
@@ -29726,7 +29726,7 @@ vec3 VisibilityResolve_Contribution(PunctualLight light, MaterialData d, Shading
     vec3 reflected;
     LightSample sample_;
     ShadingAngles angles;
-    bool and;
+    bool and_;
     ShadingVectors s;
     float visibility;
 
@@ -29748,15 +29748,15 @@ vec3 VisibilityResolve_Contribution(PunctualLight light, MaterialData d, Shading
     angles = _12;
     float _13 = angles.NdotL;
     bool _15 = (_13 <= 0.0);
-    and = _15;
-    bool _16 = and;
+    and_ = _15;
+    bool _16 = and_;
     if (_16) {
         vec3 _17 = d.scatterColor;
         float _18 = MaxComponent(_17);
         bool _20 = (_18 <= 0.0);
-        and = _20;
+        and_ = _20;
     }
-    bool _21 = and;
+    bool _21 = and_;
     if (_21) {
         vec3 _23 = vec3(0.0);
         return _23;
@@ -30013,7 +30013,7 @@ vec4 VisibilityResolve_CascadeTile(int index) {
     scale = _21;
     int _22 = index;
     int _23 = columns;
-    int _24 = (_22 % _23);
+    int _24 = (_22 - _23 * (_22 / _23));
     float _25 = float(_24);
     float _26 = scale.x;
     float _27 = (_25 * _26);
@@ -30032,7 +30032,7 @@ vec4 VisibilityResolve_CascadeTile(int index) {
 float VisibilityResolve_Shadow(ShadingPoint p, vec3 n, float NdotL) {
     vec3 positionVS;
     float viewDepth;
-    DirectionalShadowSample virtual;
+    DirectionalShadowSample virtual_;
     vec3 offset;
     int index;
     float shadow;
@@ -30052,11 +30052,11 @@ float VisibilityResolve_Shadow(ShadingPoint p, vec3 n, float NdotL) {
     vec3 _8 = positionVS;
     float _9 = length(_8);
     DirectionalShadowSample _10 = VisibilityResolve_DirectionalShadow(_5, _6, _7, _9);
-    virtual = _10;
-    float _11 = virtual.found;
+    virtual_ = _10;
+    float _11 = virtual_.found;
     bool _13 = (_11 > 0.0);
     if (_13) {
-        float _14 = virtual.visibility;
+        float _14 = virtual_.visibility;
         return _14;
     }
     vec3 _15 = p.positionWS;
@@ -30497,7 +30497,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -30959,7 +30959,7 @@ void Main(uvec3 group, uint lane) {
     ivec2 _14 = (_11 * _13);
     uint _15 = lane;
     int _16 = int(_15);
-    int _18 = (_16 % 8);
+    int _18 = (_16 - 8 * (_16 / 8));
     uint _19 = lane;
     int _20 = int(_19);
     int _22 = (_20 / 8);
@@ -31044,7 +31044,7 @@ void Main(uvec3 group, uint lane) {
             int _84 = (_82 / 32);
             uint _85 = present[_84];
             int _87 = i;
-            int _89 = (_87 % 32);
+            int _89 = (_87 - 32 * (_87 / 32));
             uint _90 = (1u << _89);
             uint _91 = (_85 & _90);
             bool _93 = (_91 != 0u);
@@ -31413,7 +31413,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -31830,7 +31830,7 @@ vec4 Position(int vertexIndex) {
     float y;
 
     int _0 = vertexIndex;
-    int _2 = (_0 % 2);
+    int _2 = (_0 - 2 * (_0 / 2));
     float _3 = float(_2);
     float _5 = (_3 * 4.0);
     float _7 = (_5 - 1.0);
@@ -32165,7 +32165,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -33529,7 +33529,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -34010,7 +34010,7 @@ void Clear(int bin) {
 
 void Accumulate(ivec2 coord) {
     ivec2 size;
-    bool or;
+    bool or_;
     vec2 centre;
     vec2 uv;
     float luminance;
@@ -34026,16 +34026,16 @@ void Accumulate(ivec2 coord) {
     int _6 = size.y;
     bool _7 = (_5 >= _6);
     bool _8 = (_4 || _7);
-    or = _8;
-    bool _9 = or;
+    or_ = _8;
+    bool _9 = or_;
     bool _10 = !_9;
     if (_10) {
         int _11 = histogram.length();
         int _12 = BinCount();
         bool _13 = (_11 < _12);
-        or = _13;
+        or_ = _13;
     }
-    bool _14 = or;
+    bool _14 = or_;
     if (_14) {
         return;
     }
@@ -34123,7 +34123,7 @@ int BinOf(float luminance) {
 
 float Weight(vec2 uv) {
     vec2 offset;
-    float distance;
+    float distance_;
 
     float _0 = meteringPower;
     bool _2 = (_0 <= 0.0);
@@ -34140,9 +34140,9 @@ float Weight(vec2 uv) {
     float _13 = length(_12);
     float _15 = (_13 * 0.70710677);
     float _16 = clamp(_15, float(0.0), float(1.0));
-    distance = _16;
-    float _18 = distance;
-    float _19 = distance;
+    distance_ = _16;
+    float _18 = distance_;
+    float _19 = distance_;
     float _20 = (_18 * _19);
     float _21 = (1.0 - _20);
     float _23 = max(_21, 0.05);
@@ -34152,7 +34152,7 @@ float Weight(vec2 uv) {
 }
 
 void Resolve() {
-    bool or;
+    bool or_;
     float total;
     int i;
     int i_limit;
@@ -34169,16 +34169,16 @@ void Resolve() {
 
     int _0 = exposure.length();
     bool _2 = (_0 < 1);
-    or = _2;
-    bool _3 = or;
+    or_ = _2;
+    bool _3 = or_;
     bool _4 = !_3;
     if (_4) {
         int _5 = histogram.length();
         int _6 = BinCount();
         bool _7 = (_5 < _6);
-        or = _7;
+        or_ = _7;
     }
-    bool _8 = or;
+    bool _8 = or_;
     if (_8) {
         return;
     }
@@ -34742,7 +34742,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -35139,7 +35139,7 @@ vec4 Position(int vertexIndex) {
     float y;
 
     int _0 = vertexIndex;
-    int _2 = (_0 % 2);
+    int _2 = (_0 - 2 * (_0 / 2));
     float _3 = float(_2);
     float _5 = (_3 * 4.0);
     float _7 = (_5 - 1.0);
@@ -35474,7 +35474,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -36476,7 +36476,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -36878,7 +36878,7 @@ vec4 Position(int vertexIndex) {
     float y;
 
     int _0 = vertexIndex;
-    int _2 = (_0 % 2);
+    int _2 = (_0 - 2 * (_0 / 2));
     float _3 = float(_2);
     float _5 = (_3 * 4.0);
     float _7 = (_5 - 1.0);
@@ -37213,7 +37213,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -37736,7 +37736,7 @@ vec4 Fragment() {
 }
 
 float RadiusAt(vec2 at) {
-    float distance;
+    float distance_;
     float diameter;
     float onSensor;
 
@@ -37755,8 +37755,8 @@ float RadiusAt(vec2 at) {
     float _13 = nearPlane;
     float _14 = farPlane;
     float _15 = LinearizeReverseZ(_8, _13, _14);
-    distance = _15;
-    float _16 = distance;
+    distance_ = _15;
+    float _16 = distance_;
     bool _18 = (_16 <= 0.0);
     if (_18) {
         return 0.0;
@@ -37767,11 +37767,11 @@ float RadiusAt(vec2 at) {
     float _24 = (_20 / _23);
     diameter = _24;
     float _25 = diameter;
-    float _26 = distance;
+    float _26 = distance_;
     float _27 = focusDistance;
     float _28 = (_26 - _27);
     float _29 = abs(_28);
-    float _30 = distance;
+    float _30 = distance_;
     float _31 = (_29 / _30);
     float _32 = (_25 * _31);
     float _33 = focalLength;
@@ -38125,7 +38125,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -38535,7 +38535,7 @@ vec4 Position(int vertexIndex) {
     float y;
 
     int _0 = vertexIndex;
-    int _2 = (_0 % 2);
+    int _2 = (_0 - 2 * (_0 / 2));
     float _3 = float(_2);
     float _5 = (_3 * 4.0);
     float _7 = (_5 - 1.0);
@@ -38870,7 +38870,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -39410,7 +39410,7 @@ float SampleField(vec3 world) {
     bool found;
     int level;
     int level_limit;
-    bool and;
+    bool and_;
 
     int _2 = (4 - 1);
     float _3 = distanceFieldVolumes[_2].maxDistance;
@@ -39436,16 +39436,16 @@ float SampleField(vec3 world) {
         }
         bool _12 = found;
         bool _13 = !_12;
-        and = _13;
-        bool _14 = and;
+        and_ = _13;
+        bool _14 = and_;
         if (_14) {
             int _15 = level;
             DistanceFieldVolume _16 = distanceFieldVolumes[_15];
             vec3 _17 = world;
             bool _18 = Contains(_16, _17);
-            and = _18;
+            and_ = _18;
         }
-        bool _19 = and;
+        bool _19 = and_;
         if (_19) {
             int _20 = level;
             DistanceFieldVolume _21 = distanceFieldVolumes[_20];
@@ -39465,9 +39465,9 @@ float ShadowField(vec3 origin, vec3 toLight, float lightDistance, float softness
     float travelled;
     float light;
     bool done;
-    int step;
+    int step_;
     int step_limit;
-    float distance;
+    float distance_;
 
     vec3 _0 = toLight;
     vec3 _1 = SafeNormalize(_0);
@@ -39477,7 +39477,7 @@ float ShadowField(vec3 origin, vec3 toLight, float lightDistance, float softness
     travelled = _4;
     light = 1.0;
     done = false;
-    step = 0;
+    step_ = 0;
     int _8 = maxSteps;
     int _10 = (_8 - 1);
     step_limit = _10;
@@ -39486,11 +39486,11 @@ float ShadowField(vec3 origin, vec3 toLight, float lightDistance, float softness
         if (_loop1_first) {
             _loop1_first = false;
         } else {
-            int _51 = step;
+            int _51 = step_;
             int _53 = (_51 + 1);
-            step = _53;
+            step_ = _53;
         }
-        int _11 = step;
+        int _11 = step_;
         int _12 = step_limit;
         bool _13 = (_11 <= _12);
         if (!(_13)) {
@@ -39515,8 +39515,8 @@ float ShadowField(vec3 origin, vec3 toLight, float lightDistance, float softness
             vec3 _27 = (_24 * _26);
             vec3 _28 = (_23 + _27);
             float _29 = SampleField(_28);
-            distance = _29;
-            float _30 = distance;
+            distance_ = _29;
+            float _30 = distance_;
             float _31 = threshold;
             bool _32 = (_30 < _31);
             if (_32) {
@@ -39528,14 +39528,14 @@ float ShadowField(vec3 origin, vec3 toLight, float lightDistance, float softness
             if (_36) {
                 float _37 = light;
                 float _38 = softness;
-                float _39 = distance;
+                float _39 = distance_;
                 float _40 = (_38 * _39);
                 float _41 = travelled;
                 float _42 = (_40 / _41);
                 float _43 = min(_37, _42);
                 light = _43;
                 float _44 = travelled;
-                float _45 = distance;
+                float _45 = distance_;
                 float _46 = stepScale1;
                 float _47 = (_45 * _46);
                 float _49 = max(_47, 0.0001);
@@ -39555,7 +39555,7 @@ float OcclusionField(vec3 position, vec3 normal, float radius, int samples, floa
     bool found;
     int level;
     int level_limit;
-    bool and;
+    bool and_;
     float first;
     float occlusion;
     float weight;
@@ -39593,16 +39593,16 @@ float OcclusionField(vec3 position, vec3 normal, float radius, int samples, floa
         }
         bool _16 = found;
         bool _17 = !_16;
-        and = _17;
-        bool _18 = and;
+        and_ = _17;
+        bool _18 = and_;
         if (_18) {
             int _19 = level;
             DistanceFieldVolume _20 = distanceFieldVolumes[_19];
             vec3 _21 = position;
             bool _22 = Contains(_20, _21);
-            and = _22;
+            and_ = _22;
         }
-        bool _23 = and;
+        bool _23 = and_;
         if (_23) {
             int _25 = level;
             float _26 = distanceFieldVolumes[_25].inverseCellSize;
@@ -40047,7 +40047,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -40456,7 +40456,7 @@ vec4 Position(int vertexIndex) {
     float y;
 
     int _0 = vertexIndex;
-    int _2 = (_0 % 2);
+    int _2 = (_0 - 2 * (_0 / 2));
     float _3 = float(_2);
     float _5 = (_3 * 4.0);
     float _7 = (_5 - 1.0);
@@ -40791,7 +40791,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -41185,7 +41185,7 @@ vec3 SafeNormalize(vec3 v);
 vec2 UvToNdc(vec2 uv);
 vec3 UvDepthToWorld(mat4 inverseViewProjection1, vec2 uv, float deviceDepth);
 vec4 Fragment();
-float Amount(float distance);
+float Amount(float distance_);
 float HeightDensity(float height);
 float HenyeyGreenstein(float cosine, float g);
 
@@ -41262,7 +41262,7 @@ vec4 Fragment() {
     float deviceDepth;
     vec3 world;
     vec3 toPixel;
-    float distance;
+    float distance_;
     float amount;
     vec3 tint;
     float cosine;
@@ -41293,8 +41293,8 @@ vec4 Fragment() {
     toPixel = _22;
     vec3 _23 = toPixel;
     float _24 = length(_23);
-    distance = _24;
-    float _25 = distance;
+    distance_ = _24;
+    float _25 = distance_;
     float _26 = Amount(_25);
     amount = _26;
     float _27 = amount;
@@ -41329,19 +41329,19 @@ vec4 Fragment() {
     return _52;
 }
 
-float Amount(float distance) {
+float Amount(float distance_) {
     float d;
 
     bool _2 = (2 == 0);
     if (_2) {
         float _3 = fogStart;
         float _4 = fogEnd;
-        float _5 = distance;
+        float _5 = distance_;
         float _6 = InverseLerp(_3, _4, _5);
         float _7 = clamp(_6, float(0.0), float(1.0));
         return _7;
     }
-    float _8 = distance;
+    float _8 = distance_;
     float _9 = density;
     float _10 = (_8 * _9);
     d = _10;
@@ -41701,7 +41701,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -42096,7 +42096,7 @@ vec4 Position(int vertexIndex) {
     float y;
 
     int _0 = vertexIndex;
-    int _2 = (_0 % 2);
+    int _2 = (_0 - 2 * (_0 / 2));
     float _3 = float(_2);
     float _5 = (_3 * 4.0);
     float _7 = (_5 - 1.0);
@@ -42431,7 +42431,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -42832,7 +42832,7 @@ vec4 Fragment() {
     bool isHorizontal;
     float gradient1;
     float gradient2;
-    float step;
+    float step_;
     float blend;
     float average;
     float subpixel;
@@ -42940,16 +42940,16 @@ vec4 Fragment() {
     float _90 = texelSize.y;
     float _91 = -_90;
     float _92 = _87 ? _89 : _91;
-    step = _92;
+    step_ = _92;
     float _93 = gradient2;
     float _94 = abs(_93);
     float _95 = gradient1;
     float _96 = abs(_95);
     bool _97 = (_94 >= _96);
     if (_97) {
-        float _98 = step;
+        float _98 = step_;
         float _99 = -_98;
-        step = _99;
+        step_ = _99;
     }
     blend = 0.5;
     float _101 = lumaUp;
@@ -42979,9 +42979,9 @@ vec4 Fragment() {
     float _125 = max(_121, _124);
     blend = _125;
     bool _126 = isHorizontal;
-    float _127 = step;
+    float _127 = step_;
     vec2 _129 = vec2(_127, 0.0);
-    float _131 = step;
+    float _131 = step_;
     vec2 _132 = vec2(0.0, _131);
     vec2 _133 = _126 ? _129 : _132;
     offset = _133;
@@ -43309,7 +43309,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -43715,7 +43715,7 @@ vec4 Position(int vertexIndex) {
     float y;
 
     int _0 = vertexIndex;
-    int _2 = (_0 % 2);
+    int _2 = (_0 - 2 * (_0 / 2));
     float _3 = float(_2);
     float _5 = (_3 * 4.0);
     float _7 = (_5 - 1.0);
@@ -44050,7 +44050,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -44702,13 +44702,13 @@ IrradianceProbe Read(texture3D l0, texture3D l1r, texture3D l1g, texture3D l1b, 
 }
 
 vec3 Irradiance(IrradianceProbe probe, vec3 normal) {
-    vec3 constant;
+    vec3 constant_;
     vec3 linear;
 
     vec3 _0 = probe.l00;
     vec3 _2 = vec3(0.282095);
     vec3 _3 = (_0 * _2);
-    constant = _3;
+    constant_ = _3;
     vec3 _4 = probe.l1m1;
     float _5 = normal.y;
     vec3 _6 = vec3(_5);
@@ -44724,7 +44724,7 @@ vec3 Irradiance(IrradianceProbe probe, vec3 normal) {
     vec3 _16 = (_13 * _15);
     vec3 _17 = (_12 + _16);
     linear = _17;
-    vec3 _18 = constant;
+    vec3 _18 = constant_;
     vec3 _19 = linear;
     vec3 _21 = vec3(0.325735);
     vec3 _22 = (_19 * _21);
@@ -45202,7 +45202,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -45606,7 +45606,7 @@ vec4 Position(int vertexIndex) {
     float y;
 
     int _0 = vertexIndex;
-    int _2 = (_0 % 2);
+    int _2 = (_0 - 2 * (_0 / 2));
     float _3 = float(_2);
     float _5 = (_3 * 4.0);
     float _7 = (_5 - 1.0);
@@ -45941,7 +45941,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -46427,7 +46427,7 @@ vec4 Gather() {
     float fade;
     vec2 direction;
     vec2 at_1;
-    float distance;
+    float distance_;
     float ring;
 
     vec2 _2 = in_uv;
@@ -46513,8 +46513,8 @@ vec4 Gather() {
     float _76 = haloRadius;
     float _77 = (_75 - _76);
     float _78 = abs(_77);
-    distance = _78;
-    float _80 = distance;
+    distance_ = _78;
+    float _80 = distance_;
     float _81 = haloThickness;
     float _83 = max(_81, 0.0001);
     float _84 = (_80 / _83);
@@ -46884,7 +46884,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -47284,7 +47284,7 @@ vec4 Position(int vertexIndex) {
     float y;
 
     int _0 = vertexIndex;
-    int _2 = (_0 % 2);
+    int _2 = (_0 - 2 * (_0 / 2));
     float _3 = float(_2);
     float _5 = (_3 * 4.0);
     float _7 = (_5 - 1.0);
@@ -47619,7 +47619,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -48075,7 +48075,7 @@ vec4 Threshold() {
 vec4 Blur() {
     vec3 sum;
     float total;
-    vec2 step;
+    vec2 step_;
     int i;
     int i_limit;
     float offset;
@@ -48091,7 +48091,7 @@ vec4 Blur() {
     float _8 = stride;
     vec2 _9 = vec2(_8);
     vec2 _10 = (_7 * _9);
-    step = _10;
+    step_ = _10;
     i = 0;
     i_limit = 16;
     bool _loop0_first = true;
@@ -48118,7 +48118,7 @@ vec4 Blur() {
             float _24 = float(_23);
             offset = _24;
             vec2 _25 = in_uv;
-            vec2 _26 = step;
+            vec2 _26 = step_;
             float _27 = offset;
             vec2 _28 = vec2(_27);
             vec2 _29 = (_26 * _28);
@@ -48481,7 +48481,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -48884,7 +48884,7 @@ vec4 Position(int vertexIndex) {
     float y;
 
     int _0 = vertexIndex;
-    int _2 = (_0 % 2);
+    int _2 = (_0 - 2 * (_0 / 2));
     float _3 = float(_2);
     float _5 = (_3 * 4.0);
     float _7 = (_5 - 1.0);
@@ -49219,7 +49219,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -49648,7 +49648,7 @@ float Blur() {
     float weight;
     int i;
     int i_limit;
-    float step;
+    float step_;
     float weight_inout;
     float weight_inout_1;
     float weight_inout_2;
@@ -49684,9 +49684,9 @@ float Blur() {
         float _16 = (_14 / 6.0);
         float _17 = blurRadius;
         float _18 = (_16 * _17);
-        step = _18;
+        step_ = _18;
         float _19 = total;
-        float _20 = step;
+        float _20 = step_;
         vec2 _22 = vec2(_20, 0.0);
         float _23 = centre;
         float _24 = weight;
@@ -49697,7 +49697,7 @@ float Blur() {
         float _27 = (_19 + _25);
         total = _27;
         float _28 = total;
-        float _29 = step;
+        float _29 = step_;
         float _30 = -_29;
         vec2 _32 = vec2(_30, 0.0);
         float _33 = centre;
@@ -49709,7 +49709,7 @@ float Blur() {
         float _37 = (_28 + _35);
         total = _37;
         float _38 = total;
-        float _40 = step;
+        float _40 = step_;
         vec2 _41 = vec2(0.0, _40);
         float _42 = centre;
         float _43 = weight;
@@ -49720,7 +49720,7 @@ float Blur() {
         float _46 = (_38 + _44);
         total = _46;
         float _47 = total;
-        float _49 = step;
+        float _49 = step_;
         float _50 = -_49;
         vec2 _51 = vec2(0.0, _50);
         float _52 = centre;
@@ -50172,7 +50172,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -50569,7 +50569,7 @@ vec4 Position(int vertexIndex) {
     float y;
 
     int _0 = vertexIndex;
-    int _2 = (_0 % 2);
+    int _2 = (_0 - 2 * (_0 / 2));
     float _3 = float(_2);
     float _5 = (_3 * 4.0);
     float _7 = (_5 - 1.0);
@@ -50904,7 +50904,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -51307,7 +51307,7 @@ vec4 Fragment() {
     float weight;
     int i;
     int i_limit;
-    float step;
+    float step_;
 
     vec2 _2 = in_uv;
     vec4 _3 = texture(sampler2D(source, sourceSampler), _2);
@@ -51374,11 +51374,11 @@ vec4 Fragment() {
         float _43 = float(_42);
         float _45 = (_43 / 8.0);
         float _47 = (_45 * 0.5);
-        step = _47;
+        step_ = _47;
         vec3 _48 = total;
         vec2 _49 = in_uv;
         vec2 _50 = motion;
-        float _51 = step;
+        float _51 = step_;
         vec2 _52 = vec2(_51);
         vec2 _53 = (_50 * _52);
         vec2 _54 = (_49 - _53);
@@ -51388,7 +51388,7 @@ vec4 Fragment() {
         vec3 _57 = total;
         vec2 _58 = in_uv;
         vec2 _59 = motion;
-        float _60 = step;
+        float _60 = step_;
         vec2 _61 = vec2(_60);
         vec2 _62 = (_59 * _61);
         vec2 _63 = (_58 + _62);
@@ -51832,7 +51832,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -52233,7 +52233,7 @@ vec4 Position(int vertexIndex) {
     float y;
 
     int _0 = vertexIndex;
-    int _2 = (_0 % 2);
+    int _2 = (_0 - 2 * (_0 / 2));
     float _3 = float(_2);
     float _5 = (_3 * 4.0);
     float _7 = (_5 - 1.0);
@@ -52568,7 +52568,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -53464,7 +53464,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -53869,7 +53869,7 @@ vec4 Position(int vertexIndex) {
     float y;
 
     int _0 = vertexIndex;
-    int _2 = (_0 % 2);
+    int _2 = (_0 - 2 * (_0 / 2));
     float _3 = float(_2);
     float _5 = (_3 * 4.0);
     float _7 = (_5 - 1.0);
@@ -54205,7 +54205,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -54655,13 +54655,13 @@ vec3 UvDepthToWorld(mat4 inverseViewProjection1, vec2 uv, float deviceDepth) {
 }
 
 vec3 Irradiance(IrradianceProbe probe, vec3 normal) {
-    vec3 constant;
+    vec3 constant_;
     vec3 linear;
 
     vec3 _0 = probe.l00;
     vec3 _2 = vec3(0.282095);
     vec3 _3 = (_0 * _2);
-    constant = _3;
+    constant_ = _3;
     vec3 _4 = probe.l1m1;
     float _5 = normal.y;
     vec3 _6 = vec3(_5);
@@ -54677,7 +54677,7 @@ vec3 Irradiance(IrradianceProbe probe, vec3 normal) {
     vec3 _16 = (_13 * _15);
     vec3 _17 = (_12 + _16);
     linear = _17;
-    vec3 _18 = constant;
+    vec3 _18 = constant_;
     vec3 _19 = linear;
     vec3 _21 = vec3(0.325735);
     vec3 _22 = (_19 * _21);
@@ -55378,7 +55378,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -55771,7 +55771,7 @@ vec4 Position(int vertexIndex) {
     float y;
 
     int _0 = vertexIndex;
-    int _2 = (_0 % 2);
+    int _2 = (_0 - 2 * (_0 / 2));
     float _3 = float(_2);
     float _5 = (_3 * 4.0);
     float _7 = (_5 - 1.0);
@@ -56106,7 +56106,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -56892,7 +56892,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -57287,7 +57287,7 @@ vec4 Position(int vertexIndex) {
     float y;
 
     int _0 = vertexIndex;
-    int _2 = (_0 % 2);
+    int _2 = (_0 - 2 * (_0 / 2));
     float _3 = float(_2);
     float _5 = (_3 * 4.0);
     float _7 = (_5 - 1.0);
@@ -57622,7 +57622,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -58395,7 +58395,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -58796,7 +58796,7 @@ vec4 Position(int vertexIndex) {
     float y;
 
     int _0 = vertexIndex;
-    int _2 = (_0 % 2);
+    int _2 = (_0 - 2 * (_0 / 2));
     float _3 = float(_2);
     float _5 = (_3 * 4.0);
     float _7 = (_5 - 1.0);
@@ -59131,7 +59131,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -59704,7 +59704,7 @@ vec4 Weigh() {
     int left;
     int i;
     int i_limit;
-    vec2 step;
+    vec2 step_;
     int right;
     int i_1;
     int i_1_limit;
@@ -59751,15 +59751,15 @@ vec4 Weigh() {
                 int _20 = i;
                 int _21 = -_20;
                 vec2 _23 = Edge(_21, 0);
-                step = _23;
-                float _24 = step.y;
+                step_ = _23;
+                float _24 = step_.y;
                 bool _26 = (_24 < 0.5);
                 if (_26) {
                     break;
                 }
                 int _27 = i;
                 left = _27;
-                float _28 = step.x;
+                float _28 = step_.x;
                 bool _30 = (_28 > 0.5);
                 if (_30) {
                     break;
@@ -60431,7 +60431,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -60832,7 +60832,7 @@ vec4 Position(int vertexIndex) {
     float y;
 
     int _0 = vertexIndex;
-    int _2 = (_0 % 2);
+    int _2 = (_0 - 2 * (_0 / 2));
     float _3 = float(_2);
     float _5 = (_3 * 4.0);
     float _7 = (_5 - 1.0);
@@ -61167,7 +61167,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -61961,7 +61961,7 @@ float SearchHorizon(vec3 centre, vec3 toCamera, vec3 n, vec2 direction, vec2 scr
     float sampleDepth;
     vec3 samplePosition;
     vec3 toSample;
-    float distance;
+    float distance_;
     vec3 towards;
     float attenuation;
     float cosine;
@@ -62047,11 +62047,11 @@ float SearchHorizon(vec3 centre, vec3 toCamera, vec3 n, vec2 direction, vec2 scr
         toSample = _65;
         vec3 _66 = toSample;
         float _67 = length(_66);
-        distance = _67;
+        distance_ = _67;
         vec3 _68 = toSample;
         vec3 _69 = SafeNormalize(_68);
         towards = _69;
-        float _71 = distance;
+        float _71 = distance_;
         float _72 = radius;
         float _73 = falloff;
         float _74 = (_72 * _73);
@@ -62394,7 +62394,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -62792,7 +62792,7 @@ vec4 Position(int vertexIndex) {
     float y;
 
     int _0 = vertexIndex;
-    int _2 = (_0 % 2);
+    int _2 = (_0 - 2 * (_0 / 2));
     float _3 = float(_2);
     float _5 = (_3 * 4.0);
     float _7 = (_5 - 1.0);
@@ -63127,7 +63127,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -64054,7 +64054,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -64497,7 +64497,7 @@ vec4 Position(int vertexIndex) {
     float y;
 
     int _0 = vertexIndex;
-    int _2 = (_0 % 2);
+    int _2 = (_0 - 2 * (_0 / 2));
     float _3 = float(_2);
     float _5 = (_3 * 4.0);
     float _7 = (_5 - 1.0);
@@ -64832,7 +64832,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -65266,7 +65266,7 @@ vec3 Curve(vec3 color);
 vec3 Filmic(vec3 color);
 vec3 FilmicCurve(vec3 x);
 vec3 Grade(vec3 color);
-vec3 RotateHue(vec3 color, float radians);
+vec3 RotateHue(vec3 color, float radians_);
 
 float Luminance(vec3 linear) {
     vec3 _0 = linear;
@@ -65656,7 +65656,7 @@ vec3 Grade(vec3 color) {
     return _69;
 }
 
-vec3 RotateHue(vec3 color, float radians) {
+vec3 RotateHue(vec3 color, float radians_) {
     float c;
     float s;
     float y;
@@ -65665,10 +65665,10 @@ vec3 RotateHue(vec3 color, float radians) {
     float ri;
     float rq;
 
-    float _0 = radians;
+    float _0 = radians_;
     float _1 = cos(_0);
     c = _1;
-    float _2 = radians;
+    float _2 = radians_;
     float _3 = sin(_2);
     s = _3;
     vec3 _4 = color;
@@ -66025,7 +66025,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -66433,7 +66433,7 @@ vec4 Position(int vertexIndex) {
     float y;
 
     int _0 = vertexIndex;
-    int _2 = (_0 % 2);
+    int _2 = (_0 - 2 * (_0 / 2));
     float _3 = float(_2);
     float _5 = (_3 * 4.0);
     float _7 = (_5 - 1.0);
@@ -66768,7 +66768,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -67323,7 +67323,7 @@ float VignetteAmount(vec2 at) {
     float stretch;
     vec2 offset;
     float corner;
-    float distance;
+    float distance_;
     float inner;
 
     float _0 = aspectRatio;
@@ -67351,7 +67351,7 @@ float VignetteAmount(vec2 at) {
     float _21 = corner;
     float _23 = max(_21, 0.0001);
     float _24 = (_20 / _23);
-    distance = _24;
+    distance_ = _24;
     float _26 = vignetteIntensity;
     float _27 = clamp(_26, float(0.0), float(1.0));
     float _28 = (1.0 - _27);
@@ -67361,7 +67361,7 @@ float VignetteAmount(vec2 at) {
     float _33 = (1.0 - _32);
     float _35 = (_33 * 0.5);
     float _36 = (_30 + _35);
-    float _37 = distance;
+    float _37 = distance_;
     float _38 = smoothstep(1.0, _36, _37);
     return _38;
 }
@@ -67712,7 +67712,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -68569,7 +68569,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -68982,7 +68982,7 @@ vec3 Centre(int x, int y, int z, int gridX, int gridY, int gridZ, float near, fl
 vec3 ClosestOnSegment(vec3 start, vec3 finish, vec3 ray);
 vec3 ClosestOnSphere(vec3 center, float radius, vec3 ray);
 vec3 ClosestOnRect(RectLight rect, vec3 position, vec3 ray);
-float Widen(float alpha, float radius, float distance);
+float Widen(float alpha, float radius, float distance_);
 float FrontFacing(vec3 normal, vec3 toSurface);
 float DistanceAttenuation(float distanceSquared, float range);
 float SpotAttenuation(vec3 l, vec3 spotDirection, float cosInner, float cosOuter);
@@ -69335,11 +69335,11 @@ vec3 ClosestOnRect(RectLight rect, vec3 position, vec3 ray) {
     return _50;
 }
 
-float Widen(float alpha, float radius, float distance) {
+float Widen(float alpha, float radius, float distance_) {
     float halfAngle;
 
     float _0 = radius;
-    float _1 = distance;
+    float _1 = distance_;
     float _3 = max(_1, 0.0001);
     float _4 = (_0 / _3);
     float _5 = clamp(_4, float(0.0), float(1.0));
@@ -69569,7 +69569,7 @@ LightSample Rect(PunctualLight light, vec3 surfacePosition, float alpha, vec3 re
 LightSample Resolve(PunctualLight light, vec3 surfacePosition, float alpha, vec3 reflected) {
     LightSample sample_;
     float cone;
-    float distance;
+    float distance_;
     float halfAngle;
 
     float _0 = light.kind;
@@ -69625,9 +69625,9 @@ LightSample Resolve(PunctualLight light, vec3 surfacePosition, float alpha, vec3
     vec3 _40 = surfacePosition;
     vec3 _41 = (_39 - _40);
     float _42 = length(_41);
-    distance = _42;
+    distance_ = _42;
     float _43 = light.radius;
-    float _44 = distance;
+    float _44 = distance_;
     float _46 = max(_44, 0.0001);
     float _47 = (_43 / _46);
     float _48 = clamp(_47, float(0.0), float(1.0));
@@ -69872,7 +69872,7 @@ int Of(vec3 positionVS, vec2 tanHalfFov1, float near, float far) {
 
 vec4 Tile(int index) {
     int _0 = index;
-    int _2 = (_0 % 2);
+    int _2 = (_0 - 2 * (_0 / 2));
     float _3 = float(_2);
     float _5 = (_3 * 0.5);
     int _6 = index;
@@ -70557,7 +70557,7 @@ void Integrate(int x, int y) {
     float extinction;
     float near;
     float far;
-    float step;
+    float step_;
     float stepTransmittance;
     float integral;
 
@@ -70615,10 +70615,10 @@ void Integrate(int x, int y) {
         float _45 = max(_43, 0.0);
         float _46 = rayScale;
         float _47 = (_45 * _46);
-        step = _47;
+        step_ = _47;
         float _48 = extinction;
         float _49 = -_48;
-        float _50 = step;
+        float _50 = step_;
         float _51 = (_49 * _50);
         float _52 = exp(_51);
         stepTransmittance = _52;
@@ -70628,7 +70628,7 @@ void Integrate(int x, int y) {
         float _58 = (1.0 - _57);
         float _59 = extinction;
         float _60 = (_58 / _59);
-        float _61 = step;
+        float _61 = step_;
         float _62 = _55 ? _60 : _61;
         integral = _62;
         vec3 _63 = accumulated;
@@ -70955,7 +70955,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -71741,13 +71741,13 @@ IrradianceProbe Read(texture3D l0, texture3D l1r, texture3D l1g, texture3D l1b, 
 }
 
 vec3 Irradiance(IrradianceProbe probe, vec3 normal) {
-    vec3 constant;
+    vec3 constant_;
     vec3 linear;
 
     vec3 _0 = probe.l00;
     vec3 _2 = vec3(0.282095);
     vec3 _3 = (_0 * _2);
-    constant = _3;
+    constant_ = _3;
     vec3 _4 = probe.l1m1;
     float _5 = normal.y;
     vec3 _6 = vec3(_5);
@@ -71763,7 +71763,7 @@ vec3 Irradiance(IrradianceProbe probe, vec3 normal) {
     vec3 _16 = (_13 * _15);
     vec3 _17 = (_12 + _16);
     linear = _17;
-    vec3 _18 = constant;
+    vec3 _18 = constant_;
     vec3 _19 = linear;
     vec3 _21 = vec3(0.325735);
     vec3 _22 = (_19 * _21);
@@ -71801,35 +71801,35 @@ vec3 Bias(IrradianceFieldVolume volume, vec4 entry, vec3 normal, vec3 view) {
 
 vec3 Direction(int axis) {
     int component;
-    float sign;
+    float sign_;
 
     int _0 = axis;
     int _2 = (_0 / 2);
     component = _2;
-    sign = 1.0;
+    sign_ = 1.0;
     int _4 = axis;
     int _5 = component;
     int _7 = (_5 * 2);
     bool _8 = (_4 != _7);
     if (_8) {
         float _10 = -1.0;
-        sign = _10;
+        sign_ = _10;
     }
     int _11 = component;
     bool _13 = (_11 == 0);
     if (_13) {
-        float _14 = sign;
+        float _14 = sign_;
         vec3 _17 = vec3(_14, 0.0, 0.0);
         return _17;
     }
     int _18 = component;
     bool _20 = (_18 == 1);
     if (_20) {
-        float _22 = sign;
+        float _22 = sign_;
         vec3 _24 = vec3(0.0, _22, 0.0);
         return _24;
     }
-    float _27 = sign;
+    float _27 = sign_;
     vec3 _28 = vec3(0.0, 0.0, _27);
     return _28;
 }
@@ -72019,7 +72019,7 @@ float SampleField(vec3 world) {
     bool found;
     int level;
     int level_limit;
-    bool and;
+    bool and_;
 
     int _2 = (4 - 1);
     float _3 = distanceFieldVolumes[_2].maxDistance;
@@ -72045,16 +72045,16 @@ float SampleField(vec3 world) {
         }
         bool _12 = found;
         bool _13 = !_12;
-        and = _13;
-        bool _14 = and;
+        and_ = _13;
+        bool _14 = and_;
         if (_14) {
             int _15 = level;
             DistanceFieldVolume _16 = distanceFieldVolumes[_15];
             vec3 _17 = world;
             bool _18 = Contains(_16, _17);
-            and = _18;
+            and_ = _18;
         }
-        bool _19 = and;
+        bool _19 = and_;
         if (_19) {
             int _20 = level;
             DistanceFieldVolume _21 = distanceFieldVolumes[_20];
@@ -72074,7 +72074,7 @@ vec3 GradientField(vec3 world) {
     bool found;
     int level;
     int level_limit;
-    bool and;
+    bool and_;
     float dx;
     float dy;
     float dz;
@@ -72104,16 +72104,16 @@ vec3 GradientField(vec3 world) {
         }
         bool _14 = found;
         bool _15 = !_14;
-        and = _15;
-        bool _16 = and;
+        and_ = _15;
+        bool _16 = and_;
         if (_16) {
             int _17 = level;
             DistanceFieldVolume _18 = distanceFieldVolumes[_17];
             vec3 _19 = world;
             bool _20 = Contains(_18, _19);
-            and = _20;
+            and_ = _20;
         }
-        bool _21 = and;
+        bool _21 = and_;
         if (_21) {
             int _23 = level;
             float _24 = distanceFieldVolumes[_23].inverseCellSize;
@@ -72171,10 +72171,10 @@ DistanceFieldHit TraceField(vec3 origin, vec3 direction, float maxDistance1, int
     float travelled;
     DistanceFieldHit result;
     bool done;
-    int step;
+    int step_;
     int step_limit;
     vec3 position;
-    float distance;
+    float distance_;
 
     vec3 _0 = direction;
     vec3 _1 = SafeNormalize(_0);
@@ -72185,7 +72185,7 @@ DistanceFieldHit TraceField(vec3 origin, vec3 direction, float maxDistance1, int
     DistanceFieldHit _7 = DistanceFieldHit(false, _4, _5, 0);
     result = _7;
     done = false;
-    step = 0;
+    step_ = 0;
     int _10 = maxSteps1;
     int _12 = (_10 - 1);
     step_limit = _12;
@@ -72194,11 +72194,11 @@ DistanceFieldHit TraceField(vec3 origin, vec3 direction, float maxDistance1, int
         if (_loop2_first) {
             _loop2_first = false;
         } else {
-            int _56 = step;
+            int _56 = step_;
             int _58 = (_56 + 1);
-            step = _58;
+            step_ = _58;
         }
-        int _13 = step;
+        int _13 = step_;
         int _14 = step_limit;
         bool _15 = (_13 <= _14);
         if (!(_15)) {
@@ -72216,11 +72216,11 @@ DistanceFieldHit TraceField(vec3 origin, vec3 direction, float maxDistance1, int
             position = _23;
             vec3 _24 = position;
             float _25 = SampleField(_24);
-            distance = _25;
-            int _26 = step;
+            distance_ = _25;
+            int _26 = step_;
             int _28 = (_26 + 1);
             result.steps = _28;
-            float _29 = distance;
+            float _29 = distance_;
             float _30 = threshold;
             bool _31 = (_29 < _30);
             if (_31) {
@@ -72235,7 +72235,7 @@ DistanceFieldHit TraceField(vec3 origin, vec3 direction, float maxDistance1, int
             bool _37 = !_36;
             if (_37) {
                 float _38 = travelled;
-                float _39 = distance;
+                float _39 = distance_;
                 float _40 = stepScale1;
                 float _41 = (_39 * _40);
                 float _43 = max(_41, 0.0001);
@@ -72986,7 +72986,7 @@ vec4 ScreenColour(vec3 origin, vec3 direction) {
     float slope;
     float inverseFrom;
     float shellA;
-    float step;
+    float step_;
     vec3 startNdc;
     int startX;
     int startY;
@@ -73064,7 +73064,7 @@ vec4 ScreenColour(vec3 origin, vec3 direction) {
     int _62 = screenSteps;
     float _63 = float(_62);
     float _64 = (_61 / _63);
-    step = _64;
+    step_ = _64;
     vec3 _65 = fromClip.xyz;
     float _66 = inverseFrom;
     vec3 _67 = vec3(_66);
@@ -73119,7 +73119,7 @@ vec4 ScreenColour(vec3 origin, vec3 direction) {
         int _104 = i;
         float _105 = float(_104);
         float _107 = (_105 + 0.5);
-        float _108 = step;
+        float _108 = step_;
         float _109 = (_107 * _108);
         vec3 _110 = vec3(_109);
         vec3 _111 = (_103 * _110);
@@ -74005,7 +74005,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -74998,7 +74998,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -75387,7 +75387,7 @@ void Main(uvec3 thread) {
     vec4 g;
     vec4 b;
     float total;
-    int step;
+    int step_;
     int step_limit;
     int dx;
     int dy;
@@ -75463,35 +75463,35 @@ void Main(uvec3 thread) {
     vec4 _81 = texelFetch(historyL1B, _80.xy, _80.z);
     b = _81;
     total = 1.0;
-    step = 0;
+    step_ = 0;
     step_limit = 3;
     bool _loop0_first = true;
     while (true) {
         if (_loop0_first) {
             _loop0_first = false;
         } else {
-            int _200 = step;
+            int _200 = step_;
             int _202 = (_200 + 1);
-            step = _202;
+            step_ = _202;
         }
-        int _85 = step;
+        int _85 = step_;
         int _86 = step_limit;
         bool _87 = (_85 <= _86);
         if (!(_87)) {
             break;
         }
-        int _88 = step;
+        int _88 = step_;
         bool _90 = (_88 == 0);
         int _92 = -1;
-        int _93 = step;
+        int _93 = step_;
         bool _95 = (_93 == 1);
         int _98 = _95 ? 1 : 0;
         int _99 = _90 ? _92 : _98;
         dx = _99;
-        int _100 = step;
+        int _100 = step_;
         bool _102 = (_100 == 2);
         int _104 = -1;
-        int _105 = step;
+        int _105 = step_;
         bool _107 = (_105 == 3);
         int _110 = _107 ? 1 : 0;
         int _111 = _102 ? _104 : _110;
@@ -75918,7 +75918,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -76435,7 +76435,7 @@ void Main(uvec3 group, uint lane) {
     vec3 radiance;
     vec3 weighted;
     int stride;
-    int step;
+    int step_;
     int step_limit;
 
     uint _0 = group.x;
@@ -76478,7 +76478,7 @@ void Main(uvec3 group, uint lane) {
     int _50 = int(_49);
     index = _50;
     int _51 = index;
-    int _53 = (_51 % 8);
+    int _53 = (_51 - 8 * (_51 / 8));
     tx = _53;
     int _54 = index;
     int _56 = (_54 / 8);
@@ -76537,18 +76537,18 @@ void Main(uvec3 group, uint lane) {
     partialL11[_102] = _108;
     int _111 = (64 / 2);
     stride = _111;
-    step = 0;
+    step_ = 0;
     step_limit = 5;
     bool _loop0_first = true;
     while (true) {
         if (_loop0_first) {
             _loop0_first = false;
         } else {
-            int _151 = step;
+            int _151 = step_;
             int _153 = (_151 + 1);
-            step = _153;
+            step_ = _153;
         }
-        int _114 = step;
+        int _114 = step_;
         int _115 = step_limit;
         bool _116 = (_114 <= _115);
         if (!(_116)) {
@@ -76925,7 +76925,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -77727,13 +77727,13 @@ IrradianceProbe Read(texture3D l0, texture3D l1r, texture3D l1g, texture3D l1b, 
 }
 
 vec3 Radiance(IrradianceProbe probe, vec3 direction) {
-    vec3 constant;
+    vec3 constant_;
     vec3 linear;
 
     vec3 _0 = probe.l00;
     vec3 _2 = vec3(0.282095);
     vec3 _3 = (_0 * _2);
-    constant = _3;
+    constant_ = _3;
     vec3 _4 = probe.l1m1;
     float _5 = direction.y;
     vec3 _6 = vec3(_5);
@@ -77749,7 +77749,7 @@ vec3 Radiance(IrradianceProbe probe, vec3 direction) {
     vec3 _16 = (_13 * _15);
     vec3 _17 = (_12 + _16);
     linear = _17;
-    vec3 _18 = constant;
+    vec3 _18 = constant_;
     vec3 _19 = linear;
     vec3 _21 = vec3(0.488603);
     vec3 _22 = (_19 * _21);
@@ -77787,35 +77787,35 @@ vec3 Bias(IrradianceFieldVolume volume, vec4 entry, vec3 normal, vec3 view) {
 
 vec3 Direction(int axis) {
     int component;
-    float sign;
+    float sign_;
 
     int _0 = axis;
     int _2 = (_0 / 2);
     component = _2;
-    sign = 1.0;
+    sign_ = 1.0;
     int _4 = axis;
     int _5 = component;
     int _7 = (_5 * 2);
     bool _8 = (_4 != _7);
     if (_8) {
         float _10 = -1.0;
-        sign = _10;
+        sign_ = _10;
     }
     int _11 = component;
     bool _13 = (_11 == 0);
     if (_13) {
-        float _14 = sign;
+        float _14 = sign_;
         vec3 _17 = vec3(_14, 0.0, 0.0);
         return _17;
     }
     int _18 = component;
     bool _20 = (_18 == 1);
     if (_20) {
-        float _22 = sign;
+        float _22 = sign_;
         vec3 _24 = vec3(0.0, _22, 0.0);
         return _24;
     }
-    float _27 = sign;
+    float _27 = sign_;
     vec3 _28 = vec3(0.0, 0.0, _27);
     return _28;
 }
@@ -78005,7 +78005,7 @@ float SampleField(vec3 world) {
     bool found;
     int level;
     int level_limit;
-    bool and;
+    bool and_;
 
     int _2 = (4 - 1);
     float _3 = distanceFieldVolumes[_2].maxDistance;
@@ -78031,16 +78031,16 @@ float SampleField(vec3 world) {
         }
         bool _12 = found;
         bool _13 = !_12;
-        and = _13;
-        bool _14 = and;
+        and_ = _13;
+        bool _14 = and_;
         if (_14) {
             int _15 = level;
             DistanceFieldVolume _16 = distanceFieldVolumes[_15];
             vec3 _17 = world;
             bool _18 = Contains(_16, _17);
-            and = _18;
+            and_ = _18;
         }
-        bool _19 = and;
+        bool _19 = and_;
         if (_19) {
             int _20 = level;
             DistanceFieldVolume _21 = distanceFieldVolumes[_20];
@@ -78060,7 +78060,7 @@ vec3 GradientField(vec3 world) {
     bool found;
     int level;
     int level_limit;
-    bool and;
+    bool and_;
     float dx;
     float dy;
     float dz;
@@ -78090,16 +78090,16 @@ vec3 GradientField(vec3 world) {
         }
         bool _14 = found;
         bool _15 = !_14;
-        and = _15;
-        bool _16 = and;
+        and_ = _15;
+        bool _16 = and_;
         if (_16) {
             int _17 = level;
             DistanceFieldVolume _18 = distanceFieldVolumes[_17];
             vec3 _19 = world;
             bool _20 = Contains(_18, _19);
-            and = _20;
+            and_ = _20;
         }
-        bool _21 = and;
+        bool _21 = and_;
         if (_21) {
             int _23 = level;
             float _24 = distanceFieldVolumes[_23].inverseCellSize;
@@ -78157,10 +78157,10 @@ DistanceFieldHit TraceField(vec3 origin, vec3 direction, float maxDistance1, int
     float travelled;
     DistanceFieldHit result;
     bool done;
-    int step;
+    int step_;
     int step_limit;
     vec3 position;
-    float distance;
+    float distance_;
 
     vec3 _0 = direction;
     vec3 _1 = SafeNormalize(_0);
@@ -78171,7 +78171,7 @@ DistanceFieldHit TraceField(vec3 origin, vec3 direction, float maxDistance1, int
     DistanceFieldHit _7 = DistanceFieldHit(false, _4, _5, 0);
     result = _7;
     done = false;
-    step = 0;
+    step_ = 0;
     int _10 = maxSteps1;
     int _12 = (_10 - 1);
     step_limit = _12;
@@ -78180,11 +78180,11 @@ DistanceFieldHit TraceField(vec3 origin, vec3 direction, float maxDistance1, int
         if (_loop2_first) {
             _loop2_first = false;
         } else {
-            int _56 = step;
+            int _56 = step_;
             int _58 = (_56 + 1);
-            step = _58;
+            step_ = _58;
         }
-        int _13 = step;
+        int _13 = step_;
         int _14 = step_limit;
         bool _15 = (_13 <= _14);
         if (!(_15)) {
@@ -78202,11 +78202,11 @@ DistanceFieldHit TraceField(vec3 origin, vec3 direction, float maxDistance1, int
             position = _23;
             vec3 _24 = position;
             float _25 = SampleField(_24);
-            distance = _25;
-            int _26 = step;
+            distance_ = _25;
+            int _26 = step_;
             int _28 = (_26 + 1);
             result.steps = _28;
-            float _29 = distance;
+            float _29 = distance_;
             float _30 = threshold;
             bool _31 = (_29 < _30);
             if (_31) {
@@ -78221,7 +78221,7 @@ DistanceFieldHit TraceField(vec3 origin, vec3 direction, float maxDistance1, int
             bool _37 = !_36;
             if (_37) {
                 float _38 = travelled;
-                float _39 = distance;
+                float _39 = distance_;
                 float _40 = stepScale1;
                 float _41 = (_39 * _40);
                 float _43 = max(_41, 0.0001);
@@ -79001,7 +79001,7 @@ ivec2 ScreenMarch(vec3 origin, vec3 direction) {
     float slope;
     float inverseFrom;
     float shellA;
-    float step;
+    float step_;
     vec3 startNdc;
     int startX;
     int startY;
@@ -79066,7 +79066,7 @@ ivec2 ScreenMarch(vec3 origin, vec3 direction) {
     int _45 = screenSteps;
     float _46 = float(_45);
     float _47 = (_44 / _46);
-    step = _47;
+    step_ = _47;
     vec3 _48 = fromClip.xyz;
     float _49 = inverseFrom;
     vec3 _50 = vec3(_49);
@@ -79121,7 +79121,7 @@ ivec2 ScreenMarch(vec3 origin, vec3 direction) {
         int _87 = i;
         float _88 = float(_87);
         float _90 = (_88 + 0.5);
-        float _91 = step;
+        float _91 = step_;
         float _92 = (_90 * _91);
         vec3 _93 = vec3(_92);
         vec3 _94 = (_86 * _93);
@@ -79907,7 +79907,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -80434,35 +80434,35 @@ float Sample(DistanceFieldVolume volume, texture3D field, sampler s, vec3 world)
 
 vec3 Direction(int axis) {
     int component;
-    float sign;
+    float sign_;
 
     int _0 = axis;
     int _2 = (_0 / 2);
     component = _2;
-    sign = 1.0;
+    sign_ = 1.0;
     int _4 = axis;
     int _5 = component;
     int _7 = (_5 * 2);
     bool _8 = (_4 != _7);
     if (_8) {
         float _10 = -1.0;
-        sign = _10;
+        sign_ = _10;
     }
     int _11 = component;
     bool _13 = (_11 == 0);
     if (_13) {
-        float _14 = sign;
+        float _14 = sign_;
         vec3 _17 = vec3(_14, 0.0, 0.0);
         return _17;
     }
     int _18 = component;
     bool _20 = (_18 == 1);
     if (_20) {
-        float _22 = sign;
+        float _22 = sign_;
         vec3 _24 = vec3(0.0, _22, 0.0);
         return _24;
     }
-    float _27 = sign;
+    float _27 = sign_;
     vec3 _28 = vec3(0.0, 0.0, _27);
     return _28;
 }
@@ -80818,7 +80818,7 @@ float SampleField(vec3 world) {
     bool found;
     int level;
     int level_limit;
-    bool and;
+    bool and_;
 
     int _2 = (4 - 1);
     float _3 = distanceFieldVolumes[_2].maxDistance;
@@ -80844,16 +80844,16 @@ float SampleField(vec3 world) {
         }
         bool _12 = found;
         bool _13 = !_12;
-        and = _13;
-        bool _14 = and;
+        and_ = _13;
+        bool _14 = and_;
         if (_14) {
             int _15 = level;
             DistanceFieldVolume _16 = distanceFieldVolumes[_15];
             vec3 _17 = world;
             bool _18 = Contains(_16, _17);
-            and = _18;
+            and_ = _18;
         }
-        bool _19 = and;
+        bool _19 = and_;
         if (_19) {
             int _20 = level;
             DistanceFieldVolume _21 = distanceFieldVolumes[_20];
@@ -80873,7 +80873,7 @@ vec3 GradientField(vec3 world) {
     bool found;
     int level;
     int level_limit;
-    bool and;
+    bool and_;
     float dx;
     float dy;
     float dz;
@@ -80903,16 +80903,16 @@ vec3 GradientField(vec3 world) {
         }
         bool _14 = found;
         bool _15 = !_14;
-        and = _15;
-        bool _16 = and;
+        and_ = _15;
+        bool _16 = and_;
         if (_16) {
             int _17 = level;
             DistanceFieldVolume _18 = distanceFieldVolumes[_17];
             vec3 _19 = world;
             bool _20 = Contains(_18, _19);
-            and = _20;
+            and_ = _20;
         }
-        bool _21 = and;
+        bool _21 = and_;
         if (_21) {
             int _23 = level;
             float _24 = distanceFieldVolumes[_23].inverseCellSize;
@@ -80970,10 +80970,10 @@ DistanceFieldHit TraceField(vec3 origin, vec3 direction, float maxDistance1, int
     float travelled;
     DistanceFieldHit result;
     bool done;
-    int step;
+    int step_;
     int step_limit;
     vec3 position;
-    float distance;
+    float distance_;
 
     vec3 _0 = direction;
     vec3 _1 = SafeNormalize(_0);
@@ -80984,7 +80984,7 @@ DistanceFieldHit TraceField(vec3 origin, vec3 direction, float maxDistance1, int
     DistanceFieldHit _7 = DistanceFieldHit(false, _4, _5, 0);
     result = _7;
     done = false;
-    step = 0;
+    step_ = 0;
     int _10 = maxSteps1;
     int _12 = (_10 - 1);
     step_limit = _12;
@@ -80993,11 +80993,11 @@ DistanceFieldHit TraceField(vec3 origin, vec3 direction, float maxDistance1, int
         if (_loop3_first) {
             _loop3_first = false;
         } else {
-            int _56 = step;
+            int _56 = step_;
             int _58 = (_56 + 1);
-            step = _58;
+            step_ = _58;
         }
-        int _13 = step;
+        int _13 = step_;
         int _14 = step_limit;
         bool _15 = (_13 <= _14);
         if (!(_15)) {
@@ -81015,11 +81015,11 @@ DistanceFieldHit TraceField(vec3 origin, vec3 direction, float maxDistance1, int
             position = _23;
             vec3 _24 = position;
             float _25 = SampleField(_24);
-            distance = _25;
-            int _26 = step;
+            distance_ = _25;
+            int _26 = step_;
             int _28 = (_26 + 1);
             result.steps = _28;
-            float _29 = distance;
+            float _29 = distance_;
             float _30 = threshold;
             bool _31 = (_29 < _30);
             if (_31) {
@@ -81034,7 +81034,7 @@ DistanceFieldHit TraceField(vec3 origin, vec3 direction, float maxDistance1, int
             bool _37 = !_36;
             if (_37) {
                 float _38 = travelled;
-                float _39 = distance;
+                float _39 = distance_;
                 float _40 = stepScale1;
                 float _41 = (_39 * _40);
                 float _43 = max(_41, 0.0001);
@@ -81775,7 +81775,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -82278,35 +82278,35 @@ float Sample(DistanceFieldVolume volume, texture3D field, sampler s, vec3 world)
 
 vec3 Direction(int axis) {
     int component;
-    float sign;
+    float sign_;
 
     int _0 = axis;
     int _2 = (_0 / 2);
     component = _2;
-    sign = 1.0;
+    sign_ = 1.0;
     int _4 = axis;
     int _5 = component;
     int _7 = (_5 * 2);
     bool _8 = (_4 != _7);
     if (_8) {
         float _10 = -1.0;
-        sign = _10;
+        sign_ = _10;
     }
     int _11 = component;
     bool _13 = (_11 == 0);
     if (_13) {
-        float _14 = sign;
+        float _14 = sign_;
         vec3 _17 = vec3(_14, 0.0, 0.0);
         return _17;
     }
     int _18 = component;
     bool _20 = (_18 == 1);
     if (_20) {
-        float _22 = sign;
+        float _22 = sign_;
         vec3 _24 = vec3(0.0, _22, 0.0);
         return _24;
     }
-    float _27 = sign;
+    float _27 = sign_;
     vec3 _28 = vec3(0.0, 0.0, _27);
     return _28;
 }
@@ -82479,7 +82479,7 @@ float SampleField(vec3 world) {
     bool found;
     int level;
     int level_limit;
-    bool and;
+    bool and_;
 
     int _2 = (4 - 1);
     float _3 = distanceFieldVolumes[_2].maxDistance;
@@ -82505,16 +82505,16 @@ float SampleField(vec3 world) {
         }
         bool _12 = found;
         bool _13 = !_12;
-        and = _13;
-        bool _14 = and;
+        and_ = _13;
+        bool _14 = and_;
         if (_14) {
             int _15 = level;
             DistanceFieldVolume _16 = distanceFieldVolumes[_15];
             vec3 _17 = world;
             bool _18 = Contains(_16, _17);
-            and = _18;
+            and_ = _18;
         }
-        bool _19 = and;
+        bool _19 = and_;
         if (_19) {
             int _20 = level;
             DistanceFieldVolume _21 = distanceFieldVolumes[_20];
@@ -82534,10 +82534,10 @@ DistanceFieldHit TraceField(vec3 origin, vec3 direction, float maxDistance1, int
     float travelled;
     DistanceFieldHit result;
     bool done;
-    int step;
+    int step_;
     int step_limit;
     vec3 position;
-    float distance;
+    float distance_;
 
     vec3 _0 = direction;
     vec3 _1 = SafeNormalize(_0);
@@ -82548,7 +82548,7 @@ DistanceFieldHit TraceField(vec3 origin, vec3 direction, float maxDistance1, int
     DistanceFieldHit _7 = DistanceFieldHit(false, _4, _5, 0);
     result = _7;
     done = false;
-    step = 0;
+    step_ = 0;
     int _10 = maxSteps1;
     int _12 = (_10 - 1);
     step_limit = _12;
@@ -82557,11 +82557,11 @@ DistanceFieldHit TraceField(vec3 origin, vec3 direction, float maxDistance1, int
         if (_loop1_first) {
             _loop1_first = false;
         } else {
-            int _56 = step;
+            int _56 = step_;
             int _58 = (_56 + 1);
-            step = _58;
+            step_ = _58;
         }
-        int _13 = step;
+        int _13 = step_;
         int _14 = step_limit;
         bool _15 = (_13 <= _14);
         if (!(_15)) {
@@ -82579,11 +82579,11 @@ DistanceFieldHit TraceField(vec3 origin, vec3 direction, float maxDistance1, int
             position = _23;
             vec3 _24 = position;
             float _25 = SampleField(_24);
-            distance = _25;
-            int _26 = step;
+            distance_ = _25;
+            int _26 = step_;
             int _28 = (_26 + 1);
             result.steps = _28;
-            float _29 = distance;
+            float _29 = distance_;
             float _30 = threshold;
             bool _31 = (_29 < _30);
             if (_31) {
@@ -82598,7 +82598,7 @@ DistanceFieldHit TraceField(vec3 origin, vec3 direction, float maxDistance1, int
             bool _37 = !_36;
             if (_37) {
                 float _38 = travelled;
-                float _39 = distance;
+                float _39 = distance_;
                 float _40 = stepScale1;
                 float _41 = (_39 * _40);
                 float _43 = max(_41, 0.0001);
@@ -83041,7 +83041,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -83725,7 +83725,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -84437,7 +84437,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -85229,7 +85229,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -85615,7 +85615,7 @@ layout(location = 3) in float in_fade;  // stream
 layout(location = 0) out vec4 out_result;  // SV_Target
 
 vec3 SafeNormalize(vec3 v);
-vec4 Foliage_Fragment(vec4 fragment);
+vec4 Foliage_Fragment(vec4 fragment_);
 float Foliage_Stipple(vec2 pixel);
 bool Foliage_Cutout(float alpha, vec2 pixel);
 
@@ -85641,7 +85641,7 @@ vec3 SafeNormalize(vec3 v) {
     return _14;
 }
 
-vec4 Foliage_Fragment(vec4 fragment) {
+vec4 Foliage_Fragment(vec4 fragment_) {
     vec4 sampled;
     float shade;
     vec3 normal;
@@ -85651,7 +85651,7 @@ vec4 Foliage_Fragment(vec4 fragment) {
     vec4 _3 = texture(sampler2D(albedoMap, albedoSampler), _2);
     sampled = _3;
     float _4 = sampled.w;
-    vec2 _5 = fragment.xy;
+    vec2 _5 = fragment_.xy;
     bool _6 = Foliage_Cutout(_4, _5);
     if (_6) {
         discard;
@@ -85693,29 +85693,29 @@ float Foliage_Stipple(vec2 pixel) {
 }
 
 bool Foliage_Cutout(float alpha, vec2 pixel) {
-    bool or;
-    bool and;
+    bool or_;
+    bool and_;
 
     float _0 = alpha;
     float _1 = alphaCutoff;
     bool _2 = (_0 < _1);
-    or = _2;
-    bool _3 = or;
+    or_ = _2;
+    bool _3 = or_;
     bool _4 = !_3;
     if (_4) {
-        and = true;
-        bool _6 = and;
+        and_ = true;
+        bool _6 = and_;
         if (_6) {
             vec2 _7 = pixel;
             float _8 = Foliage_Stipple(_7);
             float _9 = in_fade;
             bool _10 = (_8 >= _9);
-            and = _10;
+            and_ = _10;
         }
-        bool _11 = and;
-        or = _11;
+        bool _11 = and_;
+        or_ = _11;
     }
-    bool _12 = or;
+    bool _12 = or_;
     return _12;
 }
 
@@ -86017,7 +86017,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -86823,7 +86823,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -87210,11 +87210,11 @@ layout(location = 5) in float in_fade;  // stream
 
 layout(location = 0) out vec4 out_result;  // SV_Target
 
-vec4 FoliageVelocity_Fragment(vec4 fragment);
+vec4 FoliageVelocity_Fragment(vec4 fragment_);
 float FoliageVelocity_Stipple(vec2 pixel);
 bool FoliageVelocity_Cutout(float alpha, vec2 pixel);
 
-vec4 FoliageVelocity_Fragment(vec4 fragment) {
+vec4 FoliageVelocity_Fragment(vec4 fragment_) {
     vec2 here;
     vec2 there;
     vec2 motion;
@@ -87222,7 +87222,7 @@ vec4 FoliageVelocity_Fragment(vec4 fragment) {
     vec2 _3 = in_uv;
     vec4 _4 = texture(sampler2D(albedoMap, albedoSampler), _3);
     float _0 = _4.w;
-    vec2 _5 = fragment.xy;
+    vec2 _5 = fragment_.xy;
     bool _6 = FoliageVelocity_Cutout(_0, _5);
     if (_6) {
         discard;
@@ -87265,29 +87265,29 @@ float FoliageVelocity_Stipple(vec2 pixel) {
 }
 
 bool FoliageVelocity_Cutout(float alpha, vec2 pixel) {
-    bool or;
-    bool and;
+    bool or_;
+    bool and_;
 
     float _0 = alpha;
     float _1 = alphaCutoff;
     bool _2 = (_0 < _1);
-    or = _2;
-    bool _3 = or;
+    or_ = _2;
+    bool _3 = or_;
     bool _4 = !_3;
     if (_4) {
-        and = true;
-        bool _6 = and;
+        and_ = true;
+        bool _6 = and_;
         if (_6) {
             vec2 _7 = pixel;
             float _8 = FoliageVelocity_Stipple(_7);
             float _9 = in_fade;
             bool _10 = (_8 >= _9);
-            and = _10;
+            and_ = _10;
         }
-        bool _11 = and;
-        or = _11;
+        bool _11 = and_;
+        or_ = _11;
     }
-    bool _12 = or;
+    bool _12 = or_;
     return _12;
 }
 
@@ -87589,7 +87589,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -88393,7 +88393,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -88809,7 +88809,7 @@ int Containing(ShadowCascade cascades1[4], vec3 offset);
 float Sample(texture2D map, sampler s, ShadowCascade cascades1[4], int index, vec3 offset, float NdotL, vec2 texel, float constantBias, float slopeBias);
 float Edge(ShadowCascade cascades1[4], int index, vec3 offset);
 float Term(texture2D map, sampler s, ShadowCascade cascades1[4], vec3 positionWS, vec3 n, float NdotL, float viewDepth, vec2 texel, float constantBias, float slopeBias, float fadeRange);
-TerrainTargets FoliageLit_Fragment(vec4 fragment);
+TerrainTargets FoliageLit_Fragment(vec4 fragment_);
 float FoliageLit_Stipple(vec2 pixel);
 bool FoliageLit_Cutout(float alpha, vec2 pixel);
 
@@ -89134,7 +89134,7 @@ float DepthOf(vec3 positionVS) {
 
 vec4 Tile(int index) {
     int _0 = index;
-    int _2 = (_0 % 2);
+    int _2 = (_0 - 2 * (_0 / 2));
     float _3 = float(_2);
     float _5 = (_3 * 0.5);
     int _6 = index;
@@ -89425,7 +89425,7 @@ float Term(texture2D map, sampler s, ShadowCascade cascades1[4], vec3 positionWS
     return _74;
 }
 
-TerrainTargets FoliageLit_Fragment(vec4 fragment) {
+TerrainTargets FoliageLit_Fragment(vec4 fragment_) {
     vec4 sampled;
     vec3 albedo;
     vec3 n;
@@ -89442,7 +89442,7 @@ TerrainTargets FoliageLit_Fragment(vec4 fragment) {
     vec4 _3 = texture(sampler2D(albedoMap, albedoSampler), _2);
     sampled = _3;
     float _4 = sampled.w;
-    vec2 _5 = fragment.xy;
+    vec2 _5 = fragment_.xy;
     bool _6 = FoliageLit_Cutout(_4, _5);
     if (_6) {
         discard;
@@ -89532,29 +89532,29 @@ float FoliageLit_Stipple(vec2 pixel) {
 }
 
 bool FoliageLit_Cutout(float alpha, vec2 pixel) {
-    bool or;
-    bool and;
+    bool or_;
+    bool and_;
 
     float _0 = alpha;
     float _1 = alphaCutoff;
     bool _2 = (_0 < _1);
-    or = _2;
-    bool _3 = or;
+    or_ = _2;
+    bool _3 = or_;
     bool _4 = !_3;
     if (_4) {
-        and = true;
-        bool _6 = and;
+        and_ = true;
+        bool _6 = and_;
         if (_6) {
             vec2 _7 = pixel;
             float _8 = FoliageLit_Stipple(_7);
             float _9 = in_fade;
             bool _10 = (_8 >= _9);
-            and = _10;
+            and_ = _10;
         }
-        bool _11 = and;
-        or = _11;
+        bool _11 = and_;
+        or_ = _11;
     }
-    bool _12 = or;
+    bool _12 = or_;
     return _12;
 }
 
@@ -89858,7 +89858,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -90277,7 +90277,7 @@ vec2 NdcToUv(vec3 ndc) {
 }
 
 bool Outside(vec4 plane, vec3 center, float radius) {
-    float distance;
+    float distance_;
     float slack;
 
     vec3 _0 = plane.xyz;
@@ -90285,7 +90285,7 @@ bool Outside(vec4 plane, vec3 center, float radius) {
     float _2 = dot(_0, _1);
     float _3 = plane.w;
     float _4 = (_2 + _3);
-    distance = _4;
+    distance_ = _4;
     float _6 = radius;
     vec3 _7 = center;
     vec3 _8 = abs(_7);
@@ -90298,7 +90298,7 @@ bool Outside(vec4 plane, vec3 center, float radius) {
     float _15 = (_12 + _14);
     float _16 = (4.7683716E-07 * _15);
     slack = _16;
-    float _17 = distance;
+    float _17 = distance_;
     float _18 = radius;
     float _19 = -_18;
     float _20 = slack;
@@ -90500,8 +90500,8 @@ void Main(uvec3 id) {
 int LevelOf(FoliageCullBatch batch, vec3 center, float radius) {
     FoliageCullView view;
     vec3 offset;
-    float distance;
-    bool and;
+    float distance_;
+    bool and_;
     int plane;
     int plane_limit;
     bool and_1;
@@ -90517,8 +90517,8 @@ int LevelOf(FoliageCullBatch batch, vec3 center, float radius) {
     vec3 _6 = offset;
     float _7 = dot(_5, _6);
     float _8 = sqrt(_7);
-    distance = _8;
-    float _9 = distance;
+    distance_ = _8;
+    float _9 = distance_;
     float _10 = radius;
     float _11 = (_9 - _10);
     float _12 = batch.endCullDistance;
@@ -90529,16 +90529,16 @@ int LevelOf(FoliageCullBatch batch, vec3 center, float radius) {
     }
     float _16 = batch.densityScale;
     bool _18 = (_16 < 1.0);
-    and = _18;
-    bool _19 = and;
+    and_ = _18;
+    bool _19 = and_;
     if (_19) {
         vec3 _20 = center;
         float _21 = batch.densityScale;
         bool _22 = Keep(_20, _21);
         bool _23 = !_22;
-        and = _23;
+        and_ = _23;
     }
-    bool _24 = and;
+    bool _24 = and_;
     if (_24) {
         int _26 = -1;
         return _26;
@@ -90586,7 +90586,7 @@ int LevelOf(FoliageCullBatch batch, vec3 center, float radius) {
     level = 0;
     uint _51 = batch.levelCount;
     bool _53 = (_51 > 1u);
-    float _54 = distance;
+    float _54 = distance_;
     float _55 = batch.lod0;
     bool _56 = (_54 >= _55);
     bool _57 = (_53 && _56);
@@ -90595,7 +90595,7 @@ int LevelOf(FoliageCullBatch batch, vec3 center, float radius) {
     }
     uint _59 = batch.levelCount;
     bool _61 = (_59 > 2u);
-    float _62 = distance;
+    float _62 = distance_;
     float _63 = batch.lod1;
     bool _64 = (_62 >= _63);
     bool _65 = (_61 && _64);
@@ -90604,7 +90604,7 @@ int LevelOf(FoliageCullBatch batch, vec3 center, float radius) {
     }
     uint _67 = batch.levelCount;
     bool _69 = (_67 > 3u);
-    float _70 = distance;
+    float _70 = distance_;
     float _71 = batch.lod2;
     bool _72 = (_70 >= _71);
     bool _73 = (_69 && _72);
@@ -90860,7 +90860,7 @@ bool Occluded(vec3 center, float radius) {
 FoliageCullParameters ParametersOf(FoliageCullBatch batch, vec3 center, float radius) {
     FoliageCullView view;
     vec3 offset;
-    float distance;
+    float distance_;
     float end;
     float start;
     FoliageCullParameters result;
@@ -90875,7 +90875,7 @@ FoliageCullParameters ParametersOf(FoliageCullBatch batch, vec3 center, float ra
     vec3 _6 = offset;
     float _7 = dot(_5, _6);
     float _8 = sqrt(_7);
-    distance = _8;
+    distance_ = _8;
     float _9 = batch.endCullDistance;
     end = _9;
     float _10 = batch.startCullDistance;
@@ -90893,7 +90893,7 @@ FoliageCullParameters ParametersOf(FoliageCullBatch batch, vec3 center, float ra
     bool _24 = (_22 > _23);
     if (_24) {
         float _25 = end;
-        float _26 = distance;
+        float _26 = distance_;
         float _27 = (_25 - _26);
         float _28 = end;
         float _29 = start;
@@ -91204,7 +91204,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -91759,7 +91759,7 @@ vec4 Grass_BladeVertex(vec3 position, vec3 normal, vec2 texcoord, int instance) 
 }
 
 float Grass_Fade(vec3 world) {
-    float distance;
+    float distance_;
     float band;
 
     bool _1 = !true;
@@ -91770,14 +91770,14 @@ float Grass_Fade(vec3 world) {
     vec3 _4 = viewPosition;
     vec3 _5 = (_3 - _4);
     float _6 = length(_5);
-    distance = _6;
+    distance_ = _6;
     float _7 = fadeRange.y;
     float _8 = fadeRange.x;
     float _9 = (_7 - _8);
     float _11 = max(_9, 0.0001);
     band = _11;
     float _12 = fadeRange.y;
-    float _13 = distance;
+    float _13 = distance_;
     float _14 = (_12 - _13);
     float _15 = band;
     float _16 = (_14 / _15);
@@ -92083,7 +92083,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -92466,7 +92466,7 @@ layout(location = 3) in float in_fade;  // stream
 layout(location = 0) out vec4 out_result;  // SV_Target
 
 vec3 SafeNormalize(vec3 v);
-vec4 Grass_Fragment(vec4 fragment);
+vec4 Grass_Fragment(vec4 fragment_);
 float Grass_Stipple(vec2 pixel);
 bool Grass_Cutout(float alpha, vec2 pixel);
 
@@ -92492,7 +92492,7 @@ vec3 SafeNormalize(vec3 v) {
     return _14;
 }
 
-vec4 Grass_Fragment(vec4 fragment) {
+vec4 Grass_Fragment(vec4 fragment_) {
     vec4 sampled;
     float shade;
     vec3 normal;
@@ -92502,7 +92502,7 @@ vec4 Grass_Fragment(vec4 fragment) {
     vec4 _3 = texture(sampler2D(albedoMap, albedoSampler), _2);
     sampled = _3;
     float _4 = sampled.w;
-    vec2 _5 = fragment.xy;
+    vec2 _5 = fragment_.xy;
     bool _6 = Grass_Cutout(_4, _5);
     if (_6) {
         discard;
@@ -92547,29 +92547,29 @@ float Grass_Stipple(vec2 pixel) {
 }
 
 bool Grass_Cutout(float alpha, vec2 pixel) {
-    bool or;
-    bool and;
+    bool or_;
+    bool and_;
 
     float _0 = alpha;
     float _1 = alphaCutoff;
     bool _2 = (_0 < _1);
-    or = _2;
-    bool _3 = or;
+    or_ = _2;
+    bool _3 = or_;
     bool _4 = !_3;
     if (_4) {
-        and = true;
-        bool _6 = and;
+        and_ = true;
+        bool _6 = and_;
         if (_6) {
             vec2 _7 = pixel;
             float _8 = Grass_Stipple(_7);
             float _9 = in_fade;
             bool _10 = (_8 >= _9);
-            and = _10;
+            and_ = _10;
         }
-        bool _11 = and;
-        or = _11;
+        bool _11 = and_;
+        or_ = _11;
     }
-    bool _12 = or;
+    bool _12 = or_;
     return _12;
 }
 
@@ -92871,7 +92871,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -93468,7 +93468,7 @@ vec4 GrassVelocity_BladeVertex(vec3 position, vec3 normal, vec2 texcoord, int in
 }
 
 float GrassVelocity_Fade(vec3 world) {
-    float distance;
+    float distance_;
     float band;
 
     bool _1 = !true;
@@ -93479,14 +93479,14 @@ float GrassVelocity_Fade(vec3 world) {
     vec3 _4 = viewPosition;
     vec3 _5 = (_3 - _4);
     float _6 = length(_5);
-    distance = _6;
+    distance_ = _6;
     float _7 = fadeRange.y;
     float _8 = fadeRange.x;
     float _9 = (_7 - _8);
     float _11 = max(_9, 0.0001);
     band = _11;
     float _12 = fadeRange.y;
-    float _13 = distance;
+    float _13 = distance_;
     float _14 = (_12 - _13);
     float _15 = band;
     float _16 = (_14 / _15);
@@ -93792,7 +93792,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -94176,11 +94176,11 @@ layout(location = 5) in float in_fade;  // stream
 
 layout(location = 0) out vec4 out_result;  // SV_Target
 
-vec4 GrassVelocity_Fragment(vec4 fragment);
+vec4 GrassVelocity_Fragment(vec4 fragment_);
 float GrassVelocity_Stipple(vec2 pixel);
 bool GrassVelocity_Cutout(float alpha, vec2 pixel);
 
-vec4 GrassVelocity_Fragment(vec4 fragment) {
+vec4 GrassVelocity_Fragment(vec4 fragment_) {
     vec2 here;
     vec2 there;
     vec2 motion;
@@ -94188,7 +94188,7 @@ vec4 GrassVelocity_Fragment(vec4 fragment) {
     vec2 _3 = in_uv;
     vec4 _4 = texture(sampler2D(albedoMap, albedoSampler), _3);
     float _0 = _4.w;
-    vec2 _5 = fragment.xy;
+    vec2 _5 = fragment_.xy;
     bool _6 = GrassVelocity_Cutout(_0, _5);
     if (_6) {
         discard;
@@ -94231,29 +94231,29 @@ float GrassVelocity_Stipple(vec2 pixel) {
 }
 
 bool GrassVelocity_Cutout(float alpha, vec2 pixel) {
-    bool or;
-    bool and;
+    bool or_;
+    bool and_;
 
     float _0 = alpha;
     float _1 = alphaCutoff;
     bool _2 = (_0 < _1);
-    or = _2;
-    bool _3 = or;
+    or_ = _2;
+    bool _3 = or_;
     bool _4 = !_3;
     if (_4) {
-        and = true;
-        bool _6 = and;
+        and_ = true;
+        bool _6 = and_;
         if (_6) {
             vec2 _7 = pixel;
             float _8 = GrassVelocity_Stipple(_7);
             float _9 = in_fade;
             bool _10 = (_8 >= _9);
-            and = _10;
+            and_ = _10;
         }
-        bool _11 = and;
-        or = _11;
+        bool _11 = and_;
+        or_ = _11;
     }
-    bool _12 = or;
+    bool _12 = or_;
     return _12;
 }
 
@@ -94555,7 +94555,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -95137,7 +95137,7 @@ vec4 GrassLit_BladeVertex(vec3 position, vec3 normal, vec2 texcoord, int instanc
 }
 
 float GrassLit_Fade(vec3 world) {
-    float distance;
+    float distance_;
     float band;
 
     bool _1 = !true;
@@ -95148,14 +95148,14 @@ float GrassLit_Fade(vec3 world) {
     vec3 _4 = viewPosition;
     vec3 _5 = (_3 - _4);
     float _6 = length(_5);
-    distance = _6;
+    distance_ = _6;
     float _7 = fadeRange.y;
     float _8 = fadeRange.x;
     float _9 = (_7 - _8);
     float _11 = max(_9, 0.0001);
     band = _11;
     float _12 = fadeRange.y;
-    float _13 = distance;
+    float _13 = distance_;
     float _14 = (_12 - _13);
     float _15 = band;
     float _16 = (_14 / _15);
@@ -95461,7 +95461,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -95874,7 +95874,7 @@ int Containing(ShadowCascade cascades1[4], vec3 offset);
 float Sample(texture2D map, sampler s, ShadowCascade cascades1[4], int index, vec3 offset, float NdotL, vec2 texel, float constantBias, float slopeBias);
 float Edge(ShadowCascade cascades1[4], int index, vec3 offset);
 float Term(texture2D map, sampler s, ShadowCascade cascades1[4], vec3 positionWS, vec3 n, float NdotL, float viewDepth, vec2 texel, float constantBias, float slopeBias, float fadeRange1);
-TerrainTargets GrassLit_Fragment(vec4 fragment);
+TerrainTargets GrassLit_Fragment(vec4 fragment_);
 float GrassLit_Stipple(vec2 pixel);
 bool GrassLit_Cutout(float alpha, vec2 pixel);
 
@@ -96199,7 +96199,7 @@ float DepthOf(vec3 positionVS) {
 
 vec4 Tile(int index) {
     int _0 = index;
-    int _2 = (_0 % 2);
+    int _2 = (_0 - 2 * (_0 / 2));
     float _3 = float(_2);
     float _5 = (_3 * 0.5);
     int _6 = index;
@@ -96490,7 +96490,7 @@ float Term(texture2D map, sampler s, ShadowCascade cascades1[4], vec3 positionWS
     return _74;
 }
 
-TerrainTargets GrassLit_Fragment(vec4 fragment) {
+TerrainTargets GrassLit_Fragment(vec4 fragment_) {
     vec4 sampled;
     float shade;
     vec3 albedo;
@@ -96508,7 +96508,7 @@ TerrainTargets GrassLit_Fragment(vec4 fragment) {
     vec4 _3 = texture(sampler2D(albedoMap, albedoSampler), _2);
     sampled = _3;
     float _4 = sampled.w;
-    vec2 _5 = fragment.xy;
+    vec2 _5 = fragment_.xy;
     bool _6 = GrassLit_Cutout(_4, _5);
     if (_6) {
         discard;
@@ -96603,29 +96603,29 @@ float GrassLit_Stipple(vec2 pixel) {
 }
 
 bool GrassLit_Cutout(float alpha, vec2 pixel) {
-    bool or;
-    bool and;
+    bool or_;
+    bool and_;
 
     float _0 = alpha;
     float _1 = alphaCutoff;
     bool _2 = (_0 < _1);
-    or = _2;
-    bool _3 = or;
+    or_ = _2;
+    bool _3 = or_;
     bool _4 = !_3;
     if (_4) {
-        and = true;
-        bool _6 = and;
+        and_ = true;
+        bool _6 = and_;
         if (_6) {
             vec2 _7 = pixel;
             float _8 = GrassLit_Stipple(_7);
             float _9 = in_fade;
             bool _10 = (_8 >= _9);
-            and = _10;
+            and_ = _10;
         }
-        bool _11 = and;
-        or = _11;
+        bool _11 = and_;
+        or_ = _11;
     }
-    bool _12 = or;
+    bool _12 = or_;
     return _12;
 }
 
@@ -96928,7 +96928,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -97674,7 +97674,7 @@ void Main(uvec3 id) {
     GrassCell cell;
     int index;
     uint hash;
-    float step;
+    float step_;
     float reach;
     float originX;
     float originZ;
@@ -97732,10 +97732,10 @@ void Main(uvec3 id) {
     int _29 = gridSide;
     float _30 = float(_29);
     float _31 = (_28 / _30);
-    step = _31;
+    step_ = _31;
     float _32 = jitter;
     float _33 = clamp(_32, float(0.0), float(1.0));
-    float _34 = step;
+    float _34 = step_;
     float _35 = (_33 * _34);
     float _37 = (_35 * 0.5);
     reach = _37;
@@ -97767,7 +97767,7 @@ void Main(uvec3 id) {
     int _65 = slotX;
     float _66 = float(_65);
     float _68 = (_66 + 0.5);
-    float _69 = step;
+    float _69 = step_;
     float _70 = (_68 * _69);
     float _71 = (_64 + _70);
     float _72 = jitterX;
@@ -97777,7 +97777,7 @@ void Main(uvec3 id) {
     int _75 = slotZ;
     float _76 = float(_75);
     float _78 = (_76 + 0.5);
-    float _79 = step;
+    float _79 = step_;
     float _80 = (_78 * _79);
     float _81 = (_74 + _80);
     float _82 = jitterZ;
@@ -98375,7 +98375,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -98755,7 +98755,7 @@ layout(location = 1) out vec3 out_toEye;  // stream
 layout(location = 2) out float out_tint;  // stream
 
 vec3 SafeNormalize(vec3 v);
-vec4 Vertex(int vertex, int instance);
+vec4 Vertex(int vertex_, int instance);
 
 vec3 SafeNormalize(vec3 v) {
     float lengthSquared;
@@ -98779,7 +98779,7 @@ vec3 SafeNormalize(vec3 v) {
     return _14;
 }
 
-vec4 Vertex(int vertex, int instance) {
+vec4 Vertex(int vertex_, int instance) {
     InstanceTransform record;
     vec2 corner;
     vec3 centre;
@@ -98793,12 +98793,12 @@ vec4 Vertex(int vertex, int instance) {
     int _0 = instance;
     InstanceTransform _1 = instances[_0];
     record = _1;
-    int _2 = vertex;
-    int _4 = (_2 % 2);
+    int _2 = vertex_;
+    int _4 = (_2 - 2 * (_2 / 2));
     float _5 = float(_4);
     float _7 = (_5 * 2.0);
     float _9 = (_7 - 1.0);
-    int _10 = vertex;
+    int _10 = vertex_;
     int _12 = (_10 / 2);
     float _13 = float(_12);
     float _15 = (_13 * 2.0);
@@ -99167,7 +99167,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -100133,7 +100133,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -100821,7 +100821,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -101507,7 +101507,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -101962,7 +101962,7 @@ void Dilate(ivec2 coord) {
     int dx_limit;
     ivec2 at;
     vec4 texel;
-    int distance;
+    int distance_;
 
     ivec2 _1 = coord;
     vec4 _2 = imageLoad(target, _1);
@@ -102056,17 +102056,17 @@ void Dilate(ivec2 coord) {
             int _57 = dy;
             int _58 = (_56 * _57);
             int _59 = (_55 + _58);
-            distance = _59;
+            distance_ = _59;
             bool _60 = found;
             bool _61 = !_60;
-            int _62 = distance;
+            int _62 = distance_;
             int _63 = bestDistance;
             bool _64 = (_62 < _63);
             bool _65 = (_61 || _64);
             if (_65) {
                 vec3 _66 = texel.xyz;
                 best = _66;
-                int _67 = distance;
+                int _67 = distance_;
                 bestDistance = _67;
                 found = true;
             }
@@ -102379,7 +102379,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -102775,11 +102775,11 @@ layout(location = 2) out vec2 out_sampleCoord;  // stream
 
 vec3 SafeNormalize(vec3 v);
 vec4 ObjectToClip(mat4 worldViewProjection, vec3 position);
-vec4 Terrain_Vertex(int vertex, int instance);
-vec4 Terrain_PatchVertex(int vertex, int instance);
+vec4 Terrain_Vertex(int vertex_, int instance);
+vec4 Terrain_PatchVertex(int vertex_, int instance);
 vec2 Terrain_AtlasUv(vec2 sample_);
 float Terrain_Height(vec2 sample_, float level);
-vec3 Terrain_Normal(vec2 sample_, float step, float level);
+vec3 Terrain_Normal(vec2 sample_, float step_, float level);
 
 vec3 SafeNormalize(vec3 v) {
     float lengthSquared;
@@ -102811,14 +102811,14 @@ vec4 ObjectToClip(mat4 worldViewProjection, vec3 position) {
     return _4;
 }
 
-vec4 Terrain_Vertex(int vertex, int instance) {
-    int _0 = vertex;
+vec4 Terrain_Vertex(int vertex_, int instance) {
+    int _0 = vertex_;
     int _1 = instance;
     vec4 _2 = Terrain_PatchVertex(_0, _1);
     return _2;
 }
 
-vec4 Terrain_PatchVertex(int vertex, int instance) {
+vec4 Terrain_PatchVertex(int vertex_, int instance) {
     TerrainNode node;
     int side;
     int gridX;
@@ -102832,18 +102832,18 @@ vec4 Terrain_PatchVertex(int vertex, int instance) {
     node = _1;
     int _4 = (32 + 1);
     side = _4;
-    int _5 = vertex;
+    int _5 = vertex_;
     int _6 = side;
-    int _7 = (_5 % _6);
+    int _7 = (_5 - _6 * (_5 / _6));
     gridX = _7;
-    int _8 = vertex;
+    int _8 = vertex_;
     int _9 = side;
     int _10 = (_8 / _9);
     gridZ = _10;
     int _11 = gridX;
     float _12 = float(_11);
     int _13 = gridX;
-    int _15 = (_13 % 2);
+    int _15 = (_13 - 2 * (_13 / 2));
     float _16 = float(_15);
     float _17 = node.morph;
     float _18 = (_16 * _17);
@@ -102851,7 +102851,7 @@ vec4 Terrain_PatchVertex(int vertex, int instance) {
     int _20 = gridZ;
     float _21 = float(_20);
     int _22 = gridZ;
-    int _24 = (_22 % 2);
+    int _24 = (_22 - 2 * (_22 / 2));
     float _25 = float(_24);
     float _26 = node.morph;
     float _27 = (_25 * _26);
@@ -102942,7 +102942,7 @@ float Terrain_Height(vec2 sample_, float level) {
     return _10;
 }
 
-vec3 Terrain_Normal(vec2 sample_, float step, float level) {
+vec3 Terrain_Normal(vec2 sample_, float step_, float level) {
     float span;
     float left;
     float right;
@@ -102950,7 +102950,7 @@ vec3 Terrain_Normal(vec2 sample_, float step, float level) {
     float up;
     float run;
 
-    float _0 = step;
+    float _0 = step_;
     float _2 = max(_0, 1.0);
     span = _2;
     vec2 _3 = sample_;
@@ -103297,7 +103297,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -103972,7 +103972,7 @@ float Terrain_Weight(int layer) {
     vec4 _20 = textureGrad(sampler2D(weightMaps[nonuniformEXT(_7)], weightSampler), _11, _15, _19);
     texel = _20;
     int _21 = layer;
-    int _23 = (_21 % 4);
+    int _23 = (_21 - 4 * (_21 / 4));
     channel = _23;
     int _24 = channel;
     bool _26 = (_24 == 0);
@@ -104294,7 +104294,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -104690,11 +104690,11 @@ vec3 out_normalWS;  // stream, unread
 
 vec3 SafeNormalize(vec3 v);
 vec4 ObjectToClip(mat4 worldViewProjection, vec3 position);
-vec4 TerrainCaster_Vertex(int vertex, int instance);
-vec4 TerrainCaster_PatchVertex(int vertex, int instance);
+vec4 TerrainCaster_Vertex(int vertex_, int instance);
+vec4 TerrainCaster_PatchVertex(int vertex_, int instance);
 vec2 TerrainCaster_AtlasUv(vec2 sample_);
 float TerrainCaster_Height(vec2 sample_, float level);
-vec3 TerrainCaster_Normal(vec2 sample_, float step, float level);
+vec3 TerrainCaster_Normal(vec2 sample_, float step_, float level);
 
 vec3 SafeNormalize(vec3 v) {
     float lengthSquared;
@@ -104726,14 +104726,14 @@ vec4 ObjectToClip(mat4 worldViewProjection, vec3 position) {
     return _4;
 }
 
-vec4 TerrainCaster_Vertex(int vertex, int instance) {
-    int _0 = vertex;
+vec4 TerrainCaster_Vertex(int vertex_, int instance) {
+    int _0 = vertex_;
     int _1 = instance;
     vec4 _2 = TerrainCaster_PatchVertex(_0, _1);
     return _2;
 }
 
-vec4 TerrainCaster_PatchVertex(int vertex, int instance) {
+vec4 TerrainCaster_PatchVertex(int vertex_, int instance) {
     TerrainNode node;
     int side;
     int gridX;
@@ -104747,18 +104747,18 @@ vec4 TerrainCaster_PatchVertex(int vertex, int instance) {
     node = _1;
     int _4 = (32 + 1);
     side = _4;
-    int _5 = vertex;
+    int _5 = vertex_;
     int _6 = side;
-    int _7 = (_5 % _6);
+    int _7 = (_5 - _6 * (_5 / _6));
     gridX = _7;
-    int _8 = vertex;
+    int _8 = vertex_;
     int _9 = side;
     int _10 = (_8 / _9);
     gridZ = _10;
     int _11 = gridX;
     float _12 = float(_11);
     int _13 = gridX;
-    int _15 = (_13 % 2);
+    int _15 = (_13 - 2 * (_13 / 2));
     float _16 = float(_15);
     float _17 = node.morph;
     float _18 = (_16 * _17);
@@ -104766,7 +104766,7 @@ vec4 TerrainCaster_PatchVertex(int vertex, int instance) {
     int _20 = gridZ;
     float _21 = float(_20);
     int _22 = gridZ;
-    int _24 = (_22 % 2);
+    int _24 = (_22 - 2 * (_22 / 2));
     float _25 = float(_24);
     float _26 = node.morph;
     float _27 = (_25 * _26);
@@ -104857,7 +104857,7 @@ float TerrainCaster_Height(vec2 sample_, float level) {
     return _10;
 }
 
-vec3 TerrainCaster_Normal(vec2 sample_, float step, float level) {
+vec3 TerrainCaster_Normal(vec2 sample_, float step_, float level) {
     float span;
     float left;
     float right;
@@ -104865,7 +104865,7 @@ vec3 TerrainCaster_Normal(vec2 sample_, float step, float level) {
     float up;
     float run;
 
-    float _0 = step;
+    float _0 = step_;
     float _2 = max(_0, 1.0);
     span = _2;
     vec2 _3 = sample_;
@@ -105211,7 +105211,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -105957,7 +105957,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -106356,11 +106356,11 @@ vec3 out_normalWS;  // stream, unread
 
 vec3 SafeNormalize(vec3 v);
 vec4 ObjectToClip(mat4 worldViewProjection, vec3 position);
-vec4 TerrainVelocity_Vertex(int vertex, int instance);
-vec4 TerrainVelocity_PatchVertex(int vertex, int instance);
+vec4 TerrainVelocity_Vertex(int vertex_, int instance);
+vec4 TerrainVelocity_PatchVertex(int vertex_, int instance);
 vec2 TerrainVelocity_AtlasUv(vec2 sample_);
 float TerrainVelocity_Height(vec2 sample_, float level);
-vec3 TerrainVelocity_Normal(vec2 sample_, float step, float level);
+vec3 TerrainVelocity_Normal(vec2 sample_, float step_, float level);
 
 vec3 SafeNormalize(vec3 v) {
     float lengthSquared;
@@ -106392,10 +106392,10 @@ vec4 ObjectToClip(mat4 worldViewProjection, vec3 position) {
     return _4;
 }
 
-vec4 TerrainVelocity_Vertex(int vertex, int instance) {
+vec4 TerrainVelocity_Vertex(int vertex_, int instance) {
     vec4 clip;
 
-    int _0 = vertex;
+    int _0 = vertex_;
     int _1 = instance;
     vec4 _2 = TerrainVelocity_PatchVertex(_0, _1);
     clip = _2;
@@ -106410,7 +106410,7 @@ vec4 TerrainVelocity_Vertex(int vertex, int instance) {
     return _9;
 }
 
-vec4 TerrainVelocity_PatchVertex(int vertex, int instance) {
+vec4 TerrainVelocity_PatchVertex(int vertex_, int instance) {
     TerrainNode node;
     int side;
     int gridX;
@@ -106424,18 +106424,18 @@ vec4 TerrainVelocity_PatchVertex(int vertex, int instance) {
     node = _1;
     int _4 = (32 + 1);
     side = _4;
-    int _5 = vertex;
+    int _5 = vertex_;
     int _6 = side;
-    int _7 = (_5 % _6);
+    int _7 = (_5 - _6 * (_5 / _6));
     gridX = _7;
-    int _8 = vertex;
+    int _8 = vertex_;
     int _9 = side;
     int _10 = (_8 / _9);
     gridZ = _10;
     int _11 = gridX;
     float _12 = float(_11);
     int _13 = gridX;
-    int _15 = (_13 % 2);
+    int _15 = (_13 - 2 * (_13 / 2));
     float _16 = float(_15);
     float _17 = node.morph;
     float _18 = (_16 * _17);
@@ -106443,7 +106443,7 @@ vec4 TerrainVelocity_PatchVertex(int vertex, int instance) {
     int _20 = gridZ;
     float _21 = float(_20);
     int _22 = gridZ;
-    int _24 = (_22 % 2);
+    int _24 = (_22 - 2 * (_22 / 2));
     float _25 = float(_24);
     float _26 = node.morph;
     float _27 = (_25 * _26);
@@ -106534,7 +106534,7 @@ float TerrainVelocity_Height(vec2 sample_, float level) {
     return _10;
 }
 
-vec3 TerrainVelocity_Normal(vec2 sample_, float step, float level) {
+vec3 TerrainVelocity_Normal(vec2 sample_, float step_, float level) {
     float span;
     float left;
     float right;
@@ -106542,7 +106542,7 @@ vec3 TerrainVelocity_Normal(vec2 sample_, float step, float level) {
     float up;
     float run;
 
-    float _0 = step;
+    float _0 = step_;
     float _2 = max(_0, 1.0);
     span = _2;
     vec2 _3 = sample_;
@@ -106888,7 +106888,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -107668,7 +107668,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -108089,11 +108089,11 @@ layout(location = 2) out vec2 out_sampleCoord;  // stream
 
 vec3 SafeNormalize(vec3 v);
 vec4 ObjectToClip(mat4 worldViewProjection, vec3 position);
-vec4 TerrainLit_Vertex(int vertex, int instance);
-vec4 TerrainLit_PatchVertex(int vertex, int instance);
+vec4 TerrainLit_Vertex(int vertex_, int instance);
+vec4 TerrainLit_PatchVertex(int vertex_, int instance);
 vec2 TerrainLit_AtlasUv(vec2 sample_);
 float TerrainLit_Height(vec2 sample_, float level);
-vec3 TerrainLit_Normal(vec2 sample_, float step, float level);
+vec3 TerrainLit_Normal(vec2 sample_, float step_, float level);
 
 vec3 SafeNormalize(vec3 v) {
     float lengthSquared;
@@ -108125,14 +108125,14 @@ vec4 ObjectToClip(mat4 worldViewProjection, vec3 position) {
     return _4;
 }
 
-vec4 TerrainLit_Vertex(int vertex, int instance) {
-    int _0 = vertex;
+vec4 TerrainLit_Vertex(int vertex_, int instance) {
+    int _0 = vertex_;
     int _1 = instance;
     vec4 _2 = TerrainLit_PatchVertex(_0, _1);
     return _2;
 }
 
-vec4 TerrainLit_PatchVertex(int vertex, int instance) {
+vec4 TerrainLit_PatchVertex(int vertex_, int instance) {
     TerrainNode node;
     int side;
     int gridX;
@@ -108146,18 +108146,18 @@ vec4 TerrainLit_PatchVertex(int vertex, int instance) {
     node = _1;
     int _4 = (32 + 1);
     side = _4;
-    int _5 = vertex;
+    int _5 = vertex_;
     int _6 = side;
-    int _7 = (_5 % _6);
+    int _7 = (_5 - _6 * (_5 / _6));
     gridX = _7;
-    int _8 = vertex;
+    int _8 = vertex_;
     int _9 = side;
     int _10 = (_8 / _9);
     gridZ = _10;
     int _11 = gridX;
     float _12 = float(_11);
     int _13 = gridX;
-    int _15 = (_13 % 2);
+    int _15 = (_13 - 2 * (_13 / 2));
     float _16 = float(_15);
     float _17 = node.morph;
     float _18 = (_16 * _17);
@@ -108165,7 +108165,7 @@ vec4 TerrainLit_PatchVertex(int vertex, int instance) {
     int _20 = gridZ;
     float _21 = float(_20);
     int _22 = gridZ;
-    int _24 = (_22 % 2);
+    int _24 = (_22 - 2 * (_22 / 2));
     float _25 = float(_24);
     float _26 = node.morph;
     float _27 = (_25 * _26);
@@ -108256,7 +108256,7 @@ float TerrainLit_Height(vec2 sample_, float level) {
     return _10;
 }
 
-vec3 TerrainLit_Normal(vec2 sample_, float step, float level) {
+vec3 TerrainLit_Normal(vec2 sample_, float step_, float level) {
     float span;
     float left;
     float right;
@@ -108264,7 +108264,7 @@ vec3 TerrainLit_Normal(vec2 sample_, float step, float level) {
     float up;
     float run;
 
-    float _0 = step;
+    float _0 = step_;
     float _2 = max(_0, 1.0);
     span = _2;
     vec2 _3 = sample_;
@@ -108611,7 +108611,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -109039,7 +109039,7 @@ vec2 NdcToUv(vec3 ndc);
 vec3 ClosestOnSegment(vec3 start, vec3 finish, vec3 ray);
 vec3 ClosestOnSphere(vec3 center, float radius, vec3 ray);
 vec3 ClosestOnRect(RectLight rect, vec3 position, vec3 ray);
-float Widen(float alpha, float radius, float distance);
+float Widen(float alpha, float radius, float distance_);
 float FrontFacing(vec3 normal, vec3 toSurface);
 vec3 Diffuse(vec3 irradiance, vec3 diffuseColor, float occlusion);
 vec3 IrradianceSh9(vec3 n, ShCoefficients sh);
@@ -109270,11 +109270,11 @@ vec3 ClosestOnRect(RectLight rect, vec3 position, vec3 ray) {
     return _50;
 }
 
-float Widen(float alpha, float radius, float distance) {
+float Widen(float alpha, float radius, float distance_) {
     float halfAngle;
 
     float _0 = radius;
-    float _1 = distance;
+    float _1 = distance_;
     float _3 = max(_1, 0.0001);
     float _4 = (_0 / _3);
     float _5 = clamp(_4, float(0.0), float(1.0));
@@ -109618,7 +109618,7 @@ LightSample Rect(PunctualLight light, vec3 surfacePosition, float alpha, vec3 re
 LightSample Resolve(PunctualLight light, vec3 surfacePosition, float alpha, vec3 reflected) {
     LightSample sample_;
     float cone;
-    float distance;
+    float distance_;
     float halfAngle;
 
     float _0 = light.kind;
@@ -109674,9 +109674,9 @@ LightSample Resolve(PunctualLight light, vec3 surfacePosition, float alpha, vec3
     vec3 _40 = surfacePosition;
     vec3 _41 = (_39 - _40);
     float _42 = length(_41);
-    distance = _42;
+    distance_ = _42;
     float _43 = light.radius;
-    float _44 = distance;
+    float _44 = distance_;
     float _46 = max(_44, 0.0001);
     float _47 = (_43 / _46);
     float _48 = clamp(_47, float(0.0), float(1.0));
@@ -109921,7 +109921,7 @@ int Of(vec3 positionVS, vec2 tanHalfFov1, float near, float far) {
 
 vec4 Tile(int index) {
     int _0 = index;
-    int _2 = (_0 % 2);
+    int _2 = (_0 - 2 * (_0 / 2));
     float _3 = float(_2);
     float _5 = (_3 * 0.5);
     int _6 = index;
@@ -110635,7 +110635,7 @@ float TerrainLit_Weight(int layer) {
     vec4 _20 = textureGrad(sampler2D(weightMaps[nonuniformEXT(_7)], weightSampler), _11, _15, _19);
     texel = _20;
     int _21 = layer;
-    int _23 = (_21 % 4);
+    int _23 = (_21 - 4 * (_21 / 4));
     channel = _23;
     int _24 = channel;
     bool _26 = (_24 == 0);
@@ -110958,7 +110958,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -111643,7 +111643,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -112022,7 +112022,7 @@ vec4 Fragment();
 vec4 Tap(vec2 offset, float weight);
 
 vec4 Fragment() {
-    vec2 step;
+    vec2 step_;
     vec4 total;
 
     vec2 _0 = texelSize;
@@ -112031,21 +112031,21 @@ vec4 Fragment() {
     float _3 = radiusScale;
     vec2 _4 = vec2(_3);
     vec2 _5 = (_2 * _4);
-    step = _5;
+    step_ = _5;
     vec2 _8 = in_uv;
     vec4 _9 = texture(sampler2D(source, sourceSampler), _8);
     vec4 _11 = vec4(0.22702703);
     vec4 _12 = (_9 * _11);
     total = _12;
     vec4 _13 = total;
-    vec2 _14 = step;
+    vec2 _14 = step_;
     vec2 _16 = vec2(1.3846154);
     vec2 _17 = (_14 * _16);
     vec4 _19 = Tap(_17, 0.31621623);
     vec4 _20 = (_13 + _19);
     total = _20;
     vec4 _21 = total;
-    vec2 _22 = step;
+    vec2 _22 = step_;
     vec2 _24 = vec2(3.2307692);
     vec2 _25 = (_22 * _24);
     vec4 _27 = Tap(_25, 0.07027027);
@@ -112054,7 +112054,7 @@ vec4 Fragment() {
     bool _31 = (2 >= 3);
     if (_31) {
         vec4 _32 = total;
-        vec2 _33 = step;
+        vec2 _33 = step_;
         vec2 _35 = vec2(5.1764708);
         vec2 _36 = (_33 * _35);
         vec4 _38 = Tap(_36, 0.010294118);
@@ -112390,7 +112390,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -113076,7 +113076,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -113935,7 +113935,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -114627,7 +114627,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -115034,7 +115034,7 @@ float PixelWidth(float value) {
 
 vec4 Fragment() {
     vec3 sampled;
-    float distance;
+    float distance_;
     float scale;
     float pixelDistance;
     float glyph;
@@ -115051,7 +115051,7 @@ vec4 Fragment() {
     float _10 = (_8 - 0.5);
     float _11 = weight;
     float _12 = (_10 + _11);
-    distance = _12;
+    distance_ = _12;
     float _13 = distanceRange;
     float _14 = in_uv.x;
     float _15 = PixelWidth(_14);
@@ -115060,7 +115060,7 @@ vec4 Fragment() {
     float _19 = max(_17, 0.0001);
     float _20 = (_13 / _19);
     scale = _20;
-    float _21 = distance;
+    float _21 = distance_;
     float _22 = scale;
     float _23 = (_21 * _22);
     pixelDistance = _23;
@@ -115401,7 +115401,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -116088,7 +116088,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -116507,7 +116507,7 @@ float Coverage(float signedDistance) {
 }
 
 vec4 Fragment() {
-    float distance;
+    float distance_;
     float coverage;
     vec4 result;
 
@@ -116521,8 +116521,8 @@ vec4 Fragment() {
     vec2 _9 = (_6 * _8);
     float _10 = CornerRadius();
     float _11 = BoxDistance(_5, _9, _10);
-    distance = _11;
-    float _12 = distance;
+    distance_ = _11;
+    float _12 = distance_;
     float _13 = Coverage(_12);
     coverage = _13;
     vec4 _15 = fillColor;
@@ -116912,7 +116912,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -117603,7 +117603,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -118306,7 +118306,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -118698,7 +118698,7 @@ layout(location = 10) in float in_age;
 vec3 SafeNormalize(vec3 v);
 vec4 Vertex(vec2 corner, vec3 center, vec3 velocity, vec3 sizeRotation, vec4 particleColor, float age);
 ParticleBasis Basis(vec3 velocity);
-vec2 Rotate(vec2 offset, float radians);
+vec2 Rotate(vec2 offset, float radians_);
 void SetFlipbook(vec2 corner, float age);
 vec2 Cell(vec2 cellUv, float frame);
 
@@ -118824,14 +118824,14 @@ ParticleBasis Basis(vec3 velocity) {
     return _32;
 }
 
-vec2 Rotate(vec2 offset, float radians) {
+vec2 Rotate(vec2 offset, float radians_) {
     float c;
     float s;
 
-    float _0 = radians;
+    float _0 = radians_;
     float _1 = cos(_0);
     c = _1;
-    float _2 = radians;
+    float _2 = radians_;
     float _3 = sin(_2);
     s = _3;
     float _4 = offset.x;
@@ -119220,7 +119220,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -119928,7 +119928,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -120631,7 +120631,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -121317,7 +121317,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -121699,7 +121699,7 @@ layout(location = 5) in float in_distance;
 layout(location = 6) in float in_width;
 
 vec3 SafeNormalize(vec3 v);
-vec4 Vertex(vec3 point, vec3 nextPoint, float side, float distance, float width);
+vec4 Vertex(vec3 point, vec3 nextPoint, float side, float distance_, float width);
 
 vec3 SafeNormalize(vec3 v) {
     float lengthSquared;
@@ -121723,7 +121723,7 @@ vec3 SafeNormalize(vec3 v) {
     return _14;
 }
 
-vec4 Vertex(vec3 point, vec3 nextPoint, float side, float distance, float width) {
+vec4 Vertex(vec3 point, vec3 nextPoint, float side, float distance_, float width) {
     vec3 along;
     vec3 toCamera;
     vec3 across;
@@ -121749,7 +121749,7 @@ vec4 Vertex(vec3 point, vec3 nextPoint, float side, float distance, float width)
     float _12 = width;
     halfWidth = _12;
     float _13 = halfWidth;
-    float _15 = distance;
+    float _15 = distance_;
     float _16 = clamp(_15, float(0.0), float(1.0));
     float _17 = (1.0 - _16);
     float _18 = (_13 * _17);
@@ -121767,11 +121767,11 @@ vec4 Vertex(vec3 point, vec3 nextPoint, float side, float distance, float width)
     float _29 = (_27 * 0.5);
     float _31 = (_29 + 0.5);
     v = _31;
-    float _33 = distance;
+    float _33 = distance_;
     float _34 = clamp(_33, float(0.0), float(1.0));
     float _35 = v;
     vec2 _36 = vec2(_34, _35);
-    float _37 = distance;
+    float _37 = distance_;
     float _38 = clamp(_37, float(0.0), float(1.0));
     float _39 = tiling;
     float _40 = (_38 * _39);
@@ -121781,7 +121781,7 @@ vec4 Vertex(vec3 point, vec3 nextPoint, float side, float distance, float width)
     out_uv = _43;
     vec4 _44 = startColor;
     vec4 _45 = endColor;
-    float _46 = distance;
+    float _46 = distance_;
     float _47 = clamp(_46, float(0.0), float(1.0));
     vec4 _48 = vec4(_47);
     vec4 _49 = mix(_44, _45, _48);
@@ -122091,7 +122091,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -122783,7 +122783,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -123536,7 +123536,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -124279,7 +124279,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -124967,7 +124967,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -125679,7 +125679,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -126789,7 +126789,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -127189,7 +127189,7 @@ vec4 Position(int vertexIndex) {
     float y;
 
     int _0 = vertexIndex;
-    int _2 = (_0 % 2);
+    int _2 = (_0 - 2 * (_0 / 2));
     float _3 = float(_2);
     float _5 = (_3 * 4.0);
     float _7 = (_5 - 1.0);
@@ -127525,7 +127525,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -128055,7 +128055,7 @@ float Injected(ivec2 coord) {
     float reach;
     float dx;
     float dz;
-    float distance;
+    float distance_;
     float t;
     float falloff;
 
@@ -128108,8 +128108,8 @@ float Injected(ivec2 coord) {
         float _30 = (_28 * _29);
         float _31 = (_27 + _30);
         float _32 = sqrt(_31);
-        distance = _32;
-        float _33 = distance;
+        distance_ = _32;
+        float _33 = distance_;
         float _34 = reach;
         float _35 = (_33 / _34);
         float _36 = clamp(_35, float(0.0), float(1.0));
@@ -128484,7 +128484,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -129017,7 +129017,7 @@ float Injected(ivec2 coord) {
     float reach;
     float dx;
     float dz;
-    float distance;
+    float distance_;
     float t;
     float falloff;
 
@@ -129070,8 +129070,8 @@ float Injected(ivec2 coord) {
         float _30 = (_28 * _29);
         float _31 = (_27 + _30);
         float _32 = sqrt(_31);
-        distance = _32;
-        float _33 = distance;
+        distance_ = _32;
+        float _33 = distance_;
         float _34 = reach;
         float _35 = (_33 / _34);
         float _36 = clamp(_35, float(0.0), float(1.0));
@@ -129445,7 +129445,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -129858,7 +129858,7 @@ vec4 Position(int vertexIndex) {
     float y;
 
     int _0 = vertexIndex;
-    int _2 = (_0 % 2);
+    int _2 = (_0 - 2 * (_0 / 2));
     float _3 = float(_2);
     float _5 = (_3 * 4.0);
     float _7 = (_5 - 1.0);
@@ -130193,7 +130193,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -130589,8 +130589,8 @@ layout(location = 0) out vec4 out_result;  // SV_Target
 vec3 SafeNormalize(vec3 v);
 vec2 UvToNdc(vec2 uv);
 vec3 UvDepthToWorld(mat4 inverseViewProjection1, vec2 uv, float deviceDepth);
-vec3 Transmittance(WaterMedium medium, float distance);
-vec3 AmbientInScatter(WaterMedium medium, float distance, vec3 ambient);
+vec3 Transmittance(WaterMedium medium, float distance_);
+vec3 AmbientInScatter(WaterMedium medium, float distance_, vec3 ambient);
 vec4 Fragment();
 float Waterline(vec2 at);
 float PathThroughWater(vec2 at);
@@ -130653,7 +130653,7 @@ vec3 UvDepthToWorld(mat4 inverseViewProjection1, vec2 uv, float deviceDepth) {
     return _14;
 }
 
-vec3 Transmittance(WaterMedium medium, float distance) {
+vec3 Transmittance(WaterMedium medium, float distance_) {
     vec3 extinction;
 
     vec3 _0 = medium.absorption;
@@ -130662,7 +130662,7 @@ vec3 Transmittance(WaterMedium medium, float distance) {
     extinction = _2;
     vec3 _3 = extinction;
     vec3 _4 = -_3;
-    float _5 = distance;
+    float _5 = distance_;
     float _7 = max(_5, 0.0);
     vec3 _8 = vec3(_7);
     vec3 _9 = (_4 * _8);
@@ -130670,7 +130670,7 @@ vec3 Transmittance(WaterMedium medium, float distance) {
     return _10;
 }
 
-vec3 AmbientInScatter(WaterMedium medium, float distance, vec3 ambient) {
+vec3 AmbientInScatter(WaterMedium medium, float distance_, vec3 ambient) {
     vec3 extinction;
     vec3 safe;
     vec3 albedo;
@@ -130691,7 +130691,7 @@ vec3 AmbientInScatter(WaterMedium medium, float distance, vec3 ambient) {
     vec3 _11 = vec3(1.0);
     vec3 _12 = safe;
     vec3 _13 = -_12;
-    float _14 = distance;
+    float _14 = distance_;
     float _16 = max(_14, 0.0);
     vec3 _17 = vec3(_16);
     vec3 _18 = (_13 * _17);
@@ -130808,7 +130808,7 @@ float Waterline(vec2 at) {
 float PathThroughWater(vec2 at) {
     vec4 surface;
     float scene;
-    float distance;
+    float distance_;
     bool hit;
     vec3 world;
     vec3 exitWorld;
@@ -130821,7 +130821,7 @@ float PathThroughWater(vec2 at) {
     vec4 _8 = texture(sampler2D(sceneDepth, pointSampler), _7);
     float _4 = _8.x;
     scene = _4;
-    distance = 0.0;
+    distance_ = 0.0;
     hit = false;
     float _11 = scene;
     bool _13 = (_11 > 0.0);
@@ -130835,7 +130835,7 @@ float PathThroughWater(vec2 at) {
         vec3 _19 = cameraPosition;
         vec3 _20 = (_18 - _19);
         float _21 = length(_20);
-        distance = _21;
+        distance_ = _21;
         hit = true;
     }
     float _23 = surface.y;
@@ -130855,12 +130855,12 @@ float PathThroughWater(vec2 at) {
         bool _35 = hit;
         bool _36 = !_35;
         float _37 = exit;
-        float _38 = distance;
+        float _38 = distance_;
         bool _39 = (_37 < _38);
         bool _40 = (_36 || _39);
         if (_40) {
             float _41 = exit;
-            distance = _41;
+            distance_ = _41;
             hit = true;
         }
     }
@@ -130869,7 +130869,7 @@ float PathThroughWater(vec2 at) {
     if (_44) {
         return 40.0;
     }
-    float _46 = distance;
+    float _46 = distance_;
     float _48 = max(_46, 0.0);
     return _48;
 }
@@ -131287,7 +131287,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -131699,7 +131699,7 @@ vec4 Position(int vertexIndex) {
     float y;
 
     int _0 = vertexIndex;
-    int _2 = (_0 % 2);
+    int _2 = (_0 - 2 * (_0 / 2));
     float _3 = float(_2);
     float _5 = (_3 * 4.0);
     float _7 = (_5 - 1.0);
@@ -132034,7 +132034,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -132434,10 +132434,10 @@ vec2 UvToNdc(vec2 uv);
 vec3 UvDepthToWorld(mat4 inverseViewProjection1, vec2 uv, float deviceDepth);
 vec3 FresnelSchlick(vec3 f0, float VdotH);
 float Phase(float cosTheta, float g);
-vec3 Transmittance(WaterMedium medium, float distance);
-vec3 InScatter(WaterMedium medium, float distance, vec3 light, float cosTheta);
-vec3 AmbientInScatter(WaterMedium medium, float distance, vec3 ambient);
-vec3 Composite(vec3 behind, float distance, WaterMedium medium, vec3 light, float cosTheta, vec3 ambient, vec3 behindScale1);
+vec3 Transmittance(WaterMedium medium, float distance_);
+vec3 InScatter(WaterMedium medium, float distance_, vec3 light, float cosTheta);
+vec3 AmbientInScatter(WaterMedium medium, float distance_, vec3 ambient);
+vec3 Composite(vec3 behind, float distance_, WaterMedium medium, vec3 light, float cosTheta, vec3 ambient, vec3 behindScale1);
 float PathLength(float surfaceDistance, float behindDistance);
 vec4 Fragment();
 float FarPath(float surfaceDistance);
@@ -132570,7 +132570,7 @@ float Phase(float cosTheta, float g) {
     return _32;
 }
 
-vec3 Transmittance(WaterMedium medium, float distance) {
+vec3 Transmittance(WaterMedium medium, float distance_) {
     vec3 extinction;
 
     vec3 _0 = medium.absorption;
@@ -132579,7 +132579,7 @@ vec3 Transmittance(WaterMedium medium, float distance) {
     extinction = _2;
     vec3 _3 = extinction;
     vec3 _4 = -_3;
-    float _5 = distance;
+    float _5 = distance_;
     float _7 = max(_5, 0.0);
     vec3 _8 = vec3(_7);
     vec3 _9 = (_4 * _8);
@@ -132587,7 +132587,7 @@ vec3 Transmittance(WaterMedium medium, float distance) {
     return _10;
 }
 
-vec3 InScatter(WaterMedium medium, float distance, vec3 light, float cosTheta) {
+vec3 InScatter(WaterMedium medium, float distance_, vec3 light, float cosTheta) {
     vec3 extinction;
     vec3 safe;
     vec3 albedo;
@@ -132608,7 +132608,7 @@ vec3 InScatter(WaterMedium medium, float distance, vec3 light, float cosTheta) {
     vec3 _11 = vec3(1.0);
     vec3 _12 = safe;
     vec3 _13 = -_12;
-    float _14 = distance;
+    float _14 = distance_;
     float _16 = max(_14, 0.0);
     vec3 _17 = vec3(_16);
     vec3 _18 = (_13 * _17);
@@ -132628,7 +132628,7 @@ vec3 InScatter(WaterMedium medium, float distance, vec3 light, float cosTheta) {
     return _30;
 }
 
-vec3 AmbientInScatter(WaterMedium medium, float distance, vec3 ambient) {
+vec3 AmbientInScatter(WaterMedium medium, float distance_, vec3 ambient) {
     vec3 extinction;
     vec3 safe;
     vec3 albedo;
@@ -132649,7 +132649,7 @@ vec3 AmbientInScatter(WaterMedium medium, float distance, vec3 ambient) {
     vec3 _11 = vec3(1.0);
     vec3 _12 = safe;
     vec3 _13 = -_12;
-    float _14 = distance;
+    float _14 = distance_;
     float _16 = max(_14, 0.0);
     vec3 _17 = vec3(_16);
     vec3 _18 = (_13 * _17);
@@ -132664,26 +132664,26 @@ vec3 AmbientInScatter(WaterMedium medium, float distance, vec3 ambient) {
     return _25;
 }
 
-vec3 Composite(vec3 behind, float distance, WaterMedium medium, vec3 light, float cosTheta, vec3 ambient, vec3 behindScale1) {
+vec3 Composite(vec3 behind, float distance_, WaterMedium medium, vec3 light, float cosTheta, vec3 ambient, vec3 behindScale1) {
     vec3 through;
 
     vec3 _0 = behind;
     vec3 _1 = behindScale1;
     vec3 _2 = (_0 * _1);
     WaterMedium _3 = medium;
-    float _4 = distance;
+    float _4 = distance_;
     vec3 _5 = Transmittance(_3, _4);
     vec3 _6 = (_2 * _5);
     through = _6;
     vec3 _7 = through;
     WaterMedium _8 = medium;
-    float _9 = distance;
+    float _9 = distance_;
     vec3 _10 = light;
     float _11 = cosTheta;
     vec3 _12 = InScatter(_8, _9, _10, _11);
     vec3 _13 = (_7 + _12);
     WaterMedium _14 = medium;
-    float _15 = distance;
+    float _15 = distance_;
     vec3 _16 = ambient;
     vec3 _17 = AmbientInScatter(_14, _15, _16);
     vec3 _18 = (_13 + _17);
@@ -133149,7 +133149,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -133543,14 +133543,14 @@ layout(location = 3) out float out_foam;  // stream
 vec3 out_positionWS;  // stream, unread
 
 vec4 ObjectToClip(mat4 worldViewProjection, vec3 position);
-vec2 Reduce(float radians);
-vec2 SinCos(float radians);
+vec2 Reduce(float radians_);
+vec2 SinCos(float radians_);
 float SmoothStep(float edge0, float edge1, float value);
 float Attenuation(float depth, float attenuationDepth1);
 float DepthOf(vec4 sample_);
 float CoverageOf(vec4 sample_, float shore);
 WaterDisplacement Displace(vec2 position, float waterTime1, float damping);
-vec4 Vertex(int vertex, int instance);
+vec4 Vertex(int vertex_, int instance);
 vec4 Sample(vec2 ground);
 float EdgeDamping(vec2 ground);
 float Foam(float depth, float lift);
@@ -133563,17 +133563,17 @@ vec4 ObjectToClip(mat4 worldViewProjection, vec3 position) {
     return _4;
 }
 
-vec2 Reduce(float radians) {
+vec2 Reduce(float radians_) {
     float halfCycles;
     float reduced;
     bool odd;
 
-    float _0 = radians;
+    float _0 = radians_;
     float _3 = (1.0 / 3.1415927);
     float _4 = (_0 * _3);
     float _5 = round(_4);
     halfCycles = _5;
-    float _6 = radians;
+    float _6 = radians_;
     float _7 = halfCycles;
     float _9 = (_7 * 3.140625);
     float _10 = (_6 - _9);
@@ -133610,14 +133610,14 @@ vec2 Reduce(float radians) {
     return _43;
 }
 
-vec2 SinCos(float radians) {
+vec2 SinCos(float radians_) {
     vec2 reduced;
     float x;
     float square;
     float s;
     float c;
 
-    float _0 = radians;
+    float _0 = radians_;
     vec2 _1 = Reduce(_0);
     reduced = _1;
     float _2 = reduced.x;
@@ -133958,7 +133958,7 @@ WaterDisplacement Displace(vec2 position, float waterTime1, float damping) {
     return _166;
 }
 
-vec4 Vertex(int vertex, int instance) {
+vec4 Vertex(int vertex_, int instance) {
     WaterNode node;
     int side;
     int gridX;
@@ -133975,18 +133975,18 @@ vec4 Vertex(int vertex, int instance) {
     node = _1;
     int _4 = (32 + 1);
     side = _4;
-    int _5 = vertex;
+    int _5 = vertex_;
     int _6 = side;
-    int _7 = (_5 % _6);
+    int _7 = (_5 - _6 * (_5 / _6));
     gridX = _7;
-    int _8 = vertex;
+    int _8 = vertex_;
     int _9 = side;
     int _10 = (_8 / _9);
     gridZ = _10;
     int _11 = gridX;
     float _12 = float(_11);
     int _13 = gridX;
-    int _15 = (_13 % 2);
+    int _15 = (_13 - 2 * (_13 / 2));
     float _16 = float(_15);
     float _17 = node.morph;
     float _18 = (_16 * _17);
@@ -133994,7 +133994,7 @@ vec4 Vertex(int vertex, int instance) {
     int _20 = gridZ;
     float _21 = float(_20);
     int _22 = gridZ;
-    int _24 = (_22 % 2);
+    int _24 = (_22 - 2 * (_22 / 2));
     float _25 = float(_24);
     float _26 = node.morph;
     float _27 = (_25 * _26);
@@ -134426,7 +134426,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -134822,7 +134822,7 @@ layout(location = 0) out vec4 out_surface;  // SV_Target0
 layout(location = 1) out vec4 out_normal;  // SV_Target1
 
 vec3 SafeNormalize(vec3 v);
-WaterSurfaceTargets Fragment(vec4 fragment);
+WaterSurfaceTargets Fragment(vec4 fragment_);
 
 vec3 SafeNormalize(vec3 v) {
     float lengthSquared;
@@ -134846,7 +134846,7 @@ vec3 SafeNormalize(vec3 v) {
     return _14;
 }
 
-WaterSurfaceTargets Fragment(vec4 fragment) {
+WaterSurfaceTargets Fragment(vec4 fragment_) {
     WaterSurfaceTargets targets;
 
     float _0 = in_coverage;
@@ -134854,7 +134854,7 @@ WaterSurfaceTargets Fragment(vec4 fragment) {
     if (_2) {
         discard;
     }
-    float _3 = fragment.z;
+    float _3 = fragment_.z;
     float _4 = in_coverage;
     float _5 = clamp(_4, float(0.0), float(1.0));
     vec4 _8 = vec4(_3, _5, 0.0, 0.0);
@@ -135171,7 +135171,7 @@ struct GBufferTargets {
 };
 
 struct MorphEntry {
-    uint vertex;
+    uint vertex_;
     uint packed0;
     uint packed1;
     uint packed2;
@@ -135580,7 +135580,7 @@ void Main(uvec3 group, uint lane) {
     ivec2 _12 = (_9 * _11);
     uint _13 = lane;
     int _14 = int(_13);
-    int _16 = (_14 % 8);
+    int _16 = (_14 - 8 * (_14 / 8));
     uint _17 = lane;
     int _18 = int(_17);
     int _20 = (_18 / 8);

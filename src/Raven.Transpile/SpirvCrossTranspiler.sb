@@ -4,6 +4,8 @@
 module Raven.Transpile
 
 import Raven.Binding
+import Raven.IR
+import Sable.Collections
 import Sable.IO
 import Sable.Interop
 import Sable.Concurrency
@@ -121,8 +123,10 @@ public enum SpirvCrossTranspiler {
     /// to the dialect; the stage tells its varyings from its interface.
     /// Gives the source and the texture/sampler pairs combined to get it;
     /// throws SPIRV-Cross's refusal, or the loader's when there is no
-    /// library.
-    public static fn transpile(_ spirv: U8[:], _ dialect: GlslDialect, _ stage: ShaderStage) throws(SpirvCrossError) -> TranspiledShader {
+    /// library. `interpolations` says how the varyings the stage writes are
+    /// interpolated, by location: SPIR-V says it where a varying is read
+    /// alone, and GLSL ES wants both ends to.
+    public static fn transpile(_ spirv: U8[:], _ dialect: GlslDialect, _ stage: ShaderStage, _ interpolations: [U32: InterpolationMode] = [:]) throws(SpirvCrossError) -> TranspiledShader {
         if spirv.isEmpty || spirv.count % 4 != 0 {
             throw SpirvCrossError("A SPIR-V module is a whole number of 32-bit words; this is \(spirv.count) bytes.")
         }
@@ -170,8 +174,9 @@ public enum SpirvCrossTranspiler {
         // Before the compile: this rewrites the module, replacing each
         // (image, sampler) pair the code uses with one combined object.
         try check(api, context, api.buildCombined(compiler), "combine the samplers of")
-        let combined = try nameCombinedSamplers(api, context, compiler)
-        try nameVaryingsByLocation(api, context, compiler, stage)
+        var combined = try nameCombinedSamplers(api, context, compiler, dummy)
+        // Every id is below the bound, the header's fourth word.
+        try nameVaryingsByLocation(api, context, compiler, stage, words.count > 3 ? words[3] : 0, interpolations)
 
         let compiled = writing({ api.compile(compiler, $0) })
         try check(api, context, compiled.result, "compile")
@@ -179,7 +184,13 @@ public enum SpirvCrossTranspiler {
             throw SpirvCrossError("SPIRV-Cross returned no source and no error.")
         }
 
-        return TranspiledShader(source: text(compiled.value), combinedSamplers: combined)
+        // The names as they were written: the compile changes one that
+        // another declaration has.
+        combined = combined.map({ pair in
+            return (id: pair.id, sampler: CombinedSampler(name: nameOf(api, compiler, pair.id, "texture"), image: pair.sampler.image, sampler: pair.sampler.sampler))
+        })
+
+        return TranspiledShader(source: text(compiled.value), combinedSamplers: combined.map({ $0.sampler }))
     }
 
     // The options that make the output a GLSL ES program rather than a
@@ -213,8 +224,10 @@ public enum SpirvCrossTranspiler {
     // an unnamed pair is a texture nothing can bind, silently unit zero. A
     // texture with one pair takes its own name, so the GLSL identifier is
     // the one the reflection reports; one read through two samplers gives
-    // both `image_sampler`, deterministically.
-    static fn nameCombinedSamplers(_ api: SpirvCross, _ context: RawPtr<Opaque>, _ compiler: RawPtr<Opaque>) throws(SpirvCrossError) -> CombinedSampler[] {
+    // both `image_sampler`, deterministically, or that and a number when
+    // another pair has the name. A fetch is paired with the dummy sampler,
+    // which is no sampler of the shader's.
+    static fn nameCombinedSamplers(_ api: SpirvCross, _ context: RawPtr<Opaque>, _ compiler: RawPtr<Opaque>, _ dummy: U32) throws(SpirvCrossError) -> (id: U32, sampler: CombinedSampler)[] {
         var pairs = RawPtr<Opaque>.null
         var count: CSize = 0
         let result = Memory.withPointer(to: &pairs) { list in
@@ -240,17 +253,36 @@ public enum SpirvCrossTranspiler {
             }
 
             let image = nameOf(api, compiler, imageId, "texture")
-            let sampler = samplerId == 0 ? "" : nameOf(api, compiler, samplerId, "sampler")
+            let sampler = samplerId == 0 || samplerId == dummy ? "" : nameOf(api, compiler, samplerId, "sampler")
             raw.append((id: combinedId, image: image, sampler: sampler))
             imageUses[image] = (imageUses[image] ?? 0) + 1
             index += 1
         }
 
-        var named: CombinedSampler[] = []
+        // The pairs that keep their texture's name have it whatever comes
+        // first.
+        var taken = Set<String>()
         for pair in raw {
-            let name = imageUses[pair.image] == 1 || pair.sampler.isEmpty ? pair.image : "\(pair.image)_\(pair.sampler)"
+            if imageUses[pair.image] == 1 || pair.sampler.isEmpty {
+                taken.insert(besideVaryings(pair.image))
+            }
+        }
+
+        var named: (id: U32, sampler: CombinedSampler)[] = []
+        for pair in raw {
+            var name = besideVaryings(pair.image)
+            if imageUses[pair.image] != 1 && !pair.sampler.isEmpty {
+                let base = besideVaryings("\(pair.image)_\(pair.sampler)")
+                name = base
+                var suffix = 1
+                while !taken.insert(name) {
+                    name = "\(base)_\(suffix)"
+                    suffix += 1
+                }
+            }
+
             setName(api, compiler, pair.id, name)
-            named.append(CombinedSampler(name: name, image: pair.image, sampler: pair.sampler))
+            named.append((id: pair.id, sampler: CombinedSampler(name: name, image: pair.image, sampler: pair.sampler)))
         }
 
         return named
@@ -266,25 +298,43 @@ public enum SpirvCrossTranspiler {
     // 0); CrossCompilationTests asserts the interface itself. The location,
     // because both stages already agree on it (StreamPlan). A vertex input
     // keeps its name (attributes bind by name) and a fragment output its
-    // name and location (ES 3.00 allows that).
-    static fn nameVaryingsByLocation(_ api: SpirvCross, _ context: RawPtr<Opaque>, _ compiler: RawPtr<Opaque>, _ stage: ShaderStage) throws(SpirvCrossError) {
+    // name and location (ES 3.00 allows that). Whatever else has such a name
+    // gives it up, as the other stage cannot know that it was taken.
+    static fn nameVaryingsByLocation(_ api: SpirvCross, _ context: RawPtr<Opaque>, _ compiler: RawPtr<Opaque>, _ stage: ShaderStage, _ bound: U32, _ interpolations: [U32: InterpolationMode]) throws(SpirvCrossError) {
         if stage == .Compute {
             return
+        }
+
+        var id: U32 = 1
+        while id < bound {
+            let name = api.getName(compiler, id)
+            let given = name.isNull ? "" : text(name.cast(to: Opaque.self))
+            if given.hasPrefix("vary_") {
+                setName(api, compiler, id, besideVaryings(given))
+            }
+
+            id += 1
         }
 
         let made = writing({ api.createResources(compiler, $0) })
         try check(api, context, made.result, "reflect the interface of")
         if stage != .Vertex {
-            try renameByLocation(api, context, compiler, made.value, SpirvCross.resourceStageInput)
+            try renameByLocation(api, context, compiler, made.value, SpirvCross.resourceStageInput, [:])
         }
 
         if stage != .Fragment {
-            try renameByLocation(api, context, compiler, made.value, SpirvCross.resourceStageOutput)
+            try renameByLocation(api, context, compiler, made.value, SpirvCross.resourceStageOutput, interpolations)
         }
     }
 
-    // Renames one side of the stage interface to `vary_<location>`.
-    static fn renameByLocation(_ api: SpirvCross, _ context: RawPtr<Opaque>, _ compiler: RawPtr<Opaque>, _ resources: RawPtr<Opaque>, _ type: CInt) throws(SpirvCrossError) {
+    // A name that no varying gets: `vary_` and a location are theirs.
+    static fn besideVaryings(_ name: String) -> String {
+        return name.hasPrefix("vary_") ? "\(name)_" : name
+    }
+
+    // Renames one side of the stage interface to `vary_<location>`, and says
+    // how what is written there is interpolated.
+    static fn renameByLocation(_ api: SpirvCross, _ context: RawPtr<Opaque>, _ compiler: RawPtr<Opaque>, _ resources: RawPtr<Opaque>, _ type: CInt, _ interpolations: [U32: InterpolationMode]) throws(SpirvCrossError) {
         var list = RawPtr<Opaque>.null
         var count: CSize = 0
         let result = Memory.withPointer(to: &list) { items in
@@ -305,6 +355,19 @@ public enum SpirvCrossTranspiler {
 
             let location = api.getDecoration(compiler, id, SpirvCross.decorationLocation)
             setName(api, compiler, id, "vary_\(location)")
+            if let interpolation = interpolations[U32(location)] {
+                let decoration = match interpolation {
+                    case .Flat          => SpirvCross.decorationFlat
+                    case .NoPerspective => SpirvCross.decorationNoPerspective
+                    case .Centroid      => SpirvCross.decorationCentroid
+                    default             => none
+                }
+
+                if let wanted = decoration {
+                    api.setDecoration(compiler, id, wanted, 0)
+                }
+            }
+
             index += 1
         }
     }
@@ -370,6 +433,7 @@ struct SpirvCross {
     let createResources: (RawPtr<Opaque>, RawPtr<RawPtr<Opaque>>) -> CInt
     let resourceList: (RawPtr<Opaque>, CInt, RawPtr<RawPtr<Opaque>>, RawPtr<CSize>) -> CInt
     let getDecoration: (RawPtr<Opaque>, U32, CInt) -> CUnsignedInt
+    let setDecoration: (RawPtr<Opaque>, U32, CInt, CUnsignedInt) -> ()
     let compile: (RawPtr<Opaque>, RawPtr<RawPtr<Opaque>>) -> CInt
 
     // SPVC_BACKEND_GLSL and SPVC_CAPTURE_MODE_TAKE_OWNERSHIP.
@@ -390,6 +454,11 @@ struct SpirvCross {
 
     // SpvDecorationLocation.
     static let decorationLocation: CInt = 30
+
+    // SpvDecorationNoPerspective, Flat and Centroid.
+    static let decorationNoPerspective: CInt? = 13
+    static let decorationFlat: CInt? = 14
+    static let decorationCentroid: CInt? = 16
 
     // sizeof(spvc_reflected_resource): three U32s and a pointer, aligned.
     static let reflectedResourceSize: Int = Platform.pointerWidth == 64 ? 24 : 16
@@ -476,8 +545,9 @@ struct SpirvCross {
             let createResources: (RawPtr<Opaque>, RawPtr<RawPtr<Opaque>>) -> CInt = try library.function("spvc_compiler_create_shader_resources")
             let resourceList: (RawPtr<Opaque>, CInt, RawPtr<RawPtr<Opaque>>, RawPtr<CSize>) -> CInt = try library.function("spvc_resources_get_resource_list_for_type")
             let getDecoration: (RawPtr<Opaque>, U32, CInt) -> CUnsignedInt = try library.function("spvc_compiler_get_decoration")
+            let setDecoration: (RawPtr<Opaque>, U32, CInt, CUnsignedInt) -> () = try library.function("spvc_compiler_set_decoration")
             let compile: (RawPtr<Opaque>, RawPtr<RawPtr<Opaque>>) -> CInt = try library.function("spvc_compiler_compile")
-            return SpirvCross(contextCreate: contextCreate, contextDestroy: contextDestroy, lastError: lastError, parseSpirv: parseSpirv, createCompiler: createCompiler, createOptions: createOptions, setUint: setUint, setBool: setBool, installOptions: installOptions, buildDummySampler: buildDummySampler, buildCombined: buildCombined, getCombined: getCombined, getName: getName, setName: setName, createResources: createResources, resourceList: resourceList, getDecoration: getDecoration, compile: compile)
+            return SpirvCross(contextCreate: contextCreate, contextDestroy: contextDestroy, lastError: lastError, parseSpirv: parseSpirv, createCompiler: createCompiler, createOptions: createOptions, setUint: setUint, setBool: setBool, installOptions: installOptions, buildDummySampler: buildDummySampler, buildCombined: buildCombined, getCombined: getCombined, getName: getName, setName: setName, createResources: createResources, resourceList: resourceList, getDecoration: getDecoration, setDecoration: setDecoration, compile: compile)
         }
     }
 }

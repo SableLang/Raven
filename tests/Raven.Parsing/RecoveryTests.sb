@@ -364,3 +364,27 @@ fn anInterpolatedStringIsOneInvalidCharacter(_ source: String) {
     assertEqual(tree.diagnostics[0].code, "RVN1002")
     assertEqual(tree.diagnostics[0].message, "Invalid character in input: '$'")
 }
+
+// A source nested as deep as asked, one way or another.
+fn nested(_ how: String, _ depth: Int) -> String {
+    let body = match how {
+        case "parentheses" => "bf[0] = \("(".repeated(depth))f\(")".repeated(depth))"
+        case "sum"         => "bf[0] = f\(" + f".repeated(depth))"
+        case "minus"       => "bf[0] = \("- ".repeated(depth))f"
+        case "calls"       => "bf[0] = f\(".x()".repeated(depth))"
+        case "members"     => "bf[0] = f\(".x".repeated(depth))"
+        case "elses"       => "\("if (f > 0f) { } else ".repeated(depth)){ }"
+        default            => "\("{".repeated(depth))\("}".repeated(depth))"
+    }
+
+    return "package A\n\nshader S {\n    var f: float\n    var bf: RWBuffer<float>\n\n    [ComputeShader(1)]\n    func Main() {\n        \(body)\n    }\n}\n"
+}
+
+/// SableLang/Raven#18: nesting past a depth is an error, said once, and not
+/// the end of the stack; what a person writes is far inside it.
+@test(arguments: ["parentheses", "sum", "minus", "members", "calls", "elses", "blocks"])
+fn nestingPastADepthIsAnError(_ how: String) {
+    expect(parse(nested(how, 100)).diagnostics.isEmpty, how)
+    let tree = parse(nested(how, 20000))
+    assertEqual(tree.diagnostics.map({ $0.code }), ["RVN1003"])
+}

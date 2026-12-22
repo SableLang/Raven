@@ -367,12 +367,15 @@ public final class LibraryTypeReference {
 ///
 /// ```sable
 /// assert(LibraryValue.from(.Float(0.5))!.text == "0.5" && LibraryValue.from(.Bool(true))!.text == "true")
-/// assert(LibraryValue.from(.Int64(1)) == none && LibraryValue.from(none) == none)
+/// assert(LibraryValue.from(.Int64(1))!.kind == "int64" && LibraryValue.from(none) == none)
+/// let lanes = LibraryValue.from(.Vector([.Float(1), .Float(0.5)]))!
+/// assert(lanes.text == "float 1;float 0.5" && lanes.toObject() == .Vector([.Float(1), .Float(0.5)]))
 /// assert(LibraryValue("uint", "7").toObject() == .UInt(7) && LibraryValue("int", "x").toObject() == none)
 /// ```
 @derive(Equatable, Hashable, Debug)
 public struct LibraryValue {
-    /// How to read `text`: `bool`, `int`, `uint`, `float` or `double`.
+    /// How to read `text`: `bool`, `int`, `uint`, `int64`, `uint64`, `float`,
+    /// `double`, or `vector` for lanes, each its kind and its text.
     public let kind: String
 
     /// The value, in the invariant culture and round-trippable.
@@ -383,21 +386,23 @@ public struct LibraryValue {
         self.text = text
     }
 
-    /// A constant as a value, or none when there is nothing to write: only
-    /// the five kinds the IR holds are (C# degraded the others to "no
-    /// declared value" too).
+    /// A constant as a value, or none when there is nothing to write (a
+    /// string's, which only an attribute has).
     public static fn from(_ value: ConstantValue?) -> LibraryValue? {
         guard let value = value else {
             return none
         }
 
         return match value {
-            case .Bool(let flag) => LibraryValue("bool", flag ? "true" : "false")
-            case .Int(_)         => LibraryValue("int", "\(value)")
-            case .UInt(_)        => LibraryValue("uint", "\(value)")
-            case .Float(_)       => LibraryValue("float", "\(value)")
-            case .Double(_)      => LibraryValue("double", "\(value)")
-            default              => none
+            case .Bool(let flag)    => LibraryValue("bool", flag ? "true" : "false")
+            case .Int(_)            => LibraryValue("int", "\(value)")
+            case .UInt(_)           => LibraryValue("uint", "\(value)")
+            case .Float(_)          => LibraryValue("float", "\(value)")
+            case .Double(_)         => LibraryValue("double", "\(value)")
+            case .Int64(_)          => LibraryValue("int64", "\(value)")
+            case .UInt64(_)         => LibraryValue("uint64", "\(value)")
+            case .Vector(let lanes) => LibraryValue("vector", lanes.map({ LibraryValue.from($0).map({ "\($0.kind) \($0.text)" }) ?? "" }).joined(separator: ";"))
+            default                 => none
         }
     }
 
@@ -427,6 +432,39 @@ public struct LibraryValue {
             }
 
             return .UInt(number)
+        }
+
+        if kind == "int64" {
+            guard let number = try? I64.parse(trimmed) else {
+                return none
+            }
+
+            return .Int64(number)
+        }
+
+        if kind == "uint64" {
+            guard let number = try? U64.parse(trimmed) else {
+                return none
+            }
+
+            return .UInt64(number)
+        }
+
+        if kind == "vector" {
+            var lanes: ConstantValue[] = []
+            for lane in trimmed.split(";") {
+                guard let parts = String(lane).splitOnce(" ") else {
+                    return none
+                }
+
+                guard let value = LibraryValue(parts.0, parts.1).toObject() else {
+                    return none
+                }
+
+                lanes.append(value)
+            }
+
+            return .Vector(lanes)
         }
 
         if kind == "float" {

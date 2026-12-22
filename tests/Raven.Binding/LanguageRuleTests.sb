@@ -1,0 +1,170 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module LanguageRuleTests
+
+// Rules of the language C#'s compiler did not check, or got wrong, each found
+// by a program both backends refused or that ran otherwise than it reads. The
+// number is the issue's (github.com/SableLang/Raven).
+
+import Raven.Binding
+import Raven.Parsing
+import Raven.Syntax
+import SemanticTestSupport
+import Sable.Syntax
+import Sable.Testing
+
+// A compute shader with a body, its members, and declarations beside it.
+fn program(_ body: String, members: String = "", types: String = "") -> String {
+    return "package A\n\n\(types)\nshader S {\n    var k: int\n    var f: float\n    var bf: RWBuffer<float>\n    var bi: RWBuffer<int>\n\(members)\n    [ComputeShader(1)]\n    func Main() {\n\(body)\n    }\n}\n"
+}
+
+fn reports(_ codes: String[], _ body: String, members: String = "", types: String = "") {
+    _ = assertDiagnostics(program(body, members: members, types: types), codes)
+}
+
+fn accepts(_ body: String, members: String = "", types: String = "") {
+    assertNoDiagnostics(program(body, members: members, types: types))
+}
+
+/// #11: a literal takes the type that holds it, and none is cut short.
+@test
+fn anIntegerLiteralThatDoesNotFitIsAnError() {
+    accepts("b[0] = 5000000000", members: "    var b: RWBuffer<uint64>")
+    accepts("b[0] = 4294967295", members: "    var b: RWBuffer<uint>")
+    reports(["RVN2020"], "b[0] = 4294967296", members: "    var b: RWBuffer<uint>")
+    reports(["RVN2147"], "b[0] = 18446744073709551616", members: "    var b: RWBuffer<uint64>")
+    reports(["RVN2147"], "b[0] = 99999999999999999999999", members: "    var b: RWBuffer<uint64>")
+}
+
+/// #36: neither is a real one that is infinite.
+@test
+fn aRealLiteralThatDoesNotFitIsAnError() {
+    reports(["RVN2147"], "bf[0] = 1e40f")
+    reports(["RVN2147"], "val d = 1e400")
+    accepts("bf[0] = 3.4e38f")
+    // Too small is 0, as it is anywhere.
+    accepts("val d = 1e-400")
+}
+
+/// #12: nothing would run it.
+@test
+fn aStructFieldHasNoInitializer() {
+    reports(["RVN2150"], "bf[0] = P().x", types: "struct P {\n    var x: float = 3f\n}\n")
+    reports(["RVN2150"], "bf[0] = P(2f).x", types: "struct P {\n    var x: float = 3f\n\n    init(y: float) {\n        x = y\n    }\n}\n")
+}
+
+/// #13: a `break` leaves the loop with what was assigned there.
+@test
+fn aBreakLeavesARepeatWithWhatIsAssignedAtIt() {
+    reports(["RVN2127"], "var x: int\nrepeat {\nif (k > 0) {\nbreak\n}\nx = 5\n} while (k < 3)\nbi[0] = x")
+    accepts("var x: int\nrepeat {\nx = 5\nif (k > 0) {\nbreak\n}\n} while (k < 3)\nbi[0] = x")
+    reports(["RVN2129"], "bi[0] = G(k)", members: "    func G(a: int): int {\n        repeat {\n            if (a > 0) {\n                break\n            }\n            return 1\n        } while (true)\n    }")
+}
+
+/// #19: as many indices as the type has dimensions.
+@test
+fn theNumberOfIndicesIsTheTypes() {
+    let members = "    var arr: float[4]\n    var v: float3\n    var m: mat4"
+    for index in ["arr[1, 2]", "bf[1, 2]", "v[1, 2]", "m[1, 2].x"] {
+        reports(["RVN2148"], "bf[0] = \(index)", members: members)
+    }
+
+    accepts("bf[0] = arr[1] + bf[1] + v[1] + m[1].x", members: members)
+}
+
+/// #39: a constant index of a vector or a matrix is checked as an array's.
+@test
+fn aConstantIndexIsInsideTheVectorOrMatrix() {
+    let members = "    var v: float3\n    var m: mat3x2"
+    for index in ["v[3]", "v[-1]", "m[2].x", "m[-1].x"] {
+        reports(["RVN2117"], "bf[0] = \(index)", members: members)
+    }
+
+    accepts("bf[0] = v[2] + m[1].z + v[k]", members: members)
+}
+
+/// #20: a constructor is picked as a function is.
+@test
+fn aTieBetweenConstructorsIsAmbiguous() {
+    let types = "struct D {\n    var a: float\n\n    init(x: float) {\n        a = x\n    }\n\n    init(x: uint) {\n        a = 5f\n    }\n}\n"
+    reports(["RVN2032"], "bf[0] = D(1).a", types: types)
+    accepts("bf[0] = D(1f).a + D(1u).a", types: types)
+}
+
+/// #26: a buffer's element holds no `bool`, nor does a struct in it.
+@test
+fn aBufferHoldsNoBool() {
+    reports(["RVN2137"], "b[0] = true", members: "    var b: RWBuffer<bool>")
+    reports(["RVN2137"], "bf[0] = b[0].x", members: "    var b: Buffer<P>", types: "struct P {\n    var x: float\n    var on: bool\n}\n")
+}
+
+/// #37: a stream is made of 32-bit components.
+@test
+fn aStreamHasNoComponentOf64Bits() {
+    for type in ["double", "double3", "int64"] {
+        reports(["RVN2103"], "", members: "    stream var d: \(type)")
+    }
+}
+
+/// #41, #42: a struct is built from every field it has, its base's first, and
+/// has each name once.
+@test
+fn aStructsFieldsAreItsBasesToo() {
+    let types = "struct B {\n    var a: float\n}\n\nstruct D: B {\n    var b: float\n}\n"
+    reports(["RVN2033"], "bf[0] = D(7f).b", types: types)
+    accepts("bf[0] = D(7f, 8f).b", types: types)
+    reports(["RVN2001"], "bf[0] = D().a", types: "struct B {\n    var a: float\n}\n\nstruct D: B {\n    var a: float\n}\n")
+}
+
+/// #46: a default is a constant.
+@test
+fn aDefaultIsConstant() {
+    reports(["RVN2149"], "bf[0] = F()", members: "    func F(x: float = f): float => x")
+    accepts("bf[0] = F()", members: "    func F(x: float = -1f): float => x")
+}
+
+/// #50: a struct is compared by an operator it declares.
+@test
+fn aStructIsComparedByItsOwnOperator() {
+    let body = "var a: V\nvar b: V\na.x = f\nb.x = f\nbi[0] = a == b ? 1 : 0"
+    let without = diagnose(program(body, types: "struct V {\n    var x: float\n}\n"))
+    expect(without.count == 1 && without[0].isError, listing(without))
+    accepts(body, types: "struct V {\n    var x: float\n\n    bool operator ==(a: V, b: V) => a.x == b.x\n}\n")
+}
+
+/// #51: a `return` in an accessor would skip the ones after it.
+@test
+fn aReturnMaySkipNoAccessor() {
+    let head = "    var r: float\n    var q: float {\n        get => bf[0]\n"
+    reports(["RVN2153"], "q = f", members: "\(head)        set {\n            if (value > 0f) {\n                return\n            }\n            bf[0] = value\n        }\n        didSet {\n            bf[1] = 1f\n        }\n    }")
+    accepts("q = f", members: "\(head)        set {\n            if (value > 0f) {\n                return\n            }\n            bf[0] = value\n        }\n    }")
+}
+
+/// #55: an enum is stored as an `int`.
+@test
+fn anEnumMemberFitsAnInt() {
+    accepts("bi[0] = int(E.B)", types: "enum E {\n    A,\n    B = 2147483647\n}\n")
+    reports(["RVN2151"], "bi[0] = int(E.A)", types: "enum E {\n    A,\n    B = 2147483648\n}\n")
+    reports(["RVN2151"], "bi[0] = int(E.A)", types: "enum E {\n    A = 2147483647,\n    B\n}\n")
+}
+
+/// #52: a compose default is the type in scope, whatever order the files come
+/// in, and a name from outside that fits two is refused.
+@test
+fn aComposeDefaultIsResolvedWhereItIsWritten() {
+    let a = "package A\n\nprotocol Mat {\n    func Col(): float\n}\n\nshader Red: Mat {\n    func Col(): float => 1f\n}\n\nshader S {\n    compose var mat: Mat = Red\n    var bf: RWBuffer<float>\n\n    [ComputeShader(1)]\n    func Main() {\n        bf[0] = mat.Col()\n    }\n}\n"
+    let b = "package B\n\nimport A\n\nshader Red: Mat {\n    func Col(): float => 9f\n}\n"
+    let first = RavenSyntaxTree.parse(a, path: "a.rvn")
+    let second = RavenSyntaxTree.parse(b, path: "b.rvn")
+    for trees in [[first, second], [second, first]] {
+        let compilation = Compilation.create("Test", trees)
+        expectEmpty(compilation.getDiagnostics())
+        assertEqual(compilation.usedPermutationKeys.contains("S.mat"), false)
+
+        let named = Compilation.create("Test", PermutationValues.empty, ComposeBindings.parse(["mat=Red"]), trees)
+        assertEqual(ids(named.getDiagnostics()), ["RVN2152"])
+        let qualified = Compilation.create("Test", PermutationValues.empty, ComposeBindings.parse(["mat=B.Red"]), trees)
+        expectEmpty(qualified.getDiagnostics())
+    }
+}

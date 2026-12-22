@@ -72,13 +72,9 @@ final class SpirvEmitter {
     // The `Output` variables, in the order of `IrEntryPoint.outputs`.
     var outputs: SpirvStageVariable[] = []
 
-    // The `Input` and `Output` variable a stream resolves to, by direction:
-    // SPIR-V splits what the IR does not (an `Input` pointer cannot be
-    // stored through, an `Output` is not what a load reads). A stream a
-    // stage both reads and writes gets both: the two location namespaces
-    // are separate.
-    var streamReads: [IrVariable: U32] = [:]
-    var streamWrites: [IrVariable: U32] = [:]
+    // The `Input` of each stream that arrives. A stream the stage also
+    // writes is a variable of its own, which `main` fills from this one.
+    var streamInputs: [IrVariable: U32] = [:]
 
     var extendedInstructions: U32 = 0
 
@@ -397,17 +393,16 @@ final class SpirvEmitter {
 
     fn emitStreamInterface() {
         for stream in entryPoint.streamInputs {
-            streamReads[stream.variable] = declareStream(stream, .Input, "in_")
+            let variable = declareStream(stream, .Input, "in_")
+            streamInputs[stream.variable] = variable
+            globals[stream.variable] = SpirvGlobal(variable, .Input)
         }
 
         for stream in entryPoint.streamOutputs {
-            streamWrites[stream.variable] = declareStream(stream, .Output, "out_")
+            globals[stream.variable] = SpirvGlobal(declareStream(stream, .Output, "out_"), .Output)
         }
 
-        // A stream nothing reads goes in `globals`, not the stream tables:
-        // `resolve` gives a stream Input or Output by direction, and a Private
-        // variable reached that way is a chain through the wrong pointer
-        // type. As a global it is also listed in a 1.4 module's interface.
+        // A stream no later stage reads.
         for stream in entryPoint.privateStreams {
             let variable = spirvModule.addDeclaration(.Variable, types.pointer(.Private, types.of(stream.type)), [SpirvStorageClass.Private.operand])
             spirvModule.addName(variable, "out_" + stream.name)
@@ -451,19 +446,6 @@ final class SpirvEmitter {
         }
 
         return variable
-    }
-
-    /// The variable a stream resolves to in a direction, or none when the
-    /// root is no stream. A write-only stream loaded (or the reverse) falls
-    /// back to the other direction: lowering marks a partial write a read,
-    /// so only a whole-value use gets here, and a wrong class is a clear
-    /// spirv-val failure rather than a silent miscompilation.
-    fn resolveStream(_ root: IrVariable, _ write: Bool) -> U32? {
-        if let preferred = write ? streamWrites[root] : streamReads[root] {
-            return preferred
-        }
-
-        return write ? streamReads[root] : streamWrites[root]
     }
 
     // Whether the stage result belongs in `Position` rather than a located
@@ -590,6 +572,17 @@ final class SpirvEmitter {
         spirvModule.addName(main, "main")
         add(SpirvInstruction(.Function, types.void, main, [SpirvFunctionControl.None.operand, SpirvOperand.id(types.function(types.void, []))]))
         beginBlock(spirvModule.allocateId())
+        // What arrives in a stream the stage also writes, so a path that
+        // does not write it still has it.
+        var passed = entryPoint.streamOutputs
+        passed.append(contentsOf: entryPoint.privateStreams)
+        for stream in passed {
+            if let arriving = streamInputs[stream.variable] {
+                let value = emit(.Load, types.of(stream.type), [SpirvOperand.id(arriving)])
+                add(SpirvInstruction(.Store, none, none, [SpirvOperand.id(globals[stream.variable]!.variable), SpirvOperand.id(value)]))
+            }
+        }
+
         var arguments: SpirvOperand[] = []
         for input in inputs {
             if let declared = input.variable {

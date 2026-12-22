@@ -124,6 +124,14 @@ public final class Lowerer {
     var discards: [IrFunction: SyntaxNode] = [:]
     var barriers: [IrFunction: SyntaxNode] = [:]
     var implicitSamples: [IrFunction: SyntaxNode] = [:]
+    var derivatives: [IrFunction: SyntaxNode] = [:]
+
+    // The switch a `break` here leaves, or none when it leaves a loop.
+    var switchExit: SwitchExit? = none
+
+    // The members of a struct that change `self`, which they take by
+    // reference (Lowerer+Receivers.sb).
+    var changesReceiver: Set<FunctionKey> = Set()
 
     // What linking a referenced library brings (Lowerer+Linking.sb).
     var importedFunctionNames: [IrFunction: String] = [:]
@@ -172,6 +180,7 @@ public final class Lowerer {
 
     fn lowerModule() -> IrModule {
         collectBodies()
+        findChangedReceivers()
         // An open generic is never emitted, only its instantiations.
         let declared = compilation.getAllTypes()
         let types = declared.filter({ $0.typeParameters.isEmpty })
@@ -273,6 +282,7 @@ public final class Lowerer {
         reportDiscardsOutsideFragmentStages()
         reportBarriersOutsideComputeStages()
         reportImplicitLodOutsideFragmentStages()
+        reportDerivativesOutsideFragmentStages()
         return irModule
     }
 
@@ -350,8 +360,25 @@ public final class Lowerer {
 
         // And the permutations and value parameters, for inheritance only: a
         // derived shader varies by what its base does, but a composed
-        // feature's keys stay its own.
-        if !qualify {
+        // feature's keys stay its own. The defines they are read from count
+        // either way, as the code is this shader's now.
+        for (slot, bound) in source.compositions {
+            target.add(composition: slot, bound)
+        }
+
+        for define in source.conditionDefines {
+            target.add(condition: define)
+        }
+
+        if qualify {
+            for permutation in source.permutations {
+                target.add(condition: permutation.define)
+            }
+
+            for parameter in source.valueParameters {
+                target.add(condition: parameter.define)
+            }
+        } else {
             var permutations = Set<String>()
             for permutation in target.permutations {
                 permutations.insert(permutation.name)
@@ -555,6 +582,12 @@ public final class Lowerer {
         for member in type.getMembers() {
             // A const is folded at every use, a stream is the pipeline's:
             // `isBinding` is that rule.
+            if let slot = member as? FieldSymbol, slot.isCompose, compilation.composeBindings.resolve(type.name, slot.name) != none {
+                if let bound = slot.composedType {
+                    shader.add(composition: "\(type.name).\(slot.name)", bound.toDisplayString())
+                }
+            }
+
             guard let field = member as? FieldSymbol, field.isBinding else {
                 continue
             }
@@ -569,6 +602,10 @@ public final class Lowerer {
             slots[kind] = slot + 1
             let variable = IrVariable(field.name, irType, .Global)
             addGlobal(field, variable)
+            if let condition = field.materialIndexDefine {
+                shader.add(condition: condition)
+            }
+
             // The author's initialiser is kept for the host: a uniform block
             // arrives filled, so `= 1f` says what to put there.
             shader.add(IrBinding(variable, kind, slot, field.semanticName, resourceSet: field.resourceSet, writable: field.type.isWritableResource, defaultValue: field.declaredValue, shared: field.isShared, materialIndex: field.isMaterialIndex, dynamicOffset: field.isDynamicOffset))
@@ -646,12 +683,12 @@ public final class Lowerer {
             if field.isValueParameter {
                 let irType = lowerType(field.type, field.declaringSyntax)
                 if !irType.isVoid {
-                    shader.add(IrValueParameter(field.name, irType))
+                    shader.add(IrValueParameter(field.name, irType, define: compilation.permutationDefine(field.name, of: type)))
                 }
             } else if field.isPermutation {
                 let irType = lowerType(field.type, field.declaringSyntax)
                 if !irType.isVoid {
-                    shader.add(IrPermutation(field.name, irType, field.declaredValue))
+                    shader.add(IrPermutation(field.name, irType, field.declaredValue, define: compilation.permutationDefine(field.name, of: type)))
                 }
             }
         }
@@ -903,7 +940,7 @@ public final class Lowerer {
             if constructsSelf {
                 shellSelfLocal = made.addLocal("self", .Struct(receiver))
             } else {
-                shellSelfParameter = made.addParameter("self", .Struct(receiver))
+                shellSelfParameter = made.addParameter("self", .Struct(receiver), byReference: changesReceiver.contains(FunctionKey(body.member, body.kind)))
             }
         }
 
@@ -956,6 +993,7 @@ public final class Lowerer {
         variables = [:]
         selfParameter = none
         selfLocal = none
+        switchExit = none
     }
 
     fn endFunction() {

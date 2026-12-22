@@ -95,6 +95,27 @@ extension Lowerer {
         }
     }
 
+    // Refuses a derivative a stage other than fragment reaches: only
+    // fragments are shaded in the quads it is a difference across.
+    fn reportDerivativesOutsideFragmentStages() {
+        var said = Set<IrFunction>()
+        for shader in irModule.shaders {
+            for entryPoint in shader.entryPoints {
+                if entryPoint.stage == .Fragment {
+                    continue
+                }
+
+                for reached in CallGraph.reachable(entryPoint.function) {
+                    if !Lowerer.containsIntrinsic(reached.body, [.DdX, .DdY]) || !said.insert(reached) {
+                        continue
+                    }
+
+                    diagnostics.add(LoweringDiagnostics.derivativeOutsideFragmentStage, locationOf(derivatives[reached]), [entryPoint.stage.name, entryPoint.function.name])
+                }
+            }
+        }
+    }
+
     static fn containsIntrinsic(_ block: IrBlock, _ wanted: IrIntrinsic[:]) -> Bool {
         for instruction in block.instructions() {
             if case .Intrinsic(let call) = instruction {
@@ -108,8 +129,10 @@ extension Lowerer {
     }
 
     // For every entry point, which of its shader's streams are inputs and
-    // which outputs: an input is one whose first use, in execution order, is
-    // a read. A stream written that nothing reads is private.
+    // which outputs: an input is one some path reads before writing it. A
+    // stream written that no later stage reads is private, as is every one a
+    // fragment stage writes. One that is an input as well is copied in by
+    // the backends before the stage runs.
     fn resolveStreamDirections() {
         for shader in irModule.shaders {
             if shader.streams.isEmpty {
@@ -129,11 +152,9 @@ extension Lowerer {
                 let uses = StreamUses(streams)
                 uses.walk(entryPoint.function.body)
                 // Declaration order, so a plan's locations ascend.
-                resolved.append(ResolvedStreams(entryPoint: entryPoint, inputs: shader.streams.filter({ uses.firstUseIsRead[$0.variable] ?? false }), outputs: shader.streams.filter({ uses.written.contains($0.variable) })))
-                for (variable, isRead) in uses.firstUseIsRead {
-                    if isRead {
-                        readSomewhere.insert(variable)
-                    }
+                resolved.append(ResolvedStreams(entryPoint: entryPoint, inputs: shader.streams.filter({ uses.readFirst.contains($0.variable) }), outputs: shader.streams.filter({ uses.written.contains($0.variable) })))
+                for variable in uses.readFirst {
+                    readSomewhere.insert(variable)
                 }
             }
 
@@ -141,7 +162,9 @@ extension Lowerer {
                 // A stream nothing reads is still written, so it becomes a
                 // private global rather than disappearing.
                 var privates: IrStream[] = []
-                if Lowerer.hasDownstreamStage(shader, entry.entryPoint.stage) {
+                if entry.entryPoint.stage == .Fragment {
+                    privates = entry.outputs
+                } else if Lowerer.hasDownstreamStage(shader, entry.entryPoint.stage) {
                     privates = entry.outputs.filter({ !readSomewhere.contains($0.variable) })
                 }
 
@@ -324,29 +347,32 @@ struct ResolvedStreams {
     let outputs: IrStream[]
 }
 
-// A walk of a body in execution order, recording for each stream whether
-// its first use reads it, and which it writes. A call is followed into the
-// callee, as a stream is declared on the shader so that any function the
-// stage calls may use it.
+// A walk of a body in execution order, recording which streams some path
+// reads before it has written them, and which are written at all. A call is
+// followed into the callee, as a stream is declared on the shader so that
+// any function the stage calls may use it.
 final class StreamUses {
     let streams: Set<IrVariable>
-    var firstUseIsRead: [IrVariable: Bool] = [:]
+    var readFirst: Set<IrVariable> = Set()
     var written: Set<IrVariable> = Set()
     var active: Set<IrFunction> = Set()
+
+    // The streams every path to here has written whole, and whether any path
+    // gets here.
+    var assigned: Set<IrVariable> = Set()
+    var isReached: Bool = true
+
+    // What was assigned at each `return` of the function being walked, or
+    // none before the first.
+    var returned: Set<IrVariable>? = none
 
     init(_ streams: Set<IrVariable>) {
         self.streams = streams
     }
 
-    // First use wins: a later read of a stream the stage wrote wants the
-    // value it made.
-    fn note(_ root: IrVariable, _ isRead: Bool) {
-        if firstUseIsRead[root] == none {
-            firstUseIsRead[root] = isRead
-        }
-
-        if !isRead {
-            written.insert(root)
+    fn read(_ root: IrVariable) {
+        if isReached && !assigned.contains(root) {
+            readFirst.insert(root)
         }
     }
 
@@ -356,49 +382,124 @@ final class StreamUses {
         }
     }
 
+    // Both paths, joined: what is assigned after is what each assigned, but
+    // for one that does not come out.
+    fn join(_ other: Set<IrVariable>, _ otherIsReached: Bool) {
+        if !otherIsReached {
+            return
+        }
+
+        assigned = isReached ? assigned.filter({ other.contains($0) }) : other
+        isReached = true
+    }
+
     fn walk(_ statement: IrStatement) {
         match statement {
             case .Block(let block)             => walk(block)
             case .Instruction(let instruction) => walk(instruction)
             case .If(let conditional) => {
+                let before = assigned
+                let reachedBefore = isReached
                 walk(conditional.then)
+                let afterThen = assigned
+                let reachedThen = isReached
+                assigned = before
+                isReached = reachedBefore
                 if let otherwise = conditional.otherwise {
                     walk(otherwise)
                 }
+
+                join(afterThen, reachedThen)
             }
-            case .Loop(let loop) => {
-                walk(loop.condition)
-                walk(loop.body)
-                if let step = loop.step {
-                    walk(step)
+            case .Loop(let loop) => walkLoop(loop)
+            case .Return(_) => {
+                if isReached {
+                    if let sofar = returned {
+                        returned = sofar.filter({ assigned.contains($0) })
+                    } else {
+                        returned = assigned
+                    }
                 }
+
+                isReached = false
             }
-            default => { }
+            case .Discard, .Break, .Continue => isReached = false
+            default                          => { }
         }
+    }
+
+    // A loop tested first may not run its body, so only its condition's
+    // writes last. One tested after runs it once, whole when nothing in it
+    // jumps.
+    fn walkLoop(_ loop: IrLoopStatement) {
+        let reachedBefore = isReached
+        if loop.testBeforeBody {
+            walk(loop.condition)
+        }
+
+        let before = assigned
+        walk(loop.body)
+        let runsWhole = !loop.testBeforeBody && !IrBlock.jumps(loop.body)
+        if !runsWhole {
+            assigned = before
+            isReached = reachedBefore
+        }
+
+        let after = assigned
+        let reachedAfter = isReached
+        if let step = loop.step {
+            walk(step)
+        }
+
+        if !loop.testBeforeBody {
+            walk(loop.condition)
+        } else {
+            assigned = after
+        }
+
+        isReached = reachedAfter
     }
 
     fn walk(_ instruction: IrInstruction) {
         match instruction {
             case .Load(let load) => {
                 if streams.contains(load.place.root) {
-                    note(load.place.root, true)
+                    read(load.place.root)
                 }
             }
             case .Store(let store) => {
-                if streams.contains(store.place.root) {
+                let root = store.place.root
+                if streams.contains(root) {
                     // A partial write (a lane, a column) keeps the rest, so it
                     // reads before it writes.
-                    note(store.place.root, !store.place.chain.isEmpty)
-                    written.insert(store.place.root)
+                    if !store.place.chain.isEmpty {
+                        read(root)
+                    }
+
+                    assigned.insert(root)
+                    written.insert(root)
                 }
             }
-            case .Call(let call) => {
-                if active.insert(call.function) {
-                    walk(call.function.body)
-                    active.remove(call.function)
-                }
-            }
-            default => { }
+            case .Call(let call) => walkCall(call.function)
+            default              => { }
         }
+    }
+
+    fn walkCall(_ callee: IrFunction) {
+        if !active.insert(callee) {
+            return
+        }
+
+        let outer = returned
+        let reachedBefore = isReached
+        returned = none
+        walk(callee.body)
+        if let atReturn = returned {
+            join(atReturn, true)
+        }
+
+        returned = outer
+        isReached = isReached && reachedBefore
+        active.remove(callee)
     }
 }

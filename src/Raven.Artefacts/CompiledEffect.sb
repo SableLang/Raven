@@ -75,13 +75,13 @@ public struct CompiledEffect {
     /// The interface to bind against.
     public var reflection: RavenReflection
 
-    /// The permutation values that made it, by name: only the keys that were
-    /// read. The cache key.
+    /// The permutation values that made it, by name (only the keys that were
+    /// read), and the compose bindings, by `Shader.slot`. The cache key.
     public var permutationKey: SortedDictionary<String, String> = SortedDictionary()
 
-    /// The SHA-256 of the source it was compiled from (lower-case hex), so a
-    /// stale artefact is found without compiling again; empty when none was
-    /// given.
+    /// The SHA-256 of the source it was compiled from (lower-case hex), and
+    /// of the libraries it was linked with if there were any, so a stale
+    /// artefact is found without compiling again; empty when none was given.
     public var sourceHash: String = ""
 
     public init(name: String, target: String, reflection: RavenReflection, modules: EffectModule[:] = [], permutationKey: SortedDictionary<String, String> = SortedDictionary<String, String>(), sourceHash: String = "") {
@@ -101,8 +101,9 @@ public struct CompiledEffect {
     /// The artefact of one shader of a finished compilation: its name, the
     /// backend's name, the units the backend made for it, its reflection,
     /// every permutation value supplied, and the sources, hashed in the order
-    /// given.
-    public static fn create(_ name: String, _ target: String, _ generated: GeneratedSource[:], _ reflection: RavenReflection, _ permutationValues: PermutationValues? = none, _ sources: String[:]? = none) -> CompiledEffect {
+    /// given; `compositions` are the lowered shader's, and `references` the
+    /// libraries it was compiled against.
+    public static fn create(_ name: String, _ target: String, _ generated: GeneratedSource[:], _ reflection: RavenReflection, _ permutationValues: PermutationValues? = none, _ sources: String[:]? = none, compositions: [String: String] = [:], references: RavenReference[:] = []) -> CompiledEffect {
         var modules: EffectModule[] = []
         for unit in generated {
             if let binary = unit.binary {
@@ -112,7 +113,12 @@ public struct CompiledEffect {
             }
         }
 
-        return CompiledEffect(name: name, target: target, reflection: reflection, modules: modules, permutationKey: CompiledEffect.buildKey(reflection.usedPermutationKeys, permutationValues), sourceHash: CompiledEffect.hashSources(sources))
+        var key = CompiledEffect.buildKey(reflection.usedPermutationKeys, permutationValues)
+        for (slot, bound) in compositions {
+            key[slot] = bound
+        }
+
+        return CompiledEffect(name: name, target: target, reflection: reflection, modules: modules, permutationKey: key, sourceHash: CompiledEffect.hashSources(sources, references))
     }
 
     // The cache key: only the keys the compilation read, with the values it
@@ -141,14 +147,19 @@ public struct CompiledEffect {
         return "\(value)"
     }
 
-    // The SHA-256 of the sources joined by newlines: content-addressed, the
-    // same on any machine.
-    static fn hashSources(_ sources: String[:]?) -> String {
+    // The SHA-256 of the sources joined by newlines, each library's own hash a
+    // line after them: content-addressed, the same on any machine.
+    static fn hashSources(_ sources: String[:]?, _ references: RavenReference[:]) -> String {
         guard let sources = sources else {
             return ""
         }
 
-        let joined = sources.joined(separator: "\n")
+        var parts = sources.toArray()
+        for reference in references {
+            parts.append("\(Sha256.hash(CompiledLibraryWriter.write(reference.library)))")
+        }
+
+        let joined = parts.joined(separator: "\n")
         if joined.isEmpty {
             return ""
         }

@@ -25,7 +25,7 @@ public enum ConstantEvaluator {
                 return none
             }
 
-            return convert(value, conversion.type)
+            return cast(value, conversion.type)
         }
 
         if let unary = expression as? BoundUnaryExpression {
@@ -77,6 +77,88 @@ public enum ConstantEvaluator {
         }
 
         return .Vector(values)
+    }
+
+    // ---- Casts ---------------------------------------------------------------------
+
+    /// The value a conversion to the type gives: `convert`'s, or for an
+    /// integer out of the target's range its low bits, as at run time
+    /// (`int(4294967295u)` is -1), and for a real out of it the nearest value.
+    /// An enum's is its integer; a vector's is a value per lane.
+    package static fn cast(_ value: ConstantValue, _ type: TypeSymbol) -> ConstantValue? {
+        if type.typeKind == .Enum {
+            return cast(value, BuiltInTypes.int)
+        }
+
+        guard let primitive = type as? PrimitiveTypeSymbol else {
+            return none
+        }
+
+        if primitive.typeKind == .Vector {
+            var lanes: ConstantValue[] = []
+            if case .Vector(let given) = value {
+                lanes = given
+            } else {
+                for _ in 0..<primitive.componentCount {
+                    lanes.append(value)
+                }
+            }
+
+            var converted: ConstantValue[] = []
+            for lane in lanes {
+                guard let one = cast(lane, primitive.componentType) else {
+                    return none
+                }
+
+                converted.append(one)
+            }
+
+            return .Vector(converted)
+        }
+
+        if let converted = convert(value, type) {
+            return converted
+        }
+
+        guard let bits = lowBits(value, primitive.specialType) else {
+            return none
+        }
+
+        return match primitive.specialType {
+            case .Int    => .Int(bits unchecked as I32)
+            case .UInt   => .UInt(bits unchecked as U32)
+            case .Int64  => .Int64(bits unchecked as I64)
+            case .UInt64 => .UInt64(bits)
+            default      => none
+        }
+    }
+
+    static fn lowBits(_ value: ConstantValue, _ target: SpecialType) -> U64? {
+        return match value {
+            case .Int(let v)    => (v as I64) unchecked as U64
+            case .UInt(let v)   => v as U64
+            case .Int64(let v)  => v unchecked as U64
+            case .UInt64(let v) => v
+            case .Float(let v)  => nearestBits(v as F64, target)
+            case .Double(let v) => nearestBits(v, target)
+            default             => none
+        }
+    }
+
+    // The end of the target's range a real is past; 0 for one that is no
+    // number.
+    static fn nearestBits(_ value: F64, _ target: SpecialType) -> U64? {
+        if value.isNaN {
+            return 0
+        }
+
+        return match target {
+            case .Int    => value < 0 ? 0xFFFFFFFF80000000 : 0x7FFFFFFF
+            case .UInt   => value < 0 ? 0 : 0xFFFFFFFF
+            case .Int64  => value < 0 ? 0x8000000000000000 : 0x7FFFFFFFFFFFFFFF
+            case .UInt64 => value < 0 ? 0 : 0xFFFFFFFFFFFFFFFF
+            default      => none
+        }
     }
 
     // ---- Conversions (System.Convert's) ------------------------------------------

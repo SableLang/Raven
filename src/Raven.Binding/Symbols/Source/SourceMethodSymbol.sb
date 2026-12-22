@@ -300,6 +300,9 @@ public final class SourceParameterSymbol: ParameterSymbol {
     let syntax: ParameterSyntax
     var resolving: Bool = false
     var resolvedType: TypeSymbol? = none
+    var evaluatingDefault: Bool = false
+    var defaultComputed: Bool = false
+    var folded: ConstantValue? = none
     let position: Int
 
     init(_ container: Symbol, _ syntax: ParameterSyntax, _ ordinal: Int, _ binder: Binder) {
@@ -324,11 +327,30 @@ public final class SourceParameterSymbol: ParameterSymbol {
                 return none
             }
 
-            guard let literal = clause.value.asLiteralExpression else {
+            if defaultComputed {
+                return folded
+            }
+
+            if evaluatingDefault {
+                binder.diagnostics.add(SemanticDiagnostics.circularDefinition, binder.location(syntax.identifier), [name])
                 return none
             }
 
-            return LiteralParser.parse(literal).1
+            evaluatingDefault = true
+            let written = binder.bindValue(clause.value)
+            // `default` is the type's zero, which a call has no value for.
+            let isZero = written is BoundLiteralExpression && written.constantValue == none
+            if !isZero {
+                let converted = binder.convert(written, type, clause.value.node)
+                folded = ConstantEvaluator.evaluate(converted)
+                if folded == none && !written.type.isErrorType && !type.isErrorType && Binder.classifyConversion(written, type).isImplicit {
+                    binder.diagnostics.add(SemanticDiagnostics.parameterDefaultNotConstant, binder.location(clause.value.node), [name])
+                }
+            }
+
+            evaluatingDefault = false
+            defaultComputed = true
+            return folded
         }
     }
 
@@ -552,16 +574,7 @@ public final class SourceValueParameterSymbol: FieldSymbol {
     /// declaration.
     public override var constantValue: ConstantValue? {
         get {
-            binder.compilation.recordPermutationUse(name)
-            let values = binder.compilation.permutationValues
-            var supplied: ConstantValue? = none
-            if let containing = containingType {
-                supplied = values.value(of: "\(containing.name).\(name)") ?? values.value(of: name)
-            } else {
-                supplied = values.value(of: name)
-            }
-
-            if let given = supplied {
+            if let given = binder.compilation.usePermutation(name, of: containingType) {
                 if let coerced = SuppliedValue.coerce(type, given) {
                     return coerced
                 }

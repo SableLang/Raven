@@ -18,6 +18,34 @@ extension SourceNamedTypeSymbol {
         outerBinder.diagnostics.add(descriptor, location, arguments)
     }
 
+    // A library's shader exports its functions only, so a shader derived from
+    // it would read what it declares as zeros.
+    fn reportInheritedLibraryBindings() {
+        if typeKind != .Shader {
+            return
+        }
+
+        var seen = Set<NamedTypeSymbol>()
+        var current = baseType
+        while let base = current {
+            if !seen.insert(base) || base.isErrorType {
+                return
+            }
+
+            if !(base.originalDefinition is SourceNamedTypeSymbol) {
+                for member in base.getMembers() {
+                    if let field = member as? FieldSymbol {
+                        if field.isBinding {
+                            add(LibraryDiagnostics.inheritedBindingNotLinked, outerBinder.location(declaration.identifier), [name, field.name, base.toDisplayString()])
+                        }
+                    }
+                }
+            }
+
+            current = base.baseType
+        }
+    }
+
     fn reportPermutationIssues() {
         for member in memberList! {
             guard let field = member as? SourceFieldSymbol else {
@@ -55,7 +83,8 @@ extension SourceNamedTypeSymbol {
                 add(SemanticDiagnostics.permutationNeedsDefault, location, [field.name])
             }
 
-            if let supplied = outerBinder.compilation.permutationValues.value(of: field.name) {
+            let define = outerBinder.compilation.permutationDefine(field.name, of: self)
+            if let supplied = outerBinder.compilation.permutationValues.value(of: define) {
                 if !field.matchesDeclaredType(supplied) {
                     add(SemanticDiagnostics.permutationValueTypeMismatch, location, [field.name, SourceNamedTypeSymbol.suppliedTypeName(supplied), field.type.toDisplayString()])
                 }
@@ -123,6 +152,11 @@ extension SourceNamedTypeSymbol {
 
             guard let bound = slot.composedType else {
                 add(SemanticDiagnostics.composeBindingNotFound, location, [slot.name, boundName])
+                continue
+            }
+
+            if !slot.ambiguousCompositions.isEmpty {
+                add(SemanticDiagnostics.composeBindingAmbiguous, location, [slot.name, boundName, slot.ambiguousCompositions.map({ $0.toDisplayString() }).joined(separator: ", ")])
                 continue
             }
 
@@ -283,7 +317,9 @@ extension SourceNamedTypeSymbol {
             return false
         }
 
-        return (primitive.typeKind == .Scalar || primitive.typeKind == .Vector) && primitive.componentSpecialType != .Bool
+        // A 64-bit one has no form both targets take, and may span locations.
+        let component = primitive.typeKind == .Scalar ? primitive.specialType : primitive.componentSpecialType
+        return (primitive.typeKind == .Scalar || primitive.typeKind == .Vector) && component != .Bool && component != .Double && component != .Int64 && component != .UInt64
     }
 
     fn reportInterpolationIssues() {
@@ -406,6 +442,10 @@ extension SourceNamedTypeSymbol {
             return containsBoolean(array.elementType, depth + 1)
         }
 
+        if let buffer = type as? BufferTypeSymbol {
+            return containsBoolean(buffer.elementType, depth + 1)
+        }
+
         // A resource is opaque and a shader or protocol is not a value: only a
         // struct has members that reach the block.
         if let structure = type as? NamedTypeSymbol {
@@ -426,6 +466,39 @@ extension SourceNamedTypeSymbol {
     }
 
     // ---- Layout ---------------------------------------------------------------
+
+    // A struct's own fields: an initializer nothing would run, and a name one
+    // of its bases has, which is a field of the same struct on the targets.
+    fn reportStructFieldIssues() {
+        if typeKind != .Struct {
+            return
+        }
+
+        var inherited = Set<String>()
+        for field in SourceNamedTypeSymbol.layoutStorage(self) {
+            if field.containingSymbol !== self {
+                inherited.insert(field.name)
+            }
+        }
+
+        for member in memberList! {
+            guard let field = member as? SourceFieldSymbol else {
+                continue
+            }
+
+            if field.isStatic {
+                continue
+            }
+
+            if field.declaration.initializer != none && !field.isStream && !field.isGroupShared && !field.isCompose {
+                add(SemanticDiagnostics.structFieldCannotHaveInitializer, locationOf(field), [field.name, name])
+            }
+
+            if inherited.contains(field.name) {
+                reportDuplicate(field)
+            }
+        }
+    }
 
     fn reportRecursiveLayoutIssues() {
         if typeKind != .Struct {
@@ -621,6 +694,11 @@ extension SourceNamedTypeSymbol {
 
             if let method = member as? MethodSymbol {
                 reportParameterDirectionIssues(method)
+                for parameter in method.parameters {
+                    // Folded here too, so that a default no call uses is
+                    // checked.
+                    _ = parameter.defaultValue
+                }
             }
         }
     }
@@ -702,6 +780,7 @@ extension SourceNamedTypeSymbol {
 
     fn reportShaderIssues() {
         var stages: ShaderStage[] = []
+        reportInheritedLibraryBindings()
         reportPermutationIssues()
         reportComposeIssues()
         reportValueParameterIssues()

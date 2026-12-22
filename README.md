@@ -432,8 +432,30 @@ reading stage agree on it without either knowing about the other. The consequenc
 parameters are located *after* the streams: adding a stream renumbers the vertex attributes, which the
 reflection reports.
 
+A stage that reads a stream on a path that has not written it reads what the stage before wrote, so
+the stream is an input of the stage too. What a fragment stage writes to one stays inside the stage.
+A stream is a scalar or vector of 32-bit components.
+
 A stream is not a binding — no descriptor, nothing the host writes — and it does not cross a `.rvnlib`
 boundary, because its location belongs to the shader that declares it.
+
+### Values, receivers and accessors
+
+- A matrix made from one scalar has it in **every** element: `mat4(2f)` is not twice the identity.
+- `%` keeps the sign of the dividend, for integers and floats, on every target.
+- A method or a setter of a struct that writes a field changes the value it is called on. A receiver
+  nothing can write to, a uniform for one, is `RVN3015`.
+- An assignment to a property runs its `willSet`, `set` and `didSet`, in that order. A `return` that
+  would skip one of them is `RVN2153`.
+- A struct field has no initializer (`RVN2150`): `P()` is zeroed, or as its `init` makes it. A struct
+  is built from its base's fields and then its own.
+- Structs are compared by an `==` or `!=` they declare; there is none by default.
+- The default of a parameter is a constant.
+- `ddx` and `ddy` need a fragment stage, however they are reached (`RVN3014`).
+- Nesting deeper than the parser reads is `RVN1003`, and the rest of the file is skipped.
+
+A `.rvnlib` carries no bindings, so a shader in one that has some cannot be inherited (`RVN5010`),
+and a function that takes the `Length` of a buffer parameter is not exported (`RVN5009`).
 
 ## What the language leaves out
 
@@ -450,7 +472,8 @@ A GPU has no way to represent these, so the language does not have them:
 - **exceptions, `goto` and labels, `lock`, `yield`, `unsafe` and `stackalloc`**
 
 `int64` and `uint64` exist for 64-bit atomics (see [Atomics](#atomics)); nothing widens into them
-on its own. An integer literal too large for `int` takes the `uint` shape.
+on its own. An integer literal too large for `int` is a `uint`, one too large for that an `int64` or a
+`uint64`, and one that fits none is `RVN2147`, as is a real one its type cannot hold.
 
 ## License
 

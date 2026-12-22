@@ -42,141 +42,160 @@ public enum IrCapability {
 /// ```
 public enum IrCapabilities {
     public static fn of(_ irModule: IrModule) -> String[] {
-        var needed = Set<String>()
+        let needed = NeededCapabilities()
         for shader in irModule.shaders {
-            collect(shader, &needed)
+            collect(shader, needed)
         }
 
         // A free function is reachable only through a shader, so the above
         // covers it; a struct is not, as one may be used only by a uniform.
         for structType in irModule.structs {
             for field in structType.fields {
-                collectType(field.type, &needed)
+                collectType(field.type, needed)
             }
         }
 
-        return sorted(needed)
+        return needed.sorted()
     }
 
     public static fn of(_ shader: IrShader) -> String[] {
-        var needed = Set<String>()
-        collect(shader, &needed)
-        return sorted(needed)
+        let needed = NeededCapabilities()
+        collect(shader, needed)
+        return needed.sorted()
     }
 
-    static fn sorted(_ names: Set<String>) -> String[] {
-        var all = names.toArray()
-        all.sort(by: { $0 < $1 })
-        return all
-    }
-
-    static fn collect(_ shader: IrShader, _ needed: inout Set<String>) {
+    static fn collect(_ shader: IrShader, _ needed: NeededCapabilities) {
         for binding in shader.bindings {
-            collectType(binding.variable.type, &needed)
+            collectType(binding.variable.type, needed)
         }
 
         // Workgroup storage is no binding, and as able to be a `double[]`.
         for shared in shader.sharedVariables {
-            collectType(shared.variable.type, &needed)
+            collectType(shared.variable.type, needed)
         }
 
         for entryPoint in shader.entryPoints {
             if entryPoint.stage == .Geometry {
-                needed.insert(IrCapability.geometry)
+                needed.add(IrCapability.geometry)
             } else if entryPoint.stage == .Compute {
-                needed.insert(IrCapability.compute)
+                needed.add(IrCapability.compute)
             }
 
             for io in entryPoint.inputs {
-                collectType(io.type, &needed)
+                collectType(io.type, needed)
             }
 
             for output in entryPoint.outputs {
-                collectType(output.type, &needed)
+                collectType(output.type, needed)
             }
 
             // Only what the entry point reaches: a helper nothing calls
             // requires nothing.
             for function in CallGraph.reachable(entryPoint.function) {
-                collectFunction(function, &needed)
+                collectFunction(function, needed)
             }
         }
     }
 
-    static fn collectFunction(_ function: IrFunction, _ needed: inout Set<String>) {
-        collectType(function.returnType, &needed)
+    static fn collectFunction(_ function: IrFunction, _ needed: NeededCapabilities) {
+        collectType(function.returnType, needed)
         for parameter in function.parameters {
-            collectType(parameter.type, &needed)
+            collectType(parameter.type, needed)
         }
 
         for local in function.locals {
-            collectType(local.type, &needed)
+            collectType(local.type, needed)
         }
 
         for instruction in function.body.instructions() {
-            collectInstruction(instruction, &needed)
+            collectInstruction(instruction, needed)
         }
     }
 
-    static fn collectInstruction(_ instruction: IrInstruction, _ needed: inout Set<String>) {
+    static fn collectInstruction(_ instruction: IrInstruction, _ needed: NeededCapabilities) {
         // The two whose opcode asks for what their types do not: a 64-bit
         // atomic needs Int64Atomics as well as Int64, and a trace needs
         // RayQuery though its result is only a float4.
         if case .Atomic(let atomic) = instruction {
             if atomic.place.type.isScalar && atomic.place.type.is64Bit {
-                needed.insert(IrCapability.int64Atomics)
+                needed.add(IrCapability.int64Atomics)
             }
         } else if case .Intrinsic(let intrinsic) = instruction {
             if intrinsic.intrinsic == .TraceRayQuery {
-                needed.insert(IrCapability.rayQuery)
+                needed.add(IrCapability.rayQuery)
             }
         }
 
         // Every value is typed, so its type is enough: an operand was some
         // instruction's result.
         if let result = instruction.result {
-            collectType(result.type, &needed)
+            collectType(result.type, needed)
         }
     }
 
-    static fn collectType(_ type: IrType, _ needed: inout Set<String>) {
+    static fn collectType(_ type: IrType, _ needed: NeededCapabilities) {
         match type {
             case .Scalar(let scalar) => {
                 if scalar == .Double {
-                    needed.insert(IrCapability.float64)
+                    needed.add(IrCapability.float64)
                 } else if scalar == .Int64 || scalar == .UInt64 {
-                    needed.insert(IrCapability.int64)
+                    needed.add(IrCapability.int64)
                 }
             }
-            case .Vector(let component, _)    => collectType(.Scalar(component), &needed)
-            case .Matrix(let component, _, _) => collectType(.Scalar(component), &needed)
-            case .Array(let element, _)       => collectType(element, &needed)
+            case .Vector(let component, _)    => collectType(.Scalar(component), needed)
+            case .Matrix(let component, _, _) => collectType(.Scalar(component), needed)
+            case .Array(let element, _)       => collectType(element, needed)
             case .Texture(let dimension, let sampled) => {
                 if dimension == .Texture3D {
-                    needed.insert(IrCapability.texture3D)
+                    needed.add(IrCapability.texture3D)
                 } else if dimension == .Cube {
-                    needed.insert(IrCapability.textureCube)
+                    needed.add(IrCapability.textureCube)
                 }
 
-                collectType(sampled, &needed)
+                collectType(sampled, needed)
             }
             case .StorageImage(let dimension, let texel, let format) => {
-                needed.insert(IrCapability.storageImage)
+                needed.add(IrCapability.storageImage)
                 if ImageFormats.lookup(format)?.requiresExtendedFormats ?? false {
-                    needed.insert(IrCapability.storageImageExtendedFormats)
+                    needed.add(IrCapability.storageImageExtendedFormats)
                 }
 
                 if dimension == .Texture3D {
-                    needed.insert(IrCapability.texture3D)
+                    needed.add(IrCapability.texture3D)
                 }
 
-                collectType(texel, &needed)
+                collectType(texel, needed)
             }
-            case .AccelerationStructure => _ = needed.insert(IrCapability.rayQuery)
-            // Not into a struct: its fields are collected once from the
-            // module's structs, and a walk here would loop on one that holds
-            // itself.
+            case .AccelerationStructure => needed.add(IrCapability.rayQuery)
+            // Once each: a struct that holds itself is refused, but not here.
+            case .Struct(let structType) => {
+                if needed.enter(structType) {
+                    for field in structType.fields {
+                        collectType(field.type, needed)
+                    }
+                }
+            }
             default => { }
         }
+    }
+}
+
+// What a walk has found, and the structs it has been into.
+final class NeededCapabilities {
+    var names = Set<String>()
+    var structs = Set<IrStructType>()
+
+    fn add(_ name: String) {
+        names.insert(name)
+    }
+
+    fn enter(_ structType: IrStructType) -> Bool {
+        return structs.insert(structType)
+    }
+
+    fn sorted() -> String[] {
+        var all = names.toArray()
+        all.sort(by: { $0 < $1 })
+        return all
     }
 }
