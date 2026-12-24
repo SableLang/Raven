@@ -35920,6 +35920,8 @@ layout(location = 0) in vec2 in_uv;  // stream
 layout(location = 0) out vec4 out_result;  // SV_Target
 
 float Luminance(vec3 linear);
+vec3 Finite(vec3 color);
+float Held(float channel);
 float KarisWeight(vec3 color);
 float Luminance1(vec3 color);
 vec4 Fragment();
@@ -35936,6 +35938,26 @@ float Luminance(vec3 linear) {
     vec3 _4 = vec3(0.2126, 0.7152, 0.0722);
     float _5 = dot(_0, _4);
     return _5;
+}
+
+vec3 Finite(vec3 color) {
+    float _0 = color.x;
+    float _1 = Held(_0);
+    float _2 = color.y;
+    float _3 = Held(_2);
+    float _4 = color.z;
+    float _5 = Held(_4);
+    vec3 _6 = vec3(_1, _3, _5);
+    return _6;
+}
+
+float Held(float channel) {
+    float _0 = channel;
+    bool _2 = (_0 > 0.0);
+    float _3 = channel;
+    float _5 = min(_3, 65504.0);
+    float _7 = _2 ? _5 : 0.0;
+    return _7;
 }
 
 float KarisWeight(vec3 color) {
@@ -36013,24 +36035,25 @@ vec4 Kept(float offsetX, float offsetY) {
     float _0 = offsetX;
     float _1 = offsetY;
     vec3 _2 = Texel(_0, _1);
-    vec3 _3 = Bright(_2);
-    color = _3;
+    vec3 _3 = Finite(_2);
+    vec3 _4 = Bright(_3);
+    color = _4;
     if (true) {
-        vec3 _5 = color;
-        float _6 = KarisWeight(_5);
-        cond = _6;
+        vec3 _6 = color;
+        float _7 = KarisWeight(_6);
+        cond = _7;
     } else {
         cond = 1.0;
     }
-    float _8 = cond;
-    weight = _8;
-    vec3 _9 = color;
-    float _10 = weight;
-    vec3 _11 = vec3(_10);
-    vec3 _12 = (_9 * _11);
-    float _13 = weight;
-    vec4 _14 = vec4(_12, _13);
-    return _14;
+    float _9 = cond;
+    weight = _9;
+    vec3 _10 = color;
+    float _11 = weight;
+    vec3 _12 = vec3(_11);
+    vec3 _13 = (_10 * _12);
+    float _14 = weight;
+    vec4 _15 = vec4(_13, _14);
+    return _15;
 }
 
 vec3 Bright(vec3 color) {
@@ -36285,7 +36308,8 @@ vec3 Upsample() {
     vec3 _85 = vec3(_84);
     vec3 _86 = (_83 * _85);
     vec3 _87 = (_78 + _86);
-    return _87;
+    vec3 _88 = Finite(_87);
+    return _88;
 }
 
 vec3 Texel(float offsetX, float offsetY) {
