@@ -2030,6 +2030,42 @@ float Luma(vec2 at, float offsetX, float offsetY)
     return Perceived(texture(source, at_1 + vec2(offsetX_1, offsetY_1)).xyz);
 }
 
+vec2 Walk(vec2 from, vec2 along, float lumaEdge, float limit)
+{
+    vec2 from_1 = from;
+    vec2 along_1 = along;
+    float lumaEdge_1 = lumaEdge;
+    float limit_1 = limit;
+    int i_limit = 12;
+    for (int i = 1; i <= i_limit; i++)
+    {
+        float change = Perceived(texture(source, from_1 + (along_1 * vec2(float(i)))).xyz) - lumaEdge_1;
+        if (abs(change) >= limit_1)
+        {
+            return vec2(float(i), change);
+        }
+    }
+    return vec2(12.0, 0.0);
+}
+
+float EdgeOffset(vec2 edge, vec2 along, float lumaCentre, float limit)
+{
+    vec2 edge_1 = edge;
+    vec2 along_1 = along;
+    float lumaCentre_1 = lumaCentre;
+    float limit_1 = limit;
+    float lumaEdge = Perceived(texture(source, edge_1).xyz);
+    vec2 back = Walk(edge_1, -along_1, lumaEdge, limit_1);
+    vec2 forth = Walk(edge_1, along_1, lumaEdge, limit_1);
+    bvec2 _171 = bvec2(back.x < forth.x);
+    vec2 nearer = vec2(_171.x ? back.x : forth.x, _171.y ? back.y : forth.y);
+    if ((nearer.y < 0.0) == (lumaCentre_1 < lumaEdge))
+    {
+        return 0.0;
+    }
+    return 0.5 - (nearer.x / (back.x + forth.x));
+}
+
 vec4 Smoothed(vec2 at)
 {
     vec2 at_1 = at;
@@ -2046,26 +2082,32 @@ vec4 Smoothed(vec2 at)
     {
         return vec4(centre, 1.0);
     }
-    float horizontal = abs((lumaLeft + lumaRight) - (2.0 * lumaCentre));
-    float vertical = abs((lumaUp + lumaDown) - (2.0 * lumaCentre));
-    bool isHorizontal = horizontal >= vertical;
-    float gradient1 = isHorizontal ? (lumaLeft - lumaCentre) : (lumaUp - lumaCentre);
-    float gradient2 = isHorizontal ? (lumaRight - lumaCentre) : (lumaDown - lumaCentre);
-    float _step = isHorizontal ? (-fxaaPerMaterialUniforms.texelSize.x) : (-fxaaPerMaterialUniforms.texelSize.y);
-    if (abs(gradient2) >= abs(gradient1))
-    {
-        _step = -_step;
-    }
-    float blend = 0.5;
-    float average = (((lumaUp + lumaDown) + lumaLeft) + lumaRight) * 0.25;
-    float subpixel = clamp(abs(average - lumaCentre) / max(range, 9.9999997473787516355514526367188e-05), 0.0, 1.0);
-    blend = max(blend, subpixel * fxaaPerMaterialUniforms.subpixelQuality);
-    vec2 _244 = vec2(_step, 0.0);
-    vec2 _246 = vec2(0.0, _step);
-    bvec2 _248 = bvec2(isHorizontal);
-    vec2 offset = vec2(_248.x ? _244.x : _246.x, _248.y ? _244.y : _246.y);
-    vec3 blended = texture(source, at_1 + (offset * vec2(blend))).xyz;
-    return vec4(blended, 1.0);
+    float lumaUpLeft = Luma(at_1, -fxaaPerMaterialUniforms.texelSize.x, -fxaaPerMaterialUniforms.texelSize.y);
+    float lumaUpRight = Luma(at_1, fxaaPerMaterialUniforms.texelSize.x, -fxaaPerMaterialUniforms.texelSize.y);
+    float lumaDownLeft = Luma(at_1, -fxaaPerMaterialUniforms.texelSize.x, fxaaPerMaterialUniforms.texelSize.y);
+    float lumaDownRight = Luma(at_1, fxaaPerMaterialUniforms.texelSize.x, fxaaPerMaterialUniforms.texelSize.y);
+    float acrossRow = ((2.0 * abs((lumaLeft + lumaRight) - (2.0 * lumaCentre))) + abs((lumaUpLeft + lumaUpRight) - (2.0 * lumaUp))) + abs((lumaDownLeft + lumaDownRight) - (2.0 * lumaDown));
+    float acrossColumn = ((2.0 * abs((lumaUp + lumaDown) - (2.0 * lumaCentre))) + abs((lumaUpLeft + lumaDownLeft) - (2.0 * lumaLeft))) + abs((lumaUpRight + lumaDownRight) - (2.0 * lumaRight));
+    bool upright = acrossRow > acrossColumn;
+    float gradient1 = abs((upright ? lumaLeft : lumaUp) - lumaCentre);
+    float gradient2 = abs((upright ? lumaRight : lumaDown) - lumaCentre);
+    float _383 = -1.0;
+    float side = (gradient2 >= gradient1) ? 1.0 : _383;
+    vec2 _390 = vec2(side * fxaaPerMaterialUniforms.texelSize.x, 0.0);
+    vec2 _395 = vec2(0.0, side * fxaaPerMaterialUniforms.texelSize.y);
+    bvec2 _396 = bvec2(upright);
+    vec2 across = vec2(_396.x ? _390.x : _395.x, _396.y ? _390.y : _395.y);
+    vec2 _401 = vec2(0.0, fxaaPerMaterialUniforms.texelSize.y);
+    vec2 _404 = vec2(fxaaPerMaterialUniforms.texelSize.x, 0.0);
+    bvec2 _405 = bvec2(upright);
+    vec2 along = vec2(_405.x ? _401.x : _404.x, _405.y ? _401.y : _404.y);
+    float blend = EdgeOffset(at_1 + (across * vec2(0.5)), along, lumaCentre, max(gradient1, gradient2) * 0.25);
+    float near = ((lumaUp + lumaDown) + lumaLeft) + lumaRight;
+    float far = ((lumaUpLeft + lumaUpRight) + lumaDownLeft) + lumaDownRight;
+    float average = ((near * 2.0) + far) / 12.0;
+    float subpixel = smoothstep(0.0, 1.0, clamp(abs(average - lumaCentre) / max(range, 9.9999997473787516355514526367188e-05), 0.0, 1.0));
+    blend = max(blend, (subpixel * subpixel) * fxaaPerMaterialUniforms.subpixelQuality);
+    return vec4(texture(source, at_1 + (across * vec2(blend))).xyz, 1.0);
 }
 
 vec4 Fragment()

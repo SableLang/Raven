@@ -15,9 +15,12 @@ import Vixen.Shaders.Core
 // sample per pixel, and FXAA only redistributes it. That is why it softens texture as well as edges, and
 // why TAA is the default.
 //
-// This is the quality-3 variant: a luminance-range test, a subpixel-aliasing term, and an edge search.
-// The full FXAA 3.11 edge walk is longer and needs an unbounded loop; the fixed search below is bounded,
-// which matters more on a GPU than the last few percent of edge quality.
+// A luminance-range test, a subpixel-aliasing term and an edge search, as in FXAA 3.11. An edge is blended
+// by how far the pixel is from the end of it: where a silhouette steps by a pixel, the run of texels before
+// the step is given a ramp, and a long straight edge, which has no step near, is left alone.
+//
+// The search takes `SearchSteps` steps of a texel each way, where the original's grow longer. An edge
+// whose ends are both farther is one that needs no blend here.
 
 shader Fxaa {
     /// Whether to include the subpixel-aliasing term, which softens single-pixel features.
@@ -36,6 +39,9 @@ shader Fxaa {
 
     /// How much subpixel softening to apply, 0..1. At 0 there is none, as without `Subpixel`.
     var subpixelQuality: float = 0.75f
+
+    /// How far along an edge its ends are looked for, in texels.
+    const val SearchSteps = 12
 
     stream var uv: float2
 
@@ -72,33 +78,71 @@ shader Fxaa {
             return float4(centre, 1f)
         }
 
-        // Which way the edge runs, from the second derivative in each direction.
-        val horizontal = abs(lumaLeft + lumaRight - 2f * lumaCentre)
-        val vertical = abs(lumaUp + lumaDown - 2f * lumaCentre)
-        val isHorizontal = horizontal >= vertical
+        val lumaUpLeft = Luma(at, -texelSize.x, -texelSize.y)
+        val lumaUpRight = Luma(at, texelSize.x, -texelSize.y)
+        val lumaDownLeft = Luma(at, -texelSize.x, texelSize.y)
+        val lumaDownRight = Luma(at, texelSize.x, texelSize.y)
+
+        // Which way the light changes, from the second derivative along each axis. The rows and columns
+        // beside the pixel count too, or the pixel at a step cannot tell the edge from its step.
+        val acrossRow = 2f * abs(lumaLeft + lumaRight - 2f * lumaCentre) + abs(lumaUpLeft + lumaUpRight - 2f * lumaUp) + abs(lumaDownLeft + lumaDownRight - 2f * lumaDown)
+        val acrossColumn = 2f * abs(lumaUp + lumaDown - 2f * lumaCentre) + abs(lumaUpLeft + lumaDownLeft - 2f * lumaLeft) + abs(lumaUpRight + lumaDownRight - 2f * lumaRight)
+        val upright = acrossRow > acrossColumn
 
         // Step toward the higher-contrast side, which is where the edge actually is.
-        val gradient1 = isHorizontal ? lumaLeft - lumaCentre : lumaUp - lumaCentre
-        val gradient2 = isHorizontal ? lumaRight - lumaCentre : lumaDown - lumaCentre
+        val gradient1 = abs((upright ? lumaLeft : lumaUp) - lumaCentre)
+        val gradient2 = abs((upright ? lumaRight : lumaDown) - lumaCentre)
+        val side = gradient2 >= gradient1 ? 1f : -1f
+        val across = upright ? float2(side * texelSize.x, 0f) : float2(0f, side * texelSize.y)
+        val along = upright ? float2(0f, texelSize.y) : float2(texelSize.x, 0f)
 
-        var step = isHorizontal ? -texelSize.x : -texelSize.y
-        if (abs(gradient2) >= abs(gradient1)) {
-            step = -step
-        }
-
-        var blend = 0.5f
+        var blend = EdgeOffset(at + across * 0.5f, along, lumaCentre, max(gradient1, gradient2) * 0.25f)
 
         if (Subpixel) {
             // The subpixel term: how much this pixel differs from its neighbourhood average, which is
-            // high for a single-pixel feature that no edge blend can fix and that softening helps.
-            val average = (lumaUp + lumaDown + lumaLeft + lumaRight) * 0.25f
-            val subpixel = saturate(abs(average - lumaCentre) / max(range, Const.Epsilon))
-            blend = max(blend, subpixel * subpixelQuality)
+            // high for a single-pixel feature that no edge blend can fix and that softening helps. Smoothed
+            // and squared, so it leaves the pixel beside a plain edge nearly alone.
+            val near = lumaUp + lumaDown + lumaLeft + lumaRight
+            val far = lumaUpLeft + lumaUpRight + lumaDownLeft + lumaDownRight
+            val average = (near * 2f + far) / 12f
+            val subpixel = smoothstep(0f, 1f, saturate(abs(average - lumaCentre) / max(range, Const.Epsilon)))
+            blend = max(blend, subpixel * subpixel * subpixelQuality)
         }
 
-        val offset = isHorizontal ? float2(step, 0f) : float2(0f, step)
-        val blended = source.Sample(sourceSampler, at + offset * blend).rgb
-        return float4(blended, 1f)
+        return float4(source.Sample(sourceSampler, at + across * blend).rgb, 1f)
+    }
+
+    /// How far over the edge the pixel reaches, in texels: a half at the end of the edge, down to nothing
+    /// at its middle, and nothing on the side that the edge steps away from.
+    ///
+    /// `edge` is on the edge itself, half a texel from the pixel, where the filter gives the mean of both
+    /// sides. The edge ends where that mean changes by more than `limit`.
+    func EdgeOffset(edge: float2, along: float2, lumaCentre: float, limit: float): float {
+        val lumaEdge = Perceived(source.Sample(sourceSampler, edge).rgb)
+        val back = Walk(edge, -along, lumaEdge, limit)
+        val forth = Walk(edge, along, lumaEdge, limit)
+        val nearer = back.x < forth.x ? back : forth
+
+        // At the end the mean goes over to one of the two sides. If that is the pixel's own, the step is in
+        // the other side's texels, and they are the ones to blend.
+        if ((nearer.y < 0f) == (lumaCentre < lumaEdge)) {
+            return 0f
+        }
+
+        return 0.5f - nearer.x / (back.x + forth.x)
+    }
+
+    /// How many texels away the end of the edge is, in `x`, and what the mean changes by there, in `y`.
+    func Walk(from: float2, along: float2, lumaEdge: float, limit: float): float2 {
+        for (i in 1 .. SearchSteps) {
+            val change = Perceived(source.Sample(sourceSampler, from + along * float(i)).rgb) - lumaEdge
+
+            if (abs(change) >= limit) {
+                return float2(float(i), change)
+            }
+        }
+
+        return float2(float(SearchSteps), 0f)
     }
 
     func Luma(at: float2, offsetX: float, offsetY: float): float {
