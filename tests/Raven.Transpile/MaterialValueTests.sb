@@ -305,3 +305,61 @@ fn theTopOfABrickDoesNotMove(_ steps: F64) throws {
     assertEqual(found[1], 0.2)
     expect(found[2] < 0.04, "\(found[2])")
 }
+
+/// #96: in a fragment stage too, a map behind ParallaxSurface is sampled with
+/// the gradients of the coordinate that the surface had before.
+@test(arguments: [false, true])
+fn aMovedCoordinateKeepsItsFootprint(_ moved: Bool) throws {
+    let shader = """
+        shader S : TexturedOcclusionSurface {
+            var results: RWBuffer<float>
+
+            [ComputeShader(1)]
+            func Main() {
+                var d: MaterialData
+                MaterialDefaults.Reset(d)
+                d.uvMoved = \(moved)
+                d.uvDdx = float2(0.25f, 0f)
+                results[0] = SampleSurface(0u, d).x
+                results[1] = SurfaceDdx(d).x
+            }
+        }
+        """
+    // What a compute stage lacks is stubbed by numbers of its own.
+    let found = try ran(["Core", "Shading", "Geometry", "Material"], shader, results: 2, uniforms: [0, 0], stubs: [
+        ("materialTextures[int(index)].Sample(materialSampler, d.uv)", "float4(9f)"),
+        ("materialTextures[int(index)].Sample(materialSampler, uv)", "float4(9f)"),
+        ("materialTextures[int(index)].SampleGrad(materialSampler, uv, ddxUv, ddyUv)", "float4(ddxUv, ddyUv)"),
+        ("return ddx(d.uv)", "return float2(9f)"),
+        ("return ddy(d.uv)", "return float2(9f)"),
+    ])
+    assertEqual(found, moved ? [0.25, 0.25] : [9, 9])
+}
+
+/// #96: and ParallaxSurface leaves them, where it does not move it as well.
+@test
+fn parallaxLeavesTheFootprintItWasGiven() throws {
+    let shader = """
+        shader S : ParallaxSurface {
+            var results: RWBuffer<float>
+
+            func Left(toEye: float3): bool {
+                var d: MaterialData
+                MaterialDefaults.Reset(d)
+                d.viewTS = toEye
+                d.uvDdx = float2(0.25f, 0f)
+                d.uvDdy = float2(0f, 0.5f)
+                Compute(d)
+                return d.uvMoved && d.uvDdx.x == 0.25f && d.uvDdy.y == 0.5f
+            }
+
+            [ComputeShader(1)]
+            func Main() {
+                results[0] = Left(float3(0.6f, 0f, 0.8f)) ? 1f : 0f
+                results[1] = Left(float3(1f, 0f, 0f)) ? 1f : 0f
+            }
+        }
+        """
+    let read = "materialTextures[int(index)].SampleGrad(materialSampler, uv, ddxUv, ddyUv)"
+    assertEqual(try ran(["Core", "Shading", "Geometry", "Material"], shader, results: 2, uniforms: [0, 0.1, 8, 32], permutations: ["UseAnalyticGradients=true"], stubs: [(read, "float4(0.5f)")]), [1, 1])
+}

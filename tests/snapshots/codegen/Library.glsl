@@ -156,6 +156,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -1535,6 +1536,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -2762,6 +2764,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -3761,6 +3764,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -5010,6 +5014,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -5701,6 +5706,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -7443,6 +7449,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -8652,6 +8659,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -9351,6 +9359,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -10887,6 +10896,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -11557,6 +11567,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -12209,6 +12220,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -12929,6 +12941,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -13742,6 +13755,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -14537,14 +14551,15 @@ void Reset(inout MaterialData d) {
     d.uvDdx = _31;
     vec2 _34 = vec2(0.0, 0.0);
     d.uvDdy = _34;
-    vec3 _38 = vec3(0.0, 0.0, 1.0);
-    d.viewTS = _38;
-    vec3 _42 = vec3(1.0, 0.0, 0.0);
-    d.tangentFrame.tangent = _42;
-    vec3 _46 = vec3(0.0, 1.0, 0.0);
-    d.tangentFrame.bitangent = _46;
-    vec3 _50 = vec3(0.0, 0.0, 1.0);
-    d.tangentFrame.normal = _50;
+    d.uvMoved = false;
+    vec3 _39 = vec3(0.0, 0.0, 1.0);
+    d.viewTS = _39;
+    vec3 _43 = vec3(1.0, 0.0, 0.0);
+    d.tangentFrame.tangent = _43;
+    vec3 _47 = vec3(0.0, 1.0, 0.0);
+    d.tangentFrame.bitangent = _47;
+    vec3 _51 = vec3(0.0, 0.0, 1.0);
+    d.tangentFrame.normal = _51;
 }
 
 void Begin(inout MaterialData d, vec3 normalWS, vec4 tangentWS, vec2 uv, vec3 viewWS) {
@@ -16546,6 +16561,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -17302,6 +17318,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -17985,14 +18002,15 @@ void Reset(inout MaterialData d) {
     d.uvDdx = _31;
     vec2 _34 = vec2(0.0, 0.0);
     d.uvDdy = _34;
-    vec3 _38 = vec3(0.0, 0.0, 1.0);
-    d.viewTS = _38;
-    vec3 _42 = vec3(1.0, 0.0, 0.0);
-    d.tangentFrame.tangent = _42;
-    vec3 _46 = vec3(0.0, 1.0, 0.0);
-    d.tangentFrame.bitangent = _46;
-    vec3 _50 = vec3(0.0, 0.0, 1.0);
-    d.tangentFrame.normal = _50;
+    d.uvMoved = false;
+    vec3 _39 = vec3(0.0, 0.0, 1.0);
+    d.viewTS = _39;
+    vec3 _43 = vec3(1.0, 0.0, 0.0);
+    d.tangentFrame.tangent = _43;
+    vec3 _47 = vec3(0.0, 1.0, 0.0);
+    d.tangentFrame.bitangent = _47;
+    vec3 _51 = vec3(0.0, 0.0, 1.0);
+    d.tangentFrame.normal = _51;
 }
 
 void Begin(inout MaterialData d, vec3 normalWS, vec4 tangentWS, vec2 uv, vec3 viewWS) {
@@ -18295,6 +18313,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -19034,6 +19053,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -19838,6 +19858,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -20547,6 +20568,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -21242,6 +21264,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -21981,6 +22004,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -22642,6 +22666,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -23309,6 +23334,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -24059,6 +24085,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -24719,6 +24746,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -25846,6 +25874,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -27146,14 +27175,15 @@ void Reset(inout MaterialData d) {
     d.uvDdx = _31;
     vec2 _34 = vec2(0.0, 0.0);
     d.uvDdy = _34;
-    vec3 _38 = vec3(0.0, 0.0, 1.0);
-    d.viewTS = _38;
-    vec3 _42 = vec3(1.0, 0.0, 0.0);
-    d.tangentFrame.tangent = _42;
-    vec3 _46 = vec3(0.0, 1.0, 0.0);
-    d.tangentFrame.bitangent = _46;
-    vec3 _50 = vec3(0.0, 0.0, 1.0);
-    d.tangentFrame.normal = _50;
+    d.uvMoved = false;
+    vec3 _39 = vec3(0.0, 0.0, 1.0);
+    d.viewTS = _39;
+    vec3 _43 = vec3(1.0, 0.0, 0.0);
+    d.tangentFrame.tangent = _43;
+    vec3 _47 = vec3(0.0, 1.0, 0.0);
+    d.tangentFrame.bitangent = _47;
+    vec3 _51 = vec3(0.0, 0.0, 1.0);
+    d.tangentFrame.normal = _51;
 }
 
 void Begin(inout MaterialData d, vec3 normalWS, vec4 tangentWS, vec2 uv, vec3 viewWS) {
@@ -30008,6 +30038,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -30902,6 +30933,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -31632,6 +31664,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -33034,6 +33067,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -34225,6 +34259,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -34935,6 +34970,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -35922,6 +35958,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -36637,6 +36674,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -37527,6 +37565,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -38250,6 +38289,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -39449,6 +39489,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -40171,6 +40212,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -41070,6 +41112,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -41778,6 +41821,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -42641,6 +42685,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -43360,6 +43405,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -44489,6 +44535,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -45206,6 +45253,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -46126,6 +46174,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -46839,6 +46888,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -47679,6 +47729,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -48395,6 +48446,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -49326,6 +49378,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -50036,6 +50089,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -50942,6 +50996,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -51656,6 +51711,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -52529,6 +52585,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -53248,6 +53305,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -54398,6 +54456,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -55104,6 +55163,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -55868,6 +55928,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -56576,6 +56637,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -57326,6 +57388,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -58040,6 +58103,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -59325,6 +59389,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -60039,6 +60104,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -61246,6 +61312,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -61957,6 +62024,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -62862,6 +62930,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -63618,6 +63687,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -64820,6 +64890,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -65541,6 +65612,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -66473,6 +66545,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -67308,6 +67381,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -69676,6 +69750,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -72738,6 +72813,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -73709,6 +73785,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -74607,6 +74684,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -75591,6 +75669,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -78585,6 +78664,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -80465,6 +80545,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -81702,6 +81783,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -82364,6 +82446,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -83053,6 +83136,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -83822,6 +83906,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -84587,6 +84672,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -85370,6 +85456,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -86114,6 +86201,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -86895,6 +86983,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -88337,6 +88426,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -89661,6 +89751,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -90517,6 +90608,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -91282,6 +91374,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -92180,6 +92273,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -92921,6 +93015,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -93804,6 +93899,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -95248,6 +95344,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -96672,6 +96769,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -97441,6 +97539,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -98383,6 +98482,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -99049,6 +99149,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -99713,6 +99814,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -100563,6 +100665,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -101458,6 +101561,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -102432,6 +102536,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -103326,6 +103431,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -104050,6 +104156,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -104958,6 +105065,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -105716,6 +105824,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -106636,6 +106745,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -108965,6 +109075,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -109628,6 +109739,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -110353,6 +110465,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -111017,6 +111130,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -111857,6 +111971,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -112527,6 +112642,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -113279,6 +113395,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -113944,6 +114061,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -114746,6 +114864,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -115415,6 +115534,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -116096,6 +116216,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -116987,6 +117108,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -117673,6 +117795,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -118354,6 +118477,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -119018,6 +119142,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -119769,6 +119894,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -120439,6 +120565,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -121170,6 +121297,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -121891,6 +122019,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -122557,6 +122686,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -123247,6 +123377,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -124338,6 +124469,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -125052,6 +125184,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -125989,6 +126122,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -126928,6 +127062,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -127654,6 +127789,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -128725,6 +128861,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -129450,6 +129587,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -130542,6 +130680,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -131797,6 +131936,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
@@ -132519,6 +132659,7 @@ struct MaterialData {
     vec2 uv;
     vec2 uvDdx;
     vec2 uvDdy;
+    bool uvMoved;
 };
 
 struct ShadingVectors {
