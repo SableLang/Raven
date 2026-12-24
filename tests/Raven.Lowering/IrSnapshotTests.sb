@@ -53,7 +53,7 @@ fn aFileThatBindsLowersAsTheCSharpCompilerLowersIt(_ path: String) {
     }
 
     require(File.exists(snapshot), "\(path) binds here, but the C# compiler did not lower it: run tools/snapshots/make-snapshots.sh")
-    assertEqualText(lowered(compilation), readFile(snapshot))
+    expectSnapshot(lowered(compilation), snapshot)
 }
 
 // A variant of the library: its name, permutation values and compose
@@ -138,6 +138,10 @@ fn expectedHash(_ name: String) -> String? {
 
 @test(arguments: variantNames())
 fn theLibraryLowersAsTheCSharpCompilerLowersIt(_ name: String) {
+    if blessing() {
+        return
+    }
+
     let variant = variants().filter({ $0.name == name })[0]
     let compilation = Compilation.create("Library", PermutationValues.parse(variant.permutations), composition(variant.composition), libraryTrees())
     let diagnostics = compilation.getDiagnostics()
@@ -177,4 +181,24 @@ public fn firstDifference(_ actual: String, _ expected: String) -> String {
     }
 
     return "; it has \(left.count) lines where the C# compiler's has \(right.count)"
+}
+
+// `sable test --bless` writes the library's dump and hashes here, in one
+// test: the cases above run at once, and the hashes are one file.
+@test
+fn blessingWritesTheLibrarysIr() {
+    if !blessing() {
+        return
+    }
+
+    let hashes = TextBuilder()
+    for variant in variants() {
+        let text = lowered(Compilation.create("Library", PermutationValues.parse(variant.permutations), composition(variant.composition), libraryTrees()))
+        hashes.append("\(variant.name) \(Sha256.hash(utf8: text))\n")
+        if variant.name == variants()[0].name {
+            try! File.write("tests/snapshots/ir/Library.ir", text)
+        }
+    }
+
+    try! File.write("tests/snapshots/ir/Library.hashes", hashes.build())
 }

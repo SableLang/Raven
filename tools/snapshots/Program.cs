@@ -45,7 +45,7 @@
 //                                      that text>"
 //
 // With --artefacts (and --ir), it also writes what the C# reflection and artefact writers make
-// (tests/Raven.Artefacts' ArtefactSnapshotTests compares the Sable writers' with), in
+// (tests/Raven.Artefacts' ReflectionSnapshotTests and LibrarySnapshotTests compare the Sable writers' with), in
 // <output dir>/artefacts/:
 //
 //   <file>.effects     for each corpus file whose code it wrote, for each target (glsl, spirv) and

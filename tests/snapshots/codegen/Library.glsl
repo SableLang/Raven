@@ -35851,27 +35851,34 @@ layout(location = 0) in vec2 in_uv;  // stream
 
 layout(location = 0) out vec4 out_result;  // SV_Target
 
+float Luminance(vec3 linear);
 float KarisWeight(vec3 color);
-float Luminance(vec3 color);
+float Luminance1(vec3 color);
 vec4 Fragment();
 vec3 Prefilter();
 vec3 Downsample();
 vec3 Upsample();
 vec3 Tap(float offsetX, float offsetY);
 
+float Luminance(vec3 linear) {
+    vec3 _0 = linear;
+    vec3 _4 = vec3(0.2126, 0.7152, 0.0722);
+    float _5 = dot(_0, _4);
+    return _5;
+}
+
 float KarisWeight(vec3 color) {
     vec3 _2 = color;
-    float _3 = Luminance(_2);
+    float _3 = Luminance1(_2);
     float _4 = (1.0 + _3);
     float _5 = (1.0 / _4);
     return _5;
 }
 
-float Luminance(vec3 color) {
+float Luminance1(vec3 color) {
     vec3 _0 = color;
-    vec3 _4 = vec3(0.2126, 0.7152, 0.0722);
-    float _5 = dot(_0, _4);
-    return _5;
+    float _1 = Luminance(_0);
+    return _1;
 }
 
 vec4 Fragment() {
@@ -35903,7 +35910,7 @@ vec3 Prefilter() {
     vec3 _0 = _4.xyz;
     color = _0;
     vec3 _5 = color;
-    float _6 = Luminance(_5);
+    float _6 = Luminance1(_5);
     luma = _6;
     float _7 = luma;
     float _8 = threshold;
@@ -42806,15 +42813,22 @@ layout(location = 0) in vec2 in_uv;  // stream
 
 layout(location = 0) out vec4 out_result;  // SV_Target
 
-float Luminance(vec3 color);
+float Luminance(vec3 linear);
+float Luminance1(vec3 color);
 vec4 Fragment();
 float Luma(float offsetX, float offsetY);
 
-float Luminance(vec3 color) {
-    vec3 _0 = color;
+float Luminance(vec3 linear) {
+    vec3 _0 = linear;
     vec3 _4 = vec3(0.2126, 0.7152, 0.0722);
     float _5 = dot(_0, _4);
     return _5;
+}
+
+float Luminance1(vec3 color) {
+    vec3 _0 = color;
+    float _1 = Luminance(_0);
+    return _1;
 }
 
 vec4 Fragment() {
@@ -42844,7 +42858,7 @@ vec4 Fragment() {
     vec3 _0 = _4.xyz;
     centre = _0;
     vec3 _5 = centre;
-    float _6 = Luminance(_5);
+    float _6 = Luminance1(_5);
     lumaCentre = _6;
     float _8 = texelSize.y;
     float _9 = -_8;
@@ -43007,7 +43021,7 @@ float Luma(float offsetX, float offsetY) {
     vec2 _7 = (_3 + _6);
     vec4 _8 = texture(sampler2D(source, sourceSampler), _7);
     vec3 _0 = _8.xyz;
-    float _9 = Luminance(_0);
+    float _9 = Luminance1(_0);
     return _9;
 }
 
@@ -59512,7 +59526,8 @@ layout(location = 0) in vec2 in_uv;  // stream
 
 layout(location = 0) out vec4 out_result;  // SV_Target
 
-float Luminance(vec3 color);
+float Luminance(vec3 linear);
+float Luminance1(vec3 color);
 vec4 Fragment();
 vec2 Detect();
 vec4 Weigh();
@@ -59522,11 +59537,17 @@ vec2 Edge(int offsetX, int offsetY);
 vec4 Weight(int offsetX, int offsetY);
 float Luma(int offsetX, int offsetY);
 
-float Luminance(vec3 color) {
-    vec3 _0 = color;
+float Luminance(vec3 linear) {
+    vec3 _0 = linear;
     vec3 _4 = vec3(0.2126, 0.7152, 0.0722);
     float _5 = dot(_0, _4);
     return _5;
+}
+
+float Luminance1(vec3 color) {
+    vec3 _0 = color;
+    float _1 = Luminance(_0);
+    return _1;
 }
 
 vec4 Fragment() {
@@ -60129,7 +60150,7 @@ float Luma(int offsetX, int offsetY) {
     vec3 _0 = _12.xyz;
     tap = _0;
     vec3 _13 = tap;
-    float _14 = Luminance(_13);
+    float _14 = Luminance1(_13);
     return _14;
 }
 
@@ -67156,17 +67177,25 @@ layout(location = 0) in vec2 in_uv;  // stream
 
 layout(location = 0) out vec4 out_result;  // SV_Target
 
+float Luminance(vec3 linear);
 uint Hash(uint seed);
 uint Combine(uint a, uint b);
 uint Hash3(uint x, uint y, uint z);
 float ToFloat01(uint hash);
 float Float01(uint seed);
 float Signed(uint seed);
-float Luminance(vec3 color);
+float Luminance1(vec3 color);
 vec4 Fragment();
 vec3 Aberrated(vec2 at, vec2 centred);
 float VignetteAmount(vec2 at);
 vec3 Grained(vec3 color);
+
+float Luminance(vec3 linear) {
+    vec3 _0 = linear;
+    vec3 _4 = vec3(0.2126, 0.7152, 0.0722);
+    float _5 = dot(_0, _4);
+    return _5;
+}
 
 uint Hash(uint seed) {
     uint state;
@@ -67231,11 +67260,10 @@ float Signed(uint seed) {
     return _5;
 }
 
-float Luminance(vec3 color) {
+float Luminance1(vec3 color) {
     vec3 _0 = color;
-    vec3 _4 = vec3(0.2126, 0.7152, 0.0722);
-    float _5 = dot(_0, _4);
-    return _5;
+    float _1 = Luminance(_0);
+    return _1;
 }
 
 vec4 Fragment() {
@@ -67398,7 +67426,7 @@ vec3 Grained(vec3 color) {
     weight = _20;
     float _21 = weight;
     vec3 _23 = color;
-    float _24 = Luminance(_23);
+    float _24 = Luminance1(_23);
     float _26 = (_24 * 0.7);
     float _27 = (1.0 - _26);
     float _28 = (_21 * _27);
@@ -99828,8 +99856,7 @@ vec4 Fragment() {
     float _146 = (0.25 + _145);
     vec3 _147 = vec3(_146);
     vec3 _148 = (_141 * _147);
-    float _149 = colour.w;
-    vec4 _150 = vec4(_148, _149);
+    vec4 _150 = vec4(_148, 1.0);
     return _150;
     vec4 _discarded0;
     return _discarded0;

@@ -63,7 +63,7 @@ fn aFileThatLowersExportsAsTheCSharpCompilerExportsIt(_ path: String) {
     }
 
     require(File.exists(snapshot), "\(path) binds here, but the C# compiler did not export it: run tools/snapshots/make-snapshots.sh")
-    assertEqualText(libraryText(compilation, true), readFile(snapshot))
+    expectSnapshot(libraryText(compilation, true), snapshot)
 }
 
 @test
@@ -72,7 +72,7 @@ fn theLibraryExportsAsTheCSharpCompilerExportsIt() {
     let compilation = Compilation.create("Library", PermutationValues.parse(variant.permutations), composition(variant.composition), libraryTrees())
     let diagnostics = compilation.getDiagnostics()
     require(diagnostics.isEmpty, "the library does not bind:\n\(diagnostics.map({ "\($0)" }).joined(separator: "\n"))")
-    assertEqualText(libraryText(compilation, false), readFile("tests/snapshots/artefacts/Library.library"))
+    expectSnapshot(libraryText(compilation, false), "tests/snapshots/artefacts/Library.library")
 }
 
 // The exported packages' files, in the order of their paths.
@@ -106,6 +106,11 @@ fn expectedBytes() -> U8[] {
 @test
 fn theExportedLibraryIsTheCSharpCompilersByteForByte() {
     let bytes = CompiledLibraryWriter.write(exported("Exported"))
+    if blessing() {
+        try! File.writeBytes("tests/snapshots/artefacts/Exported.rvnlib", bytes)
+        return
+    }
+
     let expected = expectedBytes()
     if bytes == expected {
         return
@@ -123,7 +128,7 @@ fn theExportedLibraryIsTheCSharpCompilersByteForByte() {
 
 @test
 fn theExportedLibraryWritesTheCSharpCompilersJson() {
-    assertEqualText(CompiledLibraryWriter.writeJson(exported("Exported")) + "\n", readFile("tests/snapshots/artefacts/Exported.json"))
+    expectSnapshot(CompiledLibraryWriter.writeJson(exported("Exported")) + "\n", "tests/snapshots/artefacts/Exported.json")
 }
 
 @test
@@ -148,6 +153,10 @@ fn exportedHashes() -> (String, String)[] {
 
 @test(arguments: exportedHashes().map({ $0.0 }))
 fn theLibraryNamedForAnExportedFileIsTheCSharpCompilers(_ name: String) {
+    if blessing() {
+        return
+    }
+
     let expected = exportedHashes().filter({ $0.0 == name })[0].1
     assertEqual("\(Sha256.hash(CompiledLibraryWriter.write(exported(name))))", expected)
 }
@@ -214,15 +223,31 @@ fn theConsumerLinksAgainstTheLibraryFilesAsTheCSharpCompilerLinksIt() throws {
     let linked = Compilation.create("Consumer", references: references, [consumer])
     let diagnostics = linked.getDiagnostics()
     require(diagnostics.isEmpty, "the consumer does not bind:\n\(diagnostics.map({ "\($0)" }).joined(separator: "\n"))")
-    assertEqualText(dump(linked), readFile("tests/snapshots/artefacts/Consumer.ir"))
+    expectSnapshot(dump(linked), "tests/snapshots/artefacts/Consumer.ir")
     for target in ["glsl", "spirv"] {
         guard let code = generated(linked, target) else {
             require(false, "the consumer does not lower cleanly")
             return
         }
 
-        assertEqualText(code, readFile("tests/snapshots/artefacts/Consumer.\(target)"))
+        expectSnapshot(code, "tests/snapshots/artefacts/Consumer.\(target)")
     }
 
     try directory.remove()
+}
+
+// `sable test --bless` writes the hashes of the exported libraries here, in
+// one test: the cases above run at once, and the hashes are one file.
+@test
+fn blessingWritesTheExportedHashes() {
+    if !blessing() {
+        return
+    }
+
+    let hashes = TextBuilder()
+    for (name, _) in exportedHashes() {
+        hashes.append("\(name) \(Sha256.hash(CompiledLibraryWriter.write(exported(name))))\n")
+    }
+
+    try! File.write("tests/snapshots/artefacts/Exported.hashes", hashes.build())
 }

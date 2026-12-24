@@ -552,10 +552,10 @@ Kept although odd, to be the same:
 | C# file | Sable | State |
 |---|---|---|
 | `Diagnostics/SyntaxDiagnostics.cs` | `src/Raven.Diagnostics/SyntaxDiagnostics.sb` | ported |
-| `Diagnostics/SemanticDiagnostics.cs` | `src/Raven.Diagnostics/SemanticDiagnostics.sb` | ported (108 descriptors, written from the C# by a script: codes, titles, messages, categories, severities) |
-| `Diagnostics/LoweringDiagnostics.cs` | `src/Raven.Diagnostics/LoweringDiagnostics.sb` | ported (11 descriptors) |
-| `Diagnostics/BackendDiagnostics.cs` | `src/Raven.Diagnostics/BackendDiagnostics.sb` | ported (3 descriptors) |
-| `Diagnostics/LibraryDiagnostics.cs` | `src/Raven.Diagnostics/LibraryDiagnostics.sb` | ported (8 descriptors, RVN5001–5008) |
+| `Diagnostics/SemanticDiagnostics.cs` | `src/Raven.Diagnostics/SemanticDiagnostics.sb` | ported, written from the C# by a script: codes, titles, messages, categories, severities |
+| `Diagnostics/LoweringDiagnostics.cs` | `src/Raven.Diagnostics/LoweringDiagnostics.sb` | ported |
+| `Diagnostics/BackendDiagnostics.cs` | `src/Raven.Diagnostics/BackendDiagnostics.sb` | ported |
+| `Diagnostics/LibraryDiagnostics.cs` | `src/Raven.Diagnostics/LibraryDiagnostics.sb` | ported |
 | `Parsing/RavenLexer.cs` | `src/Raven.Parsing/RavenLexer.sb` | ported |
 | `Parsing/RavenParser.cs` | `src/Raven.Parsing/RavenParser.sb`, `RavenParser+Members.sb`, `+Statements.sb`, `+Expressions.sb` | ported |
 | `Parsing/RavenTokenKind.cs` | `src/Raven.Parsing/RavenTokenKind.sb` | ported |

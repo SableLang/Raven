@@ -50,15 +50,16 @@ things.
 
 ## Snapshots
 
-- `tests/snapshots/` was written by the C# compiler. The library's GLSL and
-  essl, the `.rvnlib` files, and the reflection and effects are now Raven's
-  own, because of the departures. The trees, the IR and the SPIR-V are still
-  C#'s, byte for byte.
+- `tests/snapshots/` was written by the C# compiler, and what departs from it
+  since is Raven's own: the departures in PORTING.md, and every change made to
+  the library here.
 - **Do not run `tools/snapshots/make-snapshots.sh` to make a test pass.** It
   deletes `tests/snapshots/` and writes C#'s output over Raven's.
-- There is no script that writes Raven's own snapshots yet. A library variant
-  that differs is written under `target/` (`target/ir/`, `target/codegen/`,
-  `target/artefacts/`, `target/essl/`) to compare with.
+- `sable test --bless Snapshot Golden MutantTests theCheckedInReflection
+  everyDiagnosticIsInItsList` writes Raven's own snapshots, and
+  `docs/diagnostics.md`, from the tree as it is. Without `--bless`, a library
+  variant that differs is written under `target/` (`target/ir/`,
+  `target/codegen/`, `target/artefacts/`, `target/essl/`) to compare with.
 - A snapshot changes only when the output was meant to change. Read the whole
   difference first, and say in the commit message what changed and why.
 

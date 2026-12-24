@@ -25,8 +25,7 @@ import Vixen.Shaders.Geometry
 //
 // **The per-view numbers travel in the view record**, not in a uniform block, which is why this shader
 // declares no scalars at all. A dispatch covering every view at once has no single object count to put
-// in a push constant, and a block written per view would mean a dispatch per view. Two buffers and no
-// uniforms is also two descriptor writes and nothing to keep in step.
+// in a push constant, and a block written per view would mean a dispatch per view.
 
 /// One object as the culler sees it: a sphere, the stages it appears in, and whether it is there.
 ///
@@ -336,7 +335,8 @@ struct Cull {
         return (objectLow & viewLow) != 0u || (objectHigh & viewHigh) != 0u
     }
 
-    /// The bit of `CullCluster.flags` that says nothing simplifies this cluster further.
+    /// The bit of `CullCluster.flags` that says nothing simplifies this cluster further. The host sets
+    /// and reads it when it builds `roots`; the traversal starts from that list and has no need to.
     const val ClusterRoot = 1u
 
     /// What the slot table holds for a page whose bytes are not in the pool.
@@ -394,12 +394,8 @@ struct Cull {
     /// silhouette, which is the only place anybody looks.
     ///
     /// The same arithmetic as `MeshletCut.PixelError`, which is what the offline cut is chosen with.
+    /// `distance` is above zero: the caller bounds it, so that an eye inside a cluster refines it.
     static func PixelError(error: float, distance: float, errorScale: float): float {
-        if (distance <= 0f) {
-            // Behind or at the eye covers the whole screen, which is what refines rather than accepts.
-        return 3.4e38f
-        }
-
         return error * errorScale / distance
     }
 
@@ -553,7 +549,8 @@ shader Culling {
     /// ways.
     var residency: Buffer<uint>
 
-    /// Last frame's depth, min-reduced — `HiZReduce.rvn` builds it and `HiZPyramid` owns it.
+    /// The depth the view's `occluderProjection` drew, min-reduced: last frame's in the main pass and
+    /// this frame's in the late one — `HiZReduce.rvn` builds it and `HiZPyramid` owns it.
     ///
     /// Level 0 is half the depth buffer in each dimension, which is why an extent measured in its
     /// texels is what picks the level. Sampled with `Load` rather than through a sampler: the test

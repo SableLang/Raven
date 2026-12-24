@@ -2,15 +2,16 @@
 ### Universal Shader Compiler
 
 Raven is a shading language and its compiler, written in [Sable](https://github.com/Rikarin/Sable).
-One `.rvn` source compiles to GLSL, SPIR-V and GLSL ES, with reflection a renderer can bind from,
+One `.rvn` source compiles to GLSL, SPIR-V, GLSL ES and Metal Shading Language, with reflection a renderer can bind from,
 and a shader library is compiled once into a `.rvnlib` that other shaders link against.
 
 - The language takes after TypeScript, C#, Kotlin and the Stride shading language: shaders,
   structs, protocols and enums, with inheritance, `compose` slots and `[Permutation]` keys.
 - The compiler is a library too: a lossless syntax tree (every byte of the file is in a token or
   its trivia) with incremental reparsing, a semantic model over it, and diagnostics with stable
-  `RVN` codes.
-- It depends on nothing but the Sable toolchain.
+  `RVN` codes, which [docs/diagnostics.md](docs/diagnostics.md) lists.
+- It depends on nothing but the Sable toolchain. Only the GLSL ES and Metal targets need another
+  library, SPIRV-Cross, which is opened when one of them is used.
 
 ## Building
 
@@ -494,6 +495,72 @@ The reflection gives each texture and storage image the `Dimension` of its view 
 0, and `countbits(x)` is how many are set. Each takes an `int`, a `uint` or a vector of them and gives an
 `int` for each lane. Where there is no such bit the first two give -1. For a negative `int`,
 `firstbithigh` is the highest bit that is **clear**, as in HLSL and GLSL.
+
+### Functions
+
+Beside those of the sections above and below, these are built in. `T` is a `float` or a vector of 2 to 4,
+each lane on its own; `I` is an `int` or a vector of them. A name is HLSL's where the two languages
+differ.
+
+| Function | What it gives |
+|---|---|
+| `abs`, `sign`, `min`, `max`, `clamp(x, min, max)` | of a `T` or an `I` |
+| `floor`, `ceil`, `round`, `trunc`, `frac` | the usual parts of a `T`; `frac(x)` is `x - floor(x)` |
+| `saturate(x)` | `clamp(x, 0, 1)` |
+| `sqrt`, `rsqrt`, `exp`, `exp2`, `log`, `log2`, `pow(a, b)` | `rsqrt(x)` is `1 / sqrt(x)`; `pow` of a negative number is undefined |
+| `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2(y, x)`, `radians`, `degrees` | angles are in radians |
+| `mod(a, b)` | `a - b * floor(a / b)`, with the sign of `b`; `%` has the sign of `a` |
+| `lerp(a, b, t)` or `mix`, `step(edge, x)`, `smoothstep(edge0, edge1, x)` | `t` is a `T` as `a` and `b` are; `smoothstep` wants `edge0` below `edge1` |
+| `length`, `distance`, `dot`, `normalize`, `cross`, `reflect(incident, normal)`, `refract(incident, normal, eta)` | `cross` takes `float3`s; `normalize` of a zero vector is undefined |
+| `mul(a, b)`, `transpose(m)` | a matrix with a matrix, a vector or a `float`, as `*` |
+| `all(b)`, `any(b)` | of a `bool2`, `bool3` or `bool4` |
+| `asfloat`, `asint`, `asuint` | the same bits as another type, lane by lane |
+| `ddx`, `ddy` | the change across a pixel, in a fragment stage |
+
+### Attributes
+
+| Attribute | Where | What it does |
+|---|---|---|
+| `[VertexShader]` | a shader's method | makes it the vertex stage's entry point |
+| `[FragmentShader]` | a shader's method | makes it the fragment stage's |
+| `[ComputeShader(x, y, z)]` | a shader's method | the same, with the [workgroup's size](#compute) |
+| `[GeometryShader]` | a shader's method | recognised, but no target can write one yet |
+| `[Semantic("SV_…")]` | an entry point's parameter, or the method for its result | binds it to the pipeline: `SV_Position`, `SV_VertexID`, `SV_InstanceID`, `SV_IsFrontFace` and those of [Compute](#compute) |
+| `[Interpolation("…")]` | a stream, or a fragment stage's parameter | `smooth` (without it), `flat`, `noperspective` or `centroid`; integers are `flat` |
+| `[PerFrame]` | a binding | puts it in descriptor set 0 |
+| `[PerView]` | a binding | set 1 |
+| `[PerMaterial]` | a binding | set 2, where one without any of these is too |
+| `[PerDraw]` | a binding | set 3 |
+| `[Bindless]` | a binding | set 4 |
+| `[PushConstant]` | a uniform value | puts it in the push constants, of which Vulkan promises 128 bytes |
+| `[Shared]` | a binding | is one resource with every other `[Shared]` one of its name in the shader and what it is composed of |
+| `[DynamicOffset]` | a uniform value or a buffer | tells the host, through the reflection, that its set is bound at an offset for each draw |
+| `[MaterialIndex]`, `[MaterialIndex("Key")]` | a `uint` a shader reads | makes set 2's uniform values one record of a buffer, indexed by it; with a key, in the variants where that `bool` permutation key is `true` |
+| `[Format("…")]` | an `RWTexture2D` or `RWTexture3D`, a parameter too | its texel format, which it must have |
+| `[Permutation]` | a shader's `val` | makes it a key that `-D` sets, a variant for each value |
+| `[NoContraction]` | a method | keeps its multiplications and additions apart, so that two shaders that compute one value agree |
+
+```typescript
+shader Blur {
+    [PerFrame] var time: float
+    [PushConstant] var strength: float
+
+    [PerView] var source: Texture2D
+    [Format("rgba16f")] var target: RWTexture2D<float4>
+
+    [ComputeShader(8, 8)]
+    func Main([Semantic("SV_DispatchThreadID")] id: uint3) {
+        val at = int2(id.xy)
+        target.Store(at, source.Load(int3(at, 0)) * strength * time)
+    }
+}
+```
+
+The formats are `rgba32f`, `rgba16f`, `r32f`, `rgba8`, `rgba8_snorm`, `rg32f`, `rg16f`, `r16f`,
+`rgba32i`, `rgba16i`, `rgba8i`, `r32i`, `rgba32ui`, `rgba16ui`, `rgba8ui` and `r32ui`. The lanes of the
+image's type are the format's: `RWTexture2D<float>` for `r32f`.
+
+An attribute of another name is ignored, with the warning `RVN2138`.
 
 ### Values, receivers and accessors
 

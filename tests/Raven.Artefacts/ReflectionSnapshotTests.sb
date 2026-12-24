@@ -99,7 +99,7 @@ fn aFileThatGeneratesWritesTheEffectsTheCSharpCompilerWrites(_ path: String) {
     // The tool lowers afresh for its effects, unverified; the same module.
     let fresh = Lowerer.lower(compilation, DiagnosticBag())
     let text = effects(fresh, compilation, "glsl", PermutationValues.empty) + effects(fresh, compilation, "spirv", PermutationValues.empty)
-    assertEqualText(text, readFile(snapshot))
+    expectSnapshot(text, snapshot)
 }
 
 fn expectedHash(_ name: String, _ what: String) -> String? {
@@ -117,6 +117,10 @@ fn expectedHash(_ name: String, _ what: String) -> String? {
 // hashes: one case per variant, which is lowered once for the three.
 @test(arguments: variantNames())
 fn theLibraryReflectsAndWritesEffectsAsTheCSharpCompilerDoes(_ name: String) {
+    if blessing() {
+        return
+    }
+
     let variant = variants().filter({ $0.name == name })[0]
     let permutations = PermutationValues.parse(variant.permutations)
     let compilation = Compilation.create("Library", permutations, composition(variant.composition), libraryTrees())
@@ -156,5 +160,27 @@ fn theLibrarysFirstVariantReflectsAsTheCSharpCompilerReflectsIt() {
     let compilation = Compilation.create("Library", PermutationValues.parse(variant.permutations), composition(variant.composition), libraryTrees())
     require(compilation.getDiagnostics().isEmpty, "the library does not bind in \(variant.name)")
     let irModule = Lowerer.lower(compilation, DiagnosticBag())
-    assertEqualText(reflected(irModule, compilation), readFile("tests/snapshots/artefacts/Library.reflect"))
+    expectSnapshot(reflected(irModule, compilation), "tests/snapshots/artefacts/Library.reflect")
+}
+
+// `sable test --bless` writes the hashes of the variants here, in one test:
+// the cases above run at once, and the hashes are one file.
+@test
+fn blessingWritesTheLibrarysReflectionAndEffectHashes() {
+    if !blessing() {
+        return
+    }
+
+    let hashes = TextBuilder()
+    for variant in variants() {
+        let permutations = PermutationValues.parse(variant.permutations)
+        let compilation = Compilation.create("Library", permutations, composition(variant.composition), libraryTrees())
+        let irModule = Lowerer.lower(compilation, DiagnosticBag())
+        hashes.append("\(variant.name) reflect \(Sha256.hash(utf8: reflected(irModule, compilation)))\n")
+        for target in ["glsl", "spirv"] {
+            hashes.append("\(variant.name) effects-\(target) \(Sha256.hash(utf8: effects(irModule, compilation, target, permutations)))\n")
+        }
+    }
+
+    try! File.write("tests/snapshots/artefacts/Library.hashes", hashes.build())
 }

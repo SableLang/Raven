@@ -1,0 +1,106 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module ReferenceTests
+
+// What a user looks up is complete: every attribute and every intrinsic is in
+// the README, and docs/diagnostics.md is the list the descriptors give
+// (issues 300, 394 and 573).
+
+import Raven.Binding
+import RavenTestSupport
+import Sable.Testing
+import Sable.Text
+
+/// Each attribute has a row in the README's table.
+@test
+fn everyAttributeIsInTheReadme() {
+    let readme = readFile("README.md")
+    let missing = DeclarationFacts.knownAttributeNames.filter({ !readme.contains("| `[\($0)") })
+    expect(missing.isEmpty, "the README's table of attributes lacks \(missing.joined(separator: ", "))")
+}
+
+/// Each intrinsic is named in the README's tables of functions, or in the
+/// section that explains it.
+@test
+fn everyIntrinsicIsInTheReadme() {
+    let readme = readFile("README.md")
+    var missing: String[] = []
+    for method in Intrinsics.all {
+        if !readme.contains("`\(method.name)`") && !readme.contains("`\(method.name)(") && !missing.contains(method.name) {
+            missing.append(method.name)
+        }
+    }
+
+    expect(missing.isEmpty, "the README lacks \(missing.joined(separator: ", "))")
+}
+
+/// Every descriptor, with its code, severity, title, message and comment, in
+/// the order of the codes. `sable test --bless` writes the file.
+@test
+fn everyDiagnosticIsInItsList() {
+    var entries: (String, String)[] = []
+    for owner in ["SyntaxDiagnostics", "SemanticDiagnostics", "LoweringDiagnostics", "BackendDiagnostics", "LibraryDiagnostics"] {
+        entries.append(contentsOf: described(readFile("src/Raven.Diagnostics/\(owner).sb")))
+    }
+
+    entries.sort(by: { $0.0 < $1.0 })
+    let builder = TextBuilder()
+    builder.append("# Diagnostics\n\nEvery diagnostic Raven reports, from the descriptors in `src/Raven.Diagnostics/`. A code is never\nreused or given another meaning. `{0}` and its like stand for what the message names.\n\n`sable test --bless ReferenceTests` writes this file.\n")
+    for (_, text) in entries {
+        builder.append(text)
+    }
+
+    expectSnapshot(builder.build(), "docs/diagnostics.md")
+}
+
+// The entries of the descriptors a file declares, each with its code.
+fn described(_ text: String) -> (String, String)[] {
+    var found: (String, String)[] = []
+    var comment: String[] = []
+    for line in text.split("\n") {
+        let trimmed = line.trimmed().toString()
+        if trimmed.hasPrefix("///") {
+            comment.append(trimmed.trimmingPrefix("///").trimmed().toString())
+            continue
+        }
+
+        let parts = trimmed.split("DiagnosticDescriptor(")
+        if trimmed.hasPrefix("public static let ") && parts.count == 2 {
+            let strings = quoted(parts[1].toString())
+            let severity = parts[1].split(" .").last!.trimmingSuffix(")")
+            let note = comment.isEmpty ? "" : "\n\(comment.joined(separator: " "))\n"
+            found.append((strings[0], "\n## \(strings[0]): \(strings[1])\n\n\(severity). \(strings[3]).\n\n> \(strings[2])\n\(note)"))
+        }
+
+        comment = []
+    }
+
+    return found
+}
+
+// The string literals of a line, their escaped quotes and backslashes undone.
+fn quoted(_ line: String) -> String[] {
+    var found: String[] = []
+    var current = TextBuilder()
+    var inside = false
+    var escaped = false
+    for c in line {
+        if !inside {
+            inside = c == '"'
+        } else if escaped {
+            current.append("\(c)")
+            escaped = false
+        } else if c == '\\' {
+            escaped = true
+        } else if c == '"' {
+            found.append(current.build())
+            current = TextBuilder()
+            inside = false
+        } else {
+            current.append("\(c)")
+        }
+    }
+
+    return found
+}
