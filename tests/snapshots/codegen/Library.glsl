@@ -49937,7 +49937,7 @@ float Pivot() {
         cond = _3;
     }
     float _4 = cond;
-    float _6 = max(_4, 0.0001);
+    float _6 = max(_4, 1E-10);
     applied = _6;
     float _8 = applied;
     float _9 = (0.18 / _8);
