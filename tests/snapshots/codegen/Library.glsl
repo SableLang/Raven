@@ -18087,35 +18087,36 @@ vec2 EncodeOctahedral(vec3 normal) {
     float _6 = normal.z;
     float _7 = abs(_6);
     float _8 = (_5 + _7);
-    vec3 _9 = vec3(_8);
-    vec3 _10 = (_0 / _9);
-    n = _10;
-    float _11 = n.z;
-    bool _13 = (_11 >= 0.0);
-    if (_13) {
-        float _14 = n.x;
-        float _15 = n.y;
-        vec2 _16 = vec2(_14, _15);
-        return _16;
+    float _10 = max(_8, 1E-30);
+    vec3 _11 = vec3(_10);
+    vec3 _12 = (_0 / _11);
+    n = _12;
+    float _13 = n.z;
+    bool _15 = (_13 >= 0.0);
+    if (_15) {
+        float _16 = n.x;
+        float _17 = n.y;
+        vec2 _18 = vec2(_16, _17);
+        return _18;
     }
-    float _17 = n.x;
-    float _18 = SignedOne(_17);
-    float _20 = n.y;
-    float _21 = abs(_20);
-    float _22 = (1.0 - _21);
-    float _23 = (_18 * _22);
-    x = _23;
-    float _24 = n.y;
-    float _25 = SignedOne(_24);
-    float _27 = n.x;
-    float _28 = abs(_27);
-    float _29 = (1.0 - _28);
-    float _30 = (_25 * _29);
-    y = _30;
-    float _31 = x;
-    float _32 = y;
-    vec2 _33 = vec2(_31, _32);
-    return _33;
+    float _19 = n.x;
+    float _20 = SignedOne(_19);
+    float _22 = n.y;
+    float _23 = abs(_22);
+    float _24 = (1.0 - _23);
+    float _25 = (_20 * _24);
+    x = _25;
+    float _26 = n.y;
+    float _27 = SignedOne(_26);
+    float _29 = n.x;
+    float _30 = abs(_29);
+    float _31 = (1.0 - _30);
+    float _32 = (_27 * _31);
+    y = _32;
+    float _33 = x;
+    float _34 = y;
+    vec2 _35 = vec2(_33, _34);
+    return _35;
 }
 
 vec3 ToUnorm(vec3 v) {
