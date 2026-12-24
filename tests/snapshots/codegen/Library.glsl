@@ -65361,18 +65361,49 @@ vec3 AcesFilmic(vec3 linear) {
 }
 
 vec3 AgX(vec3 linear) {
-    vec3 logValue;
-    vec3 x;
+    vec3 inset;
+    vec3 curve;
+    vec3 outset;
 
     vec3 _0 = linear;
-    vec3 _1 = LogEncode(_0);
-    logValue = _1;
-    vec3 _2 = logValue;
-    vec3 _3 = clamp(_2, vec3(0.0), vec3(1.0));
-    x = _3;
-    vec3 _4 = x;
-    vec3 _5 = AgXSigmoid(_4);
-    return _5;
+    vec3 _4 = vec3(0.84247905, 0.0784336, 0.079223745);
+    float _5 = dot(_0, _4);
+    vec3 _6 = linear;
+    vec3 _10 = vec3(0.042328242, 0.87846863, 0.07916613);
+    float _11 = dot(_6, _10);
+    vec3 _12 = linear;
+    vec3 _16 = vec3(0.042375654, 0.0784336, 0.879143);
+    float _17 = dot(_12, _16);
+    vec3 _18 = vec3(_5, _11, _17);
+    inset = _18;
+    vec3 _19 = inset;
+    vec3 _20 = LogEncode(_19);
+    vec3 _21 = clamp(_20, vec3(0.0), vec3(1.0));
+    vec3 _22 = AgXSigmoid(_21);
+    curve = _22;
+    vec3 _23 = curve;
+    float _26 = -0.09802088;
+    float _28 = -0.09902974;
+    vec3 _29 = vec3(1.196879, _26, _28);
+    float _30 = dot(_23, _29);
+    vec3 _31 = curve;
+    float _33 = -0.052896854;
+    float _36 = -0.098961174;
+    vec3 _37 = vec3(_33, 1.1519032, _36);
+    float _38 = dot(_31, _37);
+    vec3 _39 = curve;
+    float _41 = -0.052971635;
+    float _43 = -0.09804345;
+    vec3 _45 = vec3(_41, _43, 1.1510737);
+    float _46 = dot(_39, _45);
+    vec3 _47 = vec3(_30, _38, _46);
+    outset = _47;
+    vec3 _48 = outset;
+    vec3 _50 = vec3(0.0);
+    vec3 _51 = max(_48, _50);
+    vec3 _53 = vec3(2.2);
+    vec3 _54 = pow(_51, _53);
+    return _54;
 }
 
 vec3 LogEncode(vec3 linear) {
