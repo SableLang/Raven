@@ -377,26 +377,26 @@ public final class RavenParser {
     // qualified name, as the left-recursive rule of the grammar folds it. Each
     // part is one node deeper than the ones before it, and than what is in
     // their type arguments.
-    fn parseName() -> GreenNode {
+    fn parseName(inExpression: Bool = false) -> GreenNode {
         let before = expressionDepth
         expressionDepth = 0
         defer {
             expressionDepth = expressionDepth.max(other: before)
         }
 
-        var name = parseSimpleName()
+        var name = parseSimpleName(inExpression: inExpression)
         while stream.at(.Dot) && deepen(0) {
             let dot = take(.DotToken)
-            let right = parseSimpleName()
+            let right = parseSimpleName(inExpression: inExpression)
             name = QualifiedNameSyntax.make(left: name, dotToken: dot, right: right)
         }
 
         return name
     }
 
-    fn parseSimpleName() -> GreenNode {
+    fn parseSimpleName(inExpression: Bool = false) -> GreenNode {
         let identifier = expectIdentifier()
-        if stream.at(.LessThan) && scanTypeArgumentList() {
+        if stream.at(.LessThan) && scanTypeArgumentList(inExpression) {
             let before = expressionDepth
             expressionDepth = 0
             let typeArguments = parseTypeArgumentList()
@@ -602,11 +602,16 @@ public final class RavenParser {
         }
     }
 
-    fn scanTypeArgumentList() -> Bool {
+    // Whether the '<' ahead opens type arguments. In an expression that is only
+    // so when what follows their '>' can follow a name: an operand there makes
+    // 'f(a < b, c > d)' two comparisons. A '(' or a '[' can be either, and is
+    // read as after a name.
+    fn scanTypeArgumentList(_ inExpression: Bool) -> Bool {
         let mark = stream.index
         let saved = pendingCloseAngles
         pendingCloseAngles = 0
-        let ok = scanTypeArgumentListCore() && (pendingCloseAngles == 0 || typeArgumentDepth > 0)
+        let closed = scanTypeArgumentListCore() && (pendingCloseAngles == 0 || typeArgumentDepth > 0)
+        let ok = closed && (!inExpression || stream.at(.OpenParen) || stream.at(.OpenBracket) || !RavenParser.startsExpression(kind))
         pendingCloseAngles = saved
         stream.reset(to: mark)
         return ok

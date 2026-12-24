@@ -267,6 +267,12 @@ delta.position = delta.position
 parses into *two* statements, because a newline ends one; `RVN2141` refuses the second. Name the
 operand in a `val`, or use `+=`.
 
+### Comparisons and casts
+
+`<` after a name opens type arguments when a `>` closes a list of types and nothing that begins an
+operand follows it: `f(a < b, c > d)` is two comparisons. A `(` after the `>` makes a generic call, so
+`a < b, c > (d)` calls `a<b, c>`; write `(c > (d))` for the comparison.
+
 ### Compute
 
 A compute entry point declares its workgroup size on the stage attribute, so the size cannot be
