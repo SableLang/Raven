@@ -11531,13 +11531,23 @@ struct WaterMedium {
     float phaseG;
 };
 
+layout(push_constant, std430) uniform DepthOnlyPushConstants {
+    mat4 world;
+};
+
+layout(std140, set = 1, binding = 0) uniform DepthOnlyPerViewUniforms {
+    mat4 viewProjection;
+};
+
 layout(std140, set = 2, binding = 0) uniform DepthOnlyPerMaterialUniforms {
-    mat4 worldViewProjection;
     float alphaCutoff;
 };
 
 layout(set = 2, binding = 1) uniform texture2D opacityMap;
 layout(set = 2, binding = 2) uniform sampler opacitySampler;
+layout(std430, set = 2, binding = 3) readonly buffer bonesBlock {
+    BoneMatrix bones[];
+};
 
 // Binding defaults are host-side data: a GLSL uniform cannot be initialized here.
 
@@ -11546,28 +11556,36 @@ vec2 out_uv;  // stream, unread
 layout(location = 1) in vec3 in_position;
 layout(location = 2) in vec2 in_texcoord;
 
-vec4 ObjectToClip(mat4 worldViewProjection1, vec3 position);
-vec4 Vertex(vec3 position, vec2 texcoord);
+vec3 TransformPoint(mat4 m, vec3 position);
+vec4 Vertex(vec3 position, vec2 texcoord, vec4 bones0, vec4 weights0);
 
-vec4 ObjectToClip(mat4 worldViewProjection1, vec3 position) {
-    mat4 _0 = worldViewProjection1;
-    vec3 _1 = position;
-    vec4 _3 = vec4(_1, 1.0);
-    vec4 _4 = (_0 * _3);
-    return _4;
+vec3 TransformPoint(mat4 m, vec3 position) {
+    mat4 _1 = m;
+    vec3 _2 = position;
+    vec4 _4 = vec4(_2, 1.0);
+    vec4 _5 = (_1 * _4);
+    vec3 _0 = _5.xyz;
+    return _0;
 }
 
-vec4 Vertex(vec3 position, vec2 texcoord) {
+vec4 Vertex(vec3 position, vec2 texcoord, vec4 bones0, vec4 weights0) {
+    vec3 local;
+
     vec2 _0 = texcoord;
     out_uv = _0;
-    mat4 _1 = worldViewProjection;
-    vec3 _2 = position;
-    vec4 _3 = ObjectToClip(_1, _2);
-    return _3;
+    vec3 _1 = position;
+    local = _1;
+    mat4 _2 = viewProjection;
+    mat4 _3 = world;
+    vec3 _4 = local;
+    vec3 _5 = TransformPoint(_3, _4);
+    vec4 _7 = vec4(_5, 1.0);
+    vec4 _8 = (_2 * _7);
+    return _8;
 }
 
 void main() {
-    gl_Position = Vertex(in_position, in_texcoord);
+    gl_Position = Vertex(in_position, in_texcoord, vec4(0.0), vec4(0.0));
 }
 == DepthOnly.frag Fragment
 #version 450
@@ -12202,13 +12220,23 @@ struct WaterMedium {
     float phaseG;
 };
 
+layout(push_constant, std430) uniform DepthOnlyPushConstants {
+    mat4 world;
+};
+
+layout(std140, set = 1, binding = 0) uniform DepthOnlyPerViewUniforms {
+    mat4 viewProjection;
+};
+
 layout(std140, set = 2, binding = 0) uniform DepthOnlyPerMaterialUniforms {
-    mat4 worldViewProjection;
     float alphaCutoff;
 };
 
 layout(set = 2, binding = 1) uniform texture2D opacityMap;
 layout(set = 2, binding = 2) uniform sampler opacitySampler;
+layout(std430, set = 2, binding = 3) readonly buffer bonesBlock {
+    BoneMatrix bones[];
+};
 
 // Binding defaults are host-side data: a GLSL uniform cannot be initialized here.
 
@@ -22739,8 +22767,12 @@ struct WaterMedium {
     float phaseG;
 };
 
-layout(std140, set = 2, binding = 0) uniform PlaceholderPerMaterialUniforms {
-    mat4 worldViewProjection;
+layout(push_constant, std430) uniform PlaceholderPushConstants {
+    mat4 world;
+};
+
+layout(std140, set = 1, binding = 0) uniform PlaceholderPerViewUniforms {
+    mat4 viewProjection;
 };
 
 layout(location = 0) out vec4 out_clip;  // stream
@@ -22748,13 +22780,17 @@ layout(location = 0) out vec4 out_clip;  // stream
 layout(location = 1) in vec3 in_position;
 
 vec4 Vertex(vec3 position) {
-    mat4 _0 = worldViewProjection;
-    vec3 _1 = position;
-    vec4 _3 = vec4(_1, 1.0);
-    vec4 _4 = (_0 * _3);
-    out_clip = _4;
-    vec4 _5 = out_clip;
-    return _5;
+    mat4 _0 = viewProjection;
+    mat4 _2 = world;
+    vec3 _3 = position;
+    vec4 _5 = vec4(_3, 1.0);
+    vec4 _6 = (_2 * _5);
+    vec3 _1 = _6.xyz;
+    vec4 _8 = vec4(_1, 1.0);
+    vec4 _9 = (_0 * _8);
+    out_clip = _9;
+    vec4 _10 = out_clip;
+    return _10;
 }
 
 void main() {
@@ -23393,8 +23429,12 @@ struct WaterMedium {
     float phaseG;
 };
 
-layout(std140, set = 2, binding = 0) uniform PlaceholderPerMaterialUniforms {
-    mat4 worldViewProjection;
+layout(push_constant, std430) uniform PlaceholderPushConstants {
+    mat4 world;
+};
+
+layout(std140, set = 1, binding = 0) uniform PlaceholderPerViewUniforms {
+    mat4 viewProjection;
 };
 
 layout(location = 0) in vec4 in_clip;  // stream

@@ -19336,12 +19336,15 @@ end
 
 shader DepthOnly
   permutation AlphaTested : bool = false
-  binding uniform @worldViewProjection : mat<f32,4,4> slot 0
+  permutation Skinned : bool = false
+  binding uniform @viewProjection : mat<f32,4,4> slot 0
+  binding pushconstant @world : mat<f32,4,4> slot 0
   binding texture @opacityMap : texture2d slot 0
   binding sampler @opacitySampler : sampler slot 0
   binding uniform @alphaCutoff : f32 slot 1
+  binding storagebuffer @bones : array<BoneMatrix> slot 0
   stream @uv : vec<f32,2>
-  entry vertex Vertex(position : vec<f32,3>, texcoord : vec<f32,2>) -> result : vec<f32,4> "SV_Position"
+  entry vertex Vertex(position : vec<f32,3>, texcoord : vec<f32,2>, bones0 : vec<f32,4>, weights0 : vec<f32,4>) -> result : vec<f32,4> "SV_Position"
   entry fragment Fragment() -> result : vec<f32,4> "SV_Target"
 
   init
@@ -19349,13 +19352,44 @@ shader DepthOnly
     store @alphaCutoff, %0
   end
 
-  func Vertex($position : vec<f32,3>, $texcoord : vec<f32,2>) : vec<f32,4>
+  func Vertex($position : vec<f32,3>, $texcoord : vec<f32,2>, $bones0 : vec<f32,4>, $weights0 : vec<f32,4>) : vec<f32,4>
+    local !local : vec<f32,3>
     %0 = load $texcoord : vec<f32,2>
     store @uv, %0
-    %1 = load @worldViewProjection : mat<f32,4,4>
-    %2 = load $position : vec<f32,3>
-    %3 = call ObjectToClip(%1, %2) : vec<f32,4>
-    return %3
+    %1 = load $position : vec<f32,3>
+    store !local, %1
+    %2 = load @viewProjection : mat<f32,4,4>
+    %3 = load @world : mat<f32,4,4>
+    %4 = load !local : vec<f32,3>
+    %5 = call TransformPoint(%3, %4) : vec<f32,3>
+    %6 = const 1f : f32
+    %7 = construct %5, %6 : vec<f32,4>
+    %8 = matrixMultiply %2, %7 : vec<f32,4>
+    return %8
+  end
+
+  func Blend($indices : vec<f32,4>, $weights : vec<f32,4>) : mat<f32,4,4>
+    local !palette : BonePalette
+    %0 = load $indices.x : f32
+    %1 = convert.numeric %0 : i32
+    %2 = load @bones[%1].0 : mat<f32,4,4>
+    store !palette.0, %2
+    %3 = load $indices.y : f32
+    %4 = convert.numeric %3 : i32
+    %5 = load @bones[%4].0 : mat<f32,4,4>
+    store !palette.1, %5
+    %6 = load $indices.z : f32
+    %7 = convert.numeric %6 : i32
+    %8 = load @bones[%7].0 : mat<f32,4,4>
+    store !palette.2, %8
+    %9 = load $indices.w : f32
+    %10 = convert.numeric %9 : i32
+    %11 = load @bones[%10].0 : mat<f32,4,4>
+    store !palette.3, %11
+    %12 = load !palette : BonePalette
+    %13 = load $weights : vec<f32,4>
+    %14 = call BlendMatrix(%12, %13) : mat<f32,4,4>
+    return %14
   end
 
   func Fragment() : vec<f32,4>
@@ -21184,20 +21218,26 @@ end
 
 shader Placeholder
   permutation Cells : i32 = 24
-  binding uniform @worldViewProjection : mat<f32,4,4> slot 0
+  binding uniform @viewProjection : mat<f32,4,4> slot 0
+  binding pushconstant @world : mat<f32,4,4> slot 0
   stream @clip : vec<f32,4>
   entry vertex Vertex(position : vec<f32,3>) -> result : vec<f32,4> "SV_Position"
   entry fragment Fragment() -> result : vec<f32,4> "SV_Target"
 
   func Vertex($position : vec<f32,3>) : vec<f32,4>
-    %0 = load @worldViewProjection : mat<f32,4,4>
-    %1 = load $position : vec<f32,3>
-    %2 = const 1f : f32
-    %3 = construct %1, %2 : vec<f32,4>
-    %4 = matrixMultiply %0, %3 : vec<f32,4>
-    store @clip, %4
-    %5 = load @clip : vec<f32,4>
-    return %5
+    %0 = load @viewProjection : mat<f32,4,4>
+    %2 = load @world : mat<f32,4,4>
+    %3 = load $position : vec<f32,3>
+    %4 = const 1f : f32
+    %5 = construct %3, %4 : vec<f32,4>
+    %6 = matrixMultiply %2, %5 : vec<f32,4>
+    %1 = extract %6.xyz : vec<f32,3>
+    %7 = const 1f : f32
+    %8 = construct %1, %7 : vec<f32,4>
+    %9 = matrixMultiply %0, %8 : vec<f32,4>
+    store @clip, %9
+    %10 = load @clip : vec<f32,4>
+    return %10
   end
 
   func Fragment() : vec<f32,4>
