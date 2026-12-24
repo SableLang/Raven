@@ -186,19 +186,48 @@ public fn firstDifference(_ actual: String, _ expected: String) -> String {
 // `sable test --bless` writes the library's dump and hashes here, in one
 // test: the cases above run at once, and the hashes are one file.
 @test
-fn blessingWritesTheLibrarysIr() {
+fn blessingWritesTheLibrarysIr() async {
     if !blessing() {
         return
     }
 
-    let hashes = TextBuilder()
-    for variant in variants() {
+    let first = variants()[0].name
+    let lines = await ofEachVariant({ variant in
         let text = lowered(Compilation.create("Library", PermutationValues.parse(variant.permutations), composition(variant.composition), libraryTrees()))
-        hashes.append("\(variant.name) \(Sha256.hash(utf8: text))\n")
-        if variant.name == variants()[0].name {
+        if variant.name == first {
             try! File.write("tests/snapshots/ir/Library.ir", text)
         }
+
+        return "\(variant.name) \(Sha256.hash(utf8: text))\n"
+    })
+
+    try! File.write("tests/snapshots/ir/Library.hashes", lines.joined(separator: ""))
+}
+
+/// What `work` gives for each variant, in their order. Four are worked on at
+/// once: a variant is a second of compiling, and the runner has other tests.
+public fn ofEachVariant(_ work: @escaping @Sendable (Variant) -> String) async -> String[] {
+    let all = variants()
+    let parts = 4
+    let found = await withTaskGroup(of: (Int, String)[].self) { group in
+        for part in 0..<parts {
+            group.spawn {
+                var made: (Int, String)[] = []
+                for (index, variant) in all.enumerated() where index % parts == part {
+                    made.append((index, work(variant)))
+                }
+
+                return made
+            }
+        }
+
+        var made: (Int, String)[] = []
+        for await part in group {
+            made.append(contentsOf: part)
+        }
+
+        return made
     }
 
-    try! File.write("tests/snapshots/ir/Library.hashes", hashes.build())
+    return found.sorted(by: { $0.0 < $1.0 }).map({ $0.1 })
 }
