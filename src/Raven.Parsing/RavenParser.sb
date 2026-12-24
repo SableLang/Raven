@@ -472,15 +472,27 @@ public final class RavenParser {
         let type = parseCoreType()
         // 'type array_rank_specifier+': every rank in one ArrayType.
         if stream.at(.OpenBracket) && scanArrayRank(allowSizes) {
-            var ranks: GreenNode[] = []
-            while stream.at(.OpenBracket) && scanArrayRank(allowSizes) {
-                ranks.append(parseArrayRankSpecifier())
-            }
-
-            return ArrayTypeSyntax.make(elementType: type, rankSpecifiers: .list(ranks))
+            return ArrayTypeSyntax.make(elementType: type, rankSpecifiers: parseArrayRanks(allowSizes))
         }
 
         return type
+    }
+
+    // A run of ranks. The tree has them side by side, but each is an array of
+    // the one before it to the binder, so they count as nesting.
+    fn parseArrayRanks(_ allowSizes: Bool) -> GreenNode {
+        var ranks: GreenNode[] = []
+        while stream.at(.OpenBracket) && scanArrayRank(allowSizes) {
+            if nesting + ranks.count >= RavenParser.maximumNesting {
+                stopTooDeep(RavenParser.maximumNesting)
+                break
+            }
+
+            ranks.append(parseArrayRankSpecifier())
+            _ = deepen(0)
+        }
+
+        return .list(ranks)
     }
 
     fn parseCoreType() -> GreenNode {
