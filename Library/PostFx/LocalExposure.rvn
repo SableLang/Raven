@@ -184,7 +184,7 @@ shader LocalExposure {
         }
 
         val here = log2(max(luminance, Const.Epsilon))
-        val slow = baseLuminance.Sample(baseSampler, uv).r
+        val slow = Base(here)
 
         // How far this region sits from where the meter says the middle is, and which way. The two
         // contrasts are separate because bringing a highlight down and lifting a shadow are not the
@@ -198,6 +198,39 @@ shader LocalExposure {
         val moved = clamp(-offset * amount, -maximumStops, maximumStops)
 
         return float4(colour.rgb * exp2(moved), colour.a)
+    }
+
+    /// The base at this pixel, from the four texels of the reduced image around it.
+    ///
+    /// ⚠ **Each weighted by its likeness to the pixel, not only by its nearness.** Between a texel on a window
+    /// and one on the wall beside it, a plain filter gives a value that belongs to neither, and the wall
+    /// gets a dark line where it meets the window: the halo the blur took care to avoid. Where no texel is
+    /// like the pixel, as on a thing thinner than one, the plain mix is what is left.
+    func Base(here: float): float {
+        val size = baseLuminance.GetDimensions(0)
+        val extent = float2(float(size.x), float(size.y))
+        val at = uv * extent - 0.5f
+        val low = floor(at)
+        val part = at - low
+
+        var plain = 0f
+        var sum = 0f
+        var weight = 0f
+
+        for (i in 0 .. 3) {
+            val corner = float2(i == 1 || i == 3 ? 1f : 0f, i >= 2 ? 1f : 0f)
+            val nearness = lerp(1f - part, part, corner)
+            val texel = baseLuminance.SampleLevel(baseSampler, (low + corner + 0.5f) / extent, 0f).r
+            val difference = (texel - here) / max(edgeRange, Const.Epsilon)
+            val share = nearness.x * nearness.y
+
+            plain += texel * share
+            sum += texel * share * exp(-difference * difference)
+            weight += share * exp(-difference * difference)
+        }
+
+        // The plain mix has a small share throughout, so that nothing jumps where the others run out.
+        return (sum + plain * 0.0001f) / (weight + 0.0001f)
     }
 
     /// The log-2 scene luminance the compression pivots around — what is left exactly where it was.
