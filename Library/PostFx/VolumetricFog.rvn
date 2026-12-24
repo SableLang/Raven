@@ -362,7 +362,7 @@ shader VolumetricFog {
         // and the injection wrote it for this froxel this frame from a closed form — averaging it with
         // where the medium was last frame would smear a cellar's cleared air out into the valley over
         // several frames, which is a volume boundary that lags behind the geometry making it.
-        target.Store(int3(x, y, z), float4(Reprojected(CentreOf(x, y, z), inscatter), extinction))
+        target.Store(int3(x, y, z), Stored(Reprojected(CentreOf(x, y, z), inscatter), extinction))
     }
 
     /// The world position of a froxel's centre, without the jitter.
@@ -410,8 +410,17 @@ shader VolumetricFog {
 
         val previous = history.SampleLevel(volumeSampler, at.xyz, 0f)
 
+        // Not a colour, so not a history either: it would be in every frame from here on.
+        if (!Fullscreen.IsFinite(previous.rgb)) {
+            return inscatter
+        }
+
         return lerp(inscatter, previous.rgb, historyBlend)
     }
+
+    /// A froxel as the volume can hold it. Its texels are half-floats, and a radiance close to a lamp, or
+    /// towards the sun, may be more than those have.
+    func Stored(radiance: float3, rest: float): float4 => float4(Fullscreen.Finite(radiance), rest)
 
     /// Where a world point is in the last frame's grid, with 1 in `w`, or 0 in `w` where it is not in it.
     func HistoryAt(world: float3): float4 {
@@ -576,7 +585,7 @@ shader VolumetricFog {
             accumulated = accumulated + transmittance * slab.rgb * integral
             transmittance = transmittance * stepTransmittance
 
-            target.Store(int3(x, y, z), float4(accumulated, transmittance))
+            target.Store(int3(x, y, z), Stored(accumulated, transmittance))
         }
     }
 }
