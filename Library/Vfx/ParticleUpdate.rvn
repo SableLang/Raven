@@ -13,15 +13,18 @@ import Vixen.Shaders.Core
 // touches a binding.
 //
 // **The whole pass is one kernel, not two.** A separate spawn dispatch would need a second buffer for
-// the free list and an atomic to claim from it. Respawning in place — a dead
-// particle is reinitialised from its own seed — costs one branch and needs neither, at the price that
-// the emitter's rate is the host's business: it writes `spawnCount` and the kernel respawns only the
-// first that many dead slots it happens to see. Which slots those are is not deterministic across
-// frames, and it does not need to be — each is seeded from its index.
+// the free list. Respawning in place — a dead particle is reinitialised from its own seed — costs one
+// branch and one counter. The emitter's rate is the host's business: it writes `spawnCount`, and the
+// first that many dead slots to add to `claimed` respawn. Which slots those are is not deterministic
+// across frames, and it does not need to be — each is seeded from its index.
 
 shader ParticleUpdate {
     /// The simulation state, read and written in place. The host's element count sets the budget.
     var particles: RWBuffer<Particle>
+
+    /// How many dead slots have asked to respawn. ⚠ One element, which the host sets to zero before each
+    /// dispatch: without that nothing respawns after the first.
+    var claimed: RWBuffer<uint>
 
     var deltaTime: float = 0.016f
 
@@ -50,7 +53,7 @@ shader ParticleUpdate {
 
         if (ParticleSimulate.IsAlive(p)) {
             ParticleSimulate.Step(p, forces, deltaTime)
-        } else if (index < spawnCount) {
+        } else if (int(atomicAdd(claimed[0], 1u)) < spawnCount) {
             p = ParticleSimulate.Spawn(uint(index) ^ spawnSalt, emitter)
         } else {
             // Dead and not respawning: zero the size so the billboard pass culls it without needing

@@ -1,0 +1,45 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module EffectValueTests
+
+// What the particle, user interface and water shaders of the library work out.
+// The number is the issue's (github.com/SableLang/Raven).
+
+import LibraryValues
+import RavenTestSupport
+import Sable.Testing
+
+/// What a compute shader derived from `base` leaves in its results. `body` is
+/// of its `Main`, where `id.x` is the thread's.
+fn effect(_ packages: String[], _ base: String, _ body: String, results count: Int, threads: Int = 1, permutations: String[] = [], stubs: (String, String)[] = []) throws -> F32[] {
+    let shader = "shader S\(base.isEmpty ? "" : " : \(base)") {\n    var results: RWBuffer<float>\n\n    [ComputeShader(1)]\n    func Main([Semantic(\"SV_DispatchThreadID\")] id: uint3) {\n\(body)\n    }\n}\n"
+    var all = ["Core", "Geometry"]
+    all.append(contentsOf: packages)
+    return try ran(all, shader, results: count, threads: threads, permutations: permutations, stubs: stubs)
+}
+
+/// #491: as many dead slots respawn as the host asks for, wherever they are.
+/// The first 60 of 200 are alive.
+@test(arguments: [0, 1, 50, 140, 1000])
+fn anyDeadSlotMayRespawn(_ asked: Int) throws {
+    var particles: U32[] = []
+    for slot in 0..<200 {
+        // The words of a `Particle`: its lifetime is the ninth, and its seed the seventeenth.
+        var words = U32[](repeating: 0, count: 20)
+        words[8] = slot < 60 ? F32(5).bits : 0
+        particles.append(contentsOf: words)
+    }
+
+    var uniforms = U32[](repeating: 0, count: 64)
+    uniforms[1] = U32(asked)
+    uniforms[2] = 7
+    let left = try dispatched(["Core", "Vfx/ParticleSimulate.rvn", "Vfx/ParticleUpdate.rvn"], "", entry: "ParticleUpdate.comp", buffers: [uniforms, particles, [0]], workgroup: 64, groups: (4, 1))
+    var respawned = 0
+    for slot in 0..<200 where left[1][slot * 20 + 16] != 0 {
+        expect(slot >= 60, "\(slot) was alive")
+        respawned += 1
+    }
+
+    assertEqual(respawned, asked.min(140))
+}
