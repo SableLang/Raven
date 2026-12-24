@@ -125,3 +125,26 @@ fn theTerrainTakesItsDerivativesFirst() throws {
         expect(before.contains("val footprint = Footprint()"))
     }
 }
+
+/// What a compute shader with `body` in its `Main` leaves in its results.
+/// `eye(i)` is one of four places round the origin.
+fn worked(_ body: String, results count: Int, threads: Int) throws -> F32[] {
+    let shader = "shader S {\n    var results: RWBuffer<float>\n\n    func Eye(i: int): float3 {\n        val angle = float(i) * 1.7f + 0.3f\n        return float3(cos(angle), 0f, sin(angle)) * 10f\n    }\n\n    [ComputeShader(1)]\n    func Main([Semantic(\"SV_DispatchThreadID\")] id: uint3) {\n\(body)\n    }\n}\n"
+    return try ran(["Core", "Geometry", "Terrain/Impostor.rvn"], shader, results: count, threads: threads)
+}
+
+/// #479: a corner has the coordinates at which the bake's camera, which looks
+/// at the origin from the same side, saw the point that is there.
+@test
+fn theImpostorStandsAsItWasTaken() throws {
+    let found = try worked("""
+            val eye = Eye(int(id.x) / 4)
+            val corner = ImpostorMath.Billboard(InstanceTransform(float3(0f), 1f, float4(0f, 0f, 0f, 1f)), eye, float3(0f, 1f, 0f), 1f, int(id.x) % 4)
+            val right = normalize(cross(-eye, float3(0f, 1f, 0f)))
+            results[int(id.x) * 2] = corner.uv.x - (dot(corner.world, right) * 0.5f + 0.5f)
+            results[int(id.x) * 2 + 1] = corner.uv.y - (0.5f - corner.world.y * 0.5f)
+    """, results: 32, threads: 16)
+    for difference in found {
+        expect(difference.abs() < 0.00001, "\(found)")
+    }
+}
