@@ -500,6 +500,8 @@ Deliberate, and each tested:
   is one diagnostic over its four bytes and one token of trivia, where C# made two of each, one per
   surrogate (`LexerTests.aCharacterOutsideTheBasicPlaneIsOneInvalidCharacter`). It is never part of
   a name, as in C#. None is in the corpus.
+- At most one syntax error is reported at a token (#167), where C# went on to report what followed
+  from it: a missing expression, then a missing line break, then the token itself.
 - `DiagnosticFormatter` ends lines with `\n` on every platform; C# used the host's line ending.
 - A message's `{{` and `}}` are braces even when it has no arguments (Sable.Syntax's
   `DiagnosticDescriptor.message`); C#'s `GetMessage` gave the format as it is then. No descriptor
