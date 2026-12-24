@@ -131,7 +131,13 @@ shader ScreenProbeAccumulate {
         var g = currentL1G.Load(int3(probe.x, probe.y, 0))
         var b = currentL1B.Load(int3(probe.x, probe.y, 0))
         var rgb = l0.rgb
-        var weight = 1f
+
+        // A probe that the field calls buried has gathered nothing this frame: `ScreenProbeResolve` gives
+        // it zeros and a validity of zero, and those are no measurement. It keeps its history as it is, and
+        // where it has none it has no weight, so that nothing takes it for darkness.
+        val gathered = l0.a > 0f
+        var weight = gathered ? 1f : 0f
+        var validity = l0.a
 
         if (frames > 0) {
             val previous = Reproject(surface.position)
@@ -146,19 +152,21 @@ shader ScreenProbeAccumulate {
                     // and blending it in is ghosting.
                     if (abs(dot(surface.position - aux.rgb, storedNormal)) <= tolerance) {
                         val w = min(aux.a, maxFrames - 1f)
-                        val keep = w / (w + 1f)
+                        val keep = gathered ? w / (w + 1f) : 1f
+                        val stored = historyL0.Load(int3(previous.x, previous.y, 0))
 
-                        rgb = lerp(rgb, historyL0.Load(int3(previous.x, previous.y, 0)).rgb, keep)
+                        rgb = lerp(rgb, stored.rgb, keep)
                         r = lerp(r, historyL1R.Load(int3(previous.x, previous.y, 0)), keep)
                         g = lerp(g, historyL1G.Load(int3(previous.x, previous.y, 0)), keep)
                         b = lerp(b, historyL1B.Load(int3(previous.x, previous.y, 0)), keep)
-                        weight = w + 1f
+                        weight = gathered ? w + 1f : aux.a
+                        validity = gathered ? l0.a : stored.a
                     }
                 }
             }
         }
 
-        outL0.Store(probe, float4(rgb, l0.a))
+        outL0.Store(probe, float4(rgb, validity))
         outL1R.Store(probe, r)
         outL1G.Store(probe, g)
         outL1B.Store(probe, b)

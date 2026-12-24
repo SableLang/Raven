@@ -97,3 +97,52 @@ fn aGlowingWallLightsTheField(_ cache: String) throws {
         assertEqual(found[0], 0)
     }
 }
+
+/// What the `Main` of a screen probe shader stores for the probe (1, 1): its
+/// light, and its weight where it stores one. `stubs` are its textures.
+fn probed(_ name: String, results count: Int, _ stubs: (String, String)[]) throws -> F32[] {
+    let shader = "shader S : \(name) {\n    [ComputeShader(1)]\n    func Main() {\n        Work(uint3(1u, 1u, 0u))\n    }\n}\n"
+    var all = [
+        ("    [ComputeShader(8, 8, 1)]\n    func Main([Semantic(\"SV_DispatchThreadID\")] thread: uint3) {", "    var results: RWBuffer<float>\n\n    func Work(thread: uint3) {"),
+        ("int(gridSize.x)", "3"),
+        ("int(gridSize.y)", "3"),
+        ("    var tolerance", "    const val tolerance"),
+        ("outL0.Store(probe, ", "Put("),
+        ("    var historyNormal: Texture2D\n", "    var historyNormal: Texture2D\n\n    func Put(light: float4) {\n        results[0] = light.x\n        results[1] = light.a\n    }\n\n    func Weight(surface: float4) {\n        results[2] = surface.a\n    }\n"),
+    ]
+    all.append(contentsOf: stubs)
+    return try ran(["Core", "ScreenProbes/\(name).rvn"], shader, results: count, stubs: all)
+}
+
+/// #489: with one light everywhere, a probe beside a buried one has that light
+/// after the filter.
+@test
+fn aBuriedProbeDoesNotDarkenItsNeighbours() throws {
+    let found = try probed("ScreenProbeFilter", results: 2, [
+        ("    var strength", "    const val strength"),
+        ("    func Put(light: float4) {", "    func Light(at: int3): float4 => at.x == 0 ? float4(0f) : float4(1f)\n\n    func Put(light: float4) {"),
+        ("historyL0.Load(", "Light("),
+        ("historySurface.Load(int3(probe.x, probe.y, 0))", "float4(0f, 0f, 0f, 4f)"),
+        ("historySurface.Load(int3(nx, ny, 0))", "float4(0f, 0f, 0f, 4f)"),
+        ("historyNormal.Load(int3(probe.x, probe.y, 0)).xyz", "float3(0f, 1f, 0f)"),
+    ])
+    assertEqual(found, [1, 1])
+}
+
+/// #489: a probe that is buried for a frame has the light and the weight it had,
+/// and one with no history has no weight.
+@test(arguments: [("8f", [F32(1), 1, 8]), ("0f", [0, 0, 0])])
+fn aBuriedProbeKeepsItsHistory(_ history: String, _ expected: F32[]) throws {
+    let found = try probed("ScreenProbeAccumulate", results: 3, [
+        ("surfaces[probe.y * 3 + probe.x]", "ScreenProbeSurface(float3(0f), 1, float3(0f, 1f, 0f))"),
+        ("currentL0.Load(int3(probe.x, probe.y, 0))", "float4(0f)"),
+        ("    var frames: int = 0", "    const val frames: int = 1"),
+        ("    var maxFrames", "    const val maxFrames"),
+        ("Reproject(surface.position)", "int2(1, 1)"),
+        ("historySurface.Load(int3(previous.x, previous.y, 0))", "float4(0f, 0f, 0f, \(history))"),
+        ("historyNormal.Load(int3(previous.x, previous.y, 0)).xyz", "float3(0f, 1f, 0f)"),
+        ("historyL0.Load(int3(previous.x, previous.y, 0))", "float4(1f)"),
+        ("outSurface.Store(probe, ", "Weight("),
+    ])
+    assertEqual(found, expected)
+}
