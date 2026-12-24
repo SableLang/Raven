@@ -2983,18 +2983,18 @@ uniform highp sampler2D normalBuffer;
 in vec2 vary_0;
 layout(location = 0) out vec4 out_result;
 
+float Depth(vec2 at)
+{
+    vec2 at_1 = at;
+    return texture(depthBuffer, at_1).x;
+}
+
 float LinearizeReverseZ(float deviceDepth, float near, float far)
 {
     float deviceDepth_1 = deviceDepth;
     float near_1 = near;
     float far_1 = far;
     return (near_1 * far_1) / max(near_1 + (deviceDepth_1 * (far_1 - near_1)), 9.9999997473787516355514526367188e-05);
-}
-
-float LinearDepth(vec2 at)
-{
-    vec2 at_1 = at;
-    return LinearizeReverseZ(texture(depthBuffer, at_1).x, outlinePerMaterialUniforms.nearPlane, outlinePerMaterialUniforms.farPlane);
 }
 
 float Pow2(float x)
@@ -3006,12 +3006,12 @@ float Pow2(float x)
 float DepthEdge(vec2 offset)
 {
     vec2 offset_1 = offset;
-    float tl = LinearDepth(vary_0 + vec2(-offset_1.x, -offset_1.y));
-    float tr = LinearDepth(vary_0 + vec2(offset_1.x, -offset_1.y));
-    float bl = LinearDepth(vary_0 + vec2(-offset_1.x, offset_1.y));
-    float br = LinearDepth(vary_0 + vec2(offset_1.x, offset_1.y));
-    float difference = sqrt(Pow2(tl - br) + Pow2(tr - bl));
-    return step(outlinePerMaterialUniforms.depthThreshold, difference);
+    float centre = Depth(vary_0);
+    float falling = (Depth(vary_0 - offset_1) + Depth(vary_0 + offset_1)) - (2.0 * centre);
+    float rising = (Depth(vary_0 + vec2(-offset_1.x, offset_1.y)) + Depth(vary_0 + vec2(offset_1.x, -offset_1.y))) - (2.0 * centre);
+    float z = LinearizeReverseZ(centre, outlinePerMaterialUniforms.nearPlane, outlinePerMaterialUniforms.farPlane);
+    float metres = ((z * z) * (outlinePerMaterialUniforms.farPlane - outlinePerMaterialUniforms.nearPlane)) / max(outlinePerMaterialUniforms.nearPlane * outlinePerMaterialUniforms.farPlane, 9.9999997473787516355514526367188e-05);
+    return step(outlinePerMaterialUniforms.depthThreshold, sqrt(Pow2(falling) + Pow2(rising)) * metres);
 }
 
 vec3 SafeNormalize(vec3 v)
@@ -3052,7 +3052,7 @@ float NormalEdge(vec2 offset)
 vec4 Fragment()
 {
     vec3 color = texture(source, vary_0).xyz;
-    vec2 offset = outlinePerMaterialUniforms.texelSize * vec2(outlinePerMaterialUniforms.thickness);
+    vec2 offset = outlinePerMaterialUniforms.texelSize * vec2(max(floor(outlinePerMaterialUniforms.thickness + 0.5), 1.0));
     float edge = DepthEdge(offset);
     edge = max(edge, NormalEdge(offset));
     return vec4(mix(color, outlinePerMaterialUniforms.outlineColor.xyz, vec3(clamp(edge, 0.0, 1.0) * outlinePerMaterialUniforms.outlineColor.w)), 1.0);

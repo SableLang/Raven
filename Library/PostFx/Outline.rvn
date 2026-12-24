@@ -13,9 +13,11 @@ import Vixen.Shaders.Geometry
 // crease on one object, and a normal edge finds the crease but misses two coplanar surfaces at different
 // depths. Real outlining needs both, combined with a max.
 //
-// Depth edges are found on *linear* depth, not device depth. Device depth is nonlinear, so a fixed
-// threshold on it finds edges everywhere near the camera and nowhere far away — the classic mistake, and
-// the reason an outline pass usually needs the projection's near and far planes.
+// Depth edges are found where the surface stops being a plane, and measured in metres. A fixed threshold
+// on device depth finds edges everywhere near the camera and nowhere far away — the classic mistake — and
+// one on linear depth finds the whole of a floor, whose pixels lie farther apart the farther they are. But
+// device depth is linear over the screen on any plane, so its *second* difference is nothing there, and at
+// a step it is the step, which the projection's near and far planes turn into metres.
 
 shader Outline {
     /// Whether to include normal-based edges as well as depth ones.
@@ -33,13 +35,13 @@ shader Outline {
     var texelSize: float2 = float2(0.001f, 0.001f)
     var outlineColor: float4 = float4(1f, 0.6f, 0f, 1f)
 
-    /// Thickness in texels.
+    /// Thickness in texels, rounded to a whole one.
     var thickness: float = 1.5f
 
     var nearPlane: float = 0.1f
     var farPlane: float = 1000f
 
-    /// Linear-depth difference, in world units, that counts as an edge.
+    /// How far a surface departs from the plane it was on, in world units, to count as an edge.
     var depthThreshold: float = 0.05f
 
     /// Normal dot-product difference that counts as an edge.
@@ -58,7 +60,8 @@ shader Outline {
     [Semantic("SV_Target")]
     func Fragment(): float4 {
         val color = source.Sample(pointSampler, uv).rgb
-        val offset = texelSize * thickness
+        // Whole texels, so the taps are as far apart on one side as on the other.
+        val offset = texelSize * max(floor(thickness + 0.5f), 1f)
 
         var edge = DepthEdge(offset)
 
@@ -75,18 +78,18 @@ shader Outline {
         return float4(lerp(color, outlineColor.rgb, saturate(edge) * outlineColor.a), 1f)
     }
 
-    /// A Roberts cross on linear depth, which is two diagonal differences rather than a full Sobel.
+    /// The second differences along both diagonals, in world units at the depth of the pixel.
     ///
-    /// Two taps per axis instead of six, and for a one-pixel outline the extra Sobel taps change
-    /// nothing visible.
+    /// Five taps, and for a one-pixel outline those of a full Sobel would change nothing visible.
     func DepthEdge(offset: float2): float {
-        val tl = LinearDepth(uv + float2(-offset.x, -offset.y))
-        val tr = LinearDepth(uv + float2(offset.x, -offset.y))
-        val bl = LinearDepth(uv + float2(-offset.x, offset.y))
-        val br = LinearDepth(uv + float2(offset.x, offset.y))
+        val centre = Depth(uv)
+        val falling = Depth(uv - offset) + Depth(uv + offset) - 2f * centre
+        val rising = Depth(uv + float2(-offset.x, offset.y)) + Depth(uv + float2(offset.x, -offset.y)) - 2f * centre
 
-        val difference = sqrt(Math.Pow2(tl - br) + Math.Pow2(tr - bl))
-        return step(depthThreshold, difference)
+        // A metre at a depth z is `near * far / ((far - near) * z²)` of device depth.
+        val z = Transform.LinearizeReverseZ(centre, nearPlane, farPlane)
+        val metres = z * z * (farPlane - nearPlane) / max(nearPlane * farPlane, Const.Epsilon)
+        return step(depthThreshold, sqrt(Math.Pow2(falling) + Math.Pow2(rising)) * metres)
     }
 
     func NormalEdge(offset: float2): float {
@@ -118,9 +121,7 @@ shader Outline {
         return step(0.5f, neighbours - centre)
     }
 
-    func LinearDepth(at: float2): float {
-        return Transform.LinearizeReverseZ(depthBuffer.Sample(pointSampler, at).r, nearPlane, farPlane)
-    }
+    func Depth(at: float2): float => depthBuffer.Sample(pointSampler, at).r
 
     func SampleNormal(at: float2): float3 {
         // Raw, not unorm: the G-buffer stores the world normal signed in Rgba16Float.
