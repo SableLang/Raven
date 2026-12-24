@@ -25904,6 +25904,7 @@ shader Fog
   func Fragment() : vec<f32,4>
     local !color : vec<f32,3>
     local !deviceDepth : f32
+    local !cond : vec<f32,3>
     local !world : vec<f32,3>
     local !distance : f32
     %1 = load @source : texture2d
@@ -25922,28 +25923,39 @@ shader Fog
     %11 = const 0f : f32
     %12 = lessThanOrEqual %10, %11 : bool
     if %12
-      %13 = load !color : vec<f32,3>
-      %14 = const 1f : f32
-      %15 = construct %13, %14 : vec<f32,4>
-      return %15
+      %13 = const false : bool
+      if %13
+        %14 = load !color : vec<f32,3>
+        %15 = load @uv : vec<f32,2>
+        %16 = load @volumeSlices : f32
+        %17 = call Marched(%14, %15, %16) : vec<f32,3>
+        store !cond, %17
+      else
+        %18 = load !color : vec<f32,3>
+        store !cond, %18
+      end
+      %19 = load !cond : vec<f32,3>
+      %20 = const 1f : f32
+      %21 = construct %19, %20 : vec<f32,4>
+      return %21
     end
-    %16 = load @inverseViewProjection : mat<f32,4,4>
-    %17 = load @uv : vec<f32,2>
-    %18 = load !deviceDepth : f32
-    %19 = call UvDepthToWorld(%16, %17, %18) : vec<f32,3>
-    store !world, %19
-    %20 = load !world : vec<f32,3>
-    %21 = load @cameraPosition : vec<f32,3>
-    %22 = subtract %20, %21 : vec<f32,3>
-    %23 = intrinsic.length %22 : f32
-    store !distance, %23
-    %24 = load !color : vec<f32,3>
-    %25 = load !world : vec<f32,3>
-    %26 = load !distance : f32
-    %27 = call Analytic(%24, %25, %26) : vec<f32,3>
-    %28 = const 1f : f32
-    %29 = construct %27, %28 : vec<f32,4>
-    return %29
+    %22 = load @inverseViewProjection : mat<f32,4,4>
+    %23 = load @uv : vec<f32,2>
+    %24 = load !deviceDepth : f32
+    %25 = call UvDepthToWorld(%22, %23, %24) : vec<f32,3>
+    store !world, %25
+    %26 = load !world : vec<f32,3>
+    %27 = load @cameraPosition : vec<f32,3>
+    %28 = subtract %26, %27 : vec<f32,3>
+    %29 = intrinsic.length %28 : f32
+    store !distance, %29
+    %30 = load !color : vec<f32,3>
+    %31 = load !world : vec<f32,3>
+    %32 = load !distance : f32
+    %33 = call Analytic(%30, %31, %32) : vec<f32,3>
+    %34 = const 1f : f32
+    %35 = construct %33, %34 : vec<f32,4>
+    return %35
   end
 
   func Analytic($color : vec<f32,3>, $world : vec<f32,3>, $distance : f32) : vec<f32,3>
@@ -25997,9 +26009,6 @@ shader Fog
 
   func Composite($color : vec<f32,3>, $uv : vec<f32,2>, $deviceDepth : f32, $world : vec<f32,3>, $distance : f32) : vec<f32,3>
     local !viewDepth : f32
-    local !slice : f32
-    local !texel : vec<f32,4>
-    local !volume : vec<f32,4>
     local !marched : vec<f32,3>
     local !beyond : f32
     %0 = load $deviceDepth : f32
@@ -26007,53 +26016,61 @@ shader Fog
     %2 = load @cameraFar : f32
     %3 = call LinearizeReverseZ(%0, %1, %2) : f32
     store !viewDepth, %3
-    %4 = load !viewDepth : f32
-    %5 = call SliceAt(%4) : f32
-    store !slice, %5
-    %6 = load @fogVolume : texture3d
-    %7 = load @linearSampler : sampler
-    %8 = load $uv : vec<f32,2>
-    %9 = call GridUv(%8) : vec<f32,2>
-    %10 = load !slice : f32
-    %11 = call LayerOf(%10) : f32
-    %12 = construct %9, %11 : vec<f32,3>
+    %4 = load $color : vec<f32,3>
+    %5 = load $uv : vec<f32,2>
+    %6 = load !viewDepth : f32
+    %7 = call SliceAt(%6) : f32
+    %8 = call Marched(%4, %5, %7) : vec<f32,3>
+    store !marched, %8
+    %9 = load $distance : f32
+    %10 = load !viewDepth : f32
+    %11 = call Beyond(%9, %10) : f32
+    store !beyond, %11
+    %12 = load !beyond : f32
     %13 = const 0f : f32
-    %14 = intrinsic.sampleTextureLevel %6, %7, %12, %13 : vec<f32,4>
-    store !texel, %14
-    %15 = const 0f : f32
-    %16 = const 0f : f32
-    %17 = const 0f : f32
-    %18 = const 1f : f32
-    %19 = construct %15, %16, %17, %18 : vec<f32,4>
-    %20 = load !texel : vec<f32,4>
-    %21 = load !slice : f32
-    %22 = intrinsic.saturate %21 : f32
-    %23 = convert.splat %22 : vec<f32,4>
-    %24 = intrinsic.lerp %19, %20, %23 : vec<f32,4>
-    store !volume, %24
-    %25 = load $color : vec<f32,3>
-    %26 = load !volume.w : f32
-    %27 = convert.splat %26 : vec<f32,3>
-    %28 = multiply %25, %27 : vec<f32,3>
-    %29 = load !volume.xyz : vec<f32,3>
-    %30 = add %28, %29 : vec<f32,3>
-    store !marched, %30
-    %31 = load $distance : f32
-    %32 = load !viewDepth : f32
-    %33 = call Beyond(%31, %32) : f32
-    store !beyond, %33
-    %34 = load !beyond : f32
-    %35 = const 0f : f32
-    %36 = lessThanOrEqual %34, %35 : bool
-    if %36
-      %37 = load !marched : vec<f32,3>
-      return %37
+    %14 = lessThanOrEqual %12, %13 : bool
+    if %14
+      %15 = load !marched : vec<f32,3>
+      return %15
     end
-    %38 = load !marched : vec<f32,3>
-    %39 = load $world : vec<f32,3>
-    %40 = load !beyond : f32
-    %41 = call Analytic(%38, %39, %40) : vec<f32,3>
-    return %41
+    %16 = load !marched : vec<f32,3>
+    %17 = load $world : vec<f32,3>
+    %18 = load !beyond : f32
+    %19 = call Analytic(%16, %17, %18) : vec<f32,3>
+    return %19
+  end
+
+  func Marched($color : vec<f32,3>, $uv : vec<f32,2>, $slice : f32) : vec<f32,3>
+    local !texel : vec<f32,4>
+    local !volume : vec<f32,4>
+    %0 = load @fogVolume : texture3d
+    %1 = load @linearSampler : sampler
+    %2 = load $uv : vec<f32,2>
+    %3 = call GridUv(%2) : vec<f32,2>
+    %4 = load $slice : f32
+    %5 = call LayerOf(%4) : f32
+    %6 = construct %3, %5 : vec<f32,3>
+    %7 = const 0f : f32
+    %8 = intrinsic.sampleTextureLevel %0, %1, %6, %7 : vec<f32,4>
+    store !texel, %8
+    %9 = const 0f : f32
+    %10 = const 0f : f32
+    %11 = const 0f : f32
+    %12 = const 1f : f32
+    %13 = construct %9, %10, %11, %12 : vec<f32,4>
+    %14 = load !texel : vec<f32,4>
+    %15 = load $slice : f32
+    %16 = intrinsic.saturate %15 : f32
+    %17 = convert.splat %16 : vec<f32,4>
+    %18 = intrinsic.lerp %13, %14, %17 : vec<f32,4>
+    store !volume, %18
+    %19 = load $color : vec<f32,3>
+    %20 = load !volume.w : f32
+    %21 = convert.splat %20 : vec<f32,3>
+    %22 = multiply %19, %21 : vec<f32,3>
+    %23 = load !volume.xyz : vec<f32,3>
+    %24 = add %22, %23 : vec<f32,3>
+    return %24
   end
 
   func Beyond($distance : f32, $viewDepth : f32) : f32

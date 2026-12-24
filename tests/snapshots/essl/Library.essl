@@ -1724,6 +1724,7 @@ void main()
 // Combined by SPIRV-Cross for 'Fog.frag', which GL has no way to keep apart:
 //   source = source + linearSampler
 //   depthBuffer = depthBuffer + linearSampler
+//   fogVolume = fogVolume + linearSampler
 precision highp float;
 precision highp int;
 
@@ -1749,9 +1750,32 @@ layout(std140) uniform FogPerMaterialUniforms
 
 uniform highp sampler2D source;
 uniform highp sampler2D depthBuffer;
+uniform highp sampler3D fogVolume;
 
 in vec2 vary_0;
 layout(location = 0) out vec4 out_result;
+
+vec2 GridUv(vec2 uv)
+{
+    vec2 uv_1 = uv;
+    return vec2(uv_1.x, 1.0 - uv_1.y);
+}
+
+float LayerOf(float slice)
+{
+    float slice_1 = slice;
+    return max(slice_1 - 0.5, 0.5) / fogPerMaterialUniforms.volumeSlices;
+}
+
+vec3 Marched(vec3 color, vec2 uv, float slice)
+{
+    vec3 color_1 = color;
+    vec2 uv_1 = uv;
+    float slice_1 = slice;
+    vec4 texel = textureLod(fogVolume, vec3(GridUv(uv_1), LayerOf(slice_1)), 0.0);
+    vec4 volume = mix(vec4(0.0, 0.0, 0.0, 1.0), texel, vec4(clamp(slice_1, 0.0, 1.0)));
+    return (color_1 * vec3(volume.w)) + volume.xyz;
+}
 
 vec2 UvToNdc(vec2 uv)
 {
@@ -1858,12 +1882,12 @@ float Phase(float cosTheta, float g)
 {
     float cosTheta_1 = cosTheta;
     float g_1 = g;
-    float _277 = -0.9900000095367431640625;
-    float clamped = clamp(g_1, _277, 0.9900000095367431640625);
+    float _333 = -0.9900000095367431640625;
+    float clamped = clamp(g_1, _333, 0.9900000095367431640625);
     float square = clamped * clamped;
     float denominator = (1.0 + square) - ((2.0 * clamped) * cosTheta_1);
-    float _293 = 4.0 * 3.1415927410125732421875;
-    return (1.0 - square) / (_293 * max(denominator * sqrt(max(denominator, 9.9999997473787516355514526367188e-05)), 9.9999997473787516355514526367188e-05));
+    float _349 = 4.0 * 3.1415927410125732421875;
+    return (1.0 - square) / (_349 * max(denominator * sqrt(max(denominator, 9.9999997473787516355514526367188e-05)), 9.9999997473787516355514526367188e-05));
 }
 
 float Glow(float cosine)
@@ -1891,7 +1915,16 @@ vec4 Fragment()
     float deviceDepth = texture(depthBuffer, vary_0).x;
     if (deviceDepth <= 0.0)
     {
-        return vec4(color, 1.0);
+        vec3 cond;
+        if (false)
+        {
+            cond = Marched(color, vary_0, fogPerMaterialUniforms.volumeSlices);
+        }
+        else
+        {
+            cond = color;
+        }
+        return vec4(cond, 1.0);
     }
     vec3 world = UvDepthToWorld(fogPerMaterialUniforms.inverseViewProjection, vary_0, deviceDepth);
     float _distance = length(world - fogPerMaterialUniforms.cameraPosition);

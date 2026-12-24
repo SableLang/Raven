@@ -41291,6 +41291,9 @@ vec3 UvDepthToWorld(mat4 inverseViewProjection1, vec2 uv, float deviceDepth);
 float Phase(float cosTheta, float g);
 vec4 Fragment();
 vec3 Analytic(vec3 color, vec3 world, float distance_);
+vec3 Marched(vec3 color, vec2 uv, float slice);
+float LayerOf(float slice);
+vec2 GridUv(vec2 uv);
 float Between(float from, float to, float distance_);
 float Amount(float distance_);
 float MeanDensity(float from, float to);
@@ -41415,6 +41418,7 @@ float Phase(float cosTheta, float g) {
 vec4 Fragment() {
     vec3 color;
     float deviceDepth;
+    vec3 cond;
     vec3 world;
     float distance_;
 
@@ -41429,26 +41433,36 @@ vec4 Fragment() {
     float _10 = deviceDepth;
     bool _12 = (_10 <= 0.0);
     if (_12) {
-        vec3 _13 = color;
-        vec4 _15 = vec4(_13, 1.0);
-        return _15;
+        if (false) {
+            vec3 _14 = color;
+            vec2 _15 = in_uv;
+            float _16 = volumeSlices;
+            vec3 _17 = Marched(_14, _15, _16);
+            cond = _17;
+        } else {
+            vec3 _18 = color;
+            cond = _18;
+        }
+        vec3 _19 = cond;
+        vec4 _21 = vec4(_19, 1.0);
+        return _21;
     }
-    mat4 _16 = inverseViewProjection;
-    vec2 _17 = in_uv;
-    float _18 = deviceDepth;
-    vec3 _19 = UvDepthToWorld(_16, _17, _18);
-    world = _19;
-    vec3 _20 = world;
-    vec3 _21 = cameraPosition;
-    vec3 _22 = (_20 - _21);
-    float _23 = length(_22);
-    distance_ = _23;
-    vec3 _24 = color;
-    vec3 _25 = world;
-    float _26 = distance_;
-    vec3 _27 = Analytic(_24, _25, _26);
-    vec4 _29 = vec4(_27, 1.0);
-    return _29;
+    mat4 _22 = inverseViewProjection;
+    vec2 _23 = in_uv;
+    float _24 = deviceDepth;
+    vec3 _25 = UvDepthToWorld(_22, _23, _24);
+    world = _25;
+    vec3 _26 = world;
+    vec3 _27 = cameraPosition;
+    vec3 _28 = (_26 - _27);
+    float _29 = length(_28);
+    distance_ = _29;
+    vec3 _30 = color;
+    vec3 _31 = world;
+    float _32 = distance_;
+    vec3 _33 = Analytic(_30, _31, _32);
+    vec4 _35 = vec4(_33, 1.0);
+    return _35;
 }
 
 vec3 Analytic(vec3 color, vec3 world, float distance_) {
@@ -41498,6 +41512,50 @@ vec3 Analytic(vec3 color, vec3 world, float distance_) {
     vec3 _34 = vec3(_33);
     vec3 _35 = mix(_30, _31, _34);
     return _35;
+}
+
+vec3 Marched(vec3 color, vec2 uv, float slice) {
+    vec4 texel;
+    vec4 volume;
+
+    vec2 _2 = uv;
+    vec2 _3 = GridUv(_2);
+    float _4 = slice;
+    float _5 = LayerOf(_4);
+    vec3 _6 = vec3(_3, _5);
+    vec4 _8 = textureLod(sampler3D(fogVolume, linearSampler), _6, 0.0);
+    texel = _8;
+    vec4 _13 = vec4(0.0, 0.0, 0.0, 1.0);
+    vec4 _14 = texel;
+    float _15 = slice;
+    float _16 = clamp(_15, float(0.0), float(1.0));
+    vec4 _17 = vec4(_16);
+    vec4 _18 = mix(_13, _14, _17);
+    volume = _18;
+    vec3 _19 = color;
+    float _20 = volume.w;
+    vec3 _21 = vec3(_20);
+    vec3 _22 = (_19 * _21);
+    vec3 _23 = volume.xyz;
+    vec3 _24 = (_22 + _23);
+    return _24;
+}
+
+float LayerOf(float slice) {
+    float _0 = slice;
+    float _2 = (_0 - 0.5);
+    float _4 = max(_2, 0.5);
+    float _5 = volumeSlices;
+    float _6 = (_4 / _5);
+    return _6;
+}
+
+vec2 GridUv(vec2 uv) {
+    float _0 = uv.x;
+    float _2 = uv.y;
+    float _3 = (1.0 - _2);
+    vec2 _4 = vec2(_0, _3);
+    return _4;
 }
 
 float Between(float from, float to, float distance_) {

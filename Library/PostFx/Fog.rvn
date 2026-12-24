@@ -128,9 +128,10 @@ shader Fog {
         val color = source.Sample(linearSampler, uv).rgb
         val deviceDepth = depthBuffer.Sample(linearSampler, uv).r
 
-        // The far plane is the sky, which the skybox already coloured — fogging it would double up.
+        // The far plane is the sky, which the skybox already coloured: the analytic fog, which stands for
+        // the far air, would double up. The volume holds what is near, a beam or a mist, and is before it.
         if (deviceDepth <= 0f) {
-            return float4(color, 1f)
+            return float4(Volumetric ? Marched(color, uv, volumeSlices) : color, 1f)
         }
 
         val world = Transform.UvDepthToWorld(inverseViewProjection, uv, deviceDepth)
@@ -179,12 +180,7 @@ shader Fog {
     func Composite(color: float3, uv: float2, deviceDepth: float, world: float3, distance: float): float3 {
         val viewDepth = Transform.LinearizeReverseZ(deviceDepth, cameraNear, cameraFar)
 
-        val slice = SliceAt(viewDepth)
-        val texel = fogVolume.SampleLevel(linearSampler, float3(GridUv(uv), LayerOf(slice)), 0f)
-
-        // In front of the first slice's end there is less of it, down to nothing at the volume's near plane.
-        val volume = lerp(float4(0f, 0f, 0f, 1f), texel, saturate(slice))
-        val marched = color * volume.a + volume.rgb
+        val marched = Marched(color, uv, SliceAt(viewDepth))
 
         // What is left of the ray once the volume has had it.
         val beyond = Beyond(distance, viewDepth)
@@ -194,6 +190,15 @@ shader Fog {
         }
 
         return Analytic(marched, world, beyond)
+    }
+
+    /// A colour behind that many slices of the volume.
+    func Marched(color: float3, uv: float2, slice: float): float3 {
+        val texel = fogVolume.SampleLevel(linearSampler, float3(GridUv(uv), LayerOf(slice)), 0f)
+
+        // In front of the first slice's end there is less of it, down to nothing at the volume's near plane.
+        val volume = lerp(float4(0f, 0f, 0f, 1f), texel, saturate(slice))
+        return color * volume.a + volume.rgb
     }
 
     /// How much of a ray to a surface lies past the volume.
