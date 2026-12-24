@@ -567,25 +567,30 @@ shader ClusteredShading {
         var found = -1
 
         for (i in 0 .. CascadeCount - 1) {
-            val clip = cascades[i].viewProjection * float4(offset, 1f)
-            val ndc = Math.ClipToNdc(clip)
-            val uv = Transform.NdcToUv(ndc)
-            val tile = CascadeTile(i)
-            val low = tile.xy
-            val high = tile.xy + tile.zw
-
-            // Split across three names rather than one chain, because a `&&` sequence has to fit on
-            // one line here and seven terms do not.
-            val depthInside = clip.w > 0f && ndc.z >= 0f && ndc.z <= 1f
-            val horizontal = uv.x >= low.x && uv.x <= high.x
-            val vertical = uv.y >= low.y && uv.y <= high.y
-
-            if (found < 0 && depthInside && horizontal && vertical) {
+            if (found < 0 && CascadeContains(i, offset)) {
                 found = i
             }
         }
 
         return found
+    }
+
+
+    /// Whether a point is inside one cascade: in its tile, and between its planes.
+    func CascadeContains(index: int, offset: float3): bool {
+        val clip = cascades[index].viewProjection * float4(offset, 1f)
+        val ndc = Math.ClipToNdc(clip)
+        val uv = Transform.NdcToUv(ndc)
+        val tile = CascadeTile(index)
+        val low = tile.xy
+        val high = tile.xy + tile.zw
+
+        // Split across three names rather than one chain, because a `&&` sequence has to fit on
+        // one line here and seven terms do not.
+        val depthInside = clip.w > 0f && ndc.z >= 0f && ndc.z <= 1f
+        val horizontal = uv.x >= low.x && uv.x <= high.x
+        val vertical = uv.y >= low.y && uv.y <= high.y
+        return depthInside && horizontal && vertical
     }
 
 
@@ -726,7 +731,9 @@ shader ClusteredShading {
             // has nothing to do with it.
             val edge = CascadeEdge(index, offset)
 
-            if (edge > 0f && index + 1 < CascadeCount) {
+            // Only where the next one has the point too. It is larger but fitted to a later slice, and near
+            // the eye it may begin beyond this one's edge: there this cascade's own answer stands.
+            if (edge > 0f && index + 1 < CascadeCount && CascadeContains(index + 1, offset)) {
                 shadow = lerp(shadow, SampleCascade(index + 1, offset, NdotL), edge)
             }
 

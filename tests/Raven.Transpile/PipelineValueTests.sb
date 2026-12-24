@@ -44,3 +44,43 @@ fn theSplitPassScalesItsSpecularAmbient(_ scale: F64) throws {
     ])
     expect(found[1] > 0.4 && (found[0] - F32(scale) * found[1]).abs() < 0.0001, "\(found)")
 }
+
+/// #266: a cascade's outer band blends into the next one where that has the
+/// point, and the last one's fades to lit.
+@test
+fn aCascadeBlendsOnlyIntoOneThatReaches() throws {
+    // Two tiles side by side. Along x the first has -1 to 1, the second -4.5 to
+    // 0.5: a column of the matrix a row, then where it ends and its depth scale.
+    let cascades = [
+        F32(0.5), 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, -0.5, 0, 0.5, 1, 100, 1, 0, 0,
+        0.2, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0.9, 0, 0.5, 1, 100, 1, 0, 0,
+    ]
+    let found = try shaded("""
+            override func SampleCascade(index: int, offset: float3, NdotL: float): float => index == 0 ? 0.25f : 0.75f
+
+            func At(x: float): float {
+                var p: ShadingPoint
+                p.positionWS = float3(x, 0f, 0f)
+                p.positionVS = float3(0f)
+                p.objectIndex = -1
+                return Shadow(p, float3(0f, 0f, 1f), 1f)
+            }
+
+            [ComputeShader(1)]
+            func Main() {
+                results[0] = At(0f)
+                results[1] = At(0.9f)
+                results[2] = At(-0.9f)
+                results[3] = At(-2f)
+                results[4] = At(-4.25f)
+            }
+        """, results: 5, uniforms: cascades, permutations: ["CascadeCount=2"], stubs: [
+        ("[PerFrame] var cascades: ShadowCascade[CascadeCount]", "var cascades: ShadowCascade[CascadeCount]"),
+        ("[PerFrame] var shadowFadeRange: float = 10f", "const val shadowFadeRange = 10f"),
+        ("shadowTexelSize.x * 64f", "0f"),
+        ("Math.TransformPoint(view, p.positionWS)", "float3(0f, 0f, -1f)"),
+    ])
+    for (value, wanted) in zip(found, [F32(0.25), 0.25, 0.5, 0.75, 0.875]) {
+        expect((value - wanted).abs() < 0.001, "\(found)")
+    }
+}

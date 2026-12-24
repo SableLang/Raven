@@ -14373,6 +14373,7 @@ vec3 ForwardPlus_Direct(MaterialData d, ShadingPoint p, vec3 n, vec3 v, float al
 vec3 ForwardPlus_Punctual(MaterialData d, ShadingPoint p, vec3 n, vec3 v, float alpha);
 vec3 ForwardPlus_Contribution(PunctualLight light, MaterialData d, ShadingPoint p, vec3 n, vec3 v, float alpha);
 int ForwardPlus_CascadeContaining(vec3 offset);
+bool ForwardPlus_CascadeContains(int index, vec3 offset);
 float ForwardPlus_SampleCascade(int index, vec3 offset, float NdotL);
 float ForwardPlus_CascadeEdge(int index, vec3 offset);
 vec4 ForwardPlus_CascadeTile(int index);
@@ -15991,15 +15992,7 @@ int ForwardPlus_CascadeContaining(vec3 offset) {
     int found;
     int i;
     int i_limit;
-    vec4 clip;
-    vec3 ndc;
-    vec2 uv;
-    vec4 tile;
-    vec2 low;
-    vec2 high;
-    bool depthInside;
-    bool horizontal;
-    bool vertical;
+    bool and_;
 
     int _1 = -1;
     found = _1;
@@ -16011,9 +16004,9 @@ int ForwardPlus_CascadeContaining(vec3 offset) {
         if (_loop3_first) {
             _loop3_first = false;
         } else {
-            int _60 = i;
-            int _62 = (_60 + 1);
-            i = _62;
+            int _18 = i;
+            int _20 = (_18 + 1);
+            i = _20;
         }
         int _6 = i;
         int _7 = i_limit;
@@ -16021,67 +16014,89 @@ int ForwardPlus_CascadeContaining(vec3 offset) {
         if (!(_8)) {
             break;
         }
-        int _9 = i;
-        mat4 _10 = cascades[_9].viewProjection;
-        vec3 _11 = offset;
-        vec4 _13 = vec4(_11, 1.0);
-        vec4 _14 = (_10 * _13);
-        clip = _14;
-        vec4 _15 = clip;
-        vec3 _16 = ClipToNdc(_15);
-        ndc = _16;
-        vec3 _17 = ndc;
-        vec2 _18 = NdcToUv(_17);
-        uv = _18;
-        int _19 = i;
-        vec4 _20 = ForwardPlus_CascadeTile(_19);
-        tile = _20;
-        vec2 _21 = tile.xy;
-        low = _21;
-        vec2 _22 = tile.xy;
-        vec2 _23 = tile.zw;
-        vec2 _24 = (_22 + _23);
-        high = _24;
-        float _25 = clip.w;
-        bool _27 = (_25 > 0.0);
-        float _28 = ndc.z;
-        bool _30 = (_28 >= 0.0);
-        bool _31 = (_27 && _30);
-        float _32 = ndc.z;
-        bool _34 = (_32 <= 1.0);
-        bool _35 = (_31 && _34);
-        depthInside = _35;
-        float _36 = uv.x;
-        float _37 = low.x;
-        bool _38 = (_36 >= _37);
-        float _39 = uv.x;
-        float _40 = high.x;
-        bool _41 = (_39 <= _40);
-        bool _42 = (_38 && _41);
-        horizontal = _42;
-        float _43 = uv.y;
-        float _44 = low.y;
-        bool _45 = (_43 >= _44);
-        float _46 = uv.y;
-        float _47 = high.y;
-        bool _48 = (_46 <= _47);
-        bool _49 = (_45 && _48);
-        vertical = _49;
-        int _50 = found;
-        bool _52 = (_50 < 0);
-        bool _53 = depthInside;
-        bool _54 = (_52 && _53);
-        bool _55 = horizontal;
-        bool _56 = (_54 && _55);
-        bool _57 = vertical;
-        bool _58 = (_56 && _57);
-        if (_58) {
-            int _59 = i;
-            found = _59;
+        int _9 = found;
+        bool _11 = (_9 < 0);
+        and_ = _11;
+        bool _12 = and_;
+        if (_12) {
+            int _13 = i;
+            vec3 _14 = offset;
+            bool _15 = ForwardPlus_CascadeContains(_13, _14);
+            and_ = _15;
+        }
+        bool _16 = and_;
+        if (_16) {
+            int _17 = i;
+            found = _17;
         }
     }
-    int _63 = found;
-    return _63;
+    int _21 = found;
+    return _21;
+}
+
+bool ForwardPlus_CascadeContains(int index, vec3 offset) {
+    vec4 clip;
+    vec3 ndc;
+    vec2 uv;
+    vec4 tile;
+    vec2 low;
+    vec2 high;
+    bool depthInside;
+    bool horizontal;
+    bool vertical;
+
+    int _0 = index;
+    mat4 _1 = cascades[_0].viewProjection;
+    vec3 _2 = offset;
+    vec4 _4 = vec4(_2, 1.0);
+    vec4 _5 = (_1 * _4);
+    clip = _5;
+    vec4 _6 = clip;
+    vec3 _7 = ClipToNdc(_6);
+    ndc = _7;
+    vec3 _8 = ndc;
+    vec2 _9 = NdcToUv(_8);
+    uv = _9;
+    int _10 = index;
+    vec4 _11 = ForwardPlus_CascadeTile(_10);
+    tile = _11;
+    vec2 _12 = tile.xy;
+    low = _12;
+    vec2 _13 = tile.xy;
+    vec2 _14 = tile.zw;
+    vec2 _15 = (_13 + _14);
+    high = _15;
+    float _16 = clip.w;
+    bool _18 = (_16 > 0.0);
+    float _19 = ndc.z;
+    bool _21 = (_19 >= 0.0);
+    bool _22 = (_18 && _21);
+    float _23 = ndc.z;
+    bool _25 = (_23 <= 1.0);
+    bool _26 = (_22 && _25);
+    depthInside = _26;
+    float _27 = uv.x;
+    float _28 = low.x;
+    bool _29 = (_27 >= _28);
+    float _30 = uv.x;
+    float _31 = high.x;
+    bool _32 = (_30 <= _31);
+    bool _33 = (_29 && _32);
+    horizontal = _33;
+    float _34 = uv.y;
+    float _35 = low.y;
+    bool _36 = (_34 >= _35);
+    float _37 = uv.y;
+    float _38 = high.y;
+    bool _39 = (_37 <= _38);
+    bool _40 = (_36 && _39);
+    vertical = _40;
+    bool _41 = depthInside;
+    bool _42 = horizontal;
+    bool _43 = (_41 && _42);
+    bool _44 = vertical;
+    bool _45 = (_43 && _44);
+    return _45;
 }
 
 float ForwardPlus_SampleCascade(int index, vec3 offset, float NdotL) {
@@ -16238,6 +16253,7 @@ float ForwardPlus_Shadow(ShadingPoint p, vec3 n, float NdotL) {
     int index;
     float shadow;
     float edge;
+    bool and_;
     float fade;
 
     mat4 _0 = view;
@@ -16289,40 +16305,50 @@ float ForwardPlus_Shadow(ShadingPoint p, vec3 n, float NdotL) {
         int _40 = (_38 + 1);
         bool _42 = (_40 < 4);
         bool _43 = (_37 && _42);
-        if (_43) {
-            float _44 = shadow;
+        and_ = _43;
+        bool _44 = and_;
+        if (_44) {
             int _45 = index;
             int _47 = (_45 + 1);
             vec3 _48 = offset;
-            float _49 = NdotL;
-            float _50 = ForwardPlus_SampleCascade(_47, _48, _49);
-            float _51 = edge;
-            float _52 = mix(_44, _50, _51);
-            shadow = _52;
+            bool _49 = ForwardPlus_CascadeContains(_47, _48);
+            and_ = _49;
         }
-        float _53 = edge;
-        bool _55 = (_53 > 0.0);
-        int _56 = index;
-        int _58 = (_56 + 1);
-        bool _60 = (_58 >= 4);
-        bool _61 = (_55 && _60);
-        if (_61) {
-            float _62 = shadow;
-            float _64 = edge;
-            float _65 = mix(_62, 1.0, _64);
-            shadow = _65;
+        bool _50 = and_;
+        if (_50) {
+            float _51 = shadow;
+            int _52 = index;
+            int _54 = (_52 + 1);
+            vec3 _55 = offset;
+            float _56 = NdotL;
+            float _57 = ForwardPlus_SampleCascade(_54, _55, _56);
+            float _58 = edge;
+            float _59 = mix(_51, _57, _58);
+            shadow = _59;
+        }
+        float _60 = edge;
+        bool _62 = (_60 > 0.0);
+        int _63 = index;
+        int _65 = (_63 + 1);
+        bool _67 = (_65 >= 4);
+        bool _68 = (_62 && _67);
+        if (_68) {
+            float _69 = shadow;
+            float _71 = edge;
+            float _72 = mix(_69, 1.0, _71);
+            shadow = _72;
         }
     }
-    float _66 = viewDepth;
-    int _69 = (4 - 1);
-    float _70 = cascades[_69].split;
-    float _71 = shadowFadeRange;
-    float _72 = CascadeFade(_66, _70, _71);
-    fade = _72;
-    float _74 = shadow;
-    float _75 = fade;
-    float _76 = mix(1.0, _74, _75);
-    return _76;
+    float _73 = viewDepth;
+    int _76 = (4 - 1);
+    float _77 = cascades[_76].split;
+    float _78 = shadowFadeRange;
+    float _79 = CascadeFade(_73, _77, _78);
+    fade = _79;
+    float _81 = shadow;
+    float _82 = fade;
+    float _83 = mix(1.0, _81, _82);
+    return _83;
 }
 
 vec3 ForwardPlus_Ambient(MaterialData d, ShadingPoint p, vec3 n, vec3 v) {
@@ -26561,6 +26587,7 @@ vec3 VisibilityResolve_Direct(MaterialData d, ShadingPoint p, vec3 n, vec3 v, fl
 vec3 VisibilityResolve_Punctual(MaterialData d, ShadingPoint p, vec3 n, vec3 v, float alpha);
 vec3 VisibilityResolve_Contribution(PunctualLight light, MaterialData d, ShadingPoint p, vec3 n, vec3 v, float alpha);
 int VisibilityResolve_CascadeContaining(vec3 offset);
+bool VisibilityResolve_CascadeContains(int index, vec3 offset);
 float VisibilityResolve_SampleCascade(int index, vec3 offset, float NdotL);
 float VisibilityResolve_CascadeEdge(int index, vec3 offset);
 vec4 VisibilityResolve_CascadeTile(int index);
@@ -29468,15 +29495,7 @@ int VisibilityResolve_CascadeContaining(vec3 offset) {
     int found;
     int i;
     int i_limit;
-    vec4 clip;
-    vec3 ndc;
-    vec2 uv;
-    vec4 tile;
-    vec2 low;
-    vec2 high;
-    bool depthInside;
-    bool horizontal;
-    bool vertical;
+    bool and_;
 
     int _1 = -1;
     found = _1;
@@ -29488,9 +29507,9 @@ int VisibilityResolve_CascadeContaining(vec3 offset) {
         if (_loop4_first) {
             _loop4_first = false;
         } else {
-            int _60 = i;
-            int _62 = (_60 + 1);
-            i = _62;
+            int _18 = i;
+            int _20 = (_18 + 1);
+            i = _20;
         }
         int _6 = i;
         int _7 = i_limit;
@@ -29498,67 +29517,89 @@ int VisibilityResolve_CascadeContaining(vec3 offset) {
         if (!(_8)) {
             break;
         }
-        int _9 = i;
-        mat4 _10 = cascades[_9].viewProjection;
-        vec3 _11 = offset;
-        vec4 _13 = vec4(_11, 1.0);
-        vec4 _14 = (_10 * _13);
-        clip = _14;
-        vec4 _15 = clip;
-        vec3 _16 = ClipToNdc(_15);
-        ndc = _16;
-        vec3 _17 = ndc;
-        vec2 _18 = NdcToUv(_17);
-        uv = _18;
-        int _19 = i;
-        vec4 _20 = VisibilityResolve_CascadeTile(_19);
-        tile = _20;
-        vec2 _21 = tile.xy;
-        low = _21;
-        vec2 _22 = tile.xy;
-        vec2 _23 = tile.zw;
-        vec2 _24 = (_22 + _23);
-        high = _24;
-        float _25 = clip.w;
-        bool _27 = (_25 > 0.0);
-        float _28 = ndc.z;
-        bool _30 = (_28 >= 0.0);
-        bool _31 = (_27 && _30);
-        float _32 = ndc.z;
-        bool _34 = (_32 <= 1.0);
-        bool _35 = (_31 && _34);
-        depthInside = _35;
-        float _36 = uv.x;
-        float _37 = low.x;
-        bool _38 = (_36 >= _37);
-        float _39 = uv.x;
-        float _40 = high.x;
-        bool _41 = (_39 <= _40);
-        bool _42 = (_38 && _41);
-        horizontal = _42;
-        float _43 = uv.y;
-        float _44 = low.y;
-        bool _45 = (_43 >= _44);
-        float _46 = uv.y;
-        float _47 = high.y;
-        bool _48 = (_46 <= _47);
-        bool _49 = (_45 && _48);
-        vertical = _49;
-        int _50 = found;
-        bool _52 = (_50 < 0);
-        bool _53 = depthInside;
-        bool _54 = (_52 && _53);
-        bool _55 = horizontal;
-        bool _56 = (_54 && _55);
-        bool _57 = vertical;
-        bool _58 = (_56 && _57);
-        if (_58) {
-            int _59 = i;
-            found = _59;
+        int _9 = found;
+        bool _11 = (_9 < 0);
+        and_ = _11;
+        bool _12 = and_;
+        if (_12) {
+            int _13 = i;
+            vec3 _14 = offset;
+            bool _15 = VisibilityResolve_CascadeContains(_13, _14);
+            and_ = _15;
+        }
+        bool _16 = and_;
+        if (_16) {
+            int _17 = i;
+            found = _17;
         }
     }
-    int _63 = found;
-    return _63;
+    int _21 = found;
+    return _21;
+}
+
+bool VisibilityResolve_CascadeContains(int index, vec3 offset) {
+    vec4 clip;
+    vec3 ndc;
+    vec2 uv;
+    vec4 tile;
+    vec2 low;
+    vec2 high;
+    bool depthInside;
+    bool horizontal;
+    bool vertical;
+
+    int _0 = index;
+    mat4 _1 = cascades[_0].viewProjection;
+    vec3 _2 = offset;
+    vec4 _4 = vec4(_2, 1.0);
+    vec4 _5 = (_1 * _4);
+    clip = _5;
+    vec4 _6 = clip;
+    vec3 _7 = ClipToNdc(_6);
+    ndc = _7;
+    vec3 _8 = ndc;
+    vec2 _9 = NdcToUv(_8);
+    uv = _9;
+    int _10 = index;
+    vec4 _11 = VisibilityResolve_CascadeTile(_10);
+    tile = _11;
+    vec2 _12 = tile.xy;
+    low = _12;
+    vec2 _13 = tile.xy;
+    vec2 _14 = tile.zw;
+    vec2 _15 = (_13 + _14);
+    high = _15;
+    float _16 = clip.w;
+    bool _18 = (_16 > 0.0);
+    float _19 = ndc.z;
+    bool _21 = (_19 >= 0.0);
+    bool _22 = (_18 && _21);
+    float _23 = ndc.z;
+    bool _25 = (_23 <= 1.0);
+    bool _26 = (_22 && _25);
+    depthInside = _26;
+    float _27 = uv.x;
+    float _28 = low.x;
+    bool _29 = (_27 >= _28);
+    float _30 = uv.x;
+    float _31 = high.x;
+    bool _32 = (_30 <= _31);
+    bool _33 = (_29 && _32);
+    horizontal = _33;
+    float _34 = uv.y;
+    float _35 = low.y;
+    bool _36 = (_34 >= _35);
+    float _37 = uv.y;
+    float _38 = high.y;
+    bool _39 = (_37 <= _38);
+    bool _40 = (_36 && _39);
+    vertical = _40;
+    bool _41 = depthInside;
+    bool _42 = horizontal;
+    bool _43 = (_41 && _42);
+    bool _44 = vertical;
+    bool _45 = (_43 && _44);
+    return _45;
 }
 
 float VisibilityResolve_SampleCascade(int index, vec3 offset, float NdotL) {
@@ -29715,6 +29756,7 @@ float VisibilityResolve_Shadow(ShadingPoint p, vec3 n, float NdotL) {
     int index;
     float shadow;
     float edge;
+    bool and_;
     float fade;
 
     mat4 _0 = view;
@@ -29766,40 +29808,50 @@ float VisibilityResolve_Shadow(ShadingPoint p, vec3 n, float NdotL) {
         int _40 = (_38 + 1);
         bool _42 = (_40 < 4);
         bool _43 = (_37 && _42);
-        if (_43) {
-            float _44 = shadow;
+        and_ = _43;
+        bool _44 = and_;
+        if (_44) {
             int _45 = index;
             int _47 = (_45 + 1);
             vec3 _48 = offset;
-            float _49 = NdotL;
-            float _50 = VisibilityResolve_SampleCascade(_47, _48, _49);
-            float _51 = edge;
-            float _52 = mix(_44, _50, _51);
-            shadow = _52;
+            bool _49 = VisibilityResolve_CascadeContains(_47, _48);
+            and_ = _49;
         }
-        float _53 = edge;
-        bool _55 = (_53 > 0.0);
-        int _56 = index;
-        int _58 = (_56 + 1);
-        bool _60 = (_58 >= 4);
-        bool _61 = (_55 && _60);
-        if (_61) {
-            float _62 = shadow;
-            float _64 = edge;
-            float _65 = mix(_62, 1.0, _64);
-            shadow = _65;
+        bool _50 = and_;
+        if (_50) {
+            float _51 = shadow;
+            int _52 = index;
+            int _54 = (_52 + 1);
+            vec3 _55 = offset;
+            float _56 = NdotL;
+            float _57 = VisibilityResolve_SampleCascade(_54, _55, _56);
+            float _58 = edge;
+            float _59 = mix(_51, _57, _58);
+            shadow = _59;
+        }
+        float _60 = edge;
+        bool _62 = (_60 > 0.0);
+        int _63 = index;
+        int _65 = (_63 + 1);
+        bool _67 = (_65 >= 4);
+        bool _68 = (_62 && _67);
+        if (_68) {
+            float _69 = shadow;
+            float _71 = edge;
+            float _72 = mix(_69, 1.0, _71);
+            shadow = _72;
         }
     }
-    float _66 = viewDepth;
-    int _69 = (4 - 1);
-    float _70 = cascades[_69].split;
-    float _71 = shadowFadeRange;
-    float _72 = CascadeFade(_66, _70, _71);
-    fade = _72;
-    float _74 = shadow;
-    float _75 = fade;
-    float _76 = mix(1.0, _74, _75);
-    return _76;
+    float _73 = viewDepth;
+    int _76 = (4 - 1);
+    float _77 = cascades[_76].split;
+    float _78 = shadowFadeRange;
+    float _79 = CascadeFade(_73, _77, _78);
+    fade = _79;
+    float _81 = shadow;
+    float _82 = fade;
+    float _83 = mix(1.0, _81, _82);
+    return _83;
 }
 
 vec3 VisibilityResolve_Ambient(MaterialData d, ShadingPoint p, vec3 n, vec3 v) {
