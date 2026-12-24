@@ -355,6 +355,12 @@ public struct RavenLexer {
             return make(.NewLine, start)
         }
 
+        // A byte order mark, which is one only at the start.
+        if start == 0 && c.codePoint == 0xFEFF {
+            advance()
+            return make(.Whitespace, start, isTrivia: true)
+        }
+
         if RavenLexer.isWhitespace(c) {
             while let next = current() {
                 if !RavenLexer.isWhitespace(next) {
@@ -392,7 +398,7 @@ public struct RavenLexer {
             }
 
             if count < 8 {
-                shown += "\(next)"
+                shown += RavenLexer.printable(next)
             }
 
             count += 1
@@ -606,6 +612,29 @@ public struct RavenLexer {
         }
 
         return RavenLexer.isNewLine(current()!)
+    }
+
+    // The character as a message has it: itself, or `U+001B` for one that does
+    // not print, or that a terminal would act on.
+    static fn printable(_ c: Char) -> String {
+        let isShown = match c.generalCategory {
+            case .Control, .Format, .Surrogate, .PrivateUse, .Unassigned, .LineSeparator, .ParagraphSeparator => false
+            default                                                                                           => true
+        }
+
+        if isShown {
+            return "\(c)"
+        }
+
+        let digits = "0123456789ABCDEF"
+        var text = ""
+        var rest = c.codePoint
+        while rest > 0 || text.utf8Count < 4 {
+            text = TextSpan(start: rest % 16, length: 1).of(digits) + text
+            rest = rest / 16
+        }
+
+        return "U+\(text)"
     }
 
     // Whether no token has the character, nor starts with it.
