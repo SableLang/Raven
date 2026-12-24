@@ -201,3 +201,33 @@ fn verticesMoveAndCornersBlend() throws {
         Value("Barycentric.Lerp4(T.Weights(), float4(1f), float4(2f), float4(4f)).w", 2),
     ], helpers: helpers)
 }
+
+/// #399: a surface whose coordinates do not vary has a whole frame, whichever
+/// way it faces.
+@test
+fn aSurfaceWithoutCoordinatesHasAFrame() throws {
+    let found = try ran(["Core", "Geometry"], """
+        shader S {
+            var results: RWBuffer<float>
+
+            [ComputeShader(1)]
+            func Main([Semantic("SV_DispatchThreadID")] id: uint3) {
+                val at = int(id.x)
+                val side = at < 3 ? 1f : -1f
+                val n = float3(at % 3 == 0 ? side : 0f, at % 3 == 1 ? side : 0f, at % 3 == 2 ? side : 0f)
+                var g: SurfaceGradients
+                g.positionDdx = n.yzx
+                g.positionDdy = n.zxy
+                g.uvDdx = float2(0f, 0f)
+                g.uvDdy = float2(0f, 0f)
+                val frame = Normals.FrameFromGradients(n, g)
+                results[at * 3] = length(frame.tangent)
+                results[at * 3 + 1] = length(frame.bitangent)
+                results[at * 3 + 2] = abs(dot(frame.tangent, n)) + abs(dot(frame.bitangent, n)) + abs(dot(frame.tangent, frame.bitangent))
+            }
+        }
+        """, results: 18, threads: 6)
+    for at in 0..<6 {
+        expect((found[at * 3] - 1).abs() < 0.001 && (found[at * 3 + 1] - 1).abs() < 0.001 && found[at * 3 + 2] < 0.001, "\(at): \(found)")
+    }
+}

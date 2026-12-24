@@ -26680,6 +26680,8 @@ float Pow4(float x);
 float Pow5(float x);
 vec3 SafeNormalize(vec3 v);
 float MaxComponent(vec3 v);
+float SignedOne(float x);
+vec3 OrthonormalTangent(vec3 normal);
 vec3 TransformPoint(mat4 m, vec3 position);
 vec3 TransformDirection(mat4 m, vec3 direction);
 vec3 ClipToNdc(vec4 clip);
@@ -26822,6 +26824,53 @@ float MaxComponent(vec3 v) {
     float _3 = v.z;
     float _4 = max(_2, _3);
     return _4;
+}
+
+float SignedOne(float x) {
+    float _0 = x;
+    bool _2 = (_0 >= 0.0);
+    float _5 = -1.0;
+    float _6 = _2 ? 1.0 : _5;
+    return _6;
+}
+
+vec3 OrthonormalTangent(vec3 normal) {
+    float s;
+    float a;
+    float b;
+
+    float _0 = normal.z;
+    float _1 = SignedOne(_0);
+    s = _1;
+    float _3 = -1.0;
+    float _4 = s;
+    float _5 = normal.z;
+    float _6 = (_4 + _5);
+    float _7 = (_3 / _6);
+    a = _7;
+    float _8 = normal.x;
+    float _9 = normal.y;
+    float _10 = (_8 * _9);
+    float _11 = a;
+    float _12 = (_10 * _11);
+    b = _12;
+    float _14 = s;
+    float _15 = normal.x;
+    float _16 = (_14 * _15);
+    float _17 = normal.x;
+    float _18 = (_16 * _17);
+    float _19 = a;
+    float _20 = (_18 * _19);
+    float _21 = (1.0 + _20);
+    float _22 = s;
+    float _23 = b;
+    float _24 = (_22 * _23);
+    float _25 = s;
+    float _26 = -_25;
+    float _27 = normal.x;
+    float _28 = (_26 * _27);
+    vec3 _29 = vec3(_21, _24, _28);
+    return _29;
 }
 
 vec3 TransformPoint(mat4 m, vec3 position) {
@@ -29083,26 +29132,25 @@ vec3 VisibilityResolve_TangentOf(Barycentrics b, ResolvedVertex v0, ResolvedVert
     float _28 = abs(_27);
     bool _30 = (_28 < 1E-12);
     if (_30) {
-        vec3 _32 = fallback;
-        vec3 _36 = vec3(1.0, 0.0, 0.0);
-        TangentFrame _38 = Frame(_32, _36, 1.0);
-        vec3 _31 = _38.tangent;
-        return _31;
+        vec3 _31 = fallback;
+        vec3 _32 = SafeNormalize(_31);
+        vec3 _33 = OrthonormalTangent(_32);
+        return _33;
     }
-    vec3 _39 = px;
-    float _40 = dv.y;
-    vec3 _41 = vec3(_40);
-    vec3 _42 = (_39 * _41);
-    vec3 _43 = py;
-    float _44 = du.y;
-    vec3 _45 = vec3(_44);
-    vec3 _46 = (_43 * _45);
-    vec3 _47 = (_42 - _46);
-    float _48 = determinant;
-    vec3 _49 = vec3(_48);
-    vec3 _50 = (_47 / _49);
-    vec3 _51 = SafeNormalize(_50);
-    return _51;
+    vec3 _34 = px;
+    float _35 = dv.y;
+    vec3 _36 = vec3(_35);
+    vec3 _37 = (_34 * _36);
+    vec3 _38 = py;
+    float _39 = du.y;
+    vec3 _40 = vec3(_39);
+    vec3 _41 = (_38 * _40);
+    vec3 _42 = (_37 - _41);
+    float _43 = determinant;
+    vec3 _44 = vec3(_43);
+    vec3 _45 = (_42 / _44);
+    vec3 _46 = SafeNormalize(_45);
+    return _46;
 }
 
 ResolvedVertex VisibilityResolve_Corner(uint start, RasterCluster record, RasterMesh mesh, CullInstance instance, uint clusterIndex, uint local) {
