@@ -37,18 +37,17 @@ vec3 SafeNormalize(vec3 v) {
     float _2 = dot(_0, _1);
     lengthSquared = _2;
     float _3 = lengthSquared;
-    float _6 = (0.0001 * 0.0001);
-    bool _7 = (_3 > _6);
-    if (_7) {
-        vec3 _8 = v;
-        float _9 = lengthSquared;
-        float _10 = inversesqrt(_9);
-        vec3 _11 = vec3(_10);
-        vec3 _12 = (_8 * _11);
-        return _12;
+    bool _5 = (_3 > 1E-30);
+    if (_5) {
+        vec3 _6 = v;
+        float _7 = lengthSquared;
+        float _8 = inversesqrt(_7);
+        vec3 _9 = vec3(_8);
+        vec3 _10 = (_6 * _9);
+        return _10;
     }
-    vec3 _14 = vec3(0.0);
-    return _14;
+    vec3 _12 = vec3(0.0);
+    return _12;
 }
 
 vec3 TransformDirection(mat4 m, vec3 direction) {
@@ -192,18 +191,17 @@ vec3 SafeNormalize(vec3 v) {
     float _2 = dot(_0, _1);
     lengthSquared = _2;
     float _3 = lengthSquared;
-    float _6 = (0.0001 * 0.0001);
-    bool _7 = (_3 > _6);
-    if (_7) {
-        vec3 _8 = v;
-        float _9 = lengthSquared;
-        float _10 = inversesqrt(_9);
-        vec3 _11 = vec3(_10);
-        vec3 _12 = (_8 * _11);
-        return _12;
+    bool _5 = (_3 > 1E-30);
+    if (_5) {
+        vec3 _6 = v;
+        float _7 = lengthSquared;
+        float _8 = inversesqrt(_7);
+        vec3 _9 = vec3(_8);
+        vec3 _10 = (_6 * _9);
+        return _10;
     }
-    vec3 _14 = vec3(0.0);
-    return _14;
+    vec3 _12 = vec3(0.0);
+    return _12;
 }
 
 ShadingAngles Of(vec3 n, vec3 v, vec3 l) {

@@ -705,18 +705,17 @@ vec3 SafeNormalize(vec3 v) {
     float _2 = dot(_0, _1);
     lengthSquared = _2;
     float _3 = lengthSquared;
-    float _6 = (0.0001 * 0.0001);
-    bool _7 = (_3 > _6);
-    if (_7) {
-        vec3 _8 = v;
-        float _9 = lengthSquared;
-        float _10 = inversesqrt(_9);
-        vec3 _11 = vec3(_10);
-        vec3 _12 = (_8 * _11);
-        return _12;
+    bool _5 = (_3 > 1E-30);
+    if (_5) {
+        vec3 _6 = v;
+        float _7 = lengthSquared;
+        float _8 = inversesqrt(_7);
+        vec3 _9 = vec3(_8);
+        vec3 _10 = (_6 * _9);
+        return _10;
     }
-    vec3 _14 = vec3(0.0);
-    return _14;
+    vec3 _12 = vec3(0.0);
+    return _12;
 }
 
 float Resolution(DistanceFieldVolume volume) {
@@ -10078,18 +10077,17 @@ vec3 SafeNormalize(vec3 v) {
     float _2 = dot(_0, _1);
     lengthSquared = _2;
     float _3 = lengthSquared;
-    float _6 = (0.0001 * 0.0001);
-    bool _7 = (_3 > _6);
-    if (_7) {
-        vec3 _8 = v;
-        float _9 = lengthSquared;
-        float _10 = inversesqrt(_9);
-        vec3 _11 = vec3(_10);
-        vec3 _12 = (_8 * _11);
-        return _12;
+    bool _5 = (_3 > 1E-30);
+    if (_5) {
+        vec3 _6 = v;
+        float _7 = lengthSquared;
+        float _8 = inversesqrt(_7);
+        vec3 _9 = vec3(_8);
+        vec3 _10 = (_6 * _9);
+        return _10;
     }
-    vec3 _14 = vec3(0.0);
-    return _14;
+    vec3 _12 = vec3(0.0);
+    return _12;
 }
 
 float SignedOne(float x) {
@@ -13702,18 +13700,17 @@ vec3 SafeNormalize(vec3 v) {
     float _2 = dot(_0, _1);
     lengthSquared = _2;
     float _3 = lengthSquared;
-    float _6 = (0.0001 * 0.0001);
-    bool _7 = (_3 > _6);
-    if (_7) {
-        vec3 _8 = v;
-        float _9 = lengthSquared;
-        float _10 = inversesqrt(_9);
-        vec3 _11 = vec3(_10);
-        vec3 _12 = (_8 * _11);
-        return _12;
+    bool _5 = (_3 > 1E-30);
+    if (_5) {
+        vec3 _6 = v;
+        float _7 = lengthSquared;
+        float _8 = inversesqrt(_7);
+        vec3 _9 = vec3(_8);
+        vec3 _10 = (_6 * _9);
+        return _10;
     }
-    vec3 _14 = vec3(0.0);
-    return _14;
+    vec3 _12 = vec3(0.0);
+    return _12;
 }
 
 vec3 TransformPoint(mat4 m, vec3 position) {
@@ -14615,18 +14612,17 @@ vec3 SafeNormalize(vec3 v) {
     float _2 = dot(_0, _1);
     lengthSquared = _2;
     float _3 = lengthSquared;
-    float _6 = (0.0001 * 0.0001);
-    bool _7 = (_3 > _6);
-    if (_7) {
-        vec3 _8 = v;
-        float _9 = lengthSquared;
-        float _10 = inversesqrt(_9);
-        vec3 _11 = vec3(_10);
-        vec3 _12 = (_8 * _11);
-        return _12;
+    bool _5 = (_3 > 1E-30);
+    if (_5) {
+        vec3 _6 = v;
+        float _7 = lengthSquared;
+        float _8 = inversesqrt(_7);
+        vec3 _9 = vec3(_8);
+        vec3 _10 = (_6 * _9);
+        return _10;
     }
-    vec3 _14 = vec3(0.0);
-    return _14;
+    vec3 _12 = vec3(0.0);
+    return _12;
 }
 
 float MaxComponent(vec3 v) {
@@ -17236,18 +17232,17 @@ vec3 SafeNormalize(vec3 v) {
     float _2 = dot(_0, _1);
     lengthSquared = _2;
     float _3 = lengthSquared;
-    float _6 = (0.0001 * 0.0001);
-    bool _7 = (_3 > _6);
-    if (_7) {
-        vec3 _8 = v;
-        float _9 = lengthSquared;
-        float _10 = inversesqrt(_9);
-        vec3 _11 = vec3(_10);
-        vec3 _12 = (_8 * _11);
-        return _12;
+    bool _5 = (_3 > 1E-30);
+    if (_5) {
+        vec3 _6 = v;
+        float _7 = lengthSquared;
+        float _8 = inversesqrt(_7);
+        vec3 _9 = vec3(_8);
+        vec3 _10 = (_6 * _9);
+        return _10;
     }
-    vec3 _14 = vec3(0.0);
-    return _14;
+    vec3 _12 = vec3(0.0);
+    return _12;
 }
 
 vec3 TransformPoint(mat4 m, vec3 position) {
@@ -18022,18 +18017,17 @@ vec3 SafeNormalize(vec3 v) {
     float _2 = dot(_0, _1);
     lengthSquared = _2;
     float _3 = lengthSquared;
-    float _6 = (0.0001 * 0.0001);
-    bool _7 = (_3 > _6);
-    if (_7) {
-        vec3 _8 = v;
-        float _9 = lengthSquared;
-        float _10 = inversesqrt(_9);
-        vec3 _11 = vec3(_10);
-        vec3 _12 = (_8 * _11);
-        return _12;
+    bool _5 = (_3 > 1E-30);
+    if (_5) {
+        vec3 _6 = v;
+        float _7 = lengthSquared;
+        float _8 = inversesqrt(_7);
+        vec3 _9 = vec3(_8);
+        vec3 _10 = (_6 * _9);
+        return _10;
     }
-    vec3 _14 = vec3(0.0);
-    return _14;
+    vec3 _12 = vec3(0.0);
+    return _12;
 }
 
 float MaxComponent(vec3 v) {
@@ -24193,18 +24187,17 @@ vec3 SafeNormalize(vec3 v) {
     float _2 = dot(_0, _1);
     lengthSquared = _2;
     float _3 = lengthSquared;
-    float _6 = (0.0001 * 0.0001);
-    bool _7 = (_3 > _6);
-    if (_7) {
-        vec3 _8 = v;
-        float _9 = lengthSquared;
-        float _10 = inversesqrt(_9);
-        vec3 _11 = vec3(_10);
-        vec3 _12 = (_8 * _11);
-        return _12;
+    bool _5 = (_3 > 1E-30);
+    if (_5) {
+        vec3 _6 = v;
+        float _7 = lengthSquared;
+        float _8 = inversesqrt(_7);
+        vec3 _9 = vec3(_8);
+        vec3 _10 = (_6 * _9);
+        return _10;
     }
-    vec3 _14 = vec3(0.0);
-    return _14;
+    vec3 _12 = vec3(0.0);
+    return _12;
 }
 
 vec3 TransformPoint(mat4 m, vec3 position) {
@@ -27006,18 +26999,17 @@ vec3 SafeNormalize(vec3 v) {
     float _2 = dot(_0, _1);
     lengthSquared = _2;
     float _3 = lengthSquared;
-    float _6 = (0.0001 * 0.0001);
-    bool _7 = (_3 > _6);
-    if (_7) {
-        vec3 _8 = v;
-        float _9 = lengthSquared;
-        float _10 = inversesqrt(_9);
-        vec3 _11 = vec3(_10);
-        vec3 _12 = (_8 * _11);
-        return _12;
+    bool _5 = (_3 > 1E-30);
+    if (_5) {
+        vec3 _6 = v;
+        float _7 = lengthSquared;
+        float _8 = inversesqrt(_7);
+        vec3 _9 = vec3(_8);
+        vec3 _10 = (_6 * _9);
+        return _10;
     }
-    vec3 _14 = vec3(0.0);
-    return _14;
+    vec3 _12 = vec3(0.0);
+    return _12;
 }
 
 float MaxComponent(vec3 v) {
@@ -32601,18 +32593,17 @@ vec3 SafeNormalize(vec3 v) {
     float _2 = dot(_0, _1);
     lengthSquared = _2;
     float _3 = lengthSquared;
-    float _6 = (0.0001 * 0.0001);
-    bool _7 = (_3 > _6);
-    if (_7) {
-        vec3 _8 = v;
-        float _9 = lengthSquared;
-        float _10 = inversesqrt(_9);
-        vec3 _11 = vec3(_10);
-        vec3 _12 = (_8 * _11);
-        return _12;
+    bool _5 = (_3 > 1E-30);
+    if (_5) {
+        vec3 _6 = v;
+        float _7 = lengthSquared;
+        float _8 = inversesqrt(_7);
+        vec3 _9 = vec3(_8);
+        vec3 _10 = (_6 * _9);
+        return _10;
     }
-    vec3 _14 = vec3(0.0);
-    return _14;
+    vec3 _12 = vec3(0.0);
+    return _12;
 }
 
 vec3 FromUnorm(vec3 v) {
@@ -39306,18 +39297,17 @@ vec3 SafeNormalize(vec3 v) {
     float _2 = dot(_0, _1);
     lengthSquared = _2;
     float _3 = lengthSquared;
-    float _6 = (0.0001 * 0.0001);
-    bool _7 = (_3 > _6);
-    if (_7) {
-        vec3 _8 = v;
-        float _9 = lengthSquared;
-        float _10 = inversesqrt(_9);
-        vec3 _11 = vec3(_10);
-        vec3 _12 = (_8 * _11);
-        return _12;
+    bool _5 = (_3 > 1E-30);
+    if (_5) {
+        vec3 _6 = v;
+        float _7 = lengthSquared;
+        float _8 = inversesqrt(_7);
+        vec3 _9 = vec3(_8);
+        vec3 _10 = (_6 * _9);
+        return _10;
     }
-    vec3 _14 = vec3(0.0);
-    return _14;
+    vec3 _12 = vec3(0.0);
+    return _12;
 }
 
 float Resolution(DistanceFieldVolume volume) {
@@ -41235,18 +41225,17 @@ vec3 SafeNormalize(vec3 v) {
     float _2 = dot(_0, _1);
     lengthSquared = _2;
     float _3 = lengthSquared;
-    float _6 = (0.0001 * 0.0001);
-    bool _7 = (_3 > _6);
-    if (_7) {
-        vec3 _8 = v;
-        float _9 = lengthSquared;
-        float _10 = inversesqrt(_9);
-        vec3 _11 = vec3(_10);
-        vec3 _12 = (_8 * _11);
-        return _12;
+    bool _5 = (_3 > 1E-30);
+    if (_5) {
+        vec3 _6 = v;
+        float _7 = lengthSquared;
+        float _8 = inversesqrt(_7);
+        vec3 _9 = vec3(_8);
+        vec3 _10 = (_6 * _9);
+        return _10;
     }
-    vec3 _14 = vec3(0.0);
-    return _14;
+    vec3 _12 = vec3(0.0);
+    return _12;
 }
 
 vec2 UvToNdc(vec2 uv) {
@@ -44494,18 +44483,17 @@ vec3 SafeNormalize(vec3 v) {
     float _2 = dot(_0, _1);
     lengthSquared = _2;
     float _3 = lengthSquared;
-    float _6 = (0.0001 * 0.0001);
-    bool _7 = (_3 > _6);
-    if (_7) {
-        vec3 _8 = v;
-        float _9 = lengthSquared;
-        float _10 = inversesqrt(_9);
-        vec3 _11 = vec3(_10);
-        vec3 _12 = (_8 * _11);
-        return _12;
+    bool _5 = (_3 > 1E-30);
+    if (_5) {
+        vec3 _6 = v;
+        float _7 = lengthSquared;
+        float _8 = inversesqrt(_7);
+        vec3 _9 = vec3(_8);
+        vec3 _10 = (_6 * _9);
+        return _10;
     }
-    vec3 _14 = vec3(0.0);
-    return _14;
+    vec3 _12 = vec3(0.0);
+    return _12;
 }
 
 vec2 UvToNdc(vec2 uv) {
@@ -46381,18 +46369,17 @@ vec2 SafeNormalize2(vec2 v) {
     float _2 = dot(_0, _1);
     lengthSquared = _2;
     float _3 = lengthSquared;
-    float _6 = (0.0001 * 0.0001);
-    bool _7 = (_3 > _6);
-    if (_7) {
-        vec2 _8 = v;
-        float _9 = lengthSquared;
-        float _10 = inversesqrt(_9);
-        vec2 _11 = vec2(_10);
-        vec2 _12 = (_8 * _11);
-        return _12;
+    bool _5 = (_3 > 1E-30);
+    if (_5) {
+        vec2 _6 = v;
+        float _7 = lengthSquared;
+        float _8 = inversesqrt(_7);
+        vec2 _9 = vec2(_8);
+        vec2 _10 = (_6 * _9);
+        return _10;
     }
-    vec2 _14 = vec2(0.0);
-    return _14;
+    vec2 _12 = vec2(0.0);
+    return _12;
 }
 
 bool InBounds(vec2 uv) {
@@ -53006,18 +52993,17 @@ vec3 SafeNormalize(vec3 v) {
     float _2 = dot(_0, _1);
     lengthSquared = _2;
     float _3 = lengthSquared;
-    float _6 = (0.0001 * 0.0001);
-    bool _7 = (_3 > _6);
-    if (_7) {
-        vec3 _8 = v;
-        float _9 = lengthSquared;
-        float _10 = inversesqrt(_9);
-        vec3 _11 = vec3(_10);
-        vec3 _12 = (_8 * _11);
-        return _12;
+    bool _5 = (_3 > 1E-30);
+    if (_5) {
+        vec3 _6 = v;
+        float _7 = lengthSquared;
+        float _8 = inversesqrt(_7);
+        vec3 _9 = vec3(_8);
+        vec3 _10 = (_6 * _9);
+        return _10;
     }
-    vec3 _14 = vec3(0.0);
-    return _14;
+    vec3 _12 = vec3(0.0);
+    return _12;
 }
 
 float LinearizeReverseZ(float deviceDepth, float near, float far) {
@@ -54639,18 +54625,17 @@ vec3 SafeNormalize(vec3 v) {
     float _2 = dot(_0, _1);
     lengthSquared = _2;
     float _3 = lengthSquared;
-    float _6 = (0.0001 * 0.0001);
-    bool _7 = (_3 > _6);
-    if (_7) {
-        vec3 _8 = v;
-        float _9 = lengthSquared;
-        float _10 = inversesqrt(_9);
-        vec3 _11 = vec3(_10);
-        vec3 _12 = (_8 * _11);
-        return _12;
+    bool _5 = (_3 > 1E-30);
+    if (_5) {
+        vec3 _6 = v;
+        float _7 = lengthSquared;
+        float _8 = inversesqrt(_7);
+        vec3 _9 = vec3(_8);
+        vec3 _10 = (_6 * _9);
+        return _10;
     }
-    vec3 _14 = vec3(0.0);
-    return _14;
+    vec3 _12 = vec3(0.0);
+    return _12;
 }
 
 vec2 UvToNdc(vec2 uv) {
@@ -58044,18 +58029,17 @@ vec3 SafeNormalize(vec3 v) {
     float _2 = dot(_0, _1);
     lengthSquared = _2;
     float _3 = lengthSquared;
-    float _6 = (0.0001 * 0.0001);
-    bool _7 = (_3 > _6);
-    if (_7) {
-        vec3 _8 = v;
-        float _9 = lengthSquared;
-        float _10 = inversesqrt(_9);
-        vec3 _11 = vec3(_10);
-        vec3 _12 = (_8 * _11);
-        return _12;
+    bool _5 = (_3 > 1E-30);
+    if (_5) {
+        vec3 _6 = v;
+        float _7 = lengthSquared;
+        float _8 = inversesqrt(_7);
+        vec3 _9 = vec3(_8);
+        vec3 _10 = (_6 * _9);
+        return _10;
     }
-    vec3 _14 = vec3(0.0);
-    return _14;
+    vec3 _12 = vec3(0.0);
+    return _12;
 }
 
 vec2 UvToNdc(vec2 uv) {
@@ -61610,18 +61594,17 @@ vec3 SafeNormalize(vec3 v) {
     float _2 = dot(_0, _1);
     lengthSquared = _2;
     float _3 = lengthSquared;
-    float _6 = (0.0001 * 0.0001);
-    bool _7 = (_3 > _6);
-    if (_7) {
-        vec3 _8 = v;
-        float _9 = lengthSquared;
-        float _10 = inversesqrt(_9);
-        vec3 _11 = vec3(_10);
-        vec3 _12 = (_8 * _11);
-        return _12;
+    bool _5 = (_3 > 1E-30);
+    if (_5) {
+        vec3 _6 = v;
+        float _7 = lengthSquared;
+        float _8 = inversesqrt(_7);
+        vec3 _9 = vec3(_8);
+        vec3 _10 = (_6 * _9);
+        return _10;
     }
-    vec3 _14 = vec3(0.0);
-    return _14;
+    vec3 _12 = vec3(0.0);
+    return _12;
 }
 
 float SignedOne(float x) {
@@ -69108,18 +69091,17 @@ vec3 SafeNormalize(vec3 v) {
     float _2 = dot(_0, _1);
     lengthSquared = _2;
     float _3 = lengthSquared;
-    float _6 = (0.0001 * 0.0001);
-    bool _7 = (_3 > _6);
-    if (_7) {
-        vec3 _8 = v;
-        float _9 = lengthSquared;
-        float _10 = inversesqrt(_9);
-        vec3 _11 = vec3(_10);
-        vec3 _12 = (_8 * _11);
-        return _12;
+    bool _5 = (_3 > 1E-30);
+    if (_5) {
+        vec3 _6 = v;
+        float _7 = lengthSquared;
+        float _8 = inversesqrt(_7);
+        vec3 _9 = vec3(_8);
+        vec3 _10 = (_6 * _9);
+        return _10;
     }
-    vec3 _14 = vec3(0.0);
-    return _14;
+    vec3 _12 = vec3(0.0);
+    return _12;
 }
 
 vec3 TransformPoint(mat4 m, vec3 position) {
@@ -71512,18 +71494,17 @@ vec3 SafeNormalize(vec3 v) {
     float _2 = dot(_0, _1);
     lengthSquared = _2;
     float _3 = lengthSquared;
-    float _6 = (0.0001 * 0.0001);
-    bool _7 = (_3 > _6);
-    if (_7) {
-        vec3 _8 = v;
-        float _9 = lengthSquared;
-        float _10 = inversesqrt(_9);
-        vec3 _11 = vec3(_10);
-        vec3 _12 = (_8 * _11);
-        return _12;
+    bool _5 = (_3 > 1E-30);
+    if (_5) {
+        vec3 _6 = v;
+        float _7 = lengthSquared;
+        float _8 = inversesqrt(_7);
+        vec3 _9 = vec3(_8);
+        vec3 _10 = (_6 * _9);
+        return _10;
     }
-    vec3 _14 = vec3(0.0);
-    return _14;
+    vec3 _12 = vec3(0.0);
+    return _12;
 }
 
 float Resolution(DistanceFieldVolume volume) {
@@ -76399,18 +76380,17 @@ vec3 SafeNormalize(vec3 v) {
     float _2 = dot(_0, _1);
     lengthSquared = _2;
     float _3 = lengthSquared;
-    float _6 = (0.0001 * 0.0001);
-    bool _7 = (_3 > _6);
-    if (_7) {
-        vec3 _8 = v;
-        float _9 = lengthSquared;
-        float _10 = inversesqrt(_9);
-        vec3 _11 = vec3(_10);
-        vec3 _12 = (_8 * _11);
-        return _12;
+    bool _5 = (_3 > 1E-30);
+    if (_5) {
+        vec3 _6 = v;
+        float _7 = lengthSquared;
+        float _8 = inversesqrt(_7);
+        vec3 _9 = vec3(_8);
+        vec3 _10 = (_6 * _9);
+        return _10;
     }
-    vec3 _14 = vec3(0.0);
-    return _14;
+    vec3 _12 = vec3(0.0);
+    return _12;
 }
 
 float SignedOne(float x) {
@@ -77480,18 +77460,17 @@ vec3 SafeNormalize(vec3 v) {
     float _2 = dot(_0, _1);
     lengthSquared = _2;
     float _3 = lengthSquared;
-    float _6 = (0.0001 * 0.0001);
-    bool _7 = (_3 > _6);
-    if (_7) {
-        vec3 _8 = v;
-        float _9 = lengthSquared;
-        float _10 = inversesqrt(_9);
-        vec3 _11 = vec3(_10);
-        vec3 _12 = (_8 * _11);
-        return _12;
+    bool _5 = (_3 > 1E-30);
+    if (_5) {
+        vec3 _6 = v;
+        float _7 = lengthSquared;
+        float _8 = inversesqrt(_7);
+        vec3 _9 = vec3(_8);
+        vec3 _10 = (_6 * _9);
+        return _10;
     }
-    vec3 _14 = vec3(0.0);
-    return _14;
+    vec3 _12 = vec3(0.0);
+    return _12;
 }
 
 float SignedOne(float x) {
@@ -80430,18 +80409,17 @@ vec3 SafeNormalize(vec3 v) {
     float _2 = dot(_0, _1);
     lengthSquared = _2;
     float _3 = lengthSquared;
-    float _6 = (0.0001 * 0.0001);
-    bool _7 = (_3 > _6);
-    if (_7) {
-        vec3 _8 = v;
-        float _9 = lengthSquared;
-        float _10 = inversesqrt(_9);
-        vec3 _11 = vec3(_10);
-        vec3 _12 = (_8 * _11);
-        return _12;
+    bool _5 = (_3 > 1E-30);
+    if (_5) {
+        vec3 _6 = v;
+        float _7 = lengthSquared;
+        float _8 = inversesqrt(_7);
+        vec3 _9 = vec3(_8);
+        vec3 _10 = (_6 * _9);
+        return _10;
     }
-    vec3 _14 = vec3(0.0);
-    return _14;
+    vec3 _12 = vec3(0.0);
+    return _12;
 }
 
 float Resolution(DistanceFieldVolume volume) {
@@ -82274,18 +82252,17 @@ vec3 SafeNormalize(vec3 v) {
     float _2 = dot(_0, _1);
     lengthSquared = _2;
     float _3 = lengthSquared;
-    float _6 = (0.0001 * 0.0001);
-    bool _7 = (_3 > _6);
-    if (_7) {
-        vec3 _8 = v;
-        float _9 = lengthSquared;
-        float _10 = inversesqrt(_9);
-        vec3 _11 = vec3(_10);
-        vec3 _12 = (_8 * _11);
-        return _12;
+    bool _5 = (_3 > 1E-30);
+    if (_5) {
+        vec3 _6 = v;
+        float _7 = lengthSquared;
+        float _8 = inversesqrt(_7);
+        vec3 _9 = vec3(_8);
+        vec3 _10 = (_6 * _9);
+        return _10;
     }
-    vec3 _14 = vec3(0.0);
-    return _14;
+    vec3 _12 = vec3(0.0);
+    return _12;
 }
 
 float Resolution(DistanceFieldVolume volume) {
@@ -84196,18 +84173,17 @@ vec3 SafeNormalize(vec3 v) {
     float _2 = dot(_0, _1);
     lengthSquared = _2;
     float _3 = lengthSquared;
-    float _6 = (0.0001 * 0.0001);
-    bool _7 = (_3 > _6);
-    if (_7) {
-        vec3 _8 = v;
-        float _9 = lengthSquared;
-        float _10 = inversesqrt(_9);
-        vec3 _11 = vec3(_10);
-        vec3 _12 = (_8 * _11);
-        return _12;
+    bool _5 = (_3 > 1E-30);
+    if (_5) {
+        vec3 _6 = v;
+        float _7 = lengthSquared;
+        float _8 = inversesqrt(_7);
+        vec3 _9 = vec3(_8);
+        vec3 _10 = (_6 * _9);
+        return _10;
     }
-    vec3 _14 = vec3(0.0);
-    return _14;
+    vec3 _12 = vec3(0.0);
+    return _12;
 }
 
 SurfaceCaptureTargets Fragment() {
@@ -84927,18 +84903,17 @@ vec3 SafeNormalize(vec3 v) {
     float _2 = dot(_0, _1);
     lengthSquared = _2;
     float _3 = lengthSquared;
-    float _6 = (0.0001 * 0.0001);
-    bool _7 = (_3 > _6);
-    if (_7) {
-        vec3 _8 = v;
-        float _9 = lengthSquared;
-        float _10 = inversesqrt(_9);
-        vec3 _11 = vec3(_10);
-        vec3 _12 = (_8 * _11);
-        return _12;
+    bool _5 = (_3 > 1E-30);
+    if (_5) {
+        vec3 _6 = v;
+        float _7 = lengthSquared;
+        float _8 = inversesqrt(_7);
+        vec3 _9 = vec3(_8);
+        vec3 _10 = (_6 * _9);
+        return _10;
     }
-    vec3 _14 = vec3(0.0);
-    return _14;
+    vec3 _12 = vec3(0.0);
+    return _12;
 }
 
 vec3 RotateByQuaternion(vec4 q, vec3 v) {
@@ -85716,18 +85691,17 @@ vec3 SafeNormalize(vec3 v) {
     float _2 = dot(_0, _1);
     lengthSquared = _2;
     float _3 = lengthSquared;
-    float _6 = (0.0001 * 0.0001);
-    bool _7 = (_3 > _6);
-    if (_7) {
-        vec3 _8 = v;
-        float _9 = lengthSquared;
-        float _10 = inversesqrt(_9);
-        vec3 _11 = vec3(_10);
-        vec3 _12 = (_8 * _11);
-        return _12;
+    bool _5 = (_3 > 1E-30);
+    if (_5) {
+        vec3 _6 = v;
+        float _7 = lengthSquared;
+        float _8 = inversesqrt(_7);
+        vec3 _9 = vec3(_8);
+        vec3 _10 = (_6 * _9);
+        return _10;
     }
-    vec3 _14 = vec3(0.0);
-    return _14;
+    vec3 _12 = vec3(0.0);
+    return _12;
 }
 
 vec4 Foliage_Fragment(vec4 fragment_) {
@@ -86510,18 +86484,17 @@ vec3 SafeNormalize(vec3 v) {
     float _2 = dot(_0, _1);
     lengthSquared = _2;
     float _3 = lengthSquared;
-    float _6 = (0.0001 * 0.0001);
-    bool _7 = (_3 > _6);
-    if (_7) {
-        vec3 _8 = v;
-        float _9 = lengthSquared;
-        float _10 = inversesqrt(_9);
-        vec3 _11 = vec3(_10);
-        vec3 _12 = (_8 * _11);
-        return _12;
+    bool _5 = (_3 > 1E-30);
+    if (_5) {
+        vec3 _6 = v;
+        float _7 = lengthSquared;
+        float _8 = inversesqrt(_7);
+        vec3 _9 = vec3(_8);
+        vec3 _10 = (_6 * _9);
+        return _10;
     }
-    vec3 _14 = vec3(0.0);
-    return _14;
+    vec3 _12 = vec3(0.0);
+    return _12;
 }
 
 vec3 RotateByQuaternion(vec4 q, vec3 v) {
@@ -88091,18 +88064,17 @@ vec3 SafeNormalize(vec3 v) {
     float _2 = dot(_0, _1);
     lengthSquared = _2;
     float _3 = lengthSquared;
-    float _6 = (0.0001 * 0.0001);
-    bool _7 = (_3 > _6);
-    if (_7) {
-        vec3 _8 = v;
-        float _9 = lengthSquared;
-        float _10 = inversesqrt(_9);
-        vec3 _11 = vec3(_10);
-        vec3 _12 = (_8 * _11);
-        return _12;
+    bool _5 = (_3 > 1E-30);
+    if (_5) {
+        vec3 _6 = v;
+        float _7 = lengthSquared;
+        float _8 = inversesqrt(_7);
+        vec3 _9 = vec3(_8);
+        vec3 _10 = (_6 * _9);
+        return _10;
     }
-    vec3 _14 = vec3(0.0);
-    return _14;
+    vec3 _12 = vec3(0.0);
+    return _12;
 }
 
 vec3 RotateByQuaternion(vec4 q, vec3 v) {
@@ -88910,18 +88882,17 @@ vec3 SafeNormalize(vec3 v) {
     float _2 = dot(_0, _1);
     lengthSquared = _2;
     float _3 = lengthSquared;
-    float _6 = (0.0001 * 0.0001);
-    bool _7 = (_3 > _6);
-    if (_7) {
-        vec3 _8 = v;
-        float _9 = lengthSquared;
-        float _10 = inversesqrt(_9);
-        vec3 _11 = vec3(_10);
-        vec3 _12 = (_8 * _11);
-        return _12;
+    bool _5 = (_3 > 1E-30);
+    if (_5) {
+        vec3 _6 = v;
+        float _7 = lengthSquared;
+        float _8 = inversesqrt(_7);
+        vec3 _9 = vec3(_8);
+        vec3 _10 = (_6 * _9);
+        return _10;
     }
-    vec3 _14 = vec3(0.0);
-    return _14;
+    vec3 _12 = vec3(0.0);
+    return _12;
 }
 
 vec3 TransformPoint(mat4 m, vec3 position) {
@@ -91692,18 +91663,17 @@ vec3 SafeNormalize(vec3 v) {
     float _2 = dot(_0, _1);
     lengthSquared = _2;
     float _3 = lengthSquared;
-    float _6 = (0.0001 * 0.0001);
-    bool _7 = (_3 > _6);
-    if (_7) {
-        vec3 _8 = v;
-        float _9 = lengthSquared;
-        float _10 = inversesqrt(_9);
-        vec3 _11 = vec3(_10);
-        vec3 _12 = (_8 * _11);
-        return _12;
+    bool _5 = (_3 > 1E-30);
+    if (_5) {
+        vec3 _6 = v;
+        float _7 = lengthSquared;
+        float _8 = inversesqrt(_7);
+        vec3 _9 = vec3(_8);
+        vec3 _10 = (_6 * _9);
+        return _10;
     }
-    vec3 _14 = vec3(0.0);
-    return _14;
+    vec3 _12 = vec3(0.0);
+    return _12;
 }
 
 vec3 WindPhased(vec3 objectPosition, vec3 worldPosition, WindParameters wind1, float time1, float phase) {
@@ -92567,18 +92537,17 @@ vec3 SafeNormalize(vec3 v) {
     float _2 = dot(_0, _1);
     lengthSquared = _2;
     float _3 = lengthSquared;
-    float _6 = (0.0001 * 0.0001);
-    bool _7 = (_3 > _6);
-    if (_7) {
-        vec3 _8 = v;
-        float _9 = lengthSquared;
-        float _10 = inversesqrt(_9);
-        vec3 _11 = vec3(_10);
-        vec3 _12 = (_8 * _11);
-        return _12;
+    bool _5 = (_3 > 1E-30);
+    if (_5) {
+        vec3 _6 = v;
+        float _7 = lengthSquared;
+        float _8 = inversesqrt(_7);
+        vec3 _9 = vec3(_8);
+        vec3 _10 = (_6 * _9);
+        return _10;
     }
-    vec3 _14 = vec3(0.0);
-    return _14;
+    vec3 _12 = vec3(0.0);
+    return _12;
 }
 
 vec4 Grass_Fragment(vec4 fragment_) {
@@ -93363,18 +93332,17 @@ vec3 SafeNormalize(vec3 v) {
     float _2 = dot(_0, _1);
     lengthSquared = _2;
     float _3 = lengthSquared;
-    float _6 = (0.0001 * 0.0001);
-    bool _7 = (_3 > _6);
-    if (_7) {
-        vec3 _8 = v;
-        float _9 = lengthSquared;
-        float _10 = inversesqrt(_9);
-        vec3 _11 = vec3(_10);
-        vec3 _12 = (_8 * _11);
-        return _12;
+    bool _5 = (_3 > 1E-30);
+    if (_5) {
+        vec3 _6 = v;
+        float _7 = lengthSquared;
+        float _8 = inversesqrt(_7);
+        vec3 _9 = vec3(_8);
+        vec3 _10 = (_6 * _9);
+        return _10;
     }
-    vec3 _14 = vec3(0.0);
-    return _14;
+    vec3 _12 = vec3(0.0);
+    return _12;
 }
 
 vec3 WindPhased(vec3 objectPosition, vec3 worldPosition, WindParameters wind1, float time1, float phase) {
@@ -95057,18 +95025,17 @@ vec3 SafeNormalize(vec3 v) {
     float _2 = dot(_0, _1);
     lengthSquared = _2;
     float _3 = lengthSquared;
-    float _6 = (0.0001 * 0.0001);
-    bool _7 = (_3 > _6);
-    if (_7) {
-        vec3 _8 = v;
-        float _9 = lengthSquared;
-        float _10 = inversesqrt(_9);
-        vec3 _11 = vec3(_10);
-        vec3 _12 = (_8 * _11);
-        return _12;
+    bool _5 = (_3 > 1E-30);
+    if (_5) {
+        vec3 _6 = v;
+        float _7 = lengthSquared;
+        float _8 = inversesqrt(_7);
+        vec3 _9 = vec3(_8);
+        vec3 _10 = (_6 * _9);
+        return _10;
     }
-    vec3 _14 = vec3(0.0);
-    return _14;
+    vec3 _12 = vec3(0.0);
+    return _12;
 }
 
 vec3 WindPhased(vec3 objectPosition, vec3 worldPosition, WindParameters wind1, float time1, float phase) {
@@ -95975,18 +95942,17 @@ vec3 SafeNormalize(vec3 v) {
     float _2 = dot(_0, _1);
     lengthSquared = _2;
     float _3 = lengthSquared;
-    float _6 = (0.0001 * 0.0001);
-    bool _7 = (_3 > _6);
-    if (_7) {
-        vec3 _8 = v;
-        float _9 = lengthSquared;
-        float _10 = inversesqrt(_9);
-        vec3 _11 = vec3(_10);
-        vec3 _12 = (_8 * _11);
-        return _12;
+    bool _5 = (_3 > 1E-30);
+    if (_5) {
+        vec3 _6 = v;
+        float _7 = lengthSquared;
+        float _8 = inversesqrt(_7);
+        vec3 _9 = vec3(_8);
+        vec3 _10 = (_6 * _9);
+        return _10;
     }
-    vec3 _14 = vec3(0.0);
-    return _14;
+    vec3 _12 = vec3(0.0);
+    return _12;
 }
 
 vec3 TransformPoint(mat4 m, vec3 position) {
@@ -97445,18 +97411,17 @@ vec3 SafeNormalize(vec3 v) {
     float _2 = dot(_0, _1);
     lengthSquared = _2;
     float _3 = lengthSquared;
-    float _6 = (0.0001 * 0.0001);
-    bool _7 = (_3 > _6);
-    if (_7) {
-        vec3 _8 = v;
-        float _9 = lengthSquared;
-        float _10 = inversesqrt(_9);
-        vec3 _11 = vec3(_10);
-        vec3 _12 = (_8 * _11);
-        return _12;
+    bool _5 = (_3 > 1E-30);
+    if (_5) {
+        vec3 _6 = v;
+        float _7 = lengthSquared;
+        float _8 = inversesqrt(_7);
+        vec3 _9 = vec3(_8);
+        vec3 _10 = (_6 * _9);
+        return _10;
     }
-    vec3 _14 = vec3(0.0);
-    return _14;
+    vec3 _12 = vec3(0.0);
+    return _12;
 }
 
 uint Hash(uint seed, int index) {
@@ -98854,18 +98819,17 @@ vec3 SafeNormalize(vec3 v) {
     float _2 = dot(_0, _1);
     lengthSquared = _2;
     float _3 = lengthSquared;
-    float _6 = (0.0001 * 0.0001);
-    bool _7 = (_3 > _6);
-    if (_7) {
-        vec3 _8 = v;
-        float _9 = lengthSquared;
-        float _10 = inversesqrt(_9);
-        vec3 _11 = vec3(_10);
-        vec3 _12 = (_8 * _11);
-        return _12;
+    bool _5 = (_3 > 1E-30);
+    if (_5) {
+        vec3 _6 = v;
+        float _7 = lengthSquared;
+        float _8 = inversesqrt(_7);
+        vec3 _9 = vec3(_8);
+        vec3 _10 = (_6 * _9);
+        return _10;
     }
-    vec3 _14 = vec3(0.0);
-    return _14;
+    vec3 _12 = vec3(0.0);
+    return _12;
 }
 
 vec4 Vertex(int vertex_, int instance) {
@@ -99653,18 +99617,17 @@ vec3 SafeNormalize(vec3 v) {
     float _2 = dot(_0, _1);
     lengthSquared = _2;
     float _3 = lengthSquared;
-    float _6 = (0.0001 * 0.0001);
-    bool _7 = (_3 > _6);
-    if (_7) {
-        vec3 _8 = v;
-        float _9 = lengthSquared;
-        float _10 = inversesqrt(_9);
-        vec3 _11 = vec3(_10);
-        vec3 _12 = (_8 * _11);
-        return _12;
+    bool _5 = (_3 > 1E-30);
+    if (_5) {
+        vec3 _6 = v;
+        float _7 = lengthSquared;
+        float _8 = inversesqrt(_7);
+        vec3 _9 = vec3(_8);
+        vec3 _10 = (_6 * _9);
+        return _10;
     }
-    vec3 _14 = vec3(0.0);
-    return _14;
+    vec3 _12 = vec3(0.0);
+    return _12;
 }
 
 vec3 FromUnorm(vec3 v) {
@@ -102877,18 +102840,17 @@ vec3 SafeNormalize(vec3 v) {
     float _2 = dot(_0, _1);
     lengthSquared = _2;
     float _3 = lengthSquared;
-    float _6 = (0.0001 * 0.0001);
-    bool _7 = (_3 > _6);
-    if (_7) {
-        vec3 _8 = v;
-        float _9 = lengthSquared;
-        float _10 = inversesqrt(_9);
-        vec3 _11 = vec3(_10);
-        vec3 _12 = (_8 * _11);
-        return _12;
+    bool _5 = (_3 > 1E-30);
+    if (_5) {
+        vec3 _6 = v;
+        float _7 = lengthSquared;
+        float _8 = inversesqrt(_7);
+        vec3 _9 = vec3(_8);
+        vec3 _10 = (_6 * _9);
+        return _10;
     }
-    vec3 _14 = vec3(0.0);
-    return _14;
+    vec3 _12 = vec3(0.0);
+    return _12;
 }
 
 vec4 ObjectToClip(mat4 worldViewProjection, vec3 position) {
@@ -103800,18 +103762,17 @@ vec3 SafeNormalize(vec3 v) {
     float _2 = dot(_0, _1);
     lengthSquared = _2;
     float _3 = lengthSquared;
-    float _6 = (0.0001 * 0.0001);
-    bool _7 = (_3 > _6);
-    if (_7) {
-        vec3 _8 = v;
-        float _9 = lengthSquared;
-        float _10 = inversesqrt(_9);
-        vec3 _11 = vec3(_10);
-        vec3 _12 = (_8 * _11);
-        return _12;
+    bool _5 = (_3 > 1E-30);
+    if (_5) {
+        vec3 _6 = v;
+        float _7 = lengthSquared;
+        float _8 = inversesqrt(_7);
+        vec3 _9 = vec3(_8);
+        vec3 _10 = (_6 * _9);
+        return _10;
     }
-    vec3 _14 = vec3(0.0);
-    return _14;
+    vec3 _12 = vec3(0.0);
+    return _12;
 }
 
 vec4 Terrain_Fragment() {
@@ -104792,18 +104753,17 @@ vec3 SafeNormalize(vec3 v) {
     float _2 = dot(_0, _1);
     lengthSquared = _2;
     float _3 = lengthSquared;
-    float _6 = (0.0001 * 0.0001);
-    bool _7 = (_3 > _6);
-    if (_7) {
-        vec3 _8 = v;
-        float _9 = lengthSquared;
-        float _10 = inversesqrt(_9);
-        vec3 _11 = vec3(_10);
-        vec3 _12 = (_8 * _11);
-        return _12;
+    bool _5 = (_3 > 1E-30);
+    if (_5) {
+        vec3 _6 = v;
+        float _7 = lengthSquared;
+        float _8 = inversesqrt(_7);
+        vec3 _9 = vec3(_8);
+        vec3 _10 = (_6 * _9);
+        return _10;
     }
-    vec3 _14 = vec3(0.0);
-    return _14;
+    vec3 _12 = vec3(0.0);
+    return _12;
 }
 
 vec4 ObjectToClip(mat4 worldViewProjection, vec3 position) {
@@ -106458,18 +106418,17 @@ vec3 SafeNormalize(vec3 v) {
     float _2 = dot(_0, _1);
     lengthSquared = _2;
     float _3 = lengthSquared;
-    float _6 = (0.0001 * 0.0001);
-    bool _7 = (_3 > _6);
-    if (_7) {
-        vec3 _8 = v;
-        float _9 = lengthSquared;
-        float _10 = inversesqrt(_9);
-        vec3 _11 = vec3(_10);
-        vec3 _12 = (_8 * _11);
-        return _12;
+    bool _5 = (_3 > 1E-30);
+    if (_5) {
+        vec3 _6 = v;
+        float _7 = lengthSquared;
+        float _8 = inversesqrt(_7);
+        vec3 _9 = vec3(_8);
+        vec3 _10 = (_6 * _9);
+        return _10;
     }
-    vec3 _14 = vec3(0.0);
-    return _14;
+    vec3 _12 = vec3(0.0);
+    return _12;
 }
 
 vec4 ObjectToClip(mat4 worldViewProjection, vec3 position) {
@@ -108191,18 +108150,17 @@ vec3 SafeNormalize(vec3 v) {
     float _2 = dot(_0, _1);
     lengthSquared = _2;
     float _3 = lengthSquared;
-    float _6 = (0.0001 * 0.0001);
-    bool _7 = (_3 > _6);
-    if (_7) {
-        vec3 _8 = v;
-        float _9 = lengthSquared;
-        float _10 = inversesqrt(_9);
-        vec3 _11 = vec3(_10);
-        vec3 _12 = (_8 * _11);
-        return _12;
+    bool _5 = (_3 > 1E-30);
+    if (_5) {
+        vec3 _6 = v;
+        float _7 = lengthSquared;
+        float _8 = inversesqrt(_7);
+        vec3 _9 = vec3(_8);
+        vec3 _10 = (_6 * _9);
+        return _10;
     }
-    vec3 _14 = vec3(0.0);
-    return _14;
+    vec3 _12 = vec3(0.0);
+    return _12;
 }
 
 vec4 ObjectToClip(mat4 worldViewProjection, vec3 position) {
@@ -109171,18 +109129,17 @@ vec3 SafeNormalize(vec3 v) {
     float _2 = dot(_0, _1);
     lengthSquared = _2;
     float _3 = lengthSquared;
-    float _6 = (0.0001 * 0.0001);
-    bool _7 = (_3 > _6);
-    if (_7) {
-        vec3 _8 = v;
-        float _9 = lengthSquared;
-        float _10 = inversesqrt(_9);
-        vec3 _11 = vec3(_10);
-        vec3 _12 = (_8 * _11);
-        return _12;
+    bool _5 = (_3 > 1E-30);
+    if (_5) {
+        vec3 _6 = v;
+        float _7 = lengthSquared;
+        float _8 = inversesqrt(_7);
+        vec3 _9 = vec3(_8);
+        vec3 _10 = (_6 * _9);
+        return _10;
     }
-    vec3 _14 = vec3(0.0);
-    return _14;
+    vec3 _12 = vec3(0.0);
+    return _12;
 }
 
 vec3 TransformPoint(mat4 m, vec3 position) {
@@ -118806,18 +118763,17 @@ vec3 SafeNormalize(vec3 v) {
     float _2 = dot(_0, _1);
     lengthSquared = _2;
     float _3 = lengthSquared;
-    float _6 = (0.0001 * 0.0001);
-    bool _7 = (_3 > _6);
-    if (_7) {
-        vec3 _8 = v;
-        float _9 = lengthSquared;
-        float _10 = inversesqrt(_9);
-        vec3 _11 = vec3(_10);
-        vec3 _12 = (_8 * _11);
-        return _12;
+    bool _5 = (_3 > 1E-30);
+    if (_5) {
+        vec3 _6 = v;
+        float _7 = lengthSquared;
+        float _8 = inversesqrt(_7);
+        vec3 _9 = vec3(_8);
+        vec3 _10 = (_6 * _9);
+        return _10;
     }
-    vec3 _14 = vec3(0.0);
-    return _14;
+    vec3 _12 = vec3(0.0);
+    return _12;
 }
 
 vec4 Vertex(vec2 corner, vec3 center, vec3 velocity, vec3 sizeRotation, vec4 particleColor, float age) {
@@ -121805,18 +121761,17 @@ vec3 SafeNormalize(vec3 v) {
     float _2 = dot(_0, _1);
     lengthSquared = _2;
     float _3 = lengthSquared;
-    float _6 = (0.0001 * 0.0001);
-    bool _7 = (_3 > _6);
-    if (_7) {
-        vec3 _8 = v;
-        float _9 = lengthSquared;
-        float _10 = inversesqrt(_9);
-        vec3 _11 = vec3(_10);
-        vec3 _12 = (_8 * _11);
-        return _12;
+    bool _5 = (_3 > 1E-30);
+    if (_5) {
+        vec3 _6 = v;
+        float _7 = lengthSquared;
+        float _8 = inversesqrt(_7);
+        vec3 _9 = vec3(_8);
+        vec3 _10 = (_6 * _9);
+        return _10;
     }
-    vec3 _14 = vec3(0.0);
-    return _14;
+    vec3 _12 = vec3(0.0);
+    return _12;
 }
 
 vec4 Vertex(vec3 point, vec3 nextPoint, float side, float distance_, float width) {
@@ -130704,18 +130659,17 @@ vec3 SafeNormalize(vec3 v) {
     float _2 = dot(_0, _1);
     lengthSquared = _2;
     float _3 = lengthSquared;
-    float _6 = (0.0001 * 0.0001);
-    bool _7 = (_3 > _6);
-    if (_7) {
-        vec3 _8 = v;
-        float _9 = lengthSquared;
-        float _10 = inversesqrt(_9);
-        vec3 _11 = vec3(_10);
-        vec3 _12 = (_8 * _11);
-        return _12;
+    bool _5 = (_3 > 1E-30);
+    if (_5) {
+        vec3 _6 = v;
+        float _7 = lengthSquared;
+        float _8 = inversesqrt(_7);
+        vec3 _9 = vec3(_8);
+        vec3 _10 = (_6 * _9);
+        return _10;
     }
-    vec3 _14 = vec3(0.0);
-    return _14;
+    vec3 _12 = vec3(0.0);
+    return _12;
 }
 
 vec2 UvToNdc(vec2 uv) {
@@ -132571,18 +132525,17 @@ vec3 SafeNormalize(vec3 v) {
     float _2 = dot(_0, _1);
     lengthSquared = _2;
     float _3 = lengthSquared;
-    float _6 = (0.0001 * 0.0001);
-    bool _7 = (_3 > _6);
-    if (_7) {
-        vec3 _8 = v;
-        float _9 = lengthSquared;
-        float _10 = inversesqrt(_9);
-        vec3 _11 = vec3(_10);
-        vec3 _12 = (_8 * _11);
-        return _12;
+    bool _5 = (_3 > 1E-30);
+    if (_5) {
+        vec3 _6 = v;
+        float _7 = lengthSquared;
+        float _8 = inversesqrt(_7);
+        vec3 _9 = vec3(_8);
+        vec3 _10 = (_6 * _9);
+        return _10;
     }
-    vec3 _14 = vec3(0.0);
-    return _14;
+    vec3 _12 = vec3(0.0);
+    return _12;
 }
 
 vec2 UvToNdc(vec2 uv) {
@@ -134931,18 +134884,17 @@ vec3 SafeNormalize(vec3 v) {
     float _2 = dot(_0, _1);
     lengthSquared = _2;
     float _3 = lengthSquared;
-    float _6 = (0.0001 * 0.0001);
-    bool _7 = (_3 > _6);
-    if (_7) {
-        vec3 _8 = v;
-        float _9 = lengthSquared;
-        float _10 = inversesqrt(_9);
-        vec3 _11 = vec3(_10);
-        vec3 _12 = (_8 * _11);
-        return _12;
+    bool _5 = (_3 > 1E-30);
+    if (_5) {
+        vec3 _6 = v;
+        float _7 = lengthSquared;
+        float _8 = inversesqrt(_7);
+        vec3 _9 = vec3(_8);
+        vec3 _10 = (_6 * _9);
+        return _10;
     }
-    vec3 _14 = vec3(0.0);
-    return _14;
+    vec3 _12 = vec3(0.0);
+    return _12;
 }
 
 WaterSurfaceTargets Fragment(vec4 fragment_) {
