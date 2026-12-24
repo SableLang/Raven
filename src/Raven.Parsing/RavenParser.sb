@@ -14,6 +14,9 @@ public final class ParseWork {
     /// How many tokens the scans went over that build nothing.
     public internal(set) var scanned: Int = 0
 
+    /// How many tokens were looked at as the trivia of another.
+    public internal(set) var trivia: Int = 0
+
     init() { }
 }
 
@@ -49,7 +52,7 @@ public final class RavenParser {
     let stream: TokenStream<RavenTokenKind>
 
     /// How much it has looked at.
-    public let work: ParseWork = ParseWork()
+    public let work: ParseWork
 
     let diagnostics: DiagnosticBag
     let text: SourceText
@@ -88,6 +91,12 @@ public final class RavenParser {
     // is missing because of it is not reported.
     var isTooDeep: Bool = false
 
+    // Where the trivia before a token starts, kept by the loop of members while
+    // it skips lines: they are all trivia of the next token taken, and to walk
+    // back over them for each would take the square of their number.
+    var skippedFrom: Int = 0
+    var skippedTo: Int = -1
+
     // The token the last syntax error was reported at: one is enough, as what
     // follows from it at the same token is the same mistake.
     var reported: Int = -1
@@ -103,7 +112,13 @@ public final class RavenParser {
     /// A parser of the tokens, which reports into the bag and takes what the
     /// reuse gives it of an old tree.
     public init(_ tokens: LexedToken<RavenTokenKind>[], _ diagnostics: DiagnosticBag, _ text: SourceText, _ filePath: String, _ reuse: MemberReuse) {
-        self.stream = TokenStream(tokens, triviaKind: { token, skipped in RavenParser.triviaKind(token, skipped) })
+        let work = ParseWork()
+        self.work = work
+        self.stream = TokenStream(tokens, triviaKind: { token, skipped in
+            work.trivia += 1
+            return RavenParser.triviaKind(token, skipped)
+        })
+
         self.diagnostics = diagnostics
         self.text = text
         self.filePath = filePath
@@ -351,7 +366,7 @@ public final class RavenParser {
     // an old member taken whole, or one parsed, or a line skipped.
     fn parseMemberOfList() -> GreenNode? {
         let before = stream.index
-        let start = stream.fullStart
+        let start = skippedTo == before ? skippedFrom : stream.fullStart
         var member = tryReuseMember(start)
         if member == none {
             member = parseMemberDeclaration()
@@ -360,6 +375,8 @@ public final class RavenParser {
         if member == none || stream.index == before {
             skipToLineEnd()
             skipNewLines()
+            skippedFrom = start
+            skippedTo = stream.index
             return none
         }
 

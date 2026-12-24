@@ -180,6 +180,10 @@ extension RavenParser {
 
         expressionDepth = 0
         let rawStart = stream.index
+        if !scanMember() {
+            return none
+        }
+
         let attributes = parseAttributeListsWithNewlines()
         let modifiers = parseModifiers()
         let current = kind
@@ -225,6 +229,34 @@ extension RavenParser {
 
         stream.markSkipped(rawStart..<stream.index)
         return none
+    }
+
+    // Whether a member follows the attributes and the modifiers here. When none
+    // does they are skipped, and were never taken: a token taken carries the
+    // trivia before it, every line skipped so far.
+    fn scanMember() -> Bool {
+        let mark = stream.index
+        while stream.at(.OpenBracket) && tryScanAttributeList() {
+            _ = stream.advance()
+            skipNewLines()
+        }
+
+        while RavenParser.modifierKind(kind) != none {
+            _ = stream.advance()
+        }
+
+        let found = match kind {
+            case .FuncKeyword, .InitKeyword, .VarKeyword, .ValKeyword, .ShaderKeyword, .StructKeyword, .ProtocolKeyword, .EnumKeyword => true
+            default                                                                                                                   => scanOperatorDeclaration()
+        }
+
+        if found {
+            stream.reset(to: mark)
+        } else {
+            stream.markSkipped(mark..<stream.index)
+        }
+
+        return found
     }
 
     fn scanOperatorDeclaration() -> Bool {
