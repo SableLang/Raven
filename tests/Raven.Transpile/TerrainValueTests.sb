@@ -139,7 +139,7 @@ fn worked(_ body: String, results count: Int, threads: Int) throws -> F32[] {
 fn theImpostorStandsAsItWasTaken() throws {
     let found = try worked("""
             val eye = Eye(int(id.x) / 4)
-            val corner = ImpostorMath.Billboard(InstanceTransform(float3(0f), 1f, float4(0f, 0f, 0f, 1f)), eye, float3(0f, 1f, 0f), 1f, int(id.x) % 4)
+            val corner = ImpostorMath.Billboard(InstanceTransform(float3(0f), 1f, float4(0f, 0f, 0f, 1f)), eye, 1f, int(id.x) % 4)
             val right = normalize(cross(-eye, float3(0f, 1f, 0f)))
             results[int(id.x) * 2] = corner.uv.x - (dot(corner.world, right) * 0.5f + 0.5f)
             results[int(id.x) * 2 + 1] = corner.uv.y - (0.5f - corner.world.y * 0.5f)
@@ -207,4 +207,41 @@ fn theImpostorsNormalIsThatOfItsViews(_ blend: String) throws {
     expect((near - 1).abs() < 0.001, "\(near)")
     let empty = try impostor("float2(3.6f)", albedo: "(cell.x == 4f ? float4(1f) : float4(0f))", normal: "(cell.x == 4f ? \(facingTheLight) : \(away))", permutations: [blend])
     expect((empty - 1).abs() < 0.001, "\(empty)")
+}
+
+/// #534: from 0, 45 and 90 degrees above, and just beside the pole, the corners
+/// are where the bake's camera has the corners of its picture.
+@test
+fn anImpostorFacesAnEyeAboveIt() throws {
+    let found = try worked("""
+            val angle = id.x / 4u == 0u ? 0f : (id.x / 4u == 1u ? Const.Pi * 0.25f : (id.x / 4u == 2u ? Const.Pi * 0.5f : 1.5f))
+            val eye = float3(cos(angle) * 0.6f, sin(angle), cos(angle) * 0.8f) * 10f
+            val corner = ImpostorMath.Billboard(InstanceTransform(float3(0f), 1f, float4(0f, 0f, 0f, 1f)), eye, 1f, int(id.x) % 4)
+            val forward = -eye / 10f
+            val up = abs(forward.y) > 0.999f ? float3(0f, 0f, 1f) : float3(0f, 1f, 0f)
+            val right = normalize(cross(forward, up))
+            val above = cross(right, forward)
+            val i = int(id.x) * 3
+            results[i] = corner.uv.x - (dot(corner.world, right) * 0.5f + 0.5f)
+            results[i + 1] = corner.uv.y - (0.5f - dot(corner.world, above) * 0.5f)
+            results[i + 2] = length(corner.world) - sqrt(2f)
+    """, results: 48, threads: 16)
+    for difference in found {
+        expect(difference.abs() < 0.00001, "\(found)")
+    }
+}
+
+/// #534: and a tree that lies on its side is drawn lying.
+@test
+fn aTiltedImpostorLeans() throws {
+    let found = try worked("""
+            val tilted = float4(sqrt(0.5f), 0f, 0f, sqrt(0.5f))
+            val top = ImpostorMath.Billboard(InstanceTransform(float3(0f), 1f, tilted), float3(10f, 0f, 0f), 1f, 2)
+            val other = ImpostorMath.Billboard(InstanceTransform(float3(0f), 1f, tilted), float3(10f, 0f, 0f), 1f, 3)
+            val middle = (top.world + other.world) * 0.5f
+            for (i in 0 .. 2) {
+                results[i] = middle[i]
+            }
+    """, results: 3, threads: 1)
+    expect(found[0].abs() < 0.00001 && found[1].abs() < 0.00001 && (found[2] - 1).abs() < 0.00001, "\(found)")
 }

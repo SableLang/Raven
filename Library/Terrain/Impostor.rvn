@@ -99,28 +99,37 @@ struct ImpostorMath {
         return Instancing.RotateByQuaternion(float4(-rotation.xyz, rotation.w), direction)
     }
 
-    /// One of the four corners of an instance's billboard, which faces the eye about `worldUp`.
+    /// Which way is right in the picture of a view, for the direction to the eye. Up in it is
+    /// `cross(toEye, right)`.
     ///
-    /// Its picture is as the bake's camera had it, which looked from the eye with the same axis up: `u`
-    /// goes to the viewer's right, and `v` down from the top.
+    /// ⚠ The bake's camera, `ImpostorCapture` in the host: it looks at the centre with y up, and with z up
+    /// where it looks straight down, as y is no direction in that picture.
+    static func ViewRight(toEye: float3): float3 {
+        val up = abs(toEye.y) > 0.999f ? float3(0f, 0f, 1f) : float3(0f, 1f, 0f)
+
+        return Math.SafeNormalize(cross(up, toEye))
+    }
+
+    /// One of the four corners of an instance's billboard, which is the plane its picture was taken on: at
+    /// right angles to the way to the eye, with the axes that the bake's camera had in the instance's own
+    /// space. `u` goes to the viewer's right, and `v` down from the top.
     static func Billboard(
         instance: InstanceTransform,
         eye: float3,
-        worldUp: float3,
         radius: float,
         vertex: int
     ): ImpostorCorner {
         // A unit quad from the vertex index: 0,1,2,2,1,3 as a triangle strip's corners.
         val corner = float2(float(vertex % 2) * 2f - 1f, float(vertex / 2) * 2f - 1f)
-        val up = Math.SafeNormalize(worldUp)
 
-        val towards = instance.position - eye
-        val forward = Math.SafeNormalize(towards - up * dot(towards, up))
-        val side = cross(forward, up)
+        val toEye = Math.SafeNormalize(InSpaceOf(instance.rotation, eye - instance.position))
+        val right = ViewRight(toEye)
+        val up = cross(toEye, right)
         val extent = corner * (radius * instance.scale)
+        val offset = right * extent.x + up * extent.y
 
         return ImpostorCorner(
-            instance.position + side * extent.x + up * extent.y,
+            instance.position + Instancing.RotateByQuaternion(instance.rotation, offset),
             Transform.NdcToUv(float3(corner.x, corner.y, 0f))
         )
     }
@@ -146,9 +155,6 @@ shader Impostor {
 
     /// Where the camera is, which the view direction is measured from.
     var viewPosition: float3
-
-    /// Which way is up in the world, so a billboard knows which way to stand.
-    var worldUp: float3
 
     /// The baked views: albedo in rgb, coverage in a.
     var albedoAtlas: Texture2D
@@ -183,13 +189,13 @@ shader Impostor {
 
     /// A billboard: two triangles facing the camera, sized by the baked radius.
     ///
-    /// ⚠ **Turned about the world up rather than fully facing the camera.** A tree that rolled with
-    /// the camera would lean when the camera leans, which is the one thing a tree does not do — and
-    /// the vertical axis is exactly the axis the hemi-octahedral grid is built around, so keeping it
-    /// fixed is also what makes the view lookup mean anything.
+    /// ⚠ **Turned to the eye, and not with the camera.** The quad depends on where the camera is and not on
+    /// its roll or where it looks, so a tree does not lean when the camera leans. An upright quad would
+    /// not do: a view from above is foreshortened as it is, and would be shortened again.
     ///
-    /// An instance that is tilted keeps the upright billboard. It shows the view from the eye's side of the
-    /// tilted tree, but the tree in it stands straight: a lean of a few degrees is lost in the far field.
+    /// Of the three views that are blended each was taken from a direction a little off this one, and they
+    /// share this quad. ⚠ Near the pole their pictures are also turned against each other, which blurs a tree
+    /// that is seen from almost straight above.
     [VertexShader]
     [Semantic("SV_Position")]
     func Vertex(
@@ -198,7 +204,7 @@ shader Impostor {
     ): float4 {
         val record = instances[instance]
 
-        val corner = ImpostorMath.Billboard(record, viewPosition, worldUp, radius, vertex)
+        val corner = ImpostorMath.Billboard(record, viewPosition, radius, vertex)
 
         uv = corner.uv
         toEye = ImpostorMath.InSpaceOf(record.rotation, viewPosition - record.position)
