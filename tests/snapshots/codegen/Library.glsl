@@ -63259,6 +63259,7 @@ vec3 RgbToYCoCg(vec3 rgb);
 vec3 YCoCgToRgb(vec3 ycocg);
 bool InBounds(vec2 uv);
 vec4 Fragment();
+vec2 Nearest();
 vec3 Constrain(vec3 historyColor, vec3 currentColor);
 
 vec3 RgbToYCoCg(vec3 rgb) {
@@ -63334,42 +63335,125 @@ vec4 Fragment() {
     vec3 _5 = RgbToYCoCg(_0);
     currentColor = _5;
     vec2 _9 = in_uv;
-    vec4 _10 = texture(sampler2D(motionVectors, pointSampler), _9);
-    vec2 _6 = _10.xy;
+    vec2 _10 = Nearest();
+    vec2 _11 = (_9 + _10);
+    vec4 _12 = texture(sampler2D(motionVectors, pointSampler), _11);
+    vec2 _6 = _12.xy;
     motion = _6;
-    vec2 _11 = in_uv;
-    vec2 _12 = motion;
-    vec2 _13 = (_11 + _12);
-    historyUv = _13;
-    vec2 _14 = historyUv;
-    bool _15 = InBounds(_14);
-    bool _16 = !_15;
-    if (_16) {
-        vec3 _17 = currentColor;
-        vec3 _18 = YCoCgToRgb(_17);
-        vec4 _20 = vec4(_18, 1.0);
-        return _20;
+    vec2 _13 = in_uv;
+    vec2 _14 = motion;
+    vec2 _15 = (_13 + _14);
+    historyUv = _15;
+    vec2 _16 = historyUv;
+    bool _17 = InBounds(_16);
+    bool _18 = !_17;
+    if (_18) {
+        vec3 _19 = currentColor;
+        vec3 _20 = YCoCgToRgb(_19);
+        vec4 _22 = vec4(_20, 1.0);
+        return _22;
     }
-    vec2 _24 = historyUv;
-    vec4 _25 = texture(sampler2D(history, linearSampler), _24);
-    vec3 _21 = _25.xyz;
-    vec3 _26 = RgbToYCoCg(_21);
-    historyColor = _26;
-    vec3 _27 = historyColor;
-    vec3 _28 = currentColor;
-    vec3 _29 = Constrain(_27, _28);
-    historyColor = _29;
+    vec2 _26 = historyUv;
+    vec4 _27 = texture(sampler2D(history, linearSampler), _26);
+    vec3 _23 = _27.xyz;
+    vec3 _28 = RgbToYCoCg(_23);
+    historyColor = _28;
+    vec3 _29 = historyColor;
     vec3 _30 = currentColor;
-    vec3 _31 = historyColor;
-    float _32 = feedback;
-    float _33 = clamp(_32, float(0.0), float(1.0));
-    vec3 _34 = vec3(_33);
-    vec3 _35 = mix(_30, _31, _34);
-    blended = _35;
-    vec3 _36 = blended;
-    vec3 _37 = YCoCgToRgb(_36);
-    vec4 _39 = vec4(_37, 1.0);
-    return _39;
+    vec3 _31 = Constrain(_29, _30);
+    historyColor = _31;
+    vec3 _32 = currentColor;
+    vec3 _33 = historyColor;
+    float _34 = feedback;
+    float _35 = clamp(_34, float(0.0), float(1.0));
+    vec3 _36 = vec3(_35);
+    vec3 _37 = mix(_32, _33, _36);
+    blended = _37;
+    vec3 _38 = blended;
+    vec3 _39 = YCoCgToRgb(_38);
+    vec4 _41 = vec4(_39, 1.0);
+    return _41;
+}
+
+vec2 Nearest() {
+    vec2 nearest;
+    float depth;
+    int y;
+    int y_limit;
+    int x;
+    int x_limit;
+    vec2 offset;
+    float tap;
+
+    vec2 _1 = vec2(0.0);
+    nearest = _1;
+    vec2 _5 = in_uv;
+    vec4 _6 = texture(sampler2D(depthBuffer, pointSampler), _5);
+    float _2 = _6.x;
+    depth = _2;
+    int _8 = -1;
+    y = _8;
+    y_limit = 1;
+    bool _loop0_first = true;
+    while (true) {
+        if (_loop0_first) {
+            _loop0_first = false;
+        } else {
+            int _41 = y;
+            int _43 = (_41 + 1);
+            y = _43;
+        }
+        int _10 = y;
+        int _11 = y_limit;
+        bool _12 = (_10 <= _11);
+        if (!(_12)) {
+            break;
+        }
+        int _14 = -1;
+        x = _14;
+        x_limit = 1;
+        bool _loop1_first = true;
+        while (true) {
+            if (_loop1_first) {
+                _loop1_first = false;
+            } else {
+                int _38 = x;
+                int _40 = (_38 + 1);
+                x = _40;
+            }
+            int _16 = x;
+            int _17 = x_limit;
+            bool _18 = (_16 <= _17);
+            if (!(_18)) {
+                break;
+            }
+            int _19 = x;
+            float _20 = float(_19);
+            int _21 = y;
+            float _22 = float(_21);
+            vec2 _23 = vec2(_20, _22);
+            vec2 _24 = texelSize;
+            vec2 _25 = (_23 * _24);
+            offset = _25;
+            vec2 _29 = in_uv;
+            vec2 _30 = offset;
+            vec2 _31 = (_29 + _30);
+            vec4 _32 = texture(sampler2D(depthBuffer, pointSampler), _31);
+            float _26 = _32.x;
+            tap = _26;
+            float _33 = tap;
+            float _34 = depth;
+            bool _35 = (_33 > _34);
+            if (_35) {
+                float _36 = tap;
+                depth = _36;
+                vec2 _37 = offset;
+                nearest = _37;
+            }
+        }
+    }
+    vec2 _44 = nearest;
+    return _44;
 }
 
 vec3 Constrain(vec3 historyColor, vec3 currentColor) {
@@ -63399,10 +63483,10 @@ vec3 Constrain(vec3 historyColor, vec3 currentColor) {
     int _10 = -1;
     y = _10;
     y_limit = 1;
-    bool _loop0_first = true;
+    bool _loop2_first = true;
     while (true) {
-        if (_loop0_first) {
-            _loop0_first = false;
+        if (_loop2_first) {
+            _loop2_first = false;
         } else {
             int _53 = y;
             int _55 = (_53 + 1);
@@ -63417,10 +63501,10 @@ vec3 Constrain(vec3 historyColor, vec3 currentColor) {
         int _16 = -1;
         x = _16;
         x_limit = 1;
-        bool _loop1_first = true;
+        bool _loop3_first = true;
         while (true) {
-            if (_loop1_first) {
-                _loop1_first = false;
+            if (_loop3_first) {
+                _loop3_first = false;
             } else {
                 int _50 = x;
                 int _52 = (_50 + 1);

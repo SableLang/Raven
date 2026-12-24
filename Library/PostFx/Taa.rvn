@@ -15,7 +15,8 @@ import Vixen.Shaders.Geometry
 // The three defences below are what make it usable, and each fixes a distinct failure:
 //
 //   - **Reprojection** follows the pixel's surface using motion vectors. Without it, anything moving
-//     smears.
+//     smears. The motion is that of the nearest surface around the pixel, so the soft edge of a moving
+//     object, which covers pixels of the background, goes with the object.
 //   - **Neighbourhood clamping** restricts the history to the colour range of the current frame's
 //     3×3 neighbourhood. Without it, disocclusion — geometry appearing from behind an edge — ghosts.
 //   - **Variance clipping** uses the neighbourhood's mean and standard deviation rather than its min and
@@ -60,7 +61,7 @@ shader Taa {
 
         // The motion vector is stored as the offset from this frame to the previous one, so following
         // it lands on the same surface point in the history.
-        val motion = motionVectors.Sample(pointSampler, uv).xy
+        val motion = motionVectors.Sample(pointSampler, uv + Nearest()).xy
         val historyUv = uv + motion
 
         // Off-screen history is no history: blending the clamped border pixel is what produces the
@@ -74,6 +75,28 @@ shader Taa {
 
         val blended = lerp(currentColor, historyColor, saturate(feedback))
         return float4(ColorSpaces.YCoCgToRgb(blended), 1f)
+    }
+
+    /// The way to the texel of the 3×3 neighbourhood whose surface is nearest to the camera.
+    func Nearest(): float2 {
+        var nearest = float2(0f)
+
+        // The pixel's own unless another is nearer, and depth is reversed: the largest is the nearest.
+        var depth = depthBuffer.Sample(pointSampler, uv).r
+
+        for (y in -1 .. 1) {
+            for (x in -1 .. 1) {
+                val offset = float2(float(x), float(y)) * texelSize
+                val tap = depthBuffer.Sample(pointSampler, uv + offset).r
+
+                if (tap > depth) {
+                    depth = tap
+                    nearest = offset
+                }
+            }
+        }
+
+        return nearest
     }
 
     /// Constrains the history to what the current neighbourhood could plausibly contain.
