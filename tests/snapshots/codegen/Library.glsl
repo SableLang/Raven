@@ -67321,7 +67321,7 @@ float VignetteAmount(vec2 at) {
     vec2 offset;
     float corner;
     float distance_;
-    float inner;
+    float start;
 
     float _0 = aspectRatio;
     float _2 = vignetteRoundness;
@@ -67349,18 +67349,19 @@ float VignetteAmount(vec2 at) {
     float _23 = max(_21, 0.0001);
     float _24 = (_20 / _23);
     distance_ = _24;
-    float _26 = vignetteIntensity;
+    float _26 = vignetteSmoothness;
     float _27 = clamp(_26, float(0.0), float(1.0));
     float _28 = (1.0 - _27);
-    inner = _28;
-    float _30 = inner;
-    float _32 = vignetteSmoothness;
-    float _33 = (1.0 - _32);
-    float _35 = (_33 * 0.5);
-    float _36 = (_30 + _35);
-    float _37 = distance_;
-    float _38 = smoothstep(1.0, _36, _37);
-    return _38;
+    float _30 = min(_28, 0.99);
+    start = _30;
+    float _32 = vignetteIntensity;
+    float _33 = clamp(_32, float(0.0), float(1.0));
+    float _34 = start;
+    float _36 = distance_;
+    float _37 = smoothstep(_34, 1.0, _36);
+    float _38 = (_33 * _37);
+    float _39 = (1.0 - _38);
+    return _39;
 }
 
 vec3 Grained(vec3 color) {
