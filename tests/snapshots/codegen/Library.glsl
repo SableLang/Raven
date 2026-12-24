@@ -34220,7 +34220,7 @@ int BinOf(float luminance) {
     position = _20;
     float _22 = position;
     int _23 = BinCount();
-    int _25 = (_23 - 2);
+    int _25 = (_23 - 1);
     float _26 = float(_25);
     float _27 = (_22 * _26);
     int _28 = int(_27);
@@ -34414,7 +34414,7 @@ float BinLuminance(int bin) {
     float _6 = float(_5);
     float _8 = (_6 + 0.5);
     int _9 = BinCount();
-    int _11 = (_9 - 2);
+    int _11 = (_9 - 1);
     float _12 = float(_11);
     float _13 = (_8 / _12);
     position = _13;
