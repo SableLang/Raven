@@ -50,3 +50,53 @@ fn theLastFittedCascadeFadesOut() throws {
         expect((lit - ((F32(i) * 0.1 - 0.8) / 0.2).clamped(to: 0...1)).abs() < 0.001, "\(found)")
     }
 }
+
+/// How lit the points `at(i)` of a surface with the normal up are by a lamp,
+/// whose tiles are the functions `tile` gives and whose map is `seen`.
+fn lamplit(_ members: String, kind: String, count: Int) throws -> F32[] {
+    let shader = "shader S : PunctualShadowAtlas {\n    var results: RWBuffer<float>\n\n    [ComputeShader(1)]\n    func Main([Semantic(\"SV_DispatchThreadID\")] id: uint3) {\n        var light: PunctualLight\n        light.position = Lamp()\n        light.kind = LightKind.\(kind)\n        light.shadowIndex = 0f\n        val at = At(int(id.x))\n        results[int(id.x)] = Visibility(light, at, float3(0f, 1f, 0f), normalize(Lamp() - at).y)\n    }\n}\n"
+    return try ran(["Core", "Geometry", "Shading", "PunctualShadows"], shader, results: count, threads: count, stubs: [
+        ("    /// How much of the light reaches the surface.\n", "\(members)\n\n    /// How much of the light reaches the surface.\n"),
+        ("val tile = tiles[index]", "val tile = PunctualShadowTile(Tile(index), float2(1f), float2(0f))"),
+        ("tiles.Length", "6"),
+        ("[PerFrame] var constantBias", "const val constantBias"),
+        ("[PerFrame] var slopeBias", "const val slopeBias"),
+        ("atlasTexelSize.x *", "(1f / 512f) *"),
+        ("atlasTexelSize * 1.5f", "float2(1.5f / 512f)"),
+        ("Lighting.ShadowPcf3x3(atlas, atlasSampler, tap, ndc.z, atlasTexelSize)", "Seen(tap, ndc.z)"),
+    ])
+}
+
+/// #454: a caster 0.2 m over a floor is in its light 2, 4 and 8 m from a lamp
+/// that looks along x, and the floor alone is not in its own.
+@test(arguments: [(F32(0), F32(1)), (0.2, 0)])
+fn aCasterNearTheFloorShadowsIt(_ height: F32, _ expected: F32) throws {
+    let found = try lamplit("""
+        func Lamp(): float3 => float3(0f, 0f, 0f)
+
+        func Height(x: float): float => x * 0.8f
+
+        // Three distances, and 16 points within some texels at each.
+        func Along(i: int): float => exp2(float(i / 16) + 1f)
+
+        func At(i: int): float3 => float3(Along(i) + float(i % 16) * 0.0037f, -Height(Along(i)), float(i % 5) * 0.0123f)
+
+        func Tile(index: int): mat4 => mat4(float4(0f, 0f, 0f, 1f), float4(0f, 1f, 0f, 0f), float4(1f, 0f, 0f, 0f), float4(0f, 0f, 0.05f, 0f))
+
+        // The floor of each distance is another one. Which it is follows from the depth.
+        func Seen(uv: float2, depth: float): float {
+            val floorAt = Height(exp2(floor(log2(0.05f / depth) + 0.5f))) - \(height)f
+            var lit = 0f
+            for (i in 0 .. 8) {
+                val texel = (floor(uv * 512f + float2(float(i % 3 - 1), float(i / 3 - 1))) + 0.5f) / 512f
+                val distance = floorAt / -Transform.UvToNdc(texel).y
+                lit += depth >= 0.05f / distance ? 1f / 9f : 0f
+            }
+
+            return lit
+        }
+    """, kind: "Spot", count: 48)
+    for lit in found {
+        expect((lit - expected).abs() < 0.001, "\(found)")
+    }
+}
