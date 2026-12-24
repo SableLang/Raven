@@ -73,4 +73,33 @@ struct Fullscreen {
 
     /// Rec.709 luminance, as `ColorSpaces.Luminance` has it.
     static func Luminance(color: float3): float => ColorSpaces.Luminance(color)
+
+    /// What is above a luminance in the part of a picture that a texel of a quarter of its size stands for,
+    /// and nothing else.
+    ///
+    /// Four taps, each the mean of two by two of the sixteen pixels: a single one would see only the four in
+    /// the middle, and a small highlight would come and go as it moves. Each has the threshold on its own, or
+    /// a highlight would be thinned out before it is judged, and the weight of `KarisWeight`.
+    static func Highlights(source: Texture2D, sourceSampler: Sampler, uv: float2, threshold: float): float3 {
+        val size = source.GetDimensions(0)
+        val texel = 1f / float2(float(size.x), float(size.y))
+        var sum = float3(0f)
+        var weight = 0f
+
+        for (i in 0 .. 3) {
+            val corner = float2(i == 1 || i == 3 ? 1f : -1f, i >= 2 ? 1f : -1f)
+            val kept = Above(Finite(source.SampleLevel(sourceSampler, uv + corner * texel, 0f).rgb), threshold)
+
+            sum += kept * KarisWeight(kept)
+            weight += KarisWeight(kept)
+        }
+
+        return sum / weight
+    }
+
+    /// A colour less what of it is under a luminance: a hard knee, with nothing left of what is all under it.
+    static func Above(color: float3, threshold: float): float3 {
+        val luminance = Luminance(color)
+        return luminance <= threshold ? float3(0f) : color * ((luminance - threshold) / max(luminance, Const.Epsilon))
+    }
 }
