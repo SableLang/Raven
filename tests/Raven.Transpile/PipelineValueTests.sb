@@ -399,3 +399,50 @@ fn aCutoutReadsTheChannelWithTheCoverage(_ pass: String) throws {
         assertEqual(found, [wanted])
     }
 }
+
+/// #438: `ambientIntensity` scales the environment, and a field that holds the
+/// light of a scene comes through as it is, as in a split frame.
+@test
+fn theIntensityIsTheEnvironmentsAlone() throws {
+    let main = """
+            override func SampleIrradiance(position: float3, n: float3, v: float3): IrradianceSample {
+                var sample: IrradianceSample
+                sample.irradiance = float3(3f)
+                sample.coverage = 1f
+                return sample
+            }
+
+            [ComputeShader(1)]
+            func Main() {
+                var d: MaterialData
+                MaterialDefaults.Reset(d)
+                d.diffuseColor = float3(0.5f)
+                d.f0 = float3(0f)
+                d.perceptualRoughness = 0f
+                var p: ShadingPoint
+                p.positionWS = float3(0f)
+                p.positionVS = float3(0f)
+                p.objectIndex = -1
+                val up = float3(0f, 0f, 1f)
+                results[0] = Ambient(d, p, up, up).x
+                d.diffuseColor = float3(0f)
+                d.f0 = float3(1f)
+                results[1] = Ambient(d, p, up, up).x
+                results[2] = AmbientSpecular(d, p, up, up).x
+            }
+        """
+    var found: F32[][] = []
+    for intensity in ["1f", "2f"] {
+        found.append(try shaded(main, results: 3, permutations: ["UseIrradianceField=true"], stubs: [
+            ("    [PerFrame] var ambientIntensity: float = 1f", "    const val ambientIntensity = \(intensity)"),
+            ("[PerFrame] var ambientSpecularScale: float = 1f", "const val ambientSpecularScale = 1f"),
+            ("[PerFrame] var environmentMipCount: float = 7f", "const val environmentMipCount = 7f"),
+            ("environment.SampleLevel(environmentSampler, reflected, lod).rgb", "float3(1f)"),
+        ]))
+    }
+
+    let (one, two) = (found[0], found[1])
+    // What a split frame makes of the field: the albedo times the plane.
+    expect(one[0] > 1.4 && one[0] < 1.6 && (two[0] - one[0]).abs() < 0.1, "\(found)")
+    expect(one[1] > 0.9 && (two[1] - 2 * one[1]).abs() < 0.001 && (two[2] - 2 * one[2]).abs() < 0.001, "\(found)")
+}

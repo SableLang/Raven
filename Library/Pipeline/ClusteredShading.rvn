@@ -336,6 +336,11 @@ shader ClusteredShading {
 
     [PerFrame] var environmentMipCount: float = 7f
 
+    /// What the environment is scaled by, its reflections and its irradiance.
+    ///
+    /// **Nothing else is.** An irradiance field and a reflection probe hold light that was gathered in a scene
+    /// already lit by the scaled environment, and would have it twice. `AmbientCombine` reads the value by
+    /// the same rule, and a host that gives `ReflectionTrace` a sky multiplies it into the colour.
     [PerFrame] var ambientIntensity: float = 1f
 
 
@@ -788,7 +793,7 @@ shader ClusteredShading {
             val dfg = Ibl.EnvironmentDfg(NdotV, d.perceptualRoughness)
             val lod = Ibl.SpecularLod(d.perceptualRoughness, environmentMipCount)
 
-            var prefiltered = environment.SampleLevel(environmentSampler, reflected, lod).rgb
+            var prefiltered = environment.SampleLevel(environmentSampler, reflected, lod).rgb * ambientIntensity
 
             // `ProbeWeight()` rather than the block's field, which is master's: a clustered frame binds
             // no per-draw set, so the weight comes from the object record where there is one.
@@ -800,7 +805,7 @@ shader ClusteredShading {
 
             // `incoming` rather than a local named `irradiance`, which is what this was: the compose slot
             // below is called `irradiance` and a local of the same name shadows it.
-            incoming = Ibl.IrradianceSh9(n, environmentSh)
+            incoming = Ibl.IrradianceSh9(n, environmentSh) * ambientIntensity
         }
 
         if (UseIrradianceField) {
@@ -822,7 +827,7 @@ shader ClusteredShading {
         }
 
         val diffuse = Ibl.Diffuse(incoming, d.diffuseColor, d.occlusion)
-        return (specular + diffuse) * ambientIntensity
+        return specular + diffuse
     }
 
 
@@ -855,7 +860,7 @@ shader ClusteredShading {
             val dfg = Ibl.EnvironmentDfg(NdotV, d.perceptualRoughness)
             val lod = Ibl.SpecularLod(d.perceptualRoughness, environmentMipCount)
 
-            var prefiltered = environment.SampleLevel(environmentSampler, reflected, lod).rgb
+            var prefiltered = environment.SampleLevel(environmentSampler, reflected, lod).rgb * ambientIntensity
 
             if (UseReflectionProbe) {
                 prefiltered = lerp(prefiltered, Probe(p, d.perceptualRoughness, reflected), saturate(ProbeWeight(p)))
@@ -864,7 +869,7 @@ shader ClusteredShading {
             specular = Ibl.Specular(prefiltered, d.f0, dfg, d.occlusion)
         }
 
-        return specular * ambientIntensity * ambientSpecularScale
+        return specular * ambientSpecularScale
     }
 
 
