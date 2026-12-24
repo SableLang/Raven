@@ -146,3 +146,26 @@ fn aBuriedProbeKeepsItsHistory(_ history: String, _ expected: F32[]) throws {
     ])
     assertEqual(found, expected)
 }
+
+/// #490: a ray that comes towards the camera and passes 1.5 m behind an object
+/// 6 m from it does not hit it, with a thickness of 1 m. One that goes through
+/// the object does.
+@test(arguments: ["ScreenProbes/ScreenProbeTrace.rvn", "Reflections"])
+fn aRayTowardsTheCameraPassesBehindAnObject(_ file: String) throws {
+    let reflections = file == "Reflections"
+    let landed = reflections ? "ScreenColour(origin, direction).a > 0f" : "ScreenMarch(origin, direction).x >= 0"
+    let shader = "shader S : \(reflections ? "ReflectionTrace" : "ScreenProbeTrace") {\n    var results: RWBuffer<float>\n\n    [ComputeShader(1)]\n    func Main([Semantic(\"SV_DispatchThreadID\")] id: uint3) {\n        val origin = float3(id.x == 0u ? -3f : -0.5f, 0f, -10f)\n        val direction = id.x == 0u ? float3(0.8660254f, 0f, 0.5f) : float3(0.3f, 0f, 0.9539392f)\n        results[int(id.x)] = \(landed) ? 1f : 0f\n    }\n}\n"
+    let found = try ran(["Core", "Geometry", "DistanceFields", "IrradianceFields/IrradianceField.rvn", "Shading", "SurfaceCache/SurfaceCache.rvn", "ScreenProbes/ScreenProbeAtlas.rvn", file], shader, results: 2, threads: 2, stubs: [
+        ("viewProjection * ", "mat4(float4(1f, 0f, 0f, 0f), float4(0f, 1f, 0f, 0f), float4(0f, 0f, 0f, -1f), float4(0f, 0f, 0.1f, 0f)) * "),
+        ("depthBuffer.Load(int3(px, py, 0)).r", "(float(px) < 120f ? 0.1f / 6f : 0f)"),
+        ("sceneColor.Load(int3(px, py, 0)).rgb", "float3(1f)"),
+        ("screenViewport.x", "200f"),
+        ("screenViewport.y", "200f"),
+        ("    var screenSteps: int = 0", "    const val screenSteps: int = 32"),
+        ("    var screenLinearThickness: float = 0f", "    const val screenLinearThickness: float = 1f"),
+        ("    var screenThickness", "    const val screenThickness"),
+        ("    var maxDistance", "    const val maxDistance"),
+        ("    var pyramidLevels", "    const val pyramidLevels"),
+    ])
+    assertEqual(found, [0, 1])
+}

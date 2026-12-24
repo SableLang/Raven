@@ -483,7 +483,13 @@ shader ReflectionTrace {
     /// reflection.
     func ScreenColour(origin: float3, direction: float3): float4 {
         val fromClip = viewProjection * float4(origin, 1f)
-        val toClip = viewProjection * float4(origin + direction * maxDistance, 1f)
+        val far = viewProjection * float4(origin + direction * maxDistance, 1f)
+
+        // Only as far as the camera sees. A `w` behind it projects to nothing, and most of the rays that
+        // come towards the camera would end there.
+        val cut = Transform.NearCut(fromClip, far)
+        val toClip = lerp(fromClip, far, cut)
+        val reach = maxDistance * cut
 
         if (pyramidLevels > 0 && fromClip.w > Const.Epsilon && toClip.w > Const.Epsilon) {
             val landed = PyramidMarch(fromClip, toClip)
@@ -498,7 +504,7 @@ shader ReflectionTrace {
         val slope = ShellSlope(fromClip, toClip)
         val inverseFrom = 1f / max(fromClip.w, Const.Epsilon)
         val shellA = fromClip.z * inverseFrom - slope * inverseFrom
-        val step = maxDistance / float(screenSteps)
+        val step = reach / float(screenSteps)
 
         // The pixel the ray starts in and the depth it starts at — the sampled half of the guard
         // `PyramidMarch` states. Sampling at step midpoints keeps a sample off the origin *point*,

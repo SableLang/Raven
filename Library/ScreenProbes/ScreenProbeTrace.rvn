@@ -4,6 +4,7 @@
 package Vixen.Shaders.ScreenProbes
 
 import Vixen.Shaders.Core
+import Vixen.Shaders.Geometry
 import Vixen.Shaders.DistanceFields
 import Vixen.Shaders.IrradianceFields
 import Vixen.Shaders.SurfaceCache
@@ -390,7 +391,13 @@ shader ScreenProbeTrace {
     /// `ReflectionTrace.ScreenColour` has always given — one march, two questions.
     func ScreenMarch(origin: float3, direction: float3): int2 {
         val fromClip = viewProjection * float4(origin, 1f)
-        val toClip = viewProjection * float4(origin + direction * maxDistance, 1f)
+        val far = viewProjection * float4(origin + direction * maxDistance, 1f)
+
+        // Only as far as the camera sees. A `w` behind it projects to nothing, and most of the rays that
+        // come towards the camera would end there.
+        val cut = Transform.NearCut(fromClip, far)
+        val toClip = lerp(fromClip, far, cut)
+        val reach = maxDistance * cut
 
         if (pyramidLevels > 0 && fromClip.w > Const.Epsilon && toClip.w > Const.Epsilon) {
             return PyramidMarch(fromClip, toClip)
@@ -399,7 +406,7 @@ shader ScreenProbeTrace {
         val slope = ShellSlope(fromClip, toClip)
         val inverseFrom = 1f / max(fromClip.w, Const.Epsilon)
         val shellA = fromClip.z * inverseFrom - slope * inverseFrom
-        val step = maxDistance / float(screenSteps)
+        val step = reach / float(screenSteps)
 
         // The pixel the ray starts in and the depth it starts at — the sampled half of the guard
         // `PyramidMarch` states. Sampling at step midpoints keeps a sample off the origin *point*,
