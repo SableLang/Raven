@@ -134,3 +134,29 @@ fn aPixelReadsTheFroxelsOnItsRay() throws {
         """, results: 3, uses: ["Shading", "PostFx/FroxelGrid.rvn"])
     expect(found[0].abs() < 0.0001 && found[1].abs() < 0.0001 && found[2] > 0.7, "\(found)")
 }
+
+/// #407: uniform fog is as thick as it should be at any depth, read from a
+/// volume that holds the sum up to the end of each slice.
+@test
+fn theVolumeIsReadWhereItsSumsAre() throws {
+    let depths = [F32(0.51), 5, 20, 40, 60, 64, 500]
+    let found = try effect("Fog", """
+                val index = int(id.x)
+                val depth = index == 0 ? 0.51f : index == 1 ? 5f : index == 2 ? 20f : index == 3 ? 40f : index == 4 ? 60f : index == 5 ? 64f : 500f
+                val slice = SliceAt(depth)
+                // Between the two texels, as the sampler does it.
+                val at = LayerOf(slice) * 64f - 0.5f
+                val first = min(int(floor(at)), 62)
+                val before = exp(-0.02f * (FroxelGrid.SliceDepth(first + 1, 64, 0.5f, 64f) - 0.5f))
+                val after = exp(-0.02f * (FroxelGrid.SliceDepth(first + 2, 64, 0.5f, 64f) - 0.5f))
+                results[index] = 1f - lerp(1f, lerp(before, after, at - float(first)), saturate(slice))
+        """, results: 7, threads: 7, uses: ["Shading", "PostFx/FroxelGrid.rvn"], stubs: [
+        ("    var volumeNear: float", "    const val volumeNear: float"),
+        ("    var volumeFar: float", "    const val volumeFar: float"),
+        ("    var volumeSlices: float", "    const val volumeSlices: float"),
+    ])
+    for (at, depth) in depths.enumerated() {
+        let exact = 1 - F32.exp(-0.02 * (depth.min(64) - 0.5))
+        expect((found[at] - exact).abs() < 0.0005, "at \(depth): \(found[at]), not \(exact)")
+    }
+}

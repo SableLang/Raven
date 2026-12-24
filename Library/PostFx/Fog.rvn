@@ -182,13 +182,11 @@ shader Fog {
     func Composite(color: float3, uv: float2, deviceDepth: float, world: float3, distance: float): float3 {
         val viewDepth = Transform.LinearizeReverseZ(deviceDepth, cameraNear, cameraFar)
 
-        // The grid's own Z distribution, inverted. Clamped to the last slice rather than left to run
-        // off the end: a pixel beyond the volume reads the far face, which holds exactly what the
-        // whole volume did to a ray that crossed all of it — which is the right answer to hand the
-        // fallback below.
-        val slice = clamp(FroxelGrid.SliceOf(viewDepth, int(volumeSlices), volumeNear, volumeFar), 0f, volumeSlices - 0.5f)
+        val slice = SliceAt(viewDepth)
+        val texel = fogVolume.SampleLevel(linearSampler, float3(GridUv(uv), LayerOf(slice)), 0f)
 
-        val volume = fogVolume.SampleLevel(linearSampler, float3(GridUv(uv), slice / volumeSlices), 0f)
+        // In front of the first slice's end there is less of it, down to nothing at the volume's near plane.
+        val volume = lerp(float4(0f, 0f, 0f, 1f), texel, saturate(slice))
         val marched = color * volume.a + volume.rgb
 
         // What is left of the ray once the volume has had it.
@@ -200,6 +198,22 @@ shader Fog {
 
         return Analytic(marched, world, beyond)
     }
+
+    /// How many slices lie in front of a view depth.
+    ///
+    /// The grid's own Z distribution, inverted. Clamped to the last slice's end rather than left to run
+    /// off it: a pixel beyond the volume reads the far face, which holds exactly what the whole volume did
+    /// to a ray that crossed all of it — which is the right answer to hand the analytic half.
+    func SliceAt(viewDepth: float): float {
+        return clamp(FroxelGrid.SliceOf(viewDepth, int(volumeSlices), volumeNear, volumeFar), 0f, volumeSlices)
+    }
+
+    /// Where the volume holds the fog in front of the end of that many slices, from 0 to 1.
+    ///
+    /// ⚠ A texel of the *integrated* volume is the sum up to the far edge of its slice, though its centre is
+    /// at the middle. So the sum of `k` slices is at `k - 0.5`. The scattering volume, whose texels are of
+    /// the middle, is read without that.
+    func LayerOf(slice: float): float => max(slice - 0.5f, 0.5f) / volumeSlices
 
     /// Where a place on the screen is in the grid.
     ///
