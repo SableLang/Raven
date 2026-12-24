@@ -29,7 +29,7 @@ shader VirtualShadowMark {
     /// The frame's depth, as the camera left it.
     var sceneDepth: Texture2D
 
-    /// One record per map, clipmap levels first.
+    /// One record per level of the clipmap.
     var levels: Buffer<VirtualShadowLevel>
 
     /// One bit per virtual page. Cleared by the host each frame.
@@ -46,9 +46,7 @@ shader VirtualShadowMark {
     /// The screen, in pixels.
     var screen: int2
 
-    /// How many maps `levels` holds, and how many of them are the directional clipmap's.
-    var levelCount: int
-
+    /// How many levels the clipmap has.
     var clipmapLevels: int
 
     /// How many world units one texel of clipmap level zero covers.
@@ -109,11 +107,6 @@ shader VirtualShadowMark {
             val world = Transform.UvDepthToWorld(inverseViewProjection, uv, depth)
             val texel = Vsm.WorldTexelSize(length(world - viewPosition), screenHeightScale, screen.y)
 
-            // Source zero is the clipmap, whose one level this pixel's own footprint chooses; the rest
-            // are the spots, because a pixel may be inside more than one of them and a spot has no
-            // level to choose. One loop rather than a call and a loop, because the accumulator below
-            // has to be a local of this function — see the remarks on `Bit`.
-            //
             // ⚠ **One level and not also `index + 1`, which is a deliberate refusal and not an
             // oversight.** `VirtualShadowLookup.Sample` falls back to the next level out when the page
             // it wanted is absent, so marking the coarser page here would make that fallback always
@@ -125,40 +118,30 @@ shader VirtualShadowMark {
             // a frame away from the fine pages that the fallback exists to cover for. The misses are
             // budget-starvation, not marking: `pagesPerFrame` from 16 to 64 takes the same 69% to 83%.
             // See the fallback in `VirtualShadows.rvn` for the whole measurement.
-            for (source in 0 .. Vsm.MaxLevels) {
-                var index = -1
-
-                if (source == 0) {
-                    if (clipmapLevels > 0) {
-                        index = Vsm.LevelFor(texel, firstTexel, clipmapLevels)
-                    }
-                } else {
-                    index = clipmapLevels + source - 1
-
-                    if (index >= levelCount) {
-                        break
-                    }
-                }
-
-                val bit = Bit(index, world)
-
-                if (bit >= 0) {
-                    // A new word ends the run and starts another. The words are rows of a level's page
-                    // grid, so a block that stays on one surface never leaves its word and a block that
-                    // crosses to another writes the first one out — never more atomics than the one per
-                    // page per pixel marking paid unconditionally before, and usually one for sixteen.
-                    if (bit / 32 != word) {
-                        if (word >= 0) {
-                            val ended = atomicOr(marks[word], mask)
-                        }
-
-                        word = bit / 32
-                        mask = 0u
-                    }
-
-                    mask = mask | (1u << (bit % 32))
-                }
+            if (clipmapLevels <= 0) {
+                continue
             }
+
+            val bit = Bit(Vsm.LevelFor(texel, firstTexel, clipmapLevels), world)
+
+            if (bit < 0) {
+                continue
+            }
+
+            // A new word ends the run and starts another. The words are rows of a level's page
+            // grid, so a block that stays on one surface never leaves its word and a block that
+            // crosses to another writes the first one out — never more atomics than the one per
+            // page per pixel marking paid unconditionally before, and usually one for sixteen.
+            if (bit / 32 != word) {
+                if (word >= 0) {
+                    val ended = atomicOr(marks[word], mask)
+                }
+
+                word = bit / 32
+                mask = 0u
+            }
+
+            mask = mask | (1u << (bit % 32))
         }
 
         // A million pixels asking for the same page is still one bit that changes nothing — what this
