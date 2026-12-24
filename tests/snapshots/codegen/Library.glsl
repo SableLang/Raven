@@ -41216,15 +41216,27 @@ float HeightDensity(float height);
 float HenyeyGreenstein(float cosine, float g);
 
 float InverseLerp(float a, float b, float value) {
-    float _0 = value;
+    float width;
+
+    float _0 = b;
     float _1 = a;
     float _2 = (_0 - _1);
-    float _3 = b;
-    float _4 = a;
-    float _5 = (_3 - _4);
-    float _7 = max(_5, 0.0001);
-    float _8 = (_2 / _7);
-    return _8;
+    width = _2;
+    float _3 = width;
+    bool _5 = (_3 == 0.0);
+    if (_5) {
+        float _6 = value;
+        float _7 = a;
+        bool _8 = (_6 < _7);
+        float _11 = _8 ? 0.0 : 1.0;
+        return _11;
+    }
+    float _12 = value;
+    float _13 = a;
+    float _14 = (_12 - _13);
+    float _15 = width;
+    float _16 = (_14 / _15);
+    return _16;
 }
 
 vec3 SafeNormalize(vec3 v) {
