@@ -13,11 +13,10 @@ import Vixen.Shaders.Shading
 // patch — scaled and placed by a per-node record, so a terrain is one draw call however many patches
 // it takes. What distinguishes the patches is `TerrainNode`, addressed by `SV_InstanceID`.
 //
-// The morph is the whole reason there are no skirts. A patch degenerates onto its parent's grid as
-// the camera pulls back, and is *fully* degenerate by the distance at which the parent takes over —
-// so a boundary between two levels has no gap to hide. The arithmetic is `TerrainLodTree.MorphIndex`
-// in `Vixen.Terrain`, and `TerrainShaderParityTests` holds this against it, because a shader cannot
-// be asked whether two patches agree and a function can.
+// The morph is the whole reason there are no skirts. Each vertex slides onto the parent's grid with its
+// own distance from the camera, and is there by the distance at which the parent takes over. So where
+// two patches meet, both work out the same place for the vertices of their edge: those of one level
+// have the same distance and range, and those of a finer level are all on the coarser one's grid.
 //
 // **Four shaders share one base.** `TerrainBase` owns the geometry and the splat — the bindings,
 // the streams and every function — and declares no entry point, which is `ClusteredShading`'s
@@ -37,8 +36,12 @@ struct TerrainNode {
     /// How many samples one step of the grid patch spans. `quads / gridQuads`.
     var step: float
 
-    /// How far the patch has morphed towards its parent's grid, 0…1.
-    var morph: float
+    /// How far from the camera a vertex begins to move onto the parent's grid, in metres.
+    ///
+    /// ⚠ **Beyond every edge that a patch of this level has with a finer one**, or the vertices of the two
+    /// are not at the same places there. With `morphEnd` it is the level's own: two patches of one level
+    /// have the same pair, or their common edge opens.
+    var morphStart: float
 
     /// Which mip level of the atlas this patch reads.
     ///
@@ -48,13 +51,9 @@ struct TerrainNode {
     /// the day somebody changed the tile size.
     var level: float
 
-    /// Declared rather than left to the compiler, so the record is twenty-four bytes on both sides.
-    ///
-    /// ⚠ **Five floats is twenty bytes in C# and twenty-four here**, because a struct aligns to its
-    /// widest member — the `float2`'s eight — and its size rounds up to a multiple of that. A host
-    /// writing a twenty-byte stride into this array does not fail; it draws patch one out of the
-    /// middle of patch zero.
-    var padding0: float
+    /// How far from the camera a vertex is on the parent's grid: no farther than where the parent takes
+    /// over. Not above `morphStart` for a level that has no parent, which never morphs.
+    var morphEnd: float
 }
 
 /// The split pass's four answers, in attachment order — `ForwardTargets`' arrangement.
@@ -122,6 +121,11 @@ shader TerrainBase {
     /// How far apart two samples are, in metres.
     var metresPerQuad: float
 
+    /// Where the camera is, in the terrain's own space, which is that of `positionWS`: what a vertex
+    /// morphs by. The camera's in every pass, that of a shadow too, or the ground's shadow is another
+    /// surface's.
+    var eyePosition: float3
+
     /// The layer weights, four to a texture.
     var weightMaps: Texture2D[]
     var weightSampler: Sampler
@@ -176,15 +180,8 @@ shader TerrainBase {
         val gridX = vertex % side
         val gridZ = vertex / side
 
-        // The morph. An odd index slides back onto its even neighbour, so at morph 1 the patch has
-        // exactly half its resolution — which is its parent's, which is why the boundary between the
-        // two has nothing to leak through. `MorphIndex` in `TerrainLodTree` is the same expression.
-        val morphed = float2(
-            float(gridX) - float(gridX % 2) * node.morph,
-            float(gridZ) - float(gridZ % 2) * node.morph
-        )
-
-        val sample = node.origin + morphed * node.step
+        val placed = Placed(node, gridX, gridZ)
+        val sample = placed.xy
         sampleCoord = sample
 
         val height = Height(sample, node.level)
@@ -197,6 +194,33 @@ shader TerrainBase {
         normalWS = Normal(sample, node.step, node.level)
 
         return Transform.ObjectToClip(viewProjection, positionWS)
+    }
+
+    /// The sample coordinate of a patch's vertex, and in `z` how far it has morphed, 0…1.
+    ///
+    /// An odd index slides back onto its even neighbour, so at morph 1 the patch has exactly half its
+    /// resolution, which is its parent's.
+    func Placed(node: TerrainNode, gridX: int, gridZ: int): float3 {
+        val flat = node.origin + float2(float(gridX), float(gridZ)) * node.step
+        val morph = Morph(node, flat)
+        val sample = flat - float2(float(gridX % 2), float(gridZ % 2)) * (morph * node.step)
+
+        return float3(sample.x, sample.y, morph)
+    }
+
+    /// How far a vertex has morphed towards its parent's grid, from where it is on its own.
+    ///
+    /// By the height of the finest level, so that patches of two levels have one distance for a vertex.
+    func Morph(node: TerrainNode, sample: float2): float {
+        val range = node.morphEnd - node.morphStart
+
+        if (range <= 0f) {
+            return 0f
+        }
+
+        val here = float3(sample.x * metresPerQuad, Height(sample, 0f), sample.y * metresPerQuad)
+
+        return saturate((distance(here, eyePosition) - node.morphStart) / range)
     }
 
     /// Where a sample coordinate lands in the atlas. `TerrainAtlas.UvOf`, transliterated.
@@ -473,7 +497,7 @@ shader TerrainVelocity : TerrainBase {
     /// so the two matrices here compare positions on the same terms `MotionVectors.rvn`'s pair do.
     ///
     /// ⚠ **The morph is this frame's under both matrices.** Reprojecting with last frame's morph
-    /// would need last frame's node records; the error accepted instead is the morph's own movement
+    /// would need last frame's camera and node records; the error accepted instead is the morph's own movement
     /// between two frames, which is a fraction of a patch texel per frame by construction — the
     /// morph band is metres wide and the camera crosses it over many frames. TAA's variance clip
     /// absorbs sub-texel disagreement; a second record upload would not earn its bytes.

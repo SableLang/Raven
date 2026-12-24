@@ -1,0 +1,45 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module TerrainValueTests
+
+// What the shaders of Library/Terrain work out. The number is the issue's
+// (github.com/SableLang/Raven).
+
+import LibraryValues
+import Sable.Testing
+
+/// What a compute shader derived from `base` leaves in its results. `body` is
+/// of its `Main`, where `id.x` is the thread's.
+fn ground(_ base: String, _ body: String, results count: Int, threads: Int = 1, permutations: String[] = [], stubs: (String, String)[] = []) throws -> F32[] {
+    let shader = "shader S : \(base) {\n    var results: RWBuffer<float>\n\n    [ComputeShader(1)]\n    func Main([Semantic(\"SV_DispatchThreadID\")] id: uint3) {\n\(body)\n    }\n}\n"
+    // A compute stage has no streams.
+    var all = [("    stream var positionWS", "    groupshared var positionWS"), ("    stream var normalWS", "    groupshared var normalWS"), ("    stream var sampleCoord", "    groupshared var sampleCoord")]
+    all.append(contentsOf: stubs)
+    return try ran(["Core", "Geometry", "Shading", "Terrain"], shader, results: count, threads: threads, permutations: permutations, stubs: all)
+}
+
+/// #474: along the edge of two patches both have the same vertices, for two of
+/// one level and for a finer one beside a coarser one. The camera is at x = -1.
+@test
+fn twoPatchesShareTheVerticesOfTheirEdge() throws {
+    let found = try ground("TerrainBase", """
+            val z = int(id.x)
+            val here = Placed(TerrainNode(float2(32f, 0f), 1f, 38.4f, 0f, 64f), 32, z)
+            val beside = Placed(TerrainNode(float2(32f, 32f), 1f, 38.4f, 0f, 64f), z, 0)
+            val above = Placed(TerrainNode(float2(32f, 0f), 1f, 38.4f, 0f, 64f), z, 32)
+            val coarse = Placed(TerrainNode(float2(64f, 0f), 2f, 102.4f, 1f, 128f), 0, z / 2)
+            results[z * 6] = here.x
+            results[z * 6 + 1] = here.y
+            results[z * 6 + 2] = coarse.x
+            results[z * 6 + 3] = coarse.y
+            results[z * 6 + 4] = beside.x - above.x
+            results[z * 6 + 5] = above.z
+    """, results: 198, threads: 33, stubs: [("    var eyePosition: float3", "    const val metres = 1f"), ("eyePosition)", "float3(-1f, 0f, 0f))"), ("* metresPerQuad, Height(sample, 0f), sample.y * metresPerQuad)", ", sample.x * 0.1f, sample.y)")])
+    for z in 0...32 {
+        expect(found[z * 6] == found[z * 6 + 2] && found[z * 6 + 1] == found[z * 6 + 3], "\(z): \(found[z * 6 + 1]) against \(found[z * 6 + 3])")
+        assertEqual(found[z * 6 + 4], 0)
+    }
+
+    expect(found[5] > 0 && found[5] < 1 && found[197] == 1)
+}
