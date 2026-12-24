@@ -40554,6 +40554,7 @@ layout(set = 2, binding = 1) uniform texture2D source;
 layout(set = 2, binding = 2) uniform texture2D depthBuffer;
 layout(set = 2, binding = 3) uniform texture3D fogVolume;
 layout(set = 2, binding = 4) uniform sampler linearSampler;
+layout(set = 2, binding = 5) uniform sampler pointSampler;
 
 // Binding defaults are host-side data: a GLSL uniform cannot be initialized here.
 
@@ -41277,6 +41278,7 @@ layout(set = 2, binding = 1) uniform texture2D source;
 layout(set = 2, binding = 2) uniform texture2D depthBuffer;
 layout(set = 2, binding = 3) uniform texture3D fogVolume;
 layout(set = 2, binding = 4) uniform sampler linearSampler;
+layout(set = 2, binding = 5) uniform sampler pointSampler;
 
 // Binding defaults are host-side data: a GLSL uniform cannot be initialized here.
 
@@ -41427,7 +41429,7 @@ vec4 Fragment() {
     vec3 _0 = _4.xyz;
     color = _0;
     vec2 _8 = in_uv;
-    vec4 _9 = texture(sampler2D(depthBuffer, linearSampler), _8);
+    vec4 _9 = texture(sampler2D(depthBuffer, pointSampler), _8);
     float _5 = _9.x;
     deviceDepth = _5;
     float _10 = deviceDepth;
