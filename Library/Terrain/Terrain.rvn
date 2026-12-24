@@ -138,9 +138,7 @@ shader TerrainBase {
 
     /// Where the terrain has no surface at all, one texel per sample. Non-zero is a hole.
     ///
-    /// ⚠ **Sampled at level 0, and tested with `> 0.5` because the tap is filtered.** A hole's edge is a decision, not a gradient: a bilinear tap halfway between a hole
-    /// and its neighbour is 0.5 either way, and a threshold anywhere else makes the cave mouth one
-    /// texel wider on one side of the terrain than the other.
+    /// Read at level 0, at the samples themselves: see `Hole`.
     var holeMap: Texture2D
     var holeSampler: Sampler
 
@@ -387,12 +385,22 @@ shader TerrainBase {
 
     /// Whether the terrain has no surface at a sample coordinate.
     ///
-    /// ⚠ **`> 0.5` rather than `> 0`, because a hole's edge is a decision and not a gradient.** A
-    /// bilinear tap halfway between a hole and its neighbour is 0.5 either way; a threshold anywhere
-    /// else makes the cave mouth one texel wider on one side of the terrain than the other, which
-    /// reads as the hole being in slightly the wrong place rather than as a filtering choice.
+    /// ⚠ **A quad is missing when any of its four samples is a hole**, whole. That is the rule of the
+    /// collider and of `TerrainSurface`, so it is the one here and in `GrassScatter.rvn` too. A filtered
+    /// tap would leave ground between a hole and its neighbour that nothing can stand on. Each tap is at
+    /// the centre of a texel, where a filter has nothing to mix.
     func Hole(sample: float2): bool {
-        return holeMap.SampleLevel(holeSampler, AtlasUv(sample), 0f).r > 0.5f
+        val quad = clamp(floor(sample), float2(0f), atlasTiles * tileQuads - 1f)
+
+        for (i in 0 .. 3) {
+            val corner = quad + float2(float(i % 2), float(i / 2))
+
+            if (holeMap.SampleLevel(holeSampler, AtlasUv(corner), 0f).r > 0.5f) {
+                return true
+            }
+        }
+
+        return false
     }
 
     /// One layer's weight at a fragment, out of the weightmap that holds it.
