@@ -16,7 +16,9 @@ import Vixen.Shaders.Shading
 // The morph is the whole reason there are no skirts. Each vertex slides onto the parent's grid with its
 // own distance from the camera, and is there by the distance at which the parent takes over. So where
 // two patches meet, both work out the same place for the vertices of their edge: those of one level
-// have the same distance and range, and those of a finer level are all on the coarser one's grid.
+// have the same distance and range, and those of a finer level are all on the coarser one's grid. The
+// height morphs as well, from the mip of the patch's level to that of its parent's. The place alone
+// would not close the edge, as each mip has heights of its own.
 //
 // **Four shaders share one base.** `TerrainBase` owns the geometry and the splat — the bindings,
 // the streams and every function — and declares no entry point, which is `ClusteredShading`'s
@@ -184,14 +186,16 @@ shader TerrainBase {
         val sample = placed.xy
         sampleCoord = sample
 
-        val height = Height(sample, node.level)
+        val height = Ground(node, placed)
         positionWS = float3(sample.x * metresPerQuad, height, sample.y * metresPerQuad)
 
         // Central differences over the heightfield, at the patch's own step rather than at one
         // sample. A normal taken at full resolution on a coarse patch is the normal of geometry that
         // patch does not have, which reads as a coarse terrain lit like a fine one — and the seam
         // between two levels becomes visible in the lighting even though the positions agree.
-        normalWS = Normal(sample, node.step, node.level)
+        normalWS = Math.SafeNormalize(
+            lerp(Normal(sample, node.step, node.level), Normal(sample, node.step * 2f, node.level + 1f), placed.z)
+        )
 
         return Transform.ObjectToClip(viewProjection, positionWS)
     }
@@ -206,6 +210,12 @@ shader TerrainBase {
         val sample = flat - float2(float(gridX % 2), float(gridZ % 2)) * (morph * node.step)
 
         return float3(sample.x, sample.y, morph)
+    }
+
+    /// The height of a vertex that `Placed` has placed: of the patch's own level, of the parent's when it is
+    /// on the parent's grid, and in between on the way.
+    func Ground(node: TerrainNode, placed: float3): float {
+        return lerp(Height(placed.xy, node.level), Height(placed.xy, node.level + 1f), placed.z)
     }
 
     /// How far a vertex has morphed towards its parent's grid, from where it is on its own.
