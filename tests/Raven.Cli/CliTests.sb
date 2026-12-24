@@ -515,6 +515,7 @@ fn anOptionGivenOnceTakesEveryValueUpToTheNextOption() throws {
     let scratch = Scratch()
     assertEqual(scratch.invoke(["compile", lambert, scratch.at("after"), "-D", "A", "B"]), 0)
     expect(File.exists(scratch.at("after/Lambert.frag.glsl")))
+    scratch.errors = ""
     assertEqual(scratch.invoke(["compile", "-D", "A", "B", lambert, scratch.at("before")]), 2)
     expect(scratch.errors.hasPrefix("error: '<input>' is required"), scratch.errors)
     expect(!Directory.exists(scratch.at("before")))
@@ -828,5 +829,52 @@ fn aWarningCanFailTheCompilation() {
     expectContains(scratch.errors, "error: 1 warning, and --deny-warnings is given")
     expect(!Directory.exists(scratch.at("out")))
     assertEqual(scratch.invoke(["compile", input, scratch.at("out")]), 0)
+    scratch.remove()
+}
+
+/// #235: a define or a binding that nothing takes is a warning, with the name
+/// that was meant.
+@test
+fn aNameThatNothingTakesIsAWarning() {
+    let scratch = Scratch()
+    let input = scratch.write("a.rvn", """
+        package A
+
+        protocol IShade {
+            func Value(): float
+        }
+
+        shader Shade : IShade {
+            func Value(): float => 1f
+        }
+
+        shader Base {
+            [Permutation]
+            val On: bool = false
+
+            compose val inner: IShade = Shade
+
+            func G(): float => On ? inner.Value() : 0f
+        }
+
+        shader S : Base {
+            [FragmentShader]
+            func Fragment(): float4 => float4(G())
+        }
+
+        """)
+    fn said(_ options: String[]) -> String {
+        scratch.errors = ""
+        var line = ["compile", input, scratch.at("out")]
+        line.append(contentsOf: options)
+        assertEqual(scratch.invoke(line), options.contains("--deny-warnings") ? 1 : 0, scratch.errors)
+        return scratch.errors
+    }
+
+    assertEqual(said(["-D", "Onn=true", "Zebra"]), "warning: -D names 'Onn', which no shader here has a key for; did you mean 'On'?\nwarning: -D names 'Zebra', which no shader here has a key for\n")
+    assertEqual(said(["-D", "S.On=true"]), "warning: -D names 'S.On', which no shader here has a key for; did you mean 'Base.On'?\n")
+    assertEqual(said(["-C", "iner=Shade"]), "warning: -C names 'iner', which is no shader's slot here; did you mean 'inner'?\n")
+    assertEqual(said(["-D", "Base.On", "On=false", "-C", "Base.inner=Shade", "inner=Shade"]), "")
+    expectContains(said(["-D", "Onn", "--deny-warnings"]), "error: 1 warning, and --deny-warnings is given")
     scratch.remove()
 }

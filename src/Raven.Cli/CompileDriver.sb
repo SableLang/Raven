@@ -142,6 +142,16 @@ public enum CompileDriver {
             return .CompilationFailed
         }
 
+        let unused = CompileDriver.unusedNames(request, compilation, irModule)
+        for warning in unused {
+            errors.writeLine("warning: \(warning)")
+        }
+
+        if !unused.isEmpty && request.denyWarnings {
+            errors.writeLine("error: \(unused.count) warning\(unused.count == 1 ? "" : "s"), and --deny-warnings is given")
+            return .CompilationFailed
+        }
+
         // A library instead of a target, not as well as: it has no target and
         // no entry points, so the two are different jobs and would be sharing
         // one output path.
@@ -190,6 +200,87 @@ public enum CompileDriver {
         }
 
         return CompileDriver.write(request, backend, chosen, generated, compilation, permutations, &output, &errors)
+    }
+
+    // What to say of each define and binding that no shader takes. Of the
+    // command line only: a host may give one set to many shaders on purpose.
+    static fn unusedNames(_ request: CompileRequest, _ compilation: Compilation, _ irModule: IrModule) -> String[] {
+        var keys: String[] = []
+        for shader in irModule.shaders {
+            keys.append(contentsOf: shader.conditionDefines)
+            for key in [shader.permutations, shader.composedPermutations].joined() {
+                keys.append(key.name)
+                keys.append("\(key.shader).\(key.name)")
+            }
+
+            for parameter in shader.valueParameters {
+                keys.append(parameter.name)
+                keys.append("\(shader.name).\(parameter.name)")
+            }
+        }
+
+        var slots: String[] = []
+        for type in compilation.getAllTypes() {
+            for member in type.getMembers() {
+                if let slot = member as? FieldSymbol, slot.isCompose {
+                    slots.append(slot.name)
+                    slots.append("\(type.name).\(slot.name)")
+                }
+            }
+        }
+
+        var said: String[] = []
+        for (option, given, known, what) in [("-D", request.defines, keys, "no shader here has a key for"), ("-C", request.composes, slots, "is no shader's slot here")] {
+            for entry in given {
+                let name = entry.splitOnce("=").map({ "\($0.0.trimmed())" }) ?? "\(entry.trimmed())"
+                if known.contains(name) {
+                    continue
+                }
+
+                let near = CompileDriver.nearest(name, known).map({ "; did you mean '\($0)'?" }) ?? ""
+                said.append("\(option) names '\(name)', which \(what)\(near)")
+            }
+        }
+
+        return said
+    }
+
+    // The name most like one that is not among those known: the same member
+    // under another shader, or one at most two letters away.
+    static fn nearest(_ name: String, _ known: String[]) -> String? {
+        if let parts = name.splitLastOnce(".") {
+            if let owned = known.first(where: { $0.hasSuffix(".\(parts.1)") }) {
+                return owned
+            }
+        }
+
+        var best: String? = none
+        var least = 3
+        for candidate in known {
+            let distance = CompileDriver.distance(name.lowercased().utf8.toArray(), candidate.lowercased().utf8.toArray())
+            if distance < least && distance < name.count {
+                least = distance
+                best = candidate
+            }
+        }
+
+        return best
+    }
+
+    // How many letters have to be put in, left out or changed.
+    static fn distance(_ a: U8[], _ b: U8[]) -> Int {
+        var row = (0...b.count).map({ $0 })
+        for i in 0..<a.count {
+            var corner = row[0]
+            row[0] = i + 1
+            for j in 0..<b.count {
+                let changed = corner + (a[i] == b[j] ? 0 : 1)
+                corner = row[j + 1]
+                row[j + 1] = changed.min(row[j] + 1).min(corner + 1)
+            }
+        }
+
+        return row[b.count]
     }
 
     // Whether `--shader` names a shader, with its package or without.

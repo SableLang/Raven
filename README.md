@@ -61,7 +61,7 @@ created if it is missing.
 | Option | |
 |---|---|
 | `-t`, `--target <name>` | the backend: `glsl` (the default), `spirv`, `essl`, or `metal` |
-| `-D`, `--define <Name[=Value]>` | a `[Permutation]` key's value; a bare name means `true` |
+| `-D`, `--define <Name[=Value]>` | a `[Permutation]` key's value; a bare name means `true`, and `Shader.Name` is for the shader that declares it alone. A name that nothing has is a warning, as it is for `-C` |
 | `-C`, `--compose <slot=Shader>` | fill a `compose` slot; `Lit.diffuse=Lambert` names the shader too |
 | `-r`, `--reference <file.rvnlib>` | bind against a compiled library, linking in only what is reached |
 | `-s`, `--source <file.rvn>` | another source file of the same compilation |
