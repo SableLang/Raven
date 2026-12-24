@@ -29,6 +29,14 @@ Error. Syntax.
 
 Source nested deeper than the compiler reads. The rest of the file is skipped.
 
+## RVN1004: Chain of 'else if' too long
+
+Error. Syntax.
+
+> This chain of 'else if' is too long: each nests in the one before it, and {0} deep is as far as Raven reads; write a 'switch'. The rest of the file is skipped
+
+An `else if` nests in the one before it, so a chain of them is as deep as it is long. The rest of the file is skipped.
+
 ## RVN2001: Duplicate declaration
 
 Error. Declaration.
