@@ -586,8 +586,29 @@ An attribute of another name is ignored, with the warning `RVN2138`.
 - `ddx` and `ddy` need a fragment stage, however they are reached (`RVN3014`).
 - Nesting deeper than the parser reads is `RVN1003`, and the rest of the file is skipped.
 
-A `.rvnlib` carries no bindings, so a shader in one that has some cannot be inherited (`RVN5010`),
-and a function that takes the `Length` of a buffer parameter is not exported (`RVN5009`).
+## Libraries
+
+`--emit-library` writes the functions, structs and shaders of its inputs to one `.rvnlib`, checked and
+lowered, for any target. A compilation that names it with `--reference` links in what it reaches, without
+the source.
+
+A function in a library stands alone: it gets what it works on through its parameters. One that cannot is an
+**error, and no library is written**:
+
+| | |
+|---|---|
+| `RVN5001` | it reads a binding of its shader |
+| `RVN5007` | it reads or writes a stream |
+| `RVN5008` | it uses `groupshared` storage |
+| `RVN5009` | it takes the `Length` of a parameter, or does an atomic on one |
+
+So a package of effects, whose functions read their shader's uniforms, is compiled from source with
+`--source`; one of functions over values, such as `Library/Core`, can be a library.
+
+- An entry point is left out, which `RVN5002` says. The rest of its shader is not.
+- A `[Permutation]` key that a function reads has its value **when the library is built**; `RVN5006` warns of
+  it. `--define` in the compilation that references the library does not change it.
+- A shader that has bindings cannot be inherited from a library, as it carries none (`RVN5010`).
 
 ## What the language leaves out
 
