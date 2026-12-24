@@ -131,7 +131,8 @@ shader Tonemap {
     var shadowTint: float3 = float3(1f, 1f, 1f)
     var highlightTint: float3 = float3(1f, 1f, 1f)
 
-    /// Where split toning crosses over, -1 towards shadows and 1 towards highlights.
+    /// Where the split's middle is: 0 at middle grey, 1 two stops below it, for more of the highlights'
+    /// tint, and -1 two stops above.
     var splitBalance: float = 0f
 
     /// Whether the four-range CDL grade runs. Off, none of its constants are read.
@@ -303,17 +304,17 @@ shader Tonemap {
         val luma = ColorSpaces.Luminance(result)
         result = max(lerp(float3(luma), result, max(saturation, 0f)), float3(0f))
 
-        // Split toning: shadows and highlights tinted separately, blended by luminance. The
-        // smoothstep rather than a linear blend keeps mid-tones neutral, which is the whole point,
-        // and `splitBalance` moves where the crossover sits.
-        //
-        // Saturated, because the blend needs a 0..1 position and scene light has no upper bound —
-        // everything above nominal white is a highlight and there is nothing more to say about it.
-        val position = saturate(luma)
-        val pivot = saturate(0.5f - splitBalance * 0.5f)
-        val split = smoothstep(max(pivot - 0.3f, 0f), min(pivot + 0.3f, 1f), position)
+        return result * Split(ColorSpaces.Luminance(result))
+    }
 
-        return result * lerp(shadowTint, highlightTint, split)
+    /// The tint of a luminance: the shadows' below middle grey and the highlights' above it.
+    ///
+    /// Each fades to none towards the middle, over three stops, so mid-tones stay neutral, which is the
+    /// whole point. In stops, as this is scene light: middle grey is at 0.18, and there is no upper end.
+    func Split(luma: float): float3 {
+        val stops = log2(max(luma, 0.0000001f) / 0.18f) + splitBalance * 2f
+        val shadows = lerp(float3(1f), shadowTint, smoothstep(0f, 3f, -stops))
+        return shadows * lerp(float3(1f), highlightTint, smoothstep(0f, 3f, stops))
     }
 
     /// The four-range CDL grade, weighted by luminance.
