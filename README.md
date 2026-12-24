@@ -84,8 +84,9 @@ formats it writes. The exit code is 0 when everything was written, 1 when the
 shader has errors, and 2 when the command line, an input, a reference or the output path is wrong.
 
 The `essl` target (GLSL ES 3.00) and the `metal` target go through SPIRV-Cross's C library, loaded
-when one is used: `RAVEN_SPIRV_CROSS` names the file, and otherwise `libspirv-cross-c-shared` is
-looked up by the system loader. The other targets need nothing installed.
+when one is used: `RAVEN_SPIRV_CROSS` names the file, and where that is not set
+`libspirv-cross-c-shared` is looked up by the system loader, then in `/opt/homebrew/lib` and
+`/usr/local/lib`. The other targets need nothing installed.
 
 The names of the files do not say the target: `glsl` and `essl` both write `<Shader>.<stage>.glsl`, and an
 effect is `<Shader>.rvnfx` for every one. Give each target an output directory of its own.
