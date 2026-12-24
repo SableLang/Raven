@@ -34042,6 +34042,8 @@ float BinLuminance(int bin);
 void Reduce(ivec2 coord);
 float LogLuminance(vec3 color);
 void Adapt();
+bool Trusted(float stored);
+float Kept(float stored);
 void Ease(float scene);
 
 float Luminance(vec3 linear) {
@@ -34311,12 +34313,15 @@ void Resolve() {
     float _23 = total;
     bool _25 = (_23 <= 0.0);
     if (_25) {
+        float _28 = exposure[0];
+        float _29 = Kept(_28);
+        exposure[0] = _29;
         return;
     }
-    float _26 = total;
-    float _27 = Metered(_26);
-    float _28 = exp2(_27);
-    Ease(_28);
+    float _30 = total;
+    float _31 = Metered(_30);
+    float _32 = exp2(_31);
+    Ease(_32);
 }
 
 float Metered(float total) {
@@ -34524,10 +34529,29 @@ void Adapt() {
     Ease(_9);
 }
 
+bool Trusted(float stored) {
+    float _0 = stored;
+    float _1 = minimumExposure;
+    bool _2 = (_0 >= _1);
+    float _3 = stored;
+    float _4 = maximumExposure;
+    bool _5 = (_3 <= _4);
+    bool _6 = (_2 && _5);
+    return _6;
+}
+
+float Kept(float stored) {
+    float _0 = stored;
+    bool _1 = Trusted(_0);
+    float _2 = stored;
+    float _3 = maximumExposure;
+    float _4 = _1 ? _2 : _3;
+    return _4;
+}
+
 void Ease(float scene) {
     float target1;
     float previous;
-    bool trusted;
     float rate;
     float blend;
 
@@ -34542,41 +34566,34 @@ void Ease(float scene) {
     float _9 = exposure[0];
     previous = _9;
     float _10 = previous;
-    float _11 = minimumExposure;
-    bool _12 = (_10 >= _11);
-    float _13 = previous;
-    float _14 = maximumExposure;
-    bool _15 = (_13 <= _14);
-    bool _16 = (_12 && _15);
-    trusted = _16;
-    bool _17 = trusted;
-    bool _18 = !_17;
-    if (_18) {
-        float _20 = target1;
-        exposure[0] = _20;
+    bool _11 = Trusted(_10);
+    bool _12 = !_11;
+    if (_12) {
+        float _14 = target1;
+        exposure[0] = _14;
         return;
     }
-    float _21 = target1;
-    float _22 = previous;
-    bool _23 = (_21 > _22);
-    float _24 = darkenRate;
-    float _25 = brightenRate;
-    float _26 = _23 ? _24 : _25;
-    rate = _26;
-    float _28 = deltaTime;
-    float _29 = -_28;
-    float _30 = rate;
-    float _32 = max(_30, 0.0001);
-    float _33 = (_29 * _32);
-    float _34 = exp(_33);
-    float _35 = (1.0 - _34);
-    blend = _35;
-    float _37 = previous;
-    float _38 = target1;
-    float _39 = blend;
-    float _40 = clamp(_39, float(0.0), float(1.0));
-    float _41 = mix(_37, _38, _40);
-    exposure[0] = _41;
+    float _15 = target1;
+    float _16 = previous;
+    bool _17 = (_15 > _16);
+    float _18 = darkenRate;
+    float _19 = brightenRate;
+    float _20 = _17 ? _18 : _19;
+    rate = _20;
+    float _22 = deltaTime;
+    float _23 = -_22;
+    float _24 = rate;
+    float _26 = max(_24, 0.0001);
+    float _27 = (_23 * _26);
+    float _28 = exp(_27);
+    float _29 = (1.0 - _28);
+    blend = _29;
+    float _31 = previous;
+    float _32 = target1;
+    float _33 = blend;
+    float _34 = clamp(_33, float(0.0), float(1.0));
+    float _35 = mix(_31, _32, _34);
+    exposure[0] = _35;
 }
 
 void main() {

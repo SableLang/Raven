@@ -259,7 +259,10 @@ shader AutoExposure {
             total += float(histogram[i])
         }
 
+        // Nothing to meter. The exposure stays, if there is one: before the first frame that is not black the
+        // buffer holds what was in its memory.
         if (total <= 0f) {
+            exposure[0] = Kept(exposure[0])
             return
         }
 
@@ -349,6 +352,12 @@ shader AutoExposure {
         Ease(exp(meanLuminance.Load(int2(0, 0)).x))
     }
 
+    /// Whether a stored exposure is one this node has written, which are all within the bounds.
+    func Trusted(stored: float): bool => stored >= minimumExposure && stored <= maximumExposure
+
+    /// The exposure for a frame with nothing in it: the stored one, or that for the dark.
+    func Kept(stored: float): float => Trusted(stored) ? stored : maximumExposure
+
     /// Moves the stored exposure toward the one a measured scene luminance asks for.
     ///
     /// Shared by both meters on purpose: the chain and the histogram disagree about *what the scene's
@@ -373,9 +382,7 @@ shader AutoExposure {
         // than `isnan` because they catch the whole class: NaN fails both comparisons since every
         // comparison against a NaN is false, and an infinity or a large finite leftover fails the
         // upper one. Every write below is inside the bounds, so nothing outside them is this node's.
-        val trusted = previous >= minimumExposure && previous <= maximumExposure
-
-        if (!trusted) {
+        if (!Trusted(previous)) {
             exposure[0] = target
             return
         }
