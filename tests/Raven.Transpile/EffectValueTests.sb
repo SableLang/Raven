@@ -450,3 +450,28 @@ fn turbulenceDoesNotDependOnTheFrameRate() throws {
 
     expect(speed / 64 > 1 && difference < speed * 0.15, "a speed of \(speed / 64), \(difference / 64) apart")
 }
+
+/// #556: a particle that falls from 1 m away stays about as near as it was, for
+/// ten seconds at several frame rates.
+@test(arguments: ["30f", "60f", "144f"])
+fn anAttractorKeepsItsParticles(_ rate: String) throws {
+    let found = try effect(["Vfx/ParticleSimulate.rvn"], "", """
+        val forces = ParticleForces(float3(0f), 0f, 0f, 1f, float3(1f, 2f, 3f), 10f, 0f)
+        var p: Particle
+        p.position = float3(2f, 2f + float(id.x) * 0.05f, 3f)
+        p.velocity = float3(0f)
+        p.age = 0f
+        p.lifetime = 50f
+        var furthest = 0f
+        for (i in 0 .. int(\(rate)) * 10) {
+            ParticleSimulate.Step(p, forces, 1f / \(rate))
+            furthest = max(furthest, distance(p.position, float3(1f, 2f, 3f)))
+        }
+        results[int(id.x)] = furthest
+        results[int(id.x) + 8] = length(ParticleSimulate.Accelerate(p, ParticleForces(float3(0f), 0f, 0f, 1f, p.position + float3(5f, 0f, 0f), 10f, 0f), 1f / 60f))
+    """, results: 16, threads: 8)
+    for i in 0..<8 {
+        expect(found[i] < 1.4, "\(found)")
+        expect((found[i + 8] - 0.4).abs() < 0.005, "\(found)")
+    }
+}

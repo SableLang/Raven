@@ -48,7 +48,7 @@ struct ParticleSimulate {
     /// the same reason `IMaterialSurface` uses it. The order matters and is fixed here: forces first,
     /// then integration, then the age advance, so a force sees the state at the start of the step.
     static func Step(inout p: Particle, forces: ParticleForces, deltaTime: float) {
-        val acceleration = Accelerate(p, forces)
+        val acceleration = Accelerate(p, forces, deltaTime)
 
         // Semi-implicit: velocity updated first, so damping and acceleration are stable.
         p.velocity = (p.velocity + acceleration * deltaTime) * pow(max(1f - forces.drag, 0f), deltaTime)
@@ -57,8 +57,8 @@ struct ParticleSimulate {
         p.age = p.age + deltaTime
     }
 
-    /// The total acceleration acting on a particle.
-    static func Accelerate(p: Particle, forces: ParticleForces): float3 {
+    /// The total acceleration acting on a particle, for a step of `deltaTime`.
+    static func Accelerate(p: Particle, forces: ParticleForces, deltaTime: float): float3 {
         var acceleration = forces.gravity
 
         // Turbulence from the position rather than from a noise texture: there is nothing to bind.
@@ -68,10 +68,14 @@ struct ParticleSimulate {
 
         // A radial force, for an explosion or an implosion.
         val toCenter = forces.attractorPosition - p.position
-        val distanceSquared = dot(toCenter, toCenter)
-        if (distanceSquared > Const.Epsilon) {
-            val direction = toCenter * rsqrt(distanceSquared)
-            acceleration += direction * (forces.attraction / max(distanceSquared, Const.Epsilon))
+
+        if (forces.attraction != 0f) {
+            // One over the square of the distance, but for a core round the centre, where a step would
+            // throw the particle away. The core is as wide as it takes for a swing through it to last some
+            // twenty-five steps: 35 cm for an attraction of 10 at 60 Hz.
+            val core = pow(max(abs(forces.attraction) * deltaTime * deltaTime * 16f, 0.000001f), 1f / 3f)
+            val softened = dot(toCenter, toCenter) + core * core
+            acceleration += toCenter * (forces.attraction / (softened * sqrt(softened)))
         }
 
         // A vortex about the attractor's up axis, which is what makes smoke curl.
@@ -179,7 +183,8 @@ struct ParticleForces {
 
     var attractorPosition: float3
 
-    /// Positive attracts, negative repels.
+    /// Positive attracts, negative repels: the acceleration at a distance of one, which falls with the
+    /// square of the distance.
     var attraction: float
 
     /// Rotation about the attractor's up axis.
