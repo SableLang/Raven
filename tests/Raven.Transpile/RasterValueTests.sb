@@ -48,3 +48,49 @@ fn aPixelOnAnEdgeIsOfTheTriangleBelow() throws {
         0, 0, 0, 0,
     ])
 }
+
+/// #384: an edge between this raster and the hardware's leaves out no pixel,
+/// and draws none twice. The hardware is worked out here, in whole numbers.
+@test
+fn anEdgeBetweenTheRastersHasNoHoles() throws {
+    let count = 40000
+    var numbers = Numbers()
+    var edges: F32[] = []
+    for _ in 0..<count {
+        // About three pixels long, past a pixel centre that is near to it.
+        let point = (F32(I32(numbers.next() * 1900)) + 0.5, F32(I32(numbers.next() * 1000)) + 0.5)
+        let along = (numbers.next() * 3 - 1.5, numbers.next() * 3 - 1.5)
+        let off = (numbers.next() * 0.02 - 0.01, numbers.next() * 0.02 - 0.01)
+        edges.append(contentsOf: [point.0 + off.0 - along.0, point.1 + off.1 - along.1, point.0 + off.0 + along.0, point.1 + off.1 + along.1, point.0, point.1])
+    }
+
+    let left = try dispatched(raster, """
+        shader S {
+            var edges: RWBuffer<float>
+            var results: RWBuffer<float>
+
+            [ComputeShader(1)]
+            func Main([Semantic("SV_DispatchThreadID")] id: uint3) {
+                val at = int(id.x) * 6
+                val a = Software.Snap(float2(edges[at], edges[at + 1]), 8)
+                val b = Software.Snap(float2(edges[at + 2], edges[at + 3]), 8)
+                results[int(id.x)] = Software.Inside(Software.Edge(a, b, float2(edges[at + 4], edges[at + 5])), a, b) ? 1f : 0f
+            }
+        }
+        """, buffers: [edges.map({ $0.bits }), U32[](repeating: 0, count: count)], groups: (count, 1))
+
+    var wrong = 0
+    for at in 0..<count {
+        let on = (0..<6).map({ I64((edges[at * 6 + $0] * 256 + 0.5).floor()) })
+        let across = (on[0] - on[2], on[1] - on[3])
+        let side = across.0 * (on[5] - on[3]) - across.1 * (on[4] - on[2])
+        let isHardware = side > 0 || side == 0 && (across.1 < 0 || across.1 == 0 && across.0 > 0)
+        let isSoftware = F32.fromBits(left[1][at]) == 1
+        // Of no length, it is an edge of no triangle.
+        if across != (0, 0) && isHardware == isSoftware {
+            wrong += 1
+        }
+    }
+
+    assertEqual(wrong, 0)
+}

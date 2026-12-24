@@ -6245,6 +6245,7 @@ uint Bone(uint packed, int slot);
 vec4 Weights(uint packed);
 uint64_t Key(float depth, uint identity);
 float Edge(vec2 a, vec2 b, vec2 p);
+vec2 Snap(vec2 position, int bits);
 bool TopLeft(vec2 a, vec2 b);
 bool Inside(float edge, vec2 a, vec2 b);
 bool Covers(vec2 p0, vec2 p1, vec2 p2, vec2 point);
@@ -6425,6 +6426,26 @@ float Edge(vec2 a, vec2 b, vec2 p) {
     float _13 = (_9 * _12);
     float _14 = (_6 - _13);
     return _14;
+}
+
+vec2 Snap(vec2 position, int bits) {
+    float steps;
+
+    int _1 = bits;
+    int _2 = (1 << _1);
+    float _3 = float(_2);
+    steps = _3;
+    vec2 _4 = position;
+    float _5 = steps;
+    vec2 _6 = vec2(_5);
+    vec2 _7 = (_4 * _6);
+    vec2 _10 = vec2(0.5, 0.5);
+    vec2 _11 = (_7 + _10);
+    vec2 _12 = floor(_11);
+    float _13 = steps;
+    vec2 _14 = vec2(_13);
+    vec2 _15 = (_12 / _14);
+    return _15;
 }
 
 bool TopLeft(vec2 a, vec2 b) {
@@ -6751,170 +6772,173 @@ void Triangle(uint slot, uint triangle, uint start, RasterCluster record, Raster
     vec2 _76 = NdcToUv(_75);
     vec2 _77 = size;
     vec2 _78 = (_76 * _77);
-    p0 = _78;
-    vec3 _79 = n1;
-    vec2 _80 = NdcToUv(_79);
-    vec2 _81 = size;
-    vec2 _82 = (_80 * _81);
-    p1 = _82;
-    vec3 _83 = n2;
-    vec2 _84 = NdcToUv(_83);
-    vec2 _85 = size;
-    vec2 _86 = (_84 * _85);
-    p2 = _86;
-    float _87 = n0.z;
-    z0 = _87;
-    float _88 = n1.z;
-    z1 = _88;
-    float _89 = n2.z;
-    z2 = _89;
-    vec2 _90 = p0;
-    vec2 _91 = p1;
-    vec2 _92 = p2;
-    float _93 = Edge(_90, _91, _92);
-    area = _93;
-    float _94 = area;
-    bool _96 = (_94 == 0.0);
-    if (_96) {
+    vec2 _80 = Snap(_78, 8);
+    p0 = _80;
+    vec3 _81 = n1;
+    vec2 _82 = NdcToUv(_81);
+    vec2 _83 = size;
+    vec2 _84 = (_82 * _83);
+    vec2 _86 = Snap(_84, 8);
+    p1 = _86;
+    vec3 _87 = n2;
+    vec2 _88 = NdcToUv(_87);
+    vec2 _89 = size;
+    vec2 _90 = (_88 * _89);
+    vec2 _92 = Snap(_90, 8);
+    p2 = _92;
+    float _93 = n0.z;
+    z0 = _93;
+    float _94 = n1.z;
+    z1 = _94;
+    float _95 = n2.z;
+    z2 = _95;
+    vec2 _96 = p0;
+    vec2 _97 = p1;
+    vec2 _98 = p2;
+    float _99 = Edge(_96, _97, _98);
+    area = _99;
+    float _100 = area;
+    bool _102 = (_100 == 0.0);
+    if (_102) {
         return;
     }
-    float _97 = area;
-    bool _99 = (_97 < 0.0);
-    if (_99) {
-        vec2 _100 = p1;
-        swap = _100;
-        vec2 _101 = p2;
-        p1 = _101;
-        vec2 _102 = swap;
-        p2 = _102;
-        float _103 = z1;
-        swapZ = _103;
-        float _104 = z2;
-        z1 = _104;
-        float _105 = swapZ;
-        z2 = _105;
-        float _106 = area;
-        float _107 = -_106;
-        area = _107;
+    float _103 = area;
+    bool _105 = (_103 < 0.0);
+    if (_105) {
+        vec2 _106 = p1;
+        swap = _106;
+        vec2 _107 = p2;
+        p1 = _107;
+        vec2 _108 = swap;
+        p2 = _108;
+        float _109 = z1;
+        swapZ = _109;
+        float _110 = z2;
+        z1 = _110;
+        float _111 = swapZ;
+        z2 = _111;
+        float _112 = area;
+        float _113 = -_112;
+        area = _113;
     }
-    uint _108 = slot;
-    uint _109 = triangle;
-    uint _110 = Pack(_108, _109);
-    identity = _110;
-    float _111 = p0.x;
-    float _112 = p1.x;
-    float _113 = min(_111, _112);
-    float _114 = p2.x;
-    float _115 = min(_113, _114);
-    float _116 = floor(_115);
-    int _117 = int(_116);
-    int _119 = max(_117, 0);
-    x0 = _119;
-    float _120 = p0.y;
-    float _121 = p1.y;
-    float _122 = min(_120, _121);
-    float _123 = p2.y;
-    float _124 = min(_122, _123);
-    float _125 = floor(_124);
-    int _126 = int(_125);
-    int _128 = max(_126, 0);
-    y0 = _128;
-    float _129 = p0.x;
-    float _130 = p1.x;
-    float _131 = max(_129, _130);
-    float _132 = p2.x;
-    float _133 = max(_131, _132);
-    float _134 = ceil(_133);
-    int _135 = int(_134);
-    int _136 = screen.x;
-    int _138 = (_136 - 1);
-    int _139 = min(_135, _138);
-    x1 = _139;
-    float _140 = p0.y;
-    float _141 = p1.y;
-    float _142 = max(_140, _141);
-    float _143 = p2.y;
-    float _144 = max(_142, _143);
-    float _145 = ceil(_144);
-    int _146 = int(_145);
-    int _147 = screen.y;
-    int _149 = (_147 - 1);
-    int _150 = min(_146, _149);
-    y1 = _150;
+    uint _114 = slot;
+    uint _115 = triangle;
+    uint _116 = Pack(_114, _115);
+    identity = _116;
+    float _117 = p0.x;
+    float _118 = p1.x;
+    float _119 = min(_117, _118);
+    float _120 = p2.x;
+    float _121 = min(_119, _120);
+    float _122 = floor(_121);
+    int _123 = int(_122);
+    int _125 = max(_123, 0);
+    x0 = _125;
+    float _126 = p0.y;
+    float _127 = p1.y;
+    float _128 = min(_126, _127);
+    float _129 = p2.y;
+    float _130 = min(_128, _129);
+    float _131 = floor(_130);
+    int _132 = int(_131);
+    int _134 = max(_132, 0);
+    y0 = _134;
+    float _135 = p0.x;
+    float _136 = p1.x;
+    float _137 = max(_135, _136);
+    float _138 = p2.x;
+    float _139 = max(_137, _138);
+    float _140 = ceil(_139);
+    int _141 = int(_140);
+    int _142 = screen.x;
+    int _144 = (_142 - 1);
+    int _145 = min(_141, _144);
+    x1 = _145;
+    float _146 = p0.y;
+    float _147 = p1.y;
+    float _148 = max(_146, _147);
+    float _149 = p2.y;
+    float _150 = max(_148, _149);
+    float _151 = ceil(_150);
+    int _152 = int(_151);
+    int _153 = screen.y;
+    int _155 = (_153 - 1);
+    int _156 = min(_152, _155);
+    y1 = _156;
     row = 0;
-    int _154 = (4096 - 1);
-    row_limit = _154;
+    int _160 = (4096 - 1);
+    row_limit = _160;
     bool _loop1_first = true;
     while (true) {
         if (_loop1_first) {
             _loop1_first = false;
         } else {
-            int _199 = row;
-            int _201 = (_199 + 1);
-            row = _201;
+            int _205 = row;
+            int _207 = (_205 + 1);
+            row = _207;
         }
-        int _155 = row;
-        int _156 = row_limit;
-        bool _157 = (_155 <= _156);
-        if (!(_157)) {
+        int _161 = row;
+        int _162 = row_limit;
+        bool _163 = (_161 <= _162);
+        if (!(_163)) {
             break;
         }
-        int _158 = y0;
-        int _159 = row;
-        int _160 = (_158 + _159);
-        y = _160;
-        int _161 = y;
-        int _162 = y1;
-        bool _163 = (_161 > _162);
-        if (_163) {
+        int _164 = y0;
+        int _165 = row;
+        int _166 = (_164 + _165);
+        y = _166;
+        int _167 = y;
+        int _168 = y1;
+        bool _169 = (_167 > _168);
+        if (_169) {
             break;
         }
         column = 0;
-        int _167 = (4096 - 1);
-        column_limit = _167;
+        int _173 = (4096 - 1);
+        column_limit = _173;
         bool _loop2_first = true;
         while (true) {
             if (_loop2_first) {
                 _loop2_first = false;
             } else {
-                int _196 = column;
-                int _198 = (_196 + 1);
-                column = _198;
+                int _202 = column;
+                int _204 = (_202 + 1);
+                column = _204;
             }
-            int _168 = column;
-            int _169 = column_limit;
-            bool _170 = (_168 <= _169);
-            if (!(_170)) {
+            int _174 = column;
+            int _175 = column_limit;
+            bool _176 = (_174 <= _175);
+            if (!(_176)) {
                 break;
             }
-            int _171 = x0;
-            int _172 = column;
-            int _173 = (_171 + _172);
-            x = _173;
-            int _174 = x;
-            int _175 = x1;
-            bool _176 = (_174 > _175);
-            if (_176) {
+            int _177 = x0;
+            int _178 = column;
+            int _179 = (_177 + _178);
+            x = _179;
+            int _180 = x;
+            int _181 = x1;
+            bool _182 = (_180 > _181);
+            if (_182) {
                 break;
             }
-            int _177 = x;
-            float _178 = float(_177);
-            float _180 = (_178 + 0.5);
-            int _181 = y;
-            float _182 = float(_181);
-            float _184 = (_182 + 0.5);
-            vec2 _185 = vec2(_180, _184);
-            vec2 _186 = p0;
-            vec2 _187 = p1;
-            vec2 _188 = p2;
-            float _189 = z0;
-            float _190 = z1;
-            float _191 = z2;
-            float _192 = area;
-            int _193 = x;
-            int _194 = y;
-            uint _195 = identity;
-            Cover(_185, _186, _187, _188, _189, _190, _191, _192, _193, _194, _195);
+            int _183 = x;
+            float _184 = float(_183);
+            float _186 = (_184 + 0.5);
+            int _187 = y;
+            float _188 = float(_187);
+            float _190 = (_188 + 0.5);
+            vec2 _191 = vec2(_186, _190);
+            vec2 _192 = p0;
+            vec2 _193 = p1;
+            vec2 _194 = p2;
+            float _195 = z0;
+            float _196 = z1;
+            float _197 = z2;
+            float _198 = area;
+            int _199 = x;
+            int _200 = y;
+            uint _201 = identity;
+            Cover(_191, _192, _193, _194, _195, _196, _197, _198, _199, _200, _201);
         }
     }
 }
