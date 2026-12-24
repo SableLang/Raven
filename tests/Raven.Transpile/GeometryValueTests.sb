@@ -50,3 +50,44 @@ fn bothNormalMapsDecodeAlike() throws {
     values.append(Value("Normals.FaceForward(float3(0f, 0f, 1f), float3(0f, 0f, 1f)).z", 1))
     try expectValues(["Core", "Geometry"], values)
 }
+
+/// #87: a point 50 km away is where it is, and the sky is far but finite.
+@test
+fn depthGivesThePlaceBack() throws {
+    // An infinite reversed projection of near 0.1, seen from (10, 20, 30):
+    // clip = (x, y, 0.1, -z) of the view, so the inverse gives w = depth / 0.1.
+    let helpers = """
+            static func InverseProjection(): mat4 {
+                return mat4(float4(1f, 0f, 0f, 0f), float4(0f, 1f, 0f, 0f), float4(0f, 0f, 0f, 10f), float4(0f, 0f, -1f, 0f))
+            }
+
+            static func FromEye(): mat4 {
+                return mat4(float4(1f, 0f, 0f, 0f), float4(0f, 1f, 0f, 0f), float4(0f, 0f, 1f, 0f), float4(10f, 20f, 30f, 1f))
+            }
+
+            static func World(distance: float): float3 {
+                return Transform.UvDepthToWorld(FromEye() * InverseProjection(), float2(0.75f, 0.25f), 0.1f / distance)
+            }
+
+            static func Previous(position: float3): float2 {
+                val projection = mat4(float4(1f, 0f, 0f, 0f), float4(0f, 1f, 0f, 0f), float4(0f, 0f, 0f, -1f), float4(0f, 0f, 0.1f, 0f))
+                return Transform.Reproject(projection, position)
+            }
+        """
+    try expectValues(["Core", "Geometry"], [
+        Value("T.World(50000f).z / -49970f", 1, within: 0.001),
+        Value("T.World(50000f).x / 25010f", 1, within: 0.001),
+        Value("T.World(2f).x", 11),
+        Value("T.World(2f).y", 21),
+        Value("T.World(2f).z", 28),
+        Value("Transform.UvDepthToView(T.InverseProjection(), float2(0.75f, 0.25f), 0.1f / 50000f).z / -50000f", 1, within: 0.001),
+        Value("abs(Transform.UvDepthToView(T.InverseProjection(), float2(0.5f), 0f).z) < 1e13f ? 1f : 0f", 1),
+        Value("Transform.ObjectToWorld(T.FromEye(), float3(1f, 2f, 3f)).y", 22),
+        Value("Transform.WorldToView(T.FromEye(), float3(1f, 2f, 3f)).z", 33),
+        Value("Transform.ViewRay(float2(1f, 0f), float2(2f, 0.5f)).x", 2),
+        Value("Transform.ViewRay(float2(1f, 0f), float2(2f, 0.5f)).y", 0.5),
+        Value("Transform.ViewRay(float2(1f, 0f), float2(2f, 0.5f)).z", -1),
+        Value("T.Previous(float3(1f, 1f, -2f)).x", 0.75),
+        Value("T.Previous(float3(1f, 1f, -2f)).y", 0.25),
+    ], helpers: helpers)
+}

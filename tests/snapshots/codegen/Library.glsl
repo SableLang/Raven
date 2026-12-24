@@ -10125,7 +10125,7 @@ vec3 UvDepthToWorld(mat4 inverseViewProjection1, vec2 uv, float deviceDepth) {
     clip = _8;
     vec3 _9 = clip.xyz;
     float _10 = clip.w;
-    float _12 = max(_10, 0.0001);
+    float _12 = max(_10, 1E-12);
     vec3 _13 = vec3(_12);
     vec3 _14 = (_9 / _13);
     return _14;
@@ -25640,7 +25640,7 @@ vec3 UvDepthToWorld(mat4 inverseViewProjection1, vec2 uv, float deviceDepth) {
     clip = _8;
     vec3 _9 = clip.xyz;
     float _10 = clip.w;
-    float _12 = max(_10, 0.0001);
+    float _12 = max(_10, 1E-12);
     vec3 _13 = vec3(_12);
     vec3 _14 = (_9 / _13);
     return _14;
@@ -32647,7 +32647,7 @@ vec3 UvDepthToWorld(mat4 inverseViewProjection1, vec2 uv, float deviceDepth) {
     clip = _8;
     vec3 _9 = clip.xyz;
     float _10 = clip.w;
-    float _12 = max(_10, 0.0001);
+    float _12 = max(_10, 1E-12);
     vec3 _13 = vec3(_12);
     vec3 _14 = (_9 / _13);
     return _14;
@@ -39438,7 +39438,7 @@ vec3 UvDepthToWorld(mat4 inverseViewProjection1, vec2 uv, float deviceDepth) {
     clip = _8;
     vec3 _9 = clip.xyz;
     float _10 = clip.w;
-    float _12 = max(_10, 0.0001);
+    float _12 = max(_10, 1E-12);
     vec3 _13 = vec3(_12);
     vec3 _14 = (_9 / _13);
     return _14;
@@ -41289,7 +41289,7 @@ vec3 UvDepthToWorld(mat4 inverseViewProjection1, vec2 uv, float deviceDepth) {
     clip = _8;
     vec3 _9 = clip.xyz;
     float _10 = clip.w;
-    float _12 = max(_10, 0.0001);
+    float _12 = max(_10, 1E-12);
     vec3 _13 = vec3(_12);
     vec3 _14 = (_9 / _13);
     return _14;
@@ -44523,7 +44523,7 @@ vec3 UvDepthToWorld(mat4 inverseViewProjection1, vec2 uv, float deviceDepth) {
     clip = _8;
     vec3 _9 = clip.xyz;
     float _10 = clip.w;
-    float _12 = max(_10, 0.0001);
+    float _12 = max(_10, 1E-12);
     vec3 _13 = vec3(_12);
     vec3 _14 = (_9 / _13);
     return _14;
@@ -54593,7 +54593,7 @@ vec3 UvDepthToWorld(mat4 inverseViewProjection1, vec2 uv, float deviceDepth) {
     clip = _8;
     vec3 _9 = clip.xyz;
     float _10 = clip.w;
-    float _12 = max(_10, 0.0001);
+    float _12 = max(_10, 1E-12);
     vec3 _13 = vec3(_12);
     vec3 _14 = (_9 / _13);
     return _14;
@@ -61578,7 +61578,7 @@ vec3 UvDepthToView(mat4 inverseProjection1, vec2 uv, float deviceDepth) {
     clip = _8;
     vec3 _9 = clip.xyz;
     float _10 = clip.w;
-    float _12 = max(_10, 0.0001);
+    float _12 = max(_10, 1E-12);
     vec3 _13 = vec3(_12);
     vec3 _14 = (_9 / _13);
     return _14;
@@ -71437,7 +71437,7 @@ vec3 UvDepthToWorld(mat4 inverseViewProjection1, vec2 uv, float deviceDepth) {
     clip = _8;
     vec3 _9 = clip.xyz;
     float _10 = clip.w;
-    float _12 = max(_10, 0.0001);
+    float _12 = max(_10, 1E-12);
     vec3 _13 = vec3(_12);
     vec3 _14 = (_9 / _13);
     return _14;
@@ -130159,7 +130159,7 @@ vec3 UvDepthToWorld(mat4 inverseViewProjection1, vec2 uv, float deviceDepth) {
     clip = _8;
     vec3 _9 = clip.xyz;
     float _10 = clip.w;
-    float _12 = max(_10, 0.0001);
+    float _12 = max(_10, 1E-12);
     vec3 _13 = vec3(_12);
     vec3 _14 = (_9 / _13);
     return _14;
@@ -132013,7 +132013,7 @@ vec3 UvDepthToWorld(mat4 inverseViewProjection1, vec2 uv, float deviceDepth) {
     clip = _8;
     vec3 _9 = clip.xyz;
     float _10 = clip.w;
-    float _12 = max(_10, 0.0001);
+    float _12 = max(_10, 1E-12);
     vec3 _13 = vec3(_12);
     vec3 _14 = (_9 / _13);
     return _14;
