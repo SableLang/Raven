@@ -515,9 +515,9 @@ shader ClusteredShading {
 
     /// One light's contribution to this surface.
     ///
-    /// The early-out asks the surface as well as the angle, and that is the price of scattering: a
-    /// material with no scatter colour is answered by every model here with zero once the cosine is
-    /// zero, so skipping it is free — and one that has one is brightest exactly there.
+    /// A light past the terminator is not skipped by its cosine: a model that scatters, hair, and a coat
+    /// with a normal of its own are all lit there. `Shade` answers with zero where there is nothing,
+    /// and then there is no shadow to look up.
     func Contribution(
         light: PunctualLight,
         d: MaterialData,
@@ -535,14 +535,16 @@ shader ClusteredShading {
         val sample = Lighting.Resolve(light, p.positionWS, alpha, reflected)
         val angles = ShadingAngles.Of(n, v, sample.l)
 
-        if (angles.NdotL <= 0f && Math.MaxComponent(d.scatterColor) <= 0f) {
-            return float3(0f)
-        }
-
         var s: ShadingVectors
         s.n = n
         s.v = v
         s.l = sample.l
+
+        val reflectedLight = Shade(d, angles, s, sample.alphaPrime) * sample.radiance
+
+        if (Math.MaxComponent(reflectedLight) <= 0f) {
+            return float3(0f)
+        }
 
         // ⚠ **Here rather than in the two loops**, which is the whole reason `Contribution` exists as
         // one function: the clustered path and the uniform-array path differ in which lights they
@@ -559,7 +561,7 @@ shader ClusteredShading {
         val facing = dot(n, sample.l)
         val visibility = PunctualVisibility(light, p.positionWS, facing < 0f ? -n : n, abs(facing))
 
-        return Shade(d, angles, s, sample.alphaPrime) * sample.radiance * visibility
+        return reflectedLight * visibility
     }
 
 

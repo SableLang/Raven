@@ -235,3 +235,42 @@ fn aDecodedSurfaceHasEveryChannel() throws {
         """, results: 4)
     assertEqual(found, [0.1, 0.3, 1, 0])
 }
+
+/// #375: a lamp just past the plane of a surface lights hair, and a coat that
+/// is bent towards it, and nothing plain.
+@test(arguments: [("StandardShading", false), ("HairShading", true), ("ClearCoatShading", true)])
+fn aLampPastThePlaneLightsWhatItReaches(_ model: String, _ isLit: Bool) throws {
+    let found = try shaded("""
+            compose val model: IShadingModel = \(model)
+
+            override func Shade(d: MaterialData, a: ShadingAngles, s: ShadingVectors, alpha: float): float3 => model.Shade(d, a, s, alpha)
+
+            override func PunctualVisibility(light: PunctualLight, positionWS: float3, n: float3, NdotL: float): float => 1f
+
+            [ComputeShader(1)]
+            func Main() {
+                var lamp: PunctualLight
+                lamp.position = float3(2f, 0f, -0.1f)
+                lamp.kind = LightKind.Point
+                lamp.color = float3(10f)
+                lamp.range = 10f
+                lamp.direction = float3(0f, 0f, 1f)
+                lamp.cosInner = 1f
+                lamp.cosOuter = 0f
+                lamp.radius = 0f
+                val up = float3(0f, 0f, 1f)
+                var d: MaterialData
+                MaterialDefaults.Reset(d)
+                d.tangentFrame = Normals.Frame(up, float3(0f, 1f, 0f), 1f)
+                d.clearCoat = 1f
+                d.clearCoatRoughness = 0.5f
+                d.clearCoatNormalWS = Math.SafeNormalize(float3(1f, 0f, 1f))
+                var p: ShadingPoint
+                p.positionWS = float3(0f)
+                p.positionVS = float3(0f)
+                p.objectIndex = -1
+                results[0] = Contribution(lamp, d, p, up, up, 0.5f).x
+            }
+        """, results: 1)
+    expect((found[0] > 0.001) == isLit && found[0] >= 0, "\(found)")
+}
