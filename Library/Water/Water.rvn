@@ -220,17 +220,18 @@ shader Water {
         val view = Math.SafeNormalize(-toSurface)
 
         val below = submersion > 0f
-        var path = FarPath(surfaceDistance)
-
-        if (behindDepth > 0f) {
-            val behindWorld = Transform.UvDepthToWorld(inverseViewProjection, uv, behindDepth)
-            path = WaterVolume.PathLength(surfaceDistance, length(behindWorld - cameraPosition))
-        }
 
         var medium: WaterMedium
         medium.scattering = scattering
         medium.absorption = absorption
         medium.phaseG = phaseG
+
+        var path = WaterVolume.FarPath(medium)
+
+        if (behindDepth > 0f) {
+            val behindWorld = Transform.UvDepthToWorld(inverseViewProjection, uv, behindDepth)
+            path = WaterVolume.PathLength(surfaceDistance, length(behindWorld - cameraPosition))
+        }
 
         // The angle between the view ray and the light, which is what the phase function asks: looking
         // toward the sun through water is bright, away from it is dark, and that one term is most of
@@ -255,7 +256,7 @@ shader Water {
             // Where the surface is a mirror from below, what it shows is the water, unless the reflections
             // know better.
             fresnel = float3(FresnelOut(NdotV))
-            colour = lerp(colour, WaterVolume.AmbientInScatter(medium, FarPath(surfaceDistance), skyColour), fresnel)
+            colour = lerp(colour, WaterVolume.AmbientInScatter(medium, WaterVolume.FarPath(medium), skyColour), fresnel)
         }
 
         if (Reflections) {
@@ -293,14 +294,5 @@ shader Water {
     /// side, it brings pi times itself to a surface, which sends a pi-th of that on.
     func FoamRadiance(normal: float3, toSun: float3): float3 {
         return foamColour * (sunColour * (saturate(dot(normal, toSun)) * Const.InvPi) + skyColour)
-    }
-
-    /// How long a path through water with nothing behind it is.
-    ///
-    /// Deep enough that the volume has saturated, so the answer is the medium's own flat colour rather
-    /// than an arbitrary number's. Scaled by how far away the surface is only so that a horizon does
-    /// not read as a different medium from the water at your feet.
-    func FarPath(surfaceDistance: float): float {
-        return max(surfaceDistance, 1f) * 4f
     }
 }
