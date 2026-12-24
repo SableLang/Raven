@@ -564,6 +564,15 @@ An attribute of another name is ignored, with the warning `RVN2138`.
 
 ### Values, receivers and accessors
 
+- `matRxC` has R rows and C columns, as HLSL's `floatRxC` has and unlike GLSL's `matCxR`: `mat2x3` is
+  GLSL's `mat3x2`. `mat3` is `mat3x3`.
+- An index gives a **column**, as in GLSL and unlike HLSL: `m[0]` of a `mat2x3` is a `float2`, and there are
+  three. A constructor takes its elements column by column too: `mat2x3(1f, 2f, 3f, 4f, 5f, 6f)[0]` is
+  `(1, 2)`.
+- `m * v` takes a vector with a lane for each column and gives one for each row; `v * m` is the other way
+  round. A transform of a position is `m * v`.
+- In a buffer a matrix is its columns, one after the other. Each takes 8 bytes for two rows and 16 for three
+  or four; in a uniform block it always takes 16. The reflection has the number as `MatrixStride`.
 - A matrix made from one scalar has it in **every** element: `mat4(2f)` is not twice the identity.
 - `%` keeps the sign of the dividend, for integers and floats, on every target.
 - A method or a setter of a struct that writes a field changes the value it is called on. A receiver

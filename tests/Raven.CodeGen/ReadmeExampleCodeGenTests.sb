@@ -8,6 +8,7 @@ module ReadmeExampleCodeGenTests
 // README's language example is SPIR-V spirv-val takes; and the README's
 // example of the compiler as a library, which is written here as it is there.
 
+import CodeGenTestSupport
 import Raven.Binding
 import Raven.CodeGen.Targets
 import Raven.Diagnostics
@@ -56,4 +57,37 @@ fn theReadmeLibraryExampleGeneratesGlsl() {
     let readme = readFile("README.md")
     expect(readme.contains("let units = TargetBackends.create(\"glsl\")!.generate(lowered, bag)"))
     expect(readme.contains("let (lowered, diagnostics) = compilation.lowerAndVerify()"))
+}
+
+/// #430: the shapes of matrices are those the README gives.
+@test
+fn aMatrixHasTheShapeTheReadmeSays() {
+    let source = """
+        package T
+
+        struct P {
+            var m: mat2x3
+            var n: mat3
+            var after: float
+        }
+
+        shader S {
+            var Out: RWBuffer<float>
+            var In: Buffer<P>
+
+            [ComputeShader(1)]
+            func Main() {
+                val b = mat2x3(1f, 2f, 3f, 4f, 5f, 6f)
+                val column: float2 = b[2]
+                val rows: float2 = b * float3(1f, 2f, 3f)
+                val columns: float3 = float2(1f, 2f) * b
+                Out[0] = column.x + rows.x + columns.x + In[0].m[1].x + In[0].n[1].x + In[0].after
+            }
+        }
+        """
+    expectContains("mat3x2(1.0, 2.0, 3.0, 4.0, 5.0, 6.0)", generateOne(source, "glsl"))
+    let listing = generateOne(source, "spirv")
+    for part in [" 0 MatrixStride 8\n", " 1 Offset 32\n", " 1 MatrixStride 16\n", " 2 Offset 80\n"] {
+        expectContains(part, listing)
+    }
 }
