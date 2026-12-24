@@ -7,7 +7,15 @@ module DistanceFieldValueTests
 // formula instead of textures. The number is the issue's
 // (github.com/SableLang/Raven).
 
+import CrossCompilerRequirement
 import LibraryValues
+import Raven.Binding
+import Raven.Diagnostics
+import Raven.Lowering
+import Raven.Parsing
+import Raven.Transpile
+import RavenTestSupport
+import Sable.Syntax
 import Sable.Testing
 
 /// What `S`, the clipmap with `body` as its members, leaves in its results.
@@ -124,4 +132,24 @@ fn anEmptyWorldIsLit() throws {
     let grazed = try marched("length(at - float3(5f, 10f, 0f)) - 1f", up, results: 24, threads: 24)
     expect(grazed[0] > 0.08 && grazed[0] < 0.12, "\(grazed[0])")
     expect(grazed[3] > 0.7 && grazed[3] < 0.9, "\(grazed[3])")
+}
+
+/// #101: essl has no array of textures, so it refuses a pass that reads the
+/// clipmap, and takes the pass with nothing in the slot.
+@test
+fn theClipmapIsNotForWebGl2() throws {
+    try requireSpirvCross()
+    for (field, refused) in [("GlobalDistanceField", true), ("NoDistanceField", false)] {
+        var paths = sources(under: "Library/Core")
+        paths.append(contentsOf: sources(under: "Library/DistanceFields"))
+        var trees = paths.map({ RavenSyntaxTree.parse(readFile($0), path: $0) })
+        let pass = RavenSyntaxTree.parse("package Test\n\nimport Vixen.Shaders.DistanceFields\n\nshader S {\n    compose val field: IDistanceFieldSource = \(field)\n\n    [VertexShader]\n    func Vertex(position: float3): float4 => float4(position, 1f)\n\n    [FragmentShader]\n    func Fragment(): float4 => float4(field.SampleField(float3(0f)))\n}\n", path: "Test.rvn")
+        trees.append(pass)
+        let compilation = Compilation.create("Test", trees)
+        require(compilation.getDiagnostics().isEmpty, "\(compilation.getDiagnostics())")
+        let bag = DiagnosticBag()
+        _ = EsslBackend(.Essl300).generate(Lowerer.lower(compilation, bag), bag)
+        let codes = bag.toArray().map({ $0.code })
+        expect(refused ? codes.contains("RVN4001") : codes.isEmpty, "\(field): \(bag.toArray())")
+    }
 }

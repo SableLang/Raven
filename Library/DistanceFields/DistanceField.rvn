@@ -15,12 +15,15 @@ import Vixen.Shaders.Core
 // `struct DistanceField` reads ONE level's volume and knows nothing about clipmaps. `shader
 // GlobalDistanceField` below owns the array of them, picks the finest that contains a point, and marches.
 //
-// The split is what makes the selection portable. A level index varies per fragment — one pixel is in
-// the near level and its neighbour is not — so it is NOT dynamically uniform, and indexing an array of
-// textures with it would need `shaderSampledImageArrayNonUniformIndexing`: a Vulkan 1.2 feature this
-// engine capability-gates and WebGL2 does not have at all. Making `LevelCount` a permutation instead
-// means the loop unrolls at compile time and every texture index is a literal, which is core
-// everywhere. The same trick `MaterialLayersSurface` uses for layers, for the same reason.
+// A level index varies per fragment — one pixel is in the near level and its neighbour is not — so it is
+// NOT dynamically uniform, and indexing an array of textures with it would need
+// `shaderSampledImageArrayNonUniformIndexing`: a Vulkan 1.2 feature this engine capability-gates. So the
+// level is searched for by a loop, and the index is the loop's variable, which every fragment still in
+// the loop agrees on. `MaterialLayersSurface` indexes its layers likewise, for the same reason.
+//
+// ⚠ The loop stays a loop: `LevelCount` does not unroll it. The index is therefore no literal, which
+// asks Vulkan for `shaderSampledImageArrayDynamicIndexing`, and WebGL2 has no such thing at all: the
+// `essl` target refuses a pass that reads the clipmap. There the slot takes `NoDistanceField`.
 //
 // A style note that is a language constraint: Raven is newline-sensitive and a binary expression cannot
 // be broken over lines, so one that does not fit on a line becomes a block body with named locals.
@@ -140,10 +143,8 @@ protocol IDistanceFieldSource {
 /// contract — `distanceFieldVolumes[i].inverseCellSize` is written by `Apply` and read below, so a
 /// rename on either side is a binding that silently resolves to nothing.
 ///
-/// `LevelCount` is a permutation rather than a uniform, which is not a micro-optimisation: it is what
-/// unrolls the search so every texture index is a literal. See the note at the top of the file. It also
-/// means the count cannot disagree with the number of descriptors bound, because it *is* the number of
-/// descriptors bound.
+/// `LevelCount` is a permutation rather than a uniform, so the count cannot disagree with the number of
+/// descriptors bound: it *is* the number of descriptors bound.
 shader GlobalDistanceField : IDistanceFieldSource {
     /// How many nested volumes the clipmap has, finest first.
     ///
