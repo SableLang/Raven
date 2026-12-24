@@ -329,11 +329,10 @@ shader VisibilityResolve : ClusteredShading {
         val texcoord = Barycentric.Lerp2(b, v0.uv, v1.uv, v2.uv)
 
         // The tangent is derived rather than stored: a page vertex carries a position, a normal and a
-        // coordinate, and a tangent is what those three imply. `FrameFromDerivatives` wants the screen
+        // coordinate, and a tangent is what those three imply. `FrameFromGradients` wants the screen
         // derivatives of both, which the analytic gradients are — so this is the one place a resolve is
         // *better* placed than a fragment stage, which would have to interpolate a stored tangent.
-        val geometricNormal = Math.SafeNormalize(cross(v1.position - v0.position, v2.position - v0.position))
-        val frame = Normals.Frame(normalWS, TangentOf(b, v0, v1, v2, geometricNormal), 1f)
+        val frame = Normals.FrameFromGradients(normalWS, ResolvedTriangle.Gradients(b, v0, v1, v2))
 
         // ⚠ Before the chain and not after it, for the reason `ForwardPlus` states: a coordinate
         // feature walks along this ray, so it has to exist by the time `Begin` runs. This pass has a
@@ -342,7 +341,8 @@ shader VisibilityResolve : ClusteredShading {
         val v = Math.SafeNormalize(viewPosition - positionWS)
 
         var d: MaterialData
-        MaterialDefaults.Begin(d, frame.normal, float4(frame.tangent, 1f), texcoord, v)
+        val handedness = Math.SignedOne(dot(cross(frame.normal, frame.tangent), frame.bitangent))
+        MaterialDefaults.Begin(d, frame.normal, float4(frame.tangent, handedness), texcoord, v)
 
         d.uvDdx = Barycentric.Ddx2(b, v0.uv, v1.uv, v2.uv)
         d.uvDdy = Barycentric.Ddy2(b, v0.uv, v1.uv, v2.uv)
@@ -382,35 +382,6 @@ shader VisibilityResolve : ClusteredShading {
         }
 
         target.Store(pixel, float4(color + d.emissive, d.alpha))
-    }
-
-    /// A tangent from the triangle's own texture coordinates.
-    ///
-    /// The gradient of the surface with respect to `u`, orthogonalised against the shading normal.
-    /// Derived rather than stored, and derived from the *analytic* gradients rather than from a quad —
-    /// so it is exact within the triangle and does not smear across a silhouette.
-    func TangentOf(
-        b: Barycentrics,
-        v0: ResolvedVertex,
-        v1: ResolvedVertex,
-        v2: ResolvedVertex,
-        fallback: float3
-    ): float3 {
-        val du = Barycentric.Ddx2(b, v0.uv, v1.uv, v2.uv)
-        val dv = Barycentric.Ddy2(b, v0.uv, v1.uv, v2.uv)
-        val px = Barycentric.Ddx3(b, v0.position, v1.position, v2.position)
-        val py = Barycentric.Ddy3(b, v0.position, v1.position, v2.position)
-
-        val determinant = du.x * dv.y - dv.x * du.y
-
-        // A triangle whose coordinates do not vary — an untextured surface, or one whose whole cluster
-        // maps to a point — has no tangent to find. Any vector perpendicular to the normal will do, and
-        // an arbitrary one beats a zero: a zeroed frame maps every tangent-space normal to nothing.
-        if (abs(determinant) < 1e-12f) {
-            return Math.OrthonormalTangent(Math.SafeNormalize(fallback))
-        }
-
-        return Math.SafeNormalize((px * dv.y - py * du.y) / determinant)
     }
 
     /// One decoded page vertex, in world space.
@@ -591,4 +562,21 @@ struct ResolvedVertex {
     var position: float3
     var normal: float3
     var uv: float2
+}
+
+/// What a resolved triangle says about the surface around a pixel.
+struct ResolvedTriangle {
+    /// How the position and the texture coordinate change from pixel to pixel, for a tangent frame.
+    ///
+    /// The *analytic* gradients rather than a quad's, so they are exact within the triangle and do not
+    /// smear across a silhouette. Mirrored coordinates show in them, as they do in the `w` of a tangent
+    /// that `ForwardPlus` is given.
+    static func Gradients(b: Barycentrics, v0: ResolvedVertex, v1: ResolvedVertex, v2: ResolvedVertex): SurfaceGradients {
+        var g: SurfaceGradients
+        g.positionDdx = Barycentric.Ddx3(b, v0.position, v1.position, v2.position)
+        g.positionDdy = Barycentric.Ddy3(b, v0.position, v1.position, v2.position)
+        g.uvDdx = Barycentric.Ddx2(b, v0.uv, v1.uv, v2.uv)
+        g.uvDdy = Barycentric.Ddy2(b, v0.uv, v1.uv, v2.uv)
+        return g
+    }
 }

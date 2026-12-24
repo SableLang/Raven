@@ -293,3 +293,39 @@ fn aFloorDoesNotShadowItself() throws {
         """, results: 10, threads: 10, stubs: [("    var normalBias: float = 0.02f", "    const val normalBias = 0.02f")])
     expect(found.allSatisfy({ $0 < 0 }), "\(found)")
 }
+
+/// #382: a resolved triangle has the frame that the forward pass makes from a
+/// mesh's tangent, with plain coordinates and with mirrored ones.
+@test(arguments: [1.0, -1.0])
+fn aResolvedFrameIsTheForwardOne(_ side: F64) throws {
+    let found = try ran(["Core", "Shading", "Geometry", "Material", "DistanceFields", "IrradianceFields", "PunctualShadows", "VirtualShadows", "Pipeline"], """
+        shader S {
+            var results: RWBuffer<float>
+
+            [ComputeShader(1)]
+            func Main() {
+                val side = \(side)f
+                val n = float3(0f, 0f, 1f)
+                var v0: ResolvedVertex
+                var v1: ResolvedVertex
+                var v2: ResolvedVertex
+                v0.position = float3(-1f, -1f, 0f)
+                v1.position = float3(3f, -1f, 0f)
+                v2.position = float3(-1f, 3f, 0f)
+                v0.normal = n
+                v1.normal = n
+                v2.normal = n
+                v0.uv = float2(0f, 1f)
+                v1.uv = float2(side, 1f)
+                v2.uv = float2(0f, 0f)
+                val b = Barycentric.Solve(float2(0f, 0f), float4(v0.position, 1f), float4(v1.position, 1f), float4(v2.position, 1f), float2(0.01f, 0.01f))
+                val resolved = Normals.FrameFromGradients(n, ResolvedTriangle.Gradients(b, v0, v1, v2))
+                val forward = Normals.Frame(n, float3(side, 0f, 0f), side)
+                results[0] = length(resolved.tangent - forward.tangent)
+                results[1] = length(resolved.bitangent - forward.bitangent)
+                results[2] = forward.bitangent.y
+            }
+        }
+        """, results: 3)
+    expect(found[0] < 0.001 && found[1] < 0.001 && found[2] == 1, "\(found)")
+}
