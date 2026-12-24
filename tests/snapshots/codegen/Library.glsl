@@ -841,9 +841,8 @@ DistanceFieldHit TraceField(vec3 origin, vec3 direction, float maxDistance1, int
     vec3 _1 = SafeNormalize(_0);
     ray = _1;
     travelled = 0.0;
-    float _4 = maxDistance1;
     vec3 _5 = origin;
-    DistanceFieldHit _7 = DistanceFieldHit(false, _4, _5, 0);
+    DistanceFieldHit _7 = DistanceFieldHit(false, 0.0, _5, 0);
     result = _7;
     step_ = 0;
     int _9 = maxSteps1;
@@ -854,9 +853,9 @@ DistanceFieldHit TraceField(vec3 origin, vec3 direction, float maxDistance1, int
         if (_loop1_first) {
             _loop1_first = false;
         } else {
-            int _49 = step_;
-            int _51 = (_49 + 1);
-            step_ = _51;
+            int _41 = step_;
+            int _43 = (_41 + 1);
+            step_ = _43;
         }
         int _12 = step_;
         int _13 = step_limit;
@@ -882,37 +881,35 @@ DistanceFieldHit TraceField(vec3 origin, vec3 direction, float maxDistance1, int
         bool _28 = (_26 < _27);
         if (_28) {
             result.hit = true;
-            float _30 = travelled;
-            result.distance = _30;
-            vec3 _31 = position;
-            result.position = _31;
             break;
         }
-        float _32 = travelled;
-        float _33 = distance_;
-        float _34 = stepScale1;
-        float _35 = (_33 * _34);
-        float _37 = max(_35, 0.0001);
-        float _38 = (_32 + _37);
-        travelled = _38;
-        float _39 = travelled;
-        float _40 = maxDistance1;
-        bool _41 = (_39 > _40);
-        if (_41) {
-            float _42 = maxDistance1;
-            result.distance = _42;
-            vec3 _43 = origin;
-            vec3 _44 = ray;
-            float _45 = maxDistance1;
-            vec3 _46 = vec3(_45);
-            vec3 _47 = (_44 * _46);
-            vec3 _48 = (_43 + _47);
-            result.position = _48;
+        float _30 = travelled;
+        float _31 = distance_;
+        float _32 = stepScale1;
+        float _33 = (_31 * _32);
+        float _35 = max(_33, 0.0001);
+        float _36 = (_30 + _35);
+        travelled = _36;
+        float _37 = travelled;
+        float _38 = maxDistance1;
+        bool _39 = (_37 > _38);
+        if (_39) {
+            float _40 = maxDistance1;
+            travelled = _40;
             break;
         }
     }
-    DistanceFieldHit _52 = result;
-    return _52;
+    float _44 = travelled;
+    result.distance = _44;
+    vec3 _45 = origin;
+    vec3 _46 = ray;
+    float _47 = travelled;
+    vec3 _48 = vec3(_47);
+    vec3 _49 = (_46 * _48);
+    vec3 _50 = (_45 + _49);
+    result.position = _50;
+    DistanceFieldHit _51 = result;
+    return _51;
 }
 
 float ShadowField(vec3 origin, vec3 toLight, float lightDistance, float softness, float bias, int maxSteps1, float threshold, float stepScale1) {
@@ -70901,9 +70898,8 @@ DistanceFieldHit TraceField(vec3 origin, vec3 direction, float maxDistance1, int
     vec3 _1 = SafeNormalize(_0);
     ray = _1;
     travelled = 0.0;
-    float _4 = maxDistance1;
     vec3 _5 = origin;
-    DistanceFieldHit _7 = DistanceFieldHit(false, _4, _5, 0);
+    DistanceFieldHit _7 = DistanceFieldHit(false, 0.0, _5, 0);
     result = _7;
     step_ = 0;
     int _9 = maxSteps1;
@@ -70914,9 +70910,9 @@ DistanceFieldHit TraceField(vec3 origin, vec3 direction, float maxDistance1, int
         if (_loop2_first) {
             _loop2_first = false;
         } else {
-            int _49 = step_;
-            int _51 = (_49 + 1);
-            step_ = _51;
+            int _41 = step_;
+            int _43 = (_41 + 1);
+            step_ = _43;
         }
         int _12 = step_;
         int _13 = step_limit;
@@ -70942,37 +70938,35 @@ DistanceFieldHit TraceField(vec3 origin, vec3 direction, float maxDistance1, int
         bool _28 = (_26 < _27);
         if (_28) {
             result.hit = true;
-            float _30 = travelled;
-            result.distance = _30;
-            vec3 _31 = position;
-            result.position = _31;
             break;
         }
-        float _32 = travelled;
-        float _33 = distance_;
-        float _34 = stepScale1;
-        float _35 = (_33 * _34);
-        float _37 = max(_35, 0.0001);
-        float _38 = (_32 + _37);
-        travelled = _38;
-        float _39 = travelled;
-        float _40 = maxDistance1;
-        bool _41 = (_39 > _40);
-        if (_41) {
-            float _42 = maxDistance1;
-            result.distance = _42;
-            vec3 _43 = origin;
-            vec3 _44 = ray;
-            float _45 = maxDistance1;
-            vec3 _46 = vec3(_45);
-            vec3 _47 = (_44 * _46);
-            vec3 _48 = (_43 + _47);
-            result.position = _48;
+        float _30 = travelled;
+        float _31 = distance_;
+        float _32 = stepScale1;
+        float _33 = (_31 * _32);
+        float _35 = max(_33, 0.0001);
+        float _36 = (_30 + _35);
+        travelled = _36;
+        float _37 = travelled;
+        float _38 = maxDistance1;
+        bool _39 = (_37 > _38);
+        if (_39) {
+            float _40 = maxDistance1;
+            travelled = _40;
             break;
         }
     }
-    DistanceFieldHit _52 = result;
-    return _52;
+    float _44 = travelled;
+    result.distance = _44;
+    vec3 _45 = origin;
+    vec3 _46 = ray;
+    float _47 = travelled;
+    vec3 _48 = vec3(_47);
+    vec3 _49 = (_46 * _48);
+    vec3 _50 = (_45 + _49);
+    result.position = _50;
+    DistanceFieldHit _51 = result;
+    return _51;
 }
 
 IrradianceProbe Probe(vec3 world, vec3 normal, vec3 view) {
@@ -76787,9 +76781,8 @@ DistanceFieldHit TraceField(vec3 origin, vec3 direction, float maxDistance1, int
     vec3 _1 = SafeNormalize(_0);
     ray = _1;
     travelled = 0.0;
-    float _4 = maxDistance1;
     vec3 _5 = origin;
-    DistanceFieldHit _7 = DistanceFieldHit(false, _4, _5, 0);
+    DistanceFieldHit _7 = DistanceFieldHit(false, 0.0, _5, 0);
     result = _7;
     step_ = 0;
     int _9 = maxSteps1;
@@ -76800,9 +76793,9 @@ DistanceFieldHit TraceField(vec3 origin, vec3 direction, float maxDistance1, int
         if (_loop2_first) {
             _loop2_first = false;
         } else {
-            int _49 = step_;
-            int _51 = (_49 + 1);
-            step_ = _51;
+            int _41 = step_;
+            int _43 = (_41 + 1);
+            step_ = _43;
         }
         int _12 = step_;
         int _13 = step_limit;
@@ -76828,37 +76821,35 @@ DistanceFieldHit TraceField(vec3 origin, vec3 direction, float maxDistance1, int
         bool _28 = (_26 < _27);
         if (_28) {
             result.hit = true;
-            float _30 = travelled;
-            result.distance = _30;
-            vec3 _31 = position;
-            result.position = _31;
             break;
         }
-        float _32 = travelled;
-        float _33 = distance_;
-        float _34 = stepScale1;
-        float _35 = (_33 * _34);
-        float _37 = max(_35, 0.0001);
-        float _38 = (_32 + _37);
-        travelled = _38;
-        float _39 = travelled;
-        float _40 = maxDistance1;
-        bool _41 = (_39 > _40);
-        if (_41) {
-            float _42 = maxDistance1;
-            result.distance = _42;
-            vec3 _43 = origin;
-            vec3 _44 = ray;
-            float _45 = maxDistance1;
-            vec3 _46 = vec3(_45);
-            vec3 _47 = (_44 * _46);
-            vec3 _48 = (_43 + _47);
-            result.position = _48;
+        float _30 = travelled;
+        float _31 = distance_;
+        float _32 = stepScale1;
+        float _33 = (_31 * _32);
+        float _35 = max(_33, 0.0001);
+        float _36 = (_30 + _35);
+        travelled = _36;
+        float _37 = travelled;
+        float _38 = maxDistance1;
+        bool _39 = (_37 > _38);
+        if (_39) {
+            float _40 = maxDistance1;
+            travelled = _40;
             break;
         }
     }
-    DistanceFieldHit _52 = result;
-    return _52;
+    float _44 = travelled;
+    result.distance = _44;
+    vec3 _45 = origin;
+    vec3 _46 = ray;
+    float _47 = travelled;
+    vec3 _48 = vec3(_47);
+    vec3 _49 = (_46 * _48);
+    vec3 _50 = (_45 + _49);
+    result.position = _50;
+    DistanceFieldHit _51 = result;
+    return _51;
 }
 
 IrradianceProbe Probe(vec3 world, vec3 normal, vec3 view) {
@@ -79567,9 +79558,8 @@ DistanceFieldHit TraceField(vec3 origin, vec3 direction, float maxDistance1, int
     vec3 _1 = SafeNormalize(_0);
     ray = _1;
     travelled = 0.0;
-    float _4 = maxDistance1;
     vec3 _5 = origin;
-    DistanceFieldHit _7 = DistanceFieldHit(false, _4, _5, 0);
+    DistanceFieldHit _7 = DistanceFieldHit(false, 0.0, _5, 0);
     result = _7;
     step_ = 0;
     int _9 = maxSteps1;
@@ -79580,9 +79570,9 @@ DistanceFieldHit TraceField(vec3 origin, vec3 direction, float maxDistance1, int
         if (_loop3_first) {
             _loop3_first = false;
         } else {
-            int _49 = step_;
-            int _51 = (_49 + 1);
-            step_ = _51;
+            int _41 = step_;
+            int _43 = (_41 + 1);
+            step_ = _43;
         }
         int _12 = step_;
         int _13 = step_limit;
@@ -79608,37 +79598,35 @@ DistanceFieldHit TraceField(vec3 origin, vec3 direction, float maxDistance1, int
         bool _28 = (_26 < _27);
         if (_28) {
             result.hit = true;
-            float _30 = travelled;
-            result.distance = _30;
-            vec3 _31 = position;
-            result.position = _31;
             break;
         }
-        float _32 = travelled;
-        float _33 = distance_;
-        float _34 = stepScale1;
-        float _35 = (_33 * _34);
-        float _37 = max(_35, 0.0001);
-        float _38 = (_32 + _37);
-        travelled = _38;
-        float _39 = travelled;
-        float _40 = maxDistance1;
-        bool _41 = (_39 > _40);
-        if (_41) {
-            float _42 = maxDistance1;
-            result.distance = _42;
-            vec3 _43 = origin;
-            vec3 _44 = ray;
-            float _45 = maxDistance1;
-            vec3 _46 = vec3(_45);
-            vec3 _47 = (_44 * _46);
-            vec3 _48 = (_43 + _47);
-            result.position = _48;
+        float _30 = travelled;
+        float _31 = distance_;
+        float _32 = stepScale1;
+        float _33 = (_31 * _32);
+        float _35 = max(_33, 0.0001);
+        float _36 = (_30 + _35);
+        travelled = _36;
+        float _37 = travelled;
+        float _38 = maxDistance1;
+        bool _39 = (_37 > _38);
+        if (_39) {
+            float _40 = maxDistance1;
+            travelled = _40;
             break;
         }
     }
-    DistanceFieldHit _52 = result;
-    return _52;
+    float _44 = travelled;
+    result.distance = _44;
+    vec3 _45 = origin;
+    vec3 _46 = ray;
+    float _47 = travelled;
+    vec3 _48 = vec3(_47);
+    vec3 _49 = (_46 * _48);
+    vec3 _50 = (_45 + _49);
+    result.position = _50;
+    DistanceFieldHit _51 = result;
+    return _51;
 }
 
 vec4 SurfaceRadiance(vec3 position, vec3 normal) {
@@ -81098,9 +81086,8 @@ DistanceFieldHit TraceField(vec3 origin, vec3 direction, float maxDistance1, int
     vec3 _1 = SafeNormalize(_0);
     ray = _1;
     travelled = 0.0;
-    float _4 = maxDistance1;
     vec3 _5 = origin;
-    DistanceFieldHit _7 = DistanceFieldHit(false, _4, _5, 0);
+    DistanceFieldHit _7 = DistanceFieldHit(false, 0.0, _5, 0);
     result = _7;
     step_ = 0;
     int _9 = maxSteps1;
@@ -81111,9 +81098,9 @@ DistanceFieldHit TraceField(vec3 origin, vec3 direction, float maxDistance1, int
         if (_loop1_first) {
             _loop1_first = false;
         } else {
-            int _49 = step_;
-            int _51 = (_49 + 1);
-            step_ = _51;
+            int _41 = step_;
+            int _43 = (_41 + 1);
+            step_ = _43;
         }
         int _12 = step_;
         int _13 = step_limit;
@@ -81139,37 +81126,35 @@ DistanceFieldHit TraceField(vec3 origin, vec3 direction, float maxDistance1, int
         bool _28 = (_26 < _27);
         if (_28) {
             result.hit = true;
-            float _30 = travelled;
-            result.distance = _30;
-            vec3 _31 = position;
-            result.position = _31;
             break;
         }
-        float _32 = travelled;
-        float _33 = distance_;
-        float _34 = stepScale1;
-        float _35 = (_33 * _34);
-        float _37 = max(_35, 0.0001);
-        float _38 = (_32 + _37);
-        travelled = _38;
-        float _39 = travelled;
-        float _40 = maxDistance1;
-        bool _41 = (_39 > _40);
-        if (_41) {
-            float _42 = maxDistance1;
-            result.distance = _42;
-            vec3 _43 = origin;
-            vec3 _44 = ray;
-            float _45 = maxDistance1;
-            vec3 _46 = vec3(_45);
-            vec3 _47 = (_44 * _46);
-            vec3 _48 = (_43 + _47);
-            result.position = _48;
+        float _30 = travelled;
+        float _31 = distance_;
+        float _32 = stepScale1;
+        float _33 = (_31 * _32);
+        float _35 = max(_33, 0.0001);
+        float _36 = (_30 + _35);
+        travelled = _36;
+        float _37 = travelled;
+        float _38 = maxDistance1;
+        bool _39 = (_37 > _38);
+        if (_39) {
+            float _40 = maxDistance1;
+            travelled = _40;
             break;
         }
     }
-    DistanceFieldHit _52 = result;
-    return _52;
+    float _44 = travelled;
+    result.distance = _44;
+    vec3 _45 = origin;
+    vec3 _46 = ray;
+    float _47 = travelled;
+    vec3 _48 = vec3(_47);
+    vec3 _49 = (_46 * _48);
+    vec3 _50 = (_45 + _49);
+    result.position = _50;
+    DistanceFieldHit _51 = result;
+    return _51;
 }
 
 void Main(uvec3 group, uvec3 thread) {

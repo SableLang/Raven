@@ -1,0 +1,51 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module DistanceFieldValueTests
+
+// What the clipmap's marches answer, run on the GPU over a scene that is a
+// formula instead of textures. The number is the issue's
+// (github.com/SableLang/Raven).
+
+import LibraryValues
+import Sable.Testing
+
+/// What `S`, the clipmap with `body` as its members, leaves in its results.
+/// `scene` is the signed distance at `at`. The clipmap has four levels of 32
+/// samples around the origin, which reach 8, 16, 32 and 64.
+fn marched(_ scene: String, _ body: String, results count: Int, threads: Int = 1) throws -> F32[] {
+    var volumes: F32[] = []
+    for reach in [F32(8), 16, 32, 64] {
+        volumes.append(contentsOf: [-reach, -reach, -reach, 0, reach, reach, reach, 31 / (2 * reach), reach, 0, 0, 0])
+    }
+
+    let declared = "var distanceFieldVolumes: DistanceFieldVolume[LevelCount]"
+    let sampled = "val at = clamp(world, volume.minimum, volume.maximum)\n        return clamp(\(scene), -volume.maxDistance, volume.maxDistance)"
+    return try ran(["Core", "DistanceFields"], "shader S : GlobalDistanceField {\n    var results: RWBuffer<float>\n\n\(body)\n}\n", results: count, threads: threads, uniforms: volumes, stubs: [
+        ("[PerFrame] \(declared)", declared),
+        ("return field.SampleLevel(s, Uvw(volume, world), 0f).r", sampled),
+    ])
+}
+
+/// #105: a march that runs out of steps answers the place it reached.
+@test
+fn aMarchOutOfStepsAnswersWhereItStopped() throws {
+    let found = try marched("at.y + 0.5f", """
+            func Put(at: int, hit: DistanceFieldHit) {
+                results[at] = hit.hit ? 1f : 0f
+                results[at + 1] = hit.distance
+                results[at + 2] = hit.position.x
+            }
+
+            [ComputeShader(1)]
+            func Main() {
+                val along = float3(1f, 0f, 0f)
+                Put(0, TraceField(float3(0f), along, 100f, 4, 0.01f, 1f))
+                Put(3, TraceField(float3(0f), along, 1.75f, 64, 0.01f, 1f))
+                Put(6, TraceField(float3(0f), float3(0f, -1f, 0f), 100f, 64, 0.01f, 1f))
+            }
+        """, results: 9)
+    for (value, wanted) in zip(found, [F32(0), 2, 2, 0, 1.75, 1.75, 1, 0.5, 0]) {
+        expect((value - wanted).abs() < 0.0001, "\(found)")
+    }
+}
