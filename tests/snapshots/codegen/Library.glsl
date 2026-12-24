@@ -15627,19 +15627,24 @@ vec3 MultiScatter(vec3 f0, vec2 dfg) {
 }
 
 void Compute(inout MaterialData d) {
-    vec3 _0 = baseColor;
-    float _2 = metalness;
-    float _3 = (1.0 - _2);
-    vec3 _4 = vec3(_3);
-    vec3 _5 = (_0 * _4);
-    d.diffuseColor = _5;
-    vec3 _6 = baseColor;
-    float _7 = metalness;
-    vec3 _9 = F0FromMetalness(_6, _7, 0.04);
-    d.f0 = _9;
-    float _10 = roughness;
-    float _11 = clamp(_10, float(0.0), float(1.0));
-    d.perceptualRoughness = _11;
+    float metal;
+
+    float _0 = metalness;
+    float _1 = clamp(_0, float(0.0), float(1.0));
+    metal = _1;
+    vec3 _2 = baseColor;
+    float _4 = metal;
+    float _5 = (1.0 - _4);
+    vec3 _6 = vec3(_5);
+    vec3 _7 = (_2 * _6);
+    d.diffuseColor = _7;
+    vec3 _8 = baseColor;
+    float _9 = metal;
+    vec3 _11 = F0FromMetalness(_8, _9, 0.04);
+    d.f0 = _11;
+    float _12 = roughness;
+    float _13 = clamp(_12, float(0.0), float(1.0));
+    d.perceptualRoughness = _13;
 }
 
 vec3 Shade(MaterialData d, ShadingAngles a, ShadingVectors s, float alpha) {
@@ -18046,19 +18051,24 @@ vec3 F0FromMetalness(vec3 baseColor1, float metalness1, float reflectance) {
 }
 
 void Compute(inout MaterialData d) {
-    vec3 _0 = baseColor;
-    float _2 = metalness;
-    float _3 = (1.0 - _2);
-    vec3 _4 = vec3(_3);
-    vec3 _5 = (_0 * _4);
-    d.diffuseColor = _5;
-    vec3 _6 = baseColor;
-    float _7 = metalness;
-    vec3 _9 = F0FromMetalness(_6, _7, 0.04);
-    d.f0 = _9;
-    float _10 = roughness;
-    float _11 = clamp(_10, float(0.0), float(1.0));
-    d.perceptualRoughness = _11;
+    float metal;
+
+    float _0 = metalness;
+    float _1 = clamp(_0, float(0.0), float(1.0));
+    metal = _1;
+    vec3 _2 = baseColor;
+    float _4 = metal;
+    float _5 = (1.0 - _4);
+    vec3 _6 = vec3(_5);
+    vec3 _7 = (_2 * _6);
+    d.diffuseColor = _7;
+    vec3 _8 = baseColor;
+    float _9 = metal;
+    vec3 _11 = F0FromMetalness(_8, _9, 0.04);
+    d.f0 = _11;
+    float _12 = roughness;
+    float _13 = clamp(_12, float(0.0), float(1.0));
+    d.perceptualRoughness = _13;
 }
 
 GBufferTargets Fragment() {
@@ -28316,19 +28326,24 @@ vec3 MultiScatter(vec3 f0, vec2 dfg) {
 }
 
 void Compute(inout MaterialData d) {
-    vec3 _0 = baseColor;
-    float _2 = metalness;
-    float _3 = (1.0 - _2);
-    vec3 _4 = vec3(_3);
-    vec3 _5 = (_0 * _4);
-    d.diffuseColor = _5;
-    vec3 _6 = baseColor;
-    float _7 = metalness;
-    vec3 _9 = F0FromMetalness(_6, _7, 0.04);
-    d.f0 = _9;
-    float _10 = roughness;
-    float _11 = clamp(_10, float(0.0), float(1.0));
-    d.perceptualRoughness = _11;
+    float metal;
+
+    float _0 = metalness;
+    float _1 = clamp(_0, float(0.0), float(1.0));
+    metal = _1;
+    vec3 _2 = baseColor;
+    float _4 = metal;
+    float _5 = (1.0 - _4);
+    vec3 _6 = vec3(_5);
+    vec3 _7 = (_2 * _6);
+    d.diffuseColor = _7;
+    vec3 _8 = baseColor;
+    float _9 = metal;
+    vec3 _11 = F0FromMetalness(_8, _9, 0.04);
+    d.f0 = _11;
+    float _12 = roughness;
+    float _13 = clamp(_12, float(0.0), float(1.0));
+    d.perceptualRoughness = _13;
 }
 
 vec3 Shade(MaterialData d, ShadingAngles a, ShadingVectors s, float alpha) {

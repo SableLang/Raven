@@ -179,3 +179,27 @@ fn anUnscatteredSurfaceIsTheStandardOne() throws {
         expect((value - 1).abs() < 0.001, "it is \(value) of StandardShading")
     }
 }
+
+/// #99: a metalness beyond 1 is 1.
+@test(arguments: ["MetalRoughnessSurface", "TexturedMetalRoughnessSurface"])
+fn metalnessIsLimited(_ surface: String) throws {
+    let shader = """
+        shader S : \(surface) {
+            var results: RWBuffer<float>
+
+            [ComputeShader(1)]
+            func Main() {
+                var d: MaterialData
+                MaterialDefaults.Reset(d)
+                Compute(d)
+                results[0] = d.diffuseColor.x
+                results[1] = d.f0.x
+            }
+        }
+        """
+    // Everything is 1.2, of which only the metalness may be too much.
+    let read = "materialTextures[int(index)].SampleGrad(materialSampler, d.uv, d.uvDdx, d.uvDdy)"
+    let found = try ran(["Core", "Shading", "Geometry", "Material"], shader, results: 2, uniforms: F32[](repeating: 1.2, count: 16), permutations: ["UseAnalyticGradients=true"], stubs: surface == "MetalRoughnessSurface" ? [] : [(read, "float4(1f)")])
+    assertEqual(found[0], 0)
+    expect((found[1] - 1.2).abs() < 0.001, "f0 is \(found[1])")
+}
