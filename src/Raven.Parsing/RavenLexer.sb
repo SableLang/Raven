@@ -382,10 +382,24 @@ public struct RavenLexer {
             return LexedToken(kind, identifier, start)
         }
 
-        // A character no token has: reported, and carried as trivia so that
-        // the tree still gives back the file byte for byte.
-        advance()
-        report(SyntaxDiagnostics.invalidCharacter, start, position, "'\(c)'")
+        // Characters no token has: a run of them is reported once, and carried
+        // as trivia so that the tree still gives back the file byte for byte.
+        var shown = ""
+        var count = 0
+        while let next = current() {
+            if !RavenLexer.isInvalid(next) {
+                break
+            }
+
+            if count < 8 {
+                shown += "\(next)"
+            }
+
+            count += 1
+            advance()
+        }
+
+        report(SyntaxDiagnostics.invalidCharacter, start, position, count > 8 ? "'\(shown)' and \(count - 8) more" : "'\(shown)'")
         return make(.Whitespace, start, isTrivia: true)
     }
 
@@ -566,6 +580,19 @@ public struct RavenLexer {
         }
 
         return RavenLexer.isNewLine(current()!)
+    }
+
+    // Whether no token has the character, nor starts with it.
+    static fn isInvalid(_ c: Char) -> Bool {
+        let code = c.codePoint
+        if code < 0x80 {
+            return match code {
+                case 0x23, 0x24, 0x27, 0x3B, 0x40, 0x5C, 0x60 => true
+                default                                       => code == 0x7F || (code < 0x20 && !(code >= 0x09 && code <= 0x0D))
+            }
+        }
+
+        return !isNewLine(c) && !isWhitespace(c) && !isIdentifierStart(c)
     }
 
     static fn isNewLine(_ c: Char) -> Bool {
