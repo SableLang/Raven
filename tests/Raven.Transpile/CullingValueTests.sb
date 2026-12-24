@@ -25,7 +25,7 @@ struct Cluster {
 
 /// An instance of a DAG, whose children stand in order, and what of it is
 /// drawn. A `plane` keeps the points where it is positive.
-fn traversed(_ clusters: Cluster[], roots: U32[], planes: (F32, F32)[] = [(0, 1)], motion: F32 = 0, permutations: String[] = []) throws -> U32[] {
+fn traversed(_ clusters: Cluster[], roots: U32[], planes: (F32, F32)[] = [(0, 1)], motion: F32 = 0, permutations: String[] = [], stubs: (String, String)[] = []) throws -> U32[] {
     var records: U32[] = []
     var children: U32[] = []
     for cluster in clusters {
@@ -50,15 +50,16 @@ fn traversed(_ clusters: Cluster[], roots: U32[], planes: (F32, F32)[] = [(0, 1)
         view.append(contentsOf: [100, 0, 0, 0])
         views.append(contentsOf: view.map({ $0.bits }))
         views.append(contentsOf: [1, 0, 0, 0])
-        views.append(contentsOf: U32[](repeating: 0, count: 16))
-        views.append(contentsOf: [1, 0, F32(100).bits, F32(0.1).bits, 0, 0, 0, 0])
+        // Last frame's picture was 20 wide and high, at a depth of 0.1.
+        views.append(contentsOf: [F32(0.1), 0, 0, 0, 0, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.1, 1].map({ $0.bits }))
+        views.append(contentsOf: [1, 1, F32(100).bits, F32(0.1).bits, 0, 0, 0, 0])
     }
 
     var keys = permutations
     keys.append("Clusters=true")
     let empty = U32[](repeating: 0, count: 4)
     let list = U32[](repeating: 0, count: 8192)
-    let left = try dispatched(culling, "", entry: "Culling.comp", buffers: [empty, views, empty, records, instance, children.isEmpty ? empty : children, roots, list, list, empty], from: 1, workgroup: 64, groups: (1, planes.count), permutations: keys)
+    let left = try dispatched(culling, "", entry: "Culling.comp", buffers: [empty, views, empty, records, instance, children.isEmpty ? empty : children, roots, list, list, empty], from: 1, workgroup: 64, groups: (1, planes.count), permutations: keys, stubs: stubs)
     let visible = left[7]
     return visible[3..<(3 + Int(visible[0]))].map({ $0 & 0xFFFF }).sorted()
 }
@@ -166,4 +167,19 @@ fn aLateTraversalIsTheSameTraversal() throws {
     let main = try generated(culling, "", entry: "Culling.comp", permutations: ["Clusters=true", "Occlusion=true"])
     let late = try generated(culling, "", entry: "Culling.comp", permutations: ["Clusters=true", "Occlusion=true", "Late=true"])
     expect(main == late)
+}
+
+/// #369: behind a wall that filled last frame's picture, only what was wholly
+/// in the picture is hidden.
+@test
+fn whatLastFrameDidNotShowIsKept() throws {
+    let spheres = [F32(0), 8, 10, 12, -10, 30].map({ Cluster(x: $0) })
+    let found = try traversed(spheres, roots: [0, 1, 2, 3, 4, 5], permutations: ["Occlusion=true"], stubs: [
+        ("occluders.GetDimensions(0)", "int2(960, 540)"),
+        ("occluders.Load(int3(x0, y0, level))", "float4(0.5f)"),
+        ("occluders.Load(int3(x1, y0, level))", "float4(0.5f)"),
+        ("occluders.Load(int3(x0, y1, level))", "float4(0.5f)"),
+        ("occluders.Load(int3(x1, y1, level))", "float4(0.5f)"),
+    ])
+    assertEqual(found, [2, 3, 4, 5])
 }
