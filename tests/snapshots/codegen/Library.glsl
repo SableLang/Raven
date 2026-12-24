@@ -24,13 +24,6 @@ struct Barycentrics {
     vec3 ddy;
 };
 
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
-};
-
 struct WindParameters {
     vec2 direction;
     float strength;
@@ -1394,13 +1387,6 @@ struct Barycentrics {
     vec3 ddy;
 };
 
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
-};
-
 struct WindParameters {
     vec2 direction;
     float strength;
@@ -2644,13 +2630,6 @@ struct Barycentrics {
     vec3 ddy;
 };
 
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
-};
-
 struct WindParameters {
     vec2 direction;
     float strength;
@@ -3664,13 +3643,6 @@ struct Barycentrics {
     vec3 weights;
     vec3 ddx;
     vec3 ddy;
-};
-
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
 };
 
 struct WindParameters {
@@ -4938,13 +4910,6 @@ struct Barycentrics {
     vec3 ddy;
 };
 
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
-};
-
 struct WindParameters {
     vec2 direction;
     float strength;
@@ -5650,13 +5615,6 @@ struct Barycentrics {
     vec3 weights;
     vec3 ddx;
     vec3 ddy;
-};
-
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
 };
 
 struct WindParameters {
@@ -7417,13 +7375,6 @@ struct Barycentrics {
     vec3 ddy;
 };
 
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
-};
-
 struct WindParameters {
     vec2 direction;
     float strength;
@@ -8649,13 +8600,6 @@ struct Barycentrics {
     vec3 ddy;
 };
 
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
-};
-
 struct WindParameters {
     vec2 direction;
     float strength;
@@ -9369,13 +9313,6 @@ struct Barycentrics {
     vec3 weights;
     vec3 ddx;
     vec3 ddy;
-};
-
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
 };
 
 struct WindParameters {
@@ -10930,13 +10867,6 @@ struct Barycentrics {
     vec3 ddy;
 };
 
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
-};
-
 struct WindParameters {
     vec2 direction;
     float strength;
@@ -11623,13 +11553,6 @@ struct Barycentrics {
     vec3 ddy;
 };
 
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
-};
-
 struct WindParameters {
     vec2 direction;
     float strength;
@@ -12296,13 +12219,6 @@ struct Barycentrics {
     vec3 weights;
     vec3 ddx;
     vec3 ddy;
-};
-
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
 };
 
 struct WindParameters {
@@ -13039,13 +12955,6 @@ struct Barycentrics {
     vec3 weights;
     vec3 ddx;
     vec3 ddy;
-};
-
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
 };
 
 struct WindParameters {
@@ -13875,13 +13784,6 @@ struct Barycentrics {
     vec3 weights;
     vec3 ddx;
     vec3 ddy;
-};
-
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
 };
 
 struct WindParameters {
@@ -16699,13 +16601,6 @@ struct Barycentrics {
     vec3 ddy;
 };
 
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
-};
-
 struct WindParameters {
     vec2 direction;
     float strength;
@@ -17476,13 +17371,6 @@ struct Barycentrics {
     vec3 weights;
     vec3 ddx;
     vec3 ddy;
-};
-
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
 };
 
 struct WindParameters {
@@ -18488,13 +18376,6 @@ struct Barycentrics {
     vec3 ddy;
 };
 
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
-};
-
 struct WindParameters {
     vec2 direction;
     float strength;
@@ -19248,13 +19129,6 @@ struct Barycentrics {
     vec3 weights;
     vec3 ddx;
     vec3 ddy;
-};
-
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
 };
 
 struct WindParameters {
@@ -20077,13 +19951,6 @@ struct Barycentrics {
     vec3 ddy;
 };
 
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
-};
-
 struct WindParameters {
     vec2 direction;
     float strength;
@@ -20809,13 +20676,6 @@ struct Barycentrics {
     vec3 ddy;
 };
 
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
-};
-
 struct WindParameters {
     vec2 direction;
     float strength;
@@ -21525,13 +21385,6 @@ struct Barycentrics {
     vec3 weights;
     vec3 ddx;
     vec3 ddy;
-};
-
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
 };
 
 struct WindParameters {
@@ -22289,13 +22142,6 @@ struct Barycentrics {
     vec3 ddy;
 };
 
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
-};
-
 struct WindParameters {
     vec2 direction;
     float strength;
@@ -22971,13 +22817,6 @@ struct Barycentrics {
     vec3 weights;
     vec3 ddx;
     vec3 ddy;
-};
-
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
 };
 
 struct WindParameters {
@@ -23661,13 +23500,6 @@ struct Barycentrics {
     vec3 weights;
     vec3 ddx;
     vec3 ddy;
-};
-
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
 };
 
 struct WindParameters {
@@ -24436,13 +24268,6 @@ struct Barycentrics {
     vec3 ddy;
 };
 
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
-};
-
 struct WindParameters {
     vec2 direction;
     float strength;
@@ -25117,13 +24942,6 @@ struct Barycentrics {
     vec3 weights;
     vec3 ddx;
     vec3 ddy;
-};
-
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
 };
 
 struct WindParameters {
@@ -26267,13 +26085,6 @@ struct Barycentrics {
     vec3 weights;
     vec3 ddx;
     vec3 ddy;
-};
-
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
 };
 
 struct WindParameters {
@@ -30449,13 +30260,6 @@ struct Barycentrics {
     vec3 ddy;
 };
 
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
-};
-
 struct WindParameters {
     vec2 direction;
     float strength;
@@ -31366,13 +31170,6 @@ struct Barycentrics {
     vec3 ddy;
 };
 
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
-};
-
 struct WindParameters {
     vec2 direction;
     float strength;
@@ -32117,13 +31914,6 @@ struct Barycentrics {
     vec3 weights;
     vec3 ddx;
     vec3 ddy;
-};
-
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
 };
 
 struct WindParameters {
@@ -33544,13 +33334,6 @@ struct Barycentrics {
     vec3 ddy;
 };
 
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
-};
-
 struct WindParameters {
     vec2 direction;
     float strength;
@@ -34758,13 +34541,6 @@ struct Barycentrics {
     vec3 ddy;
 };
 
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
-};
-
 struct WindParameters {
     vec2 direction;
     float strength;
@@ -35489,13 +35265,6 @@ struct Barycentrics {
     vec3 weights;
     vec3 ddx;
     vec3 ddy;
-};
-
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
 };
 
 struct WindParameters {
@@ -36501,13 +36270,6 @@ struct Barycentrics {
     vec3 ddy;
 };
 
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
-};
-
 struct WindParameters {
     vec2 direction;
     float strength;
@@ -37237,13 +36999,6 @@ struct Barycentrics {
     vec3 weights;
     vec3 ddx;
     vec3 ddy;
-};
-
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
 };
 
 struct WindParameters {
@@ -38152,13 +37907,6 @@ struct Barycentrics {
     vec3 ddy;
 };
 
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
-};
-
 struct WindParameters {
     vec2 direction;
     float strength;
@@ -38896,13 +38644,6 @@ struct Barycentrics {
     vec3 weights;
     vec3 ddx;
     vec3 ddy;
-};
-
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
 };
 
 struct WindParameters {
@@ -40075,13 +39816,6 @@ struct Barycentrics {
     vec3 ddy;
 };
 
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
-};
-
 struct WindParameters {
     vec2 direction;
     float strength;
@@ -40818,13 +40552,6 @@ struct Barycentrics {
     vec3 weights;
     vec3 ddx;
     vec3 ddy;
-};
-
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
 };
 
 struct WindParameters {
@@ -41730,13 +41457,6 @@ struct Barycentrics {
     vec3 ddy;
 };
 
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
-};
-
 struct WindParameters {
     vec2 direction;
     float strength;
@@ -42459,13 +42179,6 @@ struct Barycentrics {
     vec3 weights;
     vec3 ddx;
     vec3 ddy;
-};
-
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
 };
 
 struct WindParameters {
@@ -43347,13 +43060,6 @@ struct Barycentrics {
     vec3 ddy;
 };
 
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
-};
-
 struct WindParameters {
     vec2 direction;
     float strength;
@@ -44087,13 +43793,6 @@ struct Barycentrics {
     vec3 weights;
     vec3 ddx;
     vec3 ddy;
-};
-
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
 };
 
 struct WindParameters {
@@ -45241,13 +44940,6 @@ struct Barycentrics {
     vec3 ddy;
 };
 
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
-};
-
 struct WindParameters {
     vec2 direction;
     float strength;
@@ -45979,13 +45671,6 @@ struct Barycentrics {
     vec3 weights;
     vec3 ddx;
     vec3 ddy;
-};
-
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
 };
 
 struct WindParameters {
@@ -46924,13 +46609,6 @@ struct Barycentrics {
     vec3 ddy;
 };
 
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
-};
-
 struct WindParameters {
     vec2 direction;
     float strength;
@@ -47658,13 +47336,6 @@ struct Barycentrics {
     vec3 weights;
     vec3 ddx;
     vec3 ddy;
-};
-
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
 };
 
 struct WindParameters {
@@ -48523,13 +48194,6 @@ struct Barycentrics {
     vec3 ddy;
 };
 
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
-};
-
 struct WindParameters {
     vec2 direction;
     float strength;
@@ -49260,13 +48924,6 @@ struct Barycentrics {
     vec3 weights;
     vec3 ddx;
     vec3 ddy;
-};
-
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
 };
 
 struct WindParameters {
@@ -50216,13 +49873,6 @@ struct Barycentrics {
     vec3 ddy;
 };
 
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
-};
-
 struct WindParameters {
     vec2 direction;
     float strength;
@@ -50947,13 +50597,6 @@ struct Barycentrics {
     vec3 weights;
     vec3 ddx;
     vec3 ddy;
-};
-
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
 };
 
 struct WindParameters {
@@ -51878,13 +51521,6 @@ struct Barycentrics {
     vec3 ddy;
 };
 
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
-};
-
 struct WindParameters {
     vec2 direction;
     float strength;
@@ -52613,13 +52249,6 @@ struct Barycentrics {
     vec3 weights;
     vec3 ddx;
     vec3 ddy;
-};
-
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
 };
 
 struct WindParameters {
@@ -53511,13 +53140,6 @@ struct Barycentrics {
     vec3 ddy;
 };
 
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
-};
-
 struct WindParameters {
     vec2 direction;
     float strength;
@@ -54251,13 +53873,6 @@ struct Barycentrics {
     vec3 weights;
     vec3 ddx;
     vec3 ddy;
-};
-
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
 };
 
 struct WindParameters {
@@ -55426,13 +55041,6 @@ struct Barycentrics {
     vec3 ddy;
 };
 
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
-};
-
 struct WindParameters {
     vec2 direction;
     float strength;
@@ -56153,13 +55761,6 @@ struct Barycentrics {
     vec3 weights;
     vec3 ddx;
     vec3 ddy;
-};
-
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
 };
 
 struct WindParameters {
@@ -56942,13 +56543,6 @@ struct Barycentrics {
     vec3 ddy;
 };
 
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
-};
-
 struct WindParameters {
     vec2 direction;
     float strength;
@@ -57671,13 +57265,6 @@ struct Barycentrics {
     vec3 weights;
     vec3 ddx;
     vec3 ddy;
-};
-
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
 };
 
 struct WindParameters {
@@ -58446,13 +58033,6 @@ struct Barycentrics {
     vec3 ddy;
 };
 
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
-};
-
 struct WindParameters {
     vec2 direction;
     float strength;
@@ -59181,13 +58761,6 @@ struct Barycentrics {
     vec3 weights;
     vec3 ddx;
     vec3 ddy;
-};
-
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
 };
 
 struct WindParameters {
@@ -60491,13 +60064,6 @@ struct Barycentrics {
     vec3 ddy;
 };
 
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
-};
-
 struct WindParameters {
     vec2 direction;
     float strength;
@@ -61226,13 +60792,6 @@ struct Barycentrics {
     vec3 weights;
     vec3 ddx;
     vec3 ddy;
-};
-
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
 };
 
 struct WindParameters {
@@ -62458,13 +62017,6 @@ struct Barycentrics {
     vec3 ddy;
 };
 
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
-};
-
 struct WindParameters {
     vec2 direction;
     float strength;
@@ -63190,13 +62742,6 @@ struct Barycentrics {
     vec3 weights;
     vec3 ddx;
     vec3 ddy;
-};
-
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
 };
 
 struct WindParameters {
@@ -64120,13 +63665,6 @@ struct Barycentrics {
     vec3 ddy;
 };
 
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
-};
-
 struct WindParameters {
     vec2 direction;
     float strength;
@@ -64897,13 +64435,6 @@ struct Barycentrics {
     vec3 weights;
     vec3 ddx;
     vec3 ddy;
-};
-
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
 };
 
 struct WindParameters {
@@ -66124,13 +65655,6 @@ struct Barycentrics {
     vec3 ddy;
 };
 
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
-};
-
 struct WindParameters {
     vec2 direction;
     float strength;
@@ -66866,13 +66390,6 @@ struct Barycentrics {
     vec3 weights;
     vec3 ddx;
     vec3 ddy;
-};
-
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
 };
 
 struct WindParameters {
@@ -67823,13 +67340,6 @@ struct Barycentrics {
     vec3 ddy;
 };
 
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
-};
-
 struct WindParameters {
     vec2 direction;
     float strength;
@@ -68679,13 +68189,6 @@ struct Barycentrics {
     vec3 weights;
     vec3 ddx;
     vec3 ddy;
-};
-
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
 };
 
 struct WindParameters {
@@ -71070,13 +70573,6 @@ struct Barycentrics {
     vec3 weights;
     vec3 ddx;
     vec3 ddy;
-};
-
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
 };
 
 struct WindParameters {
@@ -74122,13 +73618,6 @@ struct Barycentrics {
     vec3 ddy;
 };
 
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
-};
-
 struct WindParameters {
     vec2 direction;
     float strength;
@@ -75116,13 +74605,6 @@ struct Barycentrics {
     vec3 ddy;
 };
 
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
-};
-
 struct WindParameters {
     vec2 direction;
     float strength;
@@ -76035,13 +75517,6 @@ struct Barycentrics {
     vec3 weights;
     vec3 ddx;
     vec3 ddy;
-};
-
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
 };
 
 struct WindParameters {
@@ -77042,13 +76517,6 @@ struct Barycentrics {
     vec3 weights;
     vec3 ddx;
     vec3 ddy;
-};
-
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
 };
 
 struct WindParameters {
@@ -80026,13 +79494,6 @@ struct Barycentrics {
     vec3 ddy;
 };
 
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
-};
-
 struct WindParameters {
     vec2 direction;
     float strength;
@@ -81894,13 +81355,6 @@ struct Barycentrics {
     vec3 ddy;
 };
 
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
-};
-
 struct WindParameters {
     vec2 direction;
     float strength;
@@ -83160,13 +82614,6 @@ struct Barycentrics {
     vec3 ddy;
 };
 
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
-};
-
 struct WindParameters {
     vec2 direction;
     float strength;
@@ -83843,13 +83290,6 @@ struct Barycentrics {
     vec3 weights;
     vec3 ddx;
     vec3 ddy;
-};
-
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
 };
 
 struct WindParameters {
@@ -84555,13 +83995,6 @@ struct Barycentrics {
     vec3 weights;
     vec3 ddx;
     vec3 ddy;
-};
-
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
 };
 
 struct WindParameters {
@@ -85349,13 +84782,6 @@ struct Barycentrics {
     vec3 ddy;
 };
 
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
-};
-
 struct WindParameters {
     vec2 direction;
     float strength;
@@ -86135,13 +85561,6 @@ struct Barycentrics {
     vec3 weights;
     vec3 ddx;
     vec3 ddy;
-};
-
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
 };
 
 struct WindParameters {
@@ -86943,13 +86362,6 @@ struct Barycentrics {
     vec3 ddy;
 };
 
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
-};
-
 struct WindParameters {
     vec2 direction;
     float strength;
@@ -87708,13 +87120,6 @@ struct Barycentrics {
     vec3 weights;
     vec3 ddx;
     vec3 ddy;
-};
-
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
 };
 
 struct WindParameters {
@@ -88512,13 +87917,6 @@ struct Barycentrics {
     vec3 weights;
     vec3 ddx;
     vec3 ddy;
-};
-
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
 };
 
 struct WindParameters {
@@ -89979,13 +89377,6 @@ struct Barycentrics {
     vec3 ddy;
 };
 
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
-};
-
 struct WindParameters {
     vec2 direction;
     float strength;
@@ -91326,13 +90717,6 @@ struct Barycentrics {
     vec3 ddy;
 };
 
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
-};
-
 struct WindParameters {
     vec2 direction;
     float strength;
@@ -92205,13 +91589,6 @@ struct Barycentrics {
     vec3 ddy;
 };
 
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
-};
-
 struct WindParameters {
     vec2 direction;
     float strength;
@@ -92991,13 +92368,6 @@ struct Barycentrics {
     vec3 weights;
     vec3 ddx;
     vec3 ddy;
-};
-
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
 };
 
 struct WindParameters {
@@ -93914,13 +93284,6 @@ struct Barycentrics {
     vec3 ddy;
 };
 
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
-};
-
 struct WindParameters {
     vec2 direction;
     float strength;
@@ -94676,13 +94039,6 @@ struct Barycentrics {
     vec3 weights;
     vec3 ddx;
     vec3 ddy;
-};
-
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
 };
 
 struct WindParameters {
@@ -95582,13 +94938,6 @@ struct Barycentrics {
     vec3 weights;
     vec3 ddx;
     vec3 ddy;
-};
-
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
 };
 
 struct WindParameters {
@@ -97051,13 +96400,6 @@ struct Barycentrics {
     vec3 ddy;
 };
 
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
-};
-
 struct WindParameters {
     vec2 direction;
     float strength;
@@ -98498,13 +97840,6 @@ struct Barycentrics {
     vec3 ddy;
 };
 
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
-};
-
 struct WindParameters {
     vec2 direction;
     float strength;
@@ -99288,13 +98623,6 @@ struct Barycentrics {
     vec3 weights;
     vec3 ddx;
     vec3 ddy;
-};
-
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
 };
 
 struct WindParameters {
@@ -100255,13 +99583,6 @@ struct Barycentrics {
     vec3 ddy;
 };
 
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
-};
-
 struct WindParameters {
     vec2 direction;
     float strength;
@@ -100944,13 +100265,6 @@ struct Barycentrics {
     vec3 ddy;
 };
 
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
-};
-
 struct WindParameters {
     vec2 direction;
     float strength;
@@ -101629,13 +100943,6 @@ struct Barycentrics {
     vec3 weights;
     vec3 ddx;
     vec3 ddy;
-};
-
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
 };
 
 struct WindParameters {
@@ -102502,13 +101809,6 @@ struct Barycentrics {
     vec3 weights;
     vec3 ddx;
     vec3 ddy;
-};
-
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
 };
 
 struct WindParameters {
@@ -103420,13 +102720,6 @@ struct Barycentrics {
     vec3 weights;
     vec3 ddx;
     vec3 ddy;
-};
-
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
 };
 
 struct WindParameters {
@@ -104419,13 +103712,6 @@ struct Barycentrics {
     vec3 ddy;
 };
 
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
-};
-
 struct WindParameters {
     vec2 direction;
     float strength;
@@ -105336,13 +104622,6 @@ struct Barycentrics {
     vec3 ddy;
 };
 
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
-};
-
 struct WindParameters {
     vec2 direction;
     float strength;
@@ -106081,13 +105360,6 @@ struct Barycentrics {
     vec3 weights;
     vec3 ddx;
     vec3 ddy;
-};
-
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
 };
 
 struct WindParameters {
@@ -107014,13 +106286,6 @@ struct Barycentrics {
     vec3 ddy;
 };
 
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
-};
-
 struct WindParameters {
     vec2 direction;
     float strength;
@@ -107793,13 +107058,6 @@ struct Barycentrics {
     vec3 weights;
     vec3 ddx;
     vec3 ddy;
-};
-
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
 };
 
 struct WindParameters {
@@ -108736,13 +107994,6 @@ struct Barycentrics {
     vec3 weights;
     vec3 ddx;
     vec3 ddy;
-};
-
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
 };
 
 struct WindParameters {
@@ -111090,13 +110341,6 @@ struct Barycentrics {
     vec3 ddy;
 };
 
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
-};
-
 struct WindParameters {
     vec2 direction;
     float strength;
@@ -111774,13 +111018,6 @@ struct Barycentrics {
     vec3 weights;
     vec3 ddx;
     vec3 ddy;
-};
-
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
 };
 
 struct WindParameters {
@@ -112524,13 +111761,6 @@ struct Barycentrics {
     vec3 ddy;
 };
 
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
-};
-
 struct WindParameters {
     vec2 direction;
     float strength;
@@ -113209,13 +112439,6 @@ struct Barycentrics {
     vec3 weights;
     vec3 ddx;
     vec3 ddy;
-};
-
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
 };
 
 struct WindParameters {
@@ -114074,13 +113297,6 @@ struct Barycentrics {
     vec3 ddy;
 };
 
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
-};
-
 struct WindParameters {
     vec2 direction;
     float strength;
@@ -114765,13 +113981,6 @@ struct Barycentrics {
     vec3 weights;
     vec3 ddx;
     vec3 ddy;
-};
-
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
 };
 
 struct WindParameters {
@@ -115542,13 +114751,6 @@ struct Barycentrics {
     vec3 ddy;
 };
 
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
-};
-
 struct WindParameters {
     vec2 direction;
     float strength;
@@ -116228,13 +115430,6 @@ struct Barycentrics {
     vec3 weights;
     vec3 ddx;
     vec3 ddy;
-};
-
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
 };
 
 struct WindParameters {
@@ -117055,13 +116250,6 @@ struct Barycentrics {
     vec3 ddy;
 };
 
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
-};
-
 struct WindParameters {
     vec2 direction;
     float strength;
@@ -117745,13 +116933,6 @@ struct Barycentrics {
     vec3 weights;
     vec3 ddx;
     vec3 ddy;
-};
-
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
 };
 
 struct WindParameters {
@@ -118449,13 +117630,6 @@ struct Barycentrics {
     vec3 weights;
     vec3 ddx;
     vec3 ddy;
-};
-
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
 };
 
 struct WindParameters {
@@ -119365,13 +118539,6 @@ struct Barycentrics {
     vec3 ddy;
 };
 
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
-};
-
 struct WindParameters {
     vec2 direction;
     float strength;
@@ -120074,13 +119241,6 @@ struct Barycentrics {
     vec3 ddy;
 };
 
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
-};
-
 struct WindParameters {
     vec2 direction;
     float strength;
@@ -120778,13 +119938,6 @@ struct Barycentrics {
     vec3 ddy;
 };
 
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
-};
-
 struct WindParameters {
     vec2 direction;
     float strength;
@@ -121463,13 +120616,6 @@ struct Barycentrics {
     vec3 weights;
     vec3 ddx;
     vec3 ddy;
-};
-
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
 };
 
 struct WindParameters {
@@ -122239,13 +121385,6 @@ struct Barycentrics {
     vec3 ddy;
 };
 
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
-};
-
 struct WindParameters {
     vec2 direction;
     float strength;
@@ -122930,13 +122069,6 @@ struct Barycentrics {
     vec3 weights;
     vec3 ddx;
     vec3 ddy;
-};
-
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
 };
 
 struct WindParameters {
@@ -123686,13 +122818,6 @@ struct Barycentrics {
     vec3 ddy;
 };
 
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
-};
-
 struct WindParameters {
     vec2 direction;
     float strength;
@@ -124430,13 +123555,6 @@ struct Barycentrics {
     vec3 ddy;
 };
 
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
-};
-
 struct WindParameters {
     vec2 direction;
     float strength;
@@ -125117,13 +124235,6 @@ struct Barycentrics {
     vec3 weights;
     vec3 ddx;
     vec3 ddy;
-};
-
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
 };
 
 struct WindParameters {
@@ -125830,13 +124941,6 @@ struct Barycentrics {
     vec3 weights;
     vec3 ddx;
     vec3 ddy;
-};
-
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
 };
 
 struct WindParameters {
@@ -126946,13 +126050,6 @@ struct Barycentrics {
     vec3 ddy;
 };
 
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
-};
-
 struct WindParameters {
     vec2 direction;
     float strength;
@@ -127681,13 +126778,6 @@ struct Barycentrics {
     vec3 weights;
     vec3 ddx;
     vec3 ddy;
-};
-
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
 };
 
 struct WindParameters {
@@ -128641,13 +127731,6 @@ struct Barycentrics {
     vec3 weights;
     vec3 ddx;
     vec3 ddy;
-};
-
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
 };
 
 struct WindParameters {
@@ -129605,13 +128688,6 @@ struct Barycentrics {
     vec3 ddy;
 };
 
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
-};
-
 struct WindParameters {
     vec2 direction;
     float strength;
@@ -130352,13 +129428,6 @@ struct Barycentrics {
     vec3 weights;
     vec3 ddx;
     vec3 ddy;
-};
-
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
 };
 
 struct WindParameters {
@@ -131448,13 +130517,6 @@ struct Barycentrics {
     vec3 ddy;
 };
 
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
-};
-
 struct WindParameters {
     vec2 direction;
     float strength;
@@ -132194,13 +131256,6 @@ struct Barycentrics {
     vec3 weights;
     vec3 ddx;
     vec3 ddy;
-};
-
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
 };
 
 struct WindParameters {
@@ -133309,13 +132364,6 @@ struct Barycentrics {
     vec3 weights;
     vec3 ddx;
     vec3 ddy;
-};
-
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
 };
 
 struct WindParameters {
@@ -134589,13 +133637,6 @@ struct Barycentrics {
     vec3 ddy;
 };
 
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
-};
-
 struct WindParameters {
     vec2 direction;
     float strength;
@@ -135332,13 +134373,6 @@ struct Barycentrics {
     vec3 weights;
     vec3 ddx;
     vec3 ddy;
-};
-
-struct Wave {
-    vec2 direction;
-    float wavelength;
-    float steepness;
-    float speed;
 };
 
 struct WindParameters {
