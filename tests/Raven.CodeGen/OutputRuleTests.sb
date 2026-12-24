@@ -338,3 +338,47 @@ fn aNestedArrayOfWideIntegersHasItsExtension() async {
         expectContains("#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require", made.glsl)
     }
 }
+
+/// #507: a shader's own functions, types and shared variables may have the
+/// names of GLSL's built-in functions.
+@test
+fn aBuiltInsNameIsFree() async {
+    let source = """
+        package T
+
+        struct texture {
+            var length: float
+        }
+
+        shader S {
+            var Out: RWBuffer<float>
+            var step: float
+            groupshared var average: float[4]
+
+            static func isnan(x: float): bool => x != x
+
+            static func tanh(x: float): float {
+                val exp = exp(2f * x)
+                return (exp - 1f) / (exp + 1f)
+            }
+
+            static func inverse(m: mat2): mat2 {
+                val determinant = m[0].x * m[1].y - m[1].x * m[0].y
+                return mat2(m[1].y, -m[0].y, -m[1].x, m[0].x) * (1f / determinant)
+            }
+
+            [ComputeShader(4)]
+            func Main([Semantic("SV_GroupIndex")] index: uint) {
+                val lane = int(index)
+                var mix = texture()
+                mix.length = tanh(Out[1] * step)
+                average[lane] = isnan(mix.length) ? 0f : mix.length
+                barrier()
+                Out[lane] = average[(lane + 1) % 4] + inverse(mat2(1f, 2f, 3f, 5f))[0].x
+            }
+        }
+        """
+    let made = await both(source)
+    expectContains("OpName", made.spirv)
+    expectContains("\"isnan_\"", made.spirv)
+}

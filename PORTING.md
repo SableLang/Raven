@@ -606,7 +606,7 @@ Kept although odd, to be the same:
 | `Lowering/Monomorphiser.cs`, `ImportPruner.cs`, `LoweringResult.cs` | `src/Raven.Lowering/` of the same names | ported |
 | `Reflection/ShaderLayout.cs` | `src/Raven.Reflection/ShaderLayout.sb` | ported (phase 3, for lowering's push-constant check) |
 | `CodeGen/ITargetBackend.cs`, `ImageAccess.cs` | `src/Raven.CodeGen/TargetBackend.sb`, `ImageAccess.sb`; `TargetBackends` in `src/Raven.CodeGen.Targets/TargetBackends.sb` | ported |
-| `CodeGen/Glsl/*.cs` (6 files) | `src/Raven.CodeGen.Glsl/` of the same names | ported; `GlslBuiltIns`'s set of names is `src/Raven.Binding/Symbols/GlslBuiltIns.sb` (phase 2: the binder reports a name that collides, RVN2142), and nothing more of it was needed |
+| `CodeGen/Glsl/*.cs` (6 files) | `src/Raven.CodeGen.Glsl/` of the same names | ported; `GlslBuiltIns`'s set of names is `src/Raven.Binding/Symbols/GlslBuiltIns.sb` (the binder refused a name that collides; since #507 the backends write another, and only the essl one refuses a binding, RVN2142) |
 | `CodeGen/Spirv/*.cs` (11 files) | `src/Raven.CodeGen.Spirv/` of the same names (`SpirvEmitter.Instructions.cs` is `SpirvEmitter+Instructions.sb`) | ported |
 | `Reflection/BindingPlan.cs`, `StreamPlan.cs`, `StageInterface.cs` | `src/Raven.Reflection/` of the same names | ported (phase 4, as the backends read them) |
 | `Reflection/RavenReflection.cs`, `ReflectionBuilder.cs` | `src/Raven.Reflection/` of the same names | ported (phase 5; `ShaderStages` is a `@flags` enum whose `name` is .NET's `Enum.ToString`) |

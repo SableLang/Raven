@@ -68,6 +68,17 @@ public final class EsslBackend: TargetBackend {
         // and `bitCount` only from 3.10: before, they are spelled out.
         let modules = SpirvBackend(SpirvOptions(expandsBitIntrinsics: dialect.version < 310)).generate(irModule, diagnostics)
 
+        for shader in irModule.shaders {
+            for binding in shader.bindings {
+                // A uniform is a member of a block, and a sampler goes into
+                // the texture it is used with: neither is a global.
+                let isGlobal = binding.kind != .Uniform && binding.kind != .PushConstant && binding.kind != .Sampler
+                if isGlobal && GlslBuiltIns.isFunctionName(binding.name) {
+                    diagnostics.add(SemanticDiagnostics.nameIsAGlslBuiltIn, .nowhere, [binding.name, shader.name])
+                }
+            }
+        }
+
         var generated: GeneratedSource[] = []
         for unit in modules {
             if let reason = refuses(unit, unit.shader) {

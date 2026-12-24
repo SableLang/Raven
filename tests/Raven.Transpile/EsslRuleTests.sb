@@ -9,6 +9,9 @@ module EsslRuleTests
 
 import CrossCompilerRequirement
 import EsslOracle
+import Raven.CodeGen.Spirv
+import Raven.CodeGen.Glsl
+import MetalOracle
 import Raven.Binding
 import Raven.CodeGen
 import Raven.Diagnostics
@@ -149,4 +152,86 @@ fn aCubeArrayIsRefusedBefore320() async throws {
             expect(verdict.accepted, "\(verdict.log)\n\(unit.code)")
         }
     }
+}
+
+// A compute shader through a backend, at ES 3.10 for essl.
+fn compute(_ source: String, _ backend: any TargetBackend) -> (code: String, errors: Diagnostic[]) {
+    let compilation = Compilation.create("Test", [RavenSyntaxTree.parse(source, path: "Test.rvn")])
+    require(compilation.getDiagnostics().isEmpty, "\(compilation.getDiagnostics())")
+    let bag = DiagnosticBag()
+    let units = backend.generate(Lowerer.lower(compilation, bag), bag)
+    return (code: units.map({ $0.code }).joined(separator: "\n"), errors: bag.toArray().filter({ $0.isError }))
+}
+
+/// #507: a function, a type, a shared variable, a uniform and a local may have
+/// the name of a built-in function of GLSL, for every target.
+@test
+fn aBuiltInsNameIsFreeForWhatNoHostSees() async throws {
+    try requireSpirvCross()
+    let source = """
+        package T
+
+        struct texture {
+            var length: float
+        }
+
+        shader S {
+            var Out: RWBuffer<float>
+            var step: float
+            groupshared var average: float[4]
+
+            static func isnan(x: float): bool => x != x
+
+            static func tanh(x: float): float {
+                val exp = exp(2f * x)
+                return (exp - 1f) / (exp + 1f)
+            }
+
+            static func inverse(m: mat2): mat2 {
+                val determinant = m[0].x * m[1].y - m[1].x * m[0].y
+                return mat2(m[1].y, -m[0].y, -m[1].x, m[0].x) * (1f / determinant)
+            }
+
+            [ComputeShader(4)]
+            func Main([Semantic("SV_GroupIndex")] index: uint) {
+                val lane = int(index)
+                var mix = texture()
+                mix.length = tanh(Out[1] * step)
+                average[lane] = isnan(mix.length) ? 0f : mix.length
+                barrier()
+                Out[lane] = average[(lane + 1) % 4] + inverse(mat2(1f, 2f, 3f, 5f))[0].x
+            }
+        }
+        """
+    let glsl = compute(source, GlslBackend())
+    let spirv = compute(source, SpirvBackend())
+    let essl = compute(source, EsslBackend(.Essl310))
+    let msl = compute(source, MetalBackend())
+    for made in [glsl, spirv, essl, msl] {
+        expect(made.errors.isEmpty && !made.code.isEmpty, "\(made.errors)")
+    }
+
+    if validator() != none {
+        let verdict = await validate(essl.code, .Compute)
+        expect(verdict.accepted, "\(verdict.log)\n\(essl.code)")
+    }
+
+    let refusal = try MetalDevice.required().refusal(msl.code)
+    expect(refusal == none, "\(refusal ?? "")\n\(msl.code)")
+}
+
+/// #507: a binding, which a host finds by its name in GLSL ES, is refused there
+/// and nowhere else.
+@test
+fn aBindingNamedAfterABuiltInIsRefusedByEsslOnly() throws {
+    try requireSpirvCross()
+    let source = "package T\n\nshader S {\n    var mix: RWBuffer<float>\n\n    [ComputeShader(1)]\n    func Main() {\n        mix[0] = mix[1] + 1f\n    }\n}\n"
+    let backends: (any TargetBackend)[] = [GlslBackend(), SpirvBackend(), MetalBackend()]
+    for backend in backends {
+        expect(compute(source, backend).errors.isEmpty)
+    }
+
+    let refused = compute(source, EsslBackend(.Essl310)).errors
+    assertEqual(refused.map({ $0.code }), ["RVN2142"])
+    expect(refused[0].message.contains("'mix' of shader 'S'"), refused[0].message)
 }
