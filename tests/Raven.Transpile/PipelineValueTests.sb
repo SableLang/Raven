@@ -153,3 +153,26 @@ fn lightFromBehindIsShadowedToo() throws {
         expect((share - 0.25).abs() < 0.001, "\(found)")
     }
 }
+
+/// #268: a surface comes back from the G-buffer as it went in, a metal with
+/// its reflectance.
+@test
+fn aSurfaceComesBackFromTheGBuffer() throws {
+    var values: Value[] = []
+    for base in ["float3(1f, 0.77f, 0.34f)", "float3(0.8f)", "float3(0.05f, 0.3f, 0.1f)"] {
+        for metalness in ["0f", "0.25f", "0.5f", "1f"] {
+            values.append(Value("T.Difference(\(base), \(metalness))", 0))
+        }
+    }
+
+    try expectValues(["Core", "Shading", "Geometry", "Material", "Pipeline/GBuffer.rvn"], values, helpers: """
+        static func Difference(colour: float3, metalness: float): float {
+            var d: MaterialData
+            MaterialDefaults.Reset(d)
+            d.diffuseColor = colour * (1f - metalness)
+            d.f0 = Brdf.F0FromMetalness(colour, metalness, MaterialDefaults.DielectricF0)
+            val back = GBuffer.Decode(GBuffer.Encode(d))
+            return length(back.diffuseColor - d.diffuseColor) + length(back.f0 - d.f0)
+        }
+        """)
+}

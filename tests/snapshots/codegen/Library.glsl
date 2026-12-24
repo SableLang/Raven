@@ -10037,26 +10037,30 @@ MaterialData Decode(GBufferTargets targets) {
     vec3 _3 = vec3(_0, _1, 0.0);
     vec3 _4 = FromUnorm(_3);
     encodedNormal = _4;
-    vec3 _5 = targets.target0.xyz;
-    d.diffuseColor = _5;
-    float _6 = targets.target0.w;
-    d.occlusion = _6;
-    float _7 = encodedNormal.x;
-    float _8 = encodedNormal.y;
-    vec2 _9 = vec2(_7, _8);
-    vec3 _10 = DecodeOctahedral(_9);
-    d.normalWS = _10;
-    float _11 = targets.target1.z;
-    d.perceptualRoughness = _11;
-    vec3 _12 = targets.target2.xyz;
-    d.emissive = _12;
+    float _5 = targets.target0.w;
+    d.occlusion = _5;
+    float _6 = encodedNormal.x;
+    float _7 = encodedNormal.y;
+    vec2 _8 = vec2(_6, _7);
+    vec3 _9 = DecodeOctahedral(_8);
+    d.normalWS = _9;
+    float _10 = targets.target1.z;
+    d.perceptualRoughness = _10;
+    vec3 _11 = targets.target2.xyz;
+    d.emissive = _11;
     d.alpha = 1.0;
-    vec3 _14 = targets.target0.xyz;
+    vec3 _13 = targets.target0.xyz;
     float _15 = targets.target1.w;
-    vec3 _17 = F0FromMetalness(_14, _15, 0.04);
-    d.f0 = _17;
-    MaterialData _18 = d;
-    return _18;
+    float _16 = (1.0 - _15);
+    vec3 _17 = vec3(_16);
+    vec3 _18 = (_13 * _17);
+    d.diffuseColor = _18;
+    vec3 _19 = targets.target0.xyz;
+    float _20 = targets.target1.w;
+    vec3 _22 = F0FromMetalness(_19, _20, 0.04);
+    d.f0 = _22;
+    MaterialData _23 = d;
+    return _23;
 }
 
 MaterialData Sample(texture2D t0, texture2D t1, texture2D t2, sampler s, vec2 uv) {
@@ -18088,53 +18092,112 @@ void Begin(inout MaterialData d, vec3 normalWS, vec4 tangentWS, vec2 uv, vec3 vi
 GBufferTargets Encode(MaterialData d) {
     vec2 normal;
     GBufferTargets targets;
+    float metalness1;
+    vec3 baseColor1;
 
     vec3 _0 = d.normalWS;
     vec3 _1 = SafeNormalize(_0);
     vec2 _2 = EncodeOctahedral(_1);
     normal = _2;
-    vec3 _3 = d.diffuseColor;
-    float _4 = d.occlusion;
-    float _5 = clamp(_4, float(0.0), float(1.0));
-    vec4 _6 = vec4(_3, _5);
-    targets.target0 = _6;
-    float _8 = normal.x;
-    float _9 = normal.y;
-    vec3 _11 = vec3(_8, _9, 0.0);
-    vec3 _12 = ToUnorm(_11);
-    vec2 _7 = _12.xy;
-    float _13 = d.perceptualRoughness;
-    float _14 = clamp(_13, float(0.0), float(1.0));
-    MaterialData _15 = d;
-    float _16 = Metalness(_15);
-    vec4 _17 = vec4(_7, _14, _16);
-    targets.target1 = _17;
-    vec3 _18 = d.emissive;
-    vec4 _20 = vec4(_18, 0.0);
-    targets.target2 = _20;
-    GBufferTargets _21 = targets;
-    return _21;
+    MaterialData _3 = d;
+    float _4 = Metalness(_3);
+    metalness1 = _4;
+    vec3 _5 = d.diffuseColor;
+    vec3 _6 = d.f0;
+    vec3 _7 = (_5 + _6);
+    float _10 = metalness1;
+    float _11 = (1.0 - _10);
+    float _12 = (0.04 * _11);
+    vec3 _13 = vec3(_12);
+    vec3 _14 = (_7 - _13);
+    baseColor1 = _14;
+    vec3 _15 = baseColor1;
+    vec3 _16 = clamp(_15, vec3(0.0), vec3(1.0));
+    float _17 = d.occlusion;
+    float _18 = clamp(_17, float(0.0), float(1.0));
+    vec4 _19 = vec4(_16, _18);
+    targets.target0 = _19;
+    float _21 = normal.x;
+    float _22 = normal.y;
+    vec3 _24 = vec3(_21, _22, 0.0);
+    vec3 _25 = ToUnorm(_24);
+    vec2 _20 = _25.xy;
+    float _26 = d.perceptualRoughness;
+    float _27 = clamp(_26, float(0.0), float(1.0));
+    float _28 = metalness1;
+    vec4 _29 = vec4(_20, _27, _28);
+    targets.target1 = _29;
+    vec3 _30 = d.emissive;
+    vec4 _32 = vec4(_30, 0.0);
+    targets.target2 = _32;
+    GBufferTargets _33 = targets;
+    return _33;
 }
 
 float Metalness(MaterialData d) {
     float dielectric;
-    float range;
+    vec3 total;
+    float brightest;
+    float f0;
+    float above;
+    float linear;
 
     dielectric = 0.04;
     vec3 _1 = d.diffuseColor;
-    float _2 = MaxComponent(_1);
-    float _3 = dielectric;
-    float _4 = (_2 - _3);
-    float _6 = max(_4, 0.0001);
-    range = _6;
-    vec3 _7 = d.f0;
-    float _8 = MaxComponent(_7);
-    float _9 = dielectric;
-    float _10 = (_8 - _9);
-    float _11 = range;
-    float _12 = (_10 / _11);
-    float _13 = clamp(_12, float(0.0), float(1.0));
-    return _13;
+    vec3 _2 = d.f0;
+    vec3 _3 = (_1 + _2);
+    total = _3;
+    vec3 _4 = total;
+    float _5 = MaxComponent(_4);
+    brightest = _5;
+    float _6 = d.f0.z;
+    f0 = _6;
+    float _7 = total.x;
+    float _8 = brightest;
+    bool _9 = (_7 >= _8);
+    if (_9) {
+        float _10 = d.f0.x;
+        f0 = _10;
+    } else {
+        float _11 = total.y;
+        float _12 = brightest;
+        bool _13 = (_11 >= _12);
+        if (_13) {
+            float _14 = d.f0.y;
+            f0 = _14;
+        }
+    }
+    float _15 = f0;
+    float _16 = dielectric;
+    float _17 = (_15 - _16);
+    above = _17;
+    float _18 = above;
+    bool _20 = (_18 <= 0.0);
+    if (_20) {
+        return 0.0;
+    }
+    float _22 = brightest;
+    float _24 = dielectric;
+    float _25 = (2.0 * _24);
+    float _26 = (_22 - _25);
+    linear = _26;
+    float _28 = above;
+    float _29 = (2.0 * _28);
+    float _30 = linear;
+    float _31 = linear;
+    float _32 = linear;
+    float _33 = (_31 * _32);
+    float _35 = dielectric;
+    float _36 = (4.0 * _35);
+    float _37 = above;
+    float _38 = (_36 * _37);
+    float _39 = (_33 + _38);
+    float _40 = sqrt(_39);
+    float _41 = (_30 + _40);
+    float _43 = max(_41, 0.0001);
+    float _44 = (_29 / _43);
+    float _45 = clamp(_44, float(0.0), float(1.0));
+    return _45;
 }
 
 vec3 F0FromMetalness(vec3 baseColor1, float metalness1, float reflectance) {
