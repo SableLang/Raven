@@ -25,6 +25,57 @@ public enum ReuseContext {
     public static let enumBody: Int = 1
 }
 
+/// Where the diagnostics of a parse are, for whether any overlaps a stretch of
+/// the text.
+///
+/// ```sable
+/// let tree = RavenSyntaxTree.parse("package A\n\n?\n")
+/// let spans = ReportedSpans(tree.diagnostics)
+/// assert(spans.overlap(from: 11, to: 12) && !spans.overlap(from: 0, to: 9))
+/// ```
+public final class ReportedSpans {
+    // By where they start; and for each how far it and all before it reach.
+    let starts: Int[]
+    let ends: Int[]
+
+    /// How many it has looked at.
+    public private(set) var looks: Int = 0
+
+    /// The diagnostics', in any order.
+    public init(_ diagnostics: Diagnostic[:]) {
+        let spans = diagnostics.map({ $0.location.span }).sorted(by: { $0.start < $1.start })
+        var ends: Int[] = []
+        var furthest = 0
+        for span in spans {
+            furthest = furthest.max(other: span.end)
+            ends.append(furthest)
+        }
+
+        self.starts = spans.map({ $0.start })
+        self.ends = ends
+    }
+
+    /// Whether one of them touches the text from there to there, one of no
+    /// width too.
+    public fn overlap(from start: Int, to end: Int) -> Bool {
+        // The first that starts past the end: those before it are the ones
+        // that may reach the start.
+        var low = 0
+        var high = starts.count
+        while low < high {
+            let middle = (low + high) / 2
+            looks += 1
+            if starts[middle] <= end {
+                low = middle + 1
+            } else {
+                high = middle
+            }
+        }
+
+        return low > 0 && ends[low - 1] >= start
+    }
+}
+
 /// What an incremental reparse takes from the old tree: Vixen.Core.Syntax's
 /// Blender, on Sable.Syntax's SyntaxReuse. The parser asks where a member
 /// starts, and gets the old member that starts there when
@@ -56,7 +107,7 @@ public enum ReuseContext {
 public struct MemberReuse {
     var reuse: SyntaxReuse
     let oldTokens: LexedToken<RavenTokenKind>[]
-    let oldDiagnostics: Diagnostic[]
+    let reported: ReportedSpans
     let oldReach: [Int: Int]
     let oldDepths: [Int: Int]
 
@@ -69,7 +120,7 @@ public struct MemberReuse {
     public init(old root: GreenNode, _ changes: TextChange[:], tokens: LexedToken<RavenTokenKind>[], diagnostics: Diagnostic[], reach: [Int: Int], depths: [Int: Int]) {
         self.reuse = SyntaxReuse(old: root, changes, reach: reach)
         self.oldTokens = tokens
-        self.oldDiagnostics = diagnostics
+        self.reported = ReportedSpans(diagnostics)
         self.oldReach = reach
         self.oldDepths = depths
         var starts: Int[] = []
@@ -84,7 +135,7 @@ public struct MemberReuse {
     init() {
         self.reuse = .nothing
         self.oldTokens = []
-        self.oldDiagnostics = []
+        self.reported = ReportedSpans([])
         self.oldReach = [:]
         self.oldDepths = [:]
         self.oldStarts = []
@@ -113,9 +164,9 @@ public struct MemberReuse {
         }
 
         let oldTokens = self.oldTokens
-        let oldDiagnostics = self.oldDiagnostics
+        let reported = self.reported
         return reuse.take(at: newFullStart, old: oldTokens, new: newTokens, where: { node in
-            MemberReuse.isCandidate(node, context, oldStart, oldTokens, oldDiagnostics)
+            MemberReuse.isCandidate(node, context, oldStart, oldTokens, reported)
         })
     }
 
@@ -150,7 +201,7 @@ public struct MemberReuse {
 
     // Whether a node of the old tree, at that start, is a member of the loop
     // whose parse reported nothing.
-    static fn isCandidate(_ node: GreenNode, _ context: Int, _ start: Int, _ tokens: LexedToken<RavenTokenKind>[:], _ diagnostics: Diagnostic[:]) -> Bool {
+    static fn isCandidate(_ node: GreenNode, _ context: Int, _ start: Int, _ tokens: LexedToken<RavenTokenKind>[:], _ reported: ReportedSpans) -> Bool {
         guard let kind = RavenKind.of(node.kind) else {
             return false
         }
@@ -164,7 +215,7 @@ public struct MemberReuse {
             return false
         }
 
-        return MemberReuse.isClean(start, start + node.width, tokens, diagnostics)
+        return MemberReuse.isClean(start, start + node.width, tokens, reported)
     }
 
     static fn isMember(_ kind: RavenKind) -> Bool {
@@ -180,16 +231,8 @@ public struct MemberReuse {
     // break passed over: a member ends by asking for a line break, which is
     // reported at the next token, outside everything the member has. An
     // overlap test, so that a diagnostic of no width counts.
-    static fn isClean(_ start: Int, _ end: Int, _ tokens: LexedToken<RavenTokenKind>[:], _ diagnostics: Diagnostic[:]) -> Bool {
-        let window = MemberReuse.nextVisible(end, tokens)
-        for diagnostic in diagnostics {
-            let span = diagnostic.location.span
-            if span.start <= window && start <= span.end {
-                return false
-            }
-        }
-
-        return true
+    static fn isClean(_ start: Int, _ end: Int, _ tokens: LexedToken<RavenTokenKind>[:], _ reported: ReportedSpans) -> Bool {
+        return !reported.overlap(from: start, to: MemberReuse.nextVisible(end, tokens))
     }
 
     // Where the parser stands after a node that ends there: the start of the
