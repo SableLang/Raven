@@ -30,6 +30,8 @@ struct Particle {
     var size: float
     var rotation: float
     var angularVelocity: float
+    /// The colour as it is drawn, and the size: at the start of the life as spawned, and then by the curves
+    /// of the emitter.
     var color: float4
 
     /// The particle's own random stream, seeded at spawn so it is stable across frames.
@@ -139,8 +141,7 @@ struct ParticleSimulate {
     /// texture would need a binding and a sampler per emitter.
     static func SizeOverLife(p: Particle, startSize: float, endSize: float, growIn: float): float {
         val t = NormalizedAge(p)
-        val fadeIn = saturate(t / max(growIn, Const.Epsilon))
-        return lerp(startSize, endSize, t) * fadeIn
+        return lerp(startSize, endSize, t) * Risen(t, growIn)
     }
 
     /// Colour over life, with alpha faded at both ends so nothing pops in or out.
@@ -148,9 +149,23 @@ struct ParticleSimulate {
         val t = NormalizedAge(p)
         val color = lerp(start, end, t)
 
-        val appear = saturate(t / max(fadeIn, Const.Epsilon))
-        val disappear = saturate((1f - t) / max(fadeOut, Const.Epsilon))
-        return float4(color.rgb, color.a * appear * disappear)
+        return float4(color.rgb, color.a * Risen(t, fadeIn) * Risen(1f - t, fadeOut))
+    }
+
+    /// A ramp from 0 to 1 over the first `length` of the way, or 1 all along where it has none.
+    static func Risen(t: float, length: float): float => length > 0f ? saturate(t / length) : 1f
+
+    /// Gives a particle the size and the colour of its age.
+    ///
+    /// The size at the start is drawn from the seed again, as `Spawn` did, so the record needs no room for it.
+    static func Age(inout p: Particle, emitter: ParticleEmitter) {
+        val startSize = StartSize(p.seed, emitter)
+        p.size = SizeOverLife(p, startSize, startSize * emitter.endSize, emitter.growIn)
+        p.color = ColorOverLife(p, emitter.color, emitter.endColor, emitter.fadeIn, emitter.fadeOut)
+    }
+
+    static func StartSize(seed: uint, emitter: ParticleEmitter): float {
+        return Random.Range(Random.Combine(seed, 4u), emitter.sizeMin, emitter.sizeMax)
     }
 
     /// Initialises a particle at spawn, from its seed.
@@ -171,10 +186,11 @@ struct ParticleSimulate {
 
         p.position = emitter.position + Random.OnSphere(Random.Combine(seed, 3u)) * emitter.radius
         p.velocity = direction * speed
-        p.size = Random.Range(Random.Combine(seed, 4u), emitter.sizeMin, emitter.sizeMax)
+        p.size = StartSize(seed, emitter)
         p.rotation = Random.Float01(Random.Combine(seed, 5u)) * Const.TwoPi
         p.angularVelocity = Random.Signed(Random.Combine(seed, 6u)) * emitter.spin
         p.color = emitter.color
+        Age(p, emitter)
         return p
     }
 }
@@ -217,4 +233,16 @@ struct ParticleEmitter {
     var sizeMax: float
     var spin: float
     var color: float4
+
+    /// The colour at the end of the life, on the way to which it changes evenly.
+    var endColor: float4
+
+    /// The size at the end of the life, as a part of the one at the start.
+    var endSize: float
+
+    /// Over which part of its life a particle grows from nothing, 0 to 1, and over which parts its alpha
+    /// comes at the start and goes at the end.
+    var growIn: float
+    var fadeIn: float
+    var fadeOut: float
 }
