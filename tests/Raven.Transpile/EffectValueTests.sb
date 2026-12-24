@@ -323,3 +323,48 @@ fn theWatersFieldIsReadWhereItWasWritten() throws {
         expect((found[i * 2] - F32(i)).abs() < 0.001 && (found[i * 2 + 1] - F32(i)).abs() < 0.001, "\(i): \(found[i * 2]) \(found[i * 2 + 1])")
     }
 }
+
+/// #503: a diver a metre under the surface looks straight up at a sky of 1000.
+/// `Water` lets it through but for the two percent that are reflected, and
+/// `Underwater` takes away what a metre of water does.
+@test
+fn aDiverSeesTheSky() throws {
+    let body = "val seen = Fragment()\n        for (i in 0 .. 2) {\n            results[i] = seen[i]\n        }"
+    let up = try water(foam: "0f", camera: "float3(0f, -1f, 0f)", normal: "0f, 1f, 0f", body, results: 3, values: [("submersion", "1f")])
+    for i in 0..<3 {
+        expect(up[i] > 975 && up[i] < 1030, "\(up)")
+    }
+
+    // Past the critical angle the surface is a mirror, and shows the water.
+    let aside = try water(foam: "0f", camera: "float3(2f, -1f, 0f)", normal: "0f, 1f, 0f", body, results: 3, values: [("submersion", "1f")])
+    expect(aside[0] < 200, "\(aside)")
+
+    for (drawn, exit) in [("float4(0f)", "the plane"), ("float4(0.5f, 1f, 0f, 0f)", "the surface")] {
+        var stubs = [
+            ("    stream var uv: float2\n", ""),
+            ("        uv = Fullscreen.Uv(vertexIndex)\n", ""),
+            ("    func Fragment(): float4 {\n", "    func Fragment(): float4 {\n        val uv = float2(0f)\n"),
+            ("waterSurface.Sample(pointSampler, at)", drawn),
+            ("sceneDepth.Sample(pointSampler, at).r", "0f"),
+            ("sceneColourCopy.Sample(linearSampler, sampled)", "float4(0f)"),
+            ("sceneColourCopy.Sample(pointSampler, uv)", "float4(0f)"),
+            ("Transform.UvDepthToWorld(inverseViewProjection, at, surface.r)", "float3(0f)"),
+            ("Transform.UvDepthToWorld(inverseViewProjection, at, 1f)", "float3(0f, -0.9f, 0f)"),
+            (" - cameraPosition", " - float3(0f, -1f, 0f)"),
+            ("behind * behindScale * WaterVolume", "behind * WaterVolume"),
+        ]
+        stubs.append(contentsOf: try waterStubs("Underwater", []))
+        let through = try effect(["PostFx/Fullscreen.rvn", "Shading", "Water/WaterShading.rvn", "Water/Underwater.rvn"], "Underwater", """
+            var medium = WaterMedium.Coastal()
+            val left = float3(\(up[0])f) * WaterVolume.Transmittance(medium, PathThroughWater(float2(0.5f)))
+            for (i in 0 .. 2) {
+                results[i] = left[i]
+            }
+        """, results: 3, stubs: stubs)
+        // exp(-0.38), exp(-0.12), exp(-0.11)
+        let left: F32[] = [0.6839, 0.8869, 0.8958]
+        for i in 0..<3 {
+            expect((through[i] - up[0] * left[i]).abs() < 1, "\(exit): \(through)")
+        }
+    }
+}

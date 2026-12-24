@@ -131,6 +131,13 @@ shader Water {
     /// whatever `phaseG` is. The default is a clear daylight sky, and is `Fog.fogColor`'s number.
     var skyColour: float3 = float3(1400f, 1680f, 2200f)
 
+    /// How far below the surface the camera is, in metres. Negative is above.
+    ///
+    /// The number `Underwater.submersion` takes. Above zero the surface is seen from below: the water is in
+    /// front of it, which that pass adds, and behind it is air. ⚠ For that the surface has to be drawn from
+    /// both sides.
+    var submersion: float = 0f
+
     /// Water against air. ⚠ Not a base colour — see `SingleLayerWaterShading`.
     var surfaceF0: float = 0.02f
 
@@ -212,6 +219,7 @@ shader Water {
         val surfaceDistance = length(toSurface)
         val view = Math.SafeNormalize(-toSurface)
 
+        val below = submersion > 0f
         var path = FarPath(surfaceDistance)
 
         if (behindDepth > 0f) {
@@ -230,16 +238,25 @@ shader Water {
         val toSun = Math.SafeNormalize(-sunDirection)
         val cosTheta = dot(-view, toSun)
 
-        var colour = WaterVolume.Composite(behind, path, medium, sunColour, cosTheta, skyColour, behindScale)
+        // From below there is air behind the surface, which takes nothing away. The water in front of it is
+        // `Underwater`'s, and so is `behindScale`.
+        var colour = below ? behind : WaterVolume.Composite(behind, path, medium, sunColour, cosTheta, skyColour, behindScale)
 
         val normalSample = waterNormal.Sample(linearSampler, uv)
         val normal = Math.SafeNormalize(normalSample.xyz)
-        val NdotV = saturate(dot(normal, view))
+        val NdotV = saturate(dot(below ? -normal : normal, view))
 
         // Schlick against water's own f0. ⚠ This is the whole of why a lake is a mirror at a grazing
         // angle and nearly invisible looking straight down, and it is why `surfaceF0` is not a knob an
         // author tints the water with.
-        val fresnel = Brdf.FresnelSchlick(float3(surfaceF0), NdotV)
+        var fresnel = Brdf.FresnelSchlick(float3(surfaceF0), NdotV)
+
+        if (below) {
+            // Where the surface is a mirror from below, what it shows is the water, unless the reflections
+            // know better.
+            fresnel = float3(FresnelOut(NdotV))
+            colour = lerp(colour, WaterVolume.AmbientInScatter(medium, FarPath(surfaceDistance), skyColour), fresnel)
+        }
 
         if (Reflections) {
             val plane = reflectionPlane.Sample(linearSampler, uv)
@@ -255,6 +272,19 @@ shader Water {
         // ⚠ Alpha is the water's coverage of the pixel and not an opacity. Nothing blends with it: the
         // pass writes its result.
         return float4(lerp(behind, colour, coverage), coverage)
+    }
+
+    /// How much of a ray is reflected that meets the surface from below, 0…1.
+    ///
+    /// Out of the water a ray is bent away from the normal, and past about 49 degrees it does not get out
+    /// at all: the sky is a round window overhead and all round it the surface is a mirror. Schlick's
+    /// formula holds for the angle on the side of the air. `surfaceF0` gives the index of refraction.
+    func FresnelOut(NdotV: float): float {
+        val root = sqrt(clamp(surfaceF0, 0f, 0.99f))
+        val index = (1f + root) / (1f - root)
+        val sine = index * index * (1f - NdotV * NdotV)
+
+        return sine >= 1f ? 1f : Brdf.FresnelSchlick(float3(surfaceF0), sqrt(1f - sine)).x
     }
 
     /// What foam sends to the eye, in cd/m²: a diffuse surface under the sun and the sky.
