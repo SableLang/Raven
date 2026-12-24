@@ -9886,6 +9886,7 @@ vec3 FromUnorm(vec3 v);
 vec3 FaceForward(vec3 normal, vec3 v);
 vec2 UvToNdc(vec2 uv);
 vec3 UvDepthToWorld(mat4 inverseViewProjection1, vec2 uv, float deviceDepth);
+void Reset(inout MaterialData d);
 MaterialData Decode(GBufferTargets targets);
 MaterialData Sample(texture2D t0, texture2D t1, texture2D t2, sampler s, vec2 uv);
 ShadingAngles Of(vec3 n, vec3 v, vec3 l);
@@ -10060,39 +10061,85 @@ vec3 UvDepthToWorld(mat4 inverseViewProjection1, vec2 uv, float deviceDepth) {
     return _14;
 }
 
+void Reset(inout MaterialData d) {
+    vec3 _1 = vec3(1.0);
+    d.diffuseColor = _1;
+    vec3 _3 = vec3(0.04);
+    d.f0 = _3;
+    d.perceptualRoughness = 1.0;
+    vec3 _8 = vec3(0.0, 0.0, 1.0);
+    d.normalWS = _8;
+    d.occlusion = 1.0;
+    vec3 _11 = vec3(0.0);
+    d.emissive = _11;
+    d.alpha = 1.0;
+    d.anisotropy = 0.0;
+    d.clearCoat = 0.0;
+    d.clearCoatRoughness = 0.1;
+    vec3 _19 = vec3(0.0, 0.0, 1.0);
+    d.clearCoatNormalWS = _19;
+    vec3 _21 = vec3(0.0);
+    d.sheenColor = _21;
+    d.sheenRoughness = 0.3;
+    vec3 _24 = vec3(0.0);
+    d.scatterColor = _24;
+    d.thickness = 0.0;
+    vec2 _28 = vec2(0.0, 0.0);
+    d.uv = _28;
+    vec2 _31 = vec2(0.0, 0.0);
+    d.uvDdx = _31;
+    vec2 _34 = vec2(0.0, 0.0);
+    d.uvDdy = _34;
+    d.uvMoved = false;
+    vec3 _39 = vec3(0.0, 0.0, 1.0);
+    d.viewTS = _39;
+    vec3 _43 = vec3(1.0, 0.0, 0.0);
+    d.tangentFrame.tangent = _43;
+    vec3 _47 = vec3(0.0, 1.0, 0.0);
+    d.tangentFrame.bitangent = _47;
+    vec3 _51 = vec3(0.0, 0.0, 1.0);
+    d.tangentFrame.normal = _51;
+}
+
 MaterialData Decode(GBufferTargets targets) {
     vec3 encodedNormal;
     MaterialData d;
+    MaterialData d_inout;
 
     float _0 = targets.target1.x;
     float _1 = targets.target1.y;
     vec3 _3 = vec3(_0, _1, 0.0);
     vec3 _4 = FromUnorm(_3);
     encodedNormal = _4;
-    float _5 = targets.target0.w;
-    d.occlusion = _5;
-    float _6 = encodedNormal.x;
-    float _7 = encodedNormal.y;
-    vec2 _8 = vec2(_6, _7);
-    vec3 _9 = DecodeOctahedral(_8);
-    d.normalWS = _9;
-    float _10 = targets.target1.z;
-    d.perceptualRoughness = _10;
-    vec3 _11 = targets.target2.xyz;
-    d.emissive = _11;
+    MaterialData _5 = d;
+    d_inout = _5;
+    Reset(d_inout);
+    MaterialData _6 = d_inout;
+    d = _6;
+    float _7 = targets.target0.w;
+    d.occlusion = _7;
+    float _8 = encodedNormal.x;
+    float _9 = encodedNormal.y;
+    vec2 _10 = vec2(_8, _9);
+    vec3 _11 = DecodeOctahedral(_10);
+    d.normalWS = _11;
+    float _12 = targets.target1.z;
+    d.perceptualRoughness = _12;
+    vec3 _13 = targets.target2.xyz;
+    d.emissive = _13;
     d.alpha = 1.0;
-    vec3 _13 = targets.target0.xyz;
-    float _15 = targets.target1.w;
-    float _16 = (1.0 - _15);
-    vec3 _17 = vec3(_16);
-    vec3 _18 = (_13 * _17);
-    d.diffuseColor = _18;
-    vec3 _19 = targets.target0.xyz;
-    float _20 = targets.target1.w;
-    vec3 _22 = F0FromMetalness(_19, _20, 0.04);
-    d.f0 = _22;
-    MaterialData _23 = d;
-    return _23;
+    vec3 _15 = targets.target0.xyz;
+    float _17 = targets.target1.w;
+    float _18 = (1.0 - _17);
+    vec3 _19 = vec3(_18);
+    vec3 _20 = (_15 * _19);
+    d.diffuseColor = _20;
+    vec3 _21 = targets.target0.xyz;
+    float _22 = targets.target1.w;
+    vec3 _24 = F0FromMetalness(_21, _22, 0.04);
+    d.f0 = _24;
+    MaterialData _25 = d;
+    return _25;
 }
 
 MaterialData Sample(texture2D t0, texture2D t1, texture2D t2, sampler s, vec2 uv) {
