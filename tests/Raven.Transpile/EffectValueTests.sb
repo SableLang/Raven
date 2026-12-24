@@ -166,3 +166,43 @@ fn anOutlineHasTheScaleOfItsGlyph(_ scale: String) throws {
     let found = try effect(["Ui"], "Msdf", "results[0] = OutlineCoverage(-0.5f, \(scale))\n        results[1] = OutlineCoverage(-0.25f, \(scale))\n        results[2] = OutlineCoverage(0f, \(scale))", results: 3, stubs: [("    var outlineWidth", "    const val outlineWidth")])
     assertEqual(found, [0, 0.5, 1])
 }
+
+/// #499: halfway from red to a transparent black is half a red, for a gradient
+/// of both kinds and for a border over a clear fill.
+@test
+fn aTransparentColourHasNoPartInAMix() throws {
+    let ends = [("startColor", "float4(1f, 0f, 0f, 1f)"), ("endColor", "float4(0f)")]
+    for perceptual in [false, true] {
+        let found = try effect(["Ui"], "Gradient", "val mixed = Mix(0.5f)\n        results[0] = mixed.x\n        results[1] = mixed.w", results: 2, permutations: ["Perceptual=\(perceptual)"], stubs: [
+            ("    var startColor: float4 = float4(0f, 0f, 0f, 1f)\n    var endColor: float4 = float4(1f, 1f, 1f, 1f)\n", ""),
+            ends[0],
+            ends[1],
+        ])
+        expect((found[0] - 0.5).abs() < 0.0001 && found[1] == 0.5, "\(perceptual): \(found)")
+    }
+
+    let found = try effect(["Ui"], "RoundedRect", "val mixed = Fragment()\n        results[0] = mixed.x\n        results[1] = mixed.w", results: 2, permutations: ["Bordered=true"], stubs: [
+        ("    stream var localPx: float2", "    const val localPx = 1f"),
+        ("        localPx = texcoord * size\n", ""),
+        ("BoxDistance(localPx - size * 0.5f, size * 0.5f, CornerRadius())", "-1f"),
+        ("localPx - half", "half"),
+        ("localPx.y", "1f"),
+        ("UiCommon.Coverage(distance + borderWidth)", "0.5f"),
+        ("UiCommon.Coverage(distance)", "1f"),
+        ("UiCommon.Premultiply(fillColor)", "float4(0f)"),
+        ("UiCommon.Premultiply(borderColor)", "UiCommon.Premultiply(float4(1f, 0f, 0f, 1f))"),
+    ])
+    assertEqual(found, [0.5, 0.5])
+}
+
+/// #499: a texture of premultiplied colour is taken as it is.
+@test(arguments: [("false", "float4(1f, 1f, 1f, 0.5f)"), ("true", "float4(0.5f, 0.5f, 0.5f, 0.5f)")])
+fn aTextureIsPremultipliedOnce(_ key: String, _ texel: String) throws {
+    let found = try effect(["Ui"], "UiQuad", "val drawn = Fragment()\n        results[0] = drawn.x\n        results[1] = drawn.w", results: 2, permutations: ["PremultipliedTexture=\(key)"], stubs: [
+        ("    stream var uv: float2\n    stream var color: float4\n    stream var positionPx: float2\n\n    [VertexShader]\n    [Semantic(\"SV_Position\")]\n    func Vertex(position: float2, texcoord: float2, vertexColor: float4): float4 {\n        uv = texcoord\n        color = vertexColor\n        positionPx = position\n\n", "    [VertexShader]\n    [Semantic(\"SV_Position\")]\n    func Vertex(position: float2, texcoord: float2, vertexColor: float4): float4 {\n"),
+        ("color * tint", "float4(1f, 0f, 0f, 0.5f)"),
+        ("atlas.Sample(atlasSampler, uv)", texel),
+        ("ClipMask(positionPx, clipRect)", "ClipMask(float2(0f), clipRect)"),
+    ])
+    assertEqual(found, [0.25, 0.25])
+}

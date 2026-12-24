@@ -26,6 +26,13 @@ shader ParticleBillboard {
     /// Whether the particle is lit, rather than emissive-only.
     [Permutation] val Lit: bool = false
 
+    /// Whether the texture holds premultiplied colour, which is what it should hold.
+    ///
+    /// A filter mixes texels. Of a texture with straight alpha it takes in the colour of those that are
+    /// transparent, and multiplying after that does not take it out: its edges are dark, or whatever is
+    /// under them. Off is for such a texture.
+    [Permutation] val PremultipliedTexture: bool = false
+
     var viewProjection: mat4
 
     /// The camera's basis, so the shader does not have to invert the view matrix.
@@ -88,15 +95,17 @@ shader ParticleBillboard {
     [FragmentShader]
     [Semantic("SV_Target")]
     func Fragment(): float4 {
-        var sampled = atlas.Sample(atlasSampler, uv)
+        var sampled = Texel(uv)
 
         if (SubUvBlending) {
             // Blending consecutive frames is what turns a 16-frame flipbook into something that does
             // not visibly step — the single cheapest quality win in a particle system.
-            sampled = lerp(sampled, atlas.Sample(atlasSampler, uvNext), frameBlend)
+            sampled = lerp(sampled, Texel(uvNext), frameBlend)
         }
 
-        var result = sampled * color
+        // Premultiplied, matching the UI convention and for the same reason: what is transparent has no
+        // colour to give to a mix.
+        var result = sampled * float4(color.rgb * color.a, color.a)
 
         if (Lit) {
             // A billboard's normal faces the camera, so a real NdotL would be flat. Wrapped diffuse
@@ -106,9 +115,13 @@ shader ParticleBillboard {
             result = float4(result.rgb * lightColor * wrapped, result.a)
         }
 
-        // Premultiplied, matching the UI convention and for the same reason: a filtered particle with
-        // straight alpha fringes dark.
-        return float4(result.rgb * result.a, result.a)
+        return result
+    }
+
+    /// A texel of the atlas, premultiplied.
+    func Texel(at: float2): float4 {
+        val texel = atlas.Sample(atlasSampler, at)
+        return PremultipliedTexture ? texel : float4(texel.rgb * texel.a, texel.a)
     }
 
     /// The quad's basis for this facing mode.
