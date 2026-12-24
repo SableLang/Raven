@@ -168,3 +168,51 @@ fn sheenTakesWhatItGivesBack() throws {
     values.append(Value("Sheen.Attenuation(float3(0f), 0.1f, 0.5f)", 1))
     try expectValues(["Core", "Shading"], values, helpers: helpers)
 }
+
+/// #80: the fit against the integral of the library's own terms.
+@test
+fn theEnvironmentTermIsTheIntegrals() throws {
+    let helpers = """
+            static func Integral(NdotV: float, roughness: float): float2 {
+                val alpha = Brdf.ClampAlpha(Brdf.Alpha(roughness))
+                val v = float3(sqrt(1f - NdotV * NdotV), 0f, NdotV)
+                var scale = 0f
+                var bias = 0f
+                for (i in 0 .. 2047) {
+                    val h = Sampling.ImportanceSampleGgx(Sampling.Hammersley(uint(i), 2048u), alpha)
+                    val VdotH = dot(v, h)
+                    val NdotL = 2f * VdotH * h.z - NdotV
+                    if (NdotL > 0f && VdotH > 0f) {
+                        val g = 4f * Brdf.VisibilitySmithGgx(NdotL, NdotV, alpha) * NdotL * VdotH / h.z
+                        val f = Math.Pow5(1f - VdotH)
+                        scale += (1f - f) * g
+                        bias += f * g
+                    }
+                }
+
+                return float2(scale, bias) / 2048f
+            }
+
+            static func Off(NdotV: float, roughness: float): float2 {
+                val fit = Ibl.EnvironmentDfg(NdotV, roughness)
+                val integral = Integral(NdotV, roughness)
+                return float2(fit.x + fit.y - integral.x - integral.y, fit.y - integral.y)
+            }
+        """
+    var values = [
+        Value("T.Integral(1f, 0.3f).x + T.Integral(1f, 0.3f).y", 0.991, within: 0.005),
+        Value("T.Integral(1f, 1f).x + T.Integral(1f, 1f).y", 0.307, within: 0.005),
+        // Gold keeps its colour in a smooth mirror of it.
+        Value("SpecularModels.MultiScatter(float3(1f, 0.71f, 0.29f), Ibl.EnvironmentDfg(1f, 0.3f)).y", 0.708, within: 0.01),
+        Value("SpecularModels.MultiScatter(float3(1f, 0.71f, 0.29f), Ibl.EnvironmentDfg(1f, 0.5f)).z", 0.273, within: 0.01),
+        Value("SpecularModels.MultiScatter(float3(1f), Ibl.EnvironmentDfg(0.4f, 0.9f)).x", 1),
+    ]
+    for roughness in ["0.1f", "0.3f", "0.5f", "0.7f", "0.8f", "1f"] {
+        for angle in ["0.1f", "0.3f", "0.7f", "1f"] {
+            values.append(Value("T.Off(\(angle), \(roughness)).x", 0, within: 0.035))
+            values.append(Value("T.Off(\(angle), \(roughness)).y", 0, within: 0.02))
+        }
+    }
+
+    try expectValues(["Core", "Shading"], values, helpers: helpers)
+}
