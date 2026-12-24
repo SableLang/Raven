@@ -66973,7 +66973,7 @@ vec4 Fragment() {
     color = _14;
     vec3 _15 = vignetteColor;
     vec3 _16 = color;
-    vec2 _17 = sampleUv;
+    vec2 _17 = in_uv;
     float _18 = VignetteAmount(_17);
     vec3 _19 = vec3(_18);
     vec3 _20 = mix(_15, _16, _19);
