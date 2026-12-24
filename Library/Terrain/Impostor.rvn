@@ -56,6 +56,12 @@ struct ImpostorCorner {
     var uv: float2
 }
 
+/// What one view, or a blend of them, has at a texel: premultiplied by the coverage, which is in `a`.
+struct ImpostorView {
+    var colour: float4
+    var normal: float3
+}
+
 /// The arithmetic both halves of the impostor have to agree on.
 ///
 /// Named for what it holds rather than for the feature, because `Impostor` is the shader that draws
@@ -202,12 +208,17 @@ shader Impostor {
         return viewProjection * float4(corner.world, 1f)
     }
 
-    /// One view's albedo out of the atlas, by its share of the blend. Premultiplied: a view with no tree
-    /// at this texel adds nothing, and not black.
-    func Sample(cell: float2, share: float): float4 {
-        val texel = albedoAtlas.Sample(atlasSampler, ImpostorMath.AtlasUv(atlas, cell, uv))
+    /// One view out of the atlas, by its share of the blend. Premultiplied: a view with no tree at this
+    /// texel adds nothing to the colour, and not black, and its normal is nobody's.
+    func Sample(cell: float2, share: float): ImpostorView {
+        val at = ImpostorMath.AtlasUv(atlas, Clamped(cell), uv)
+        val texel = albedoAtlas.Sample(atlasSampler, at)
+        val covered = texel.a * share
 
-        return float4(texel.rgb * texel.a, texel.a) * share
+        return ImpostorView(
+            float4(texel.rgb * covered, covered),
+            Math.FromUnorm(normalAtlas.Sample(atlasSampler, at).rgb) * covered
+        )
     }
 
     /// The cell a grid coordinate names, clamped so a blend at the rim stays inside the atlas.
@@ -229,30 +240,24 @@ shader Impostor {
         val corner = floor(min(g, float2(last - 1f, last - 1f)))
         val f = g - corner
 
-        var colour = float4(0f, 0f, 0f, 0f)
+        var seen: ImpostorView
 
         if (BlendViews) {
             // The quad split on its diagonal: whichever triangle the point falls in supplies three
             // corners whose weights sum to one. Four views averaged would be a blur; three that share
             // a triangle are the smallest set that is still continuous across a boundary.
-            //
-            // ⚠ **Three statements rather than one sum broken over three lines.** A newline ends a
-            // statement here, so the second and third corners used to be `+ …` statements of their
-            // own whose value nothing read: `colour` took the first corner alone, weighted by a
-            // barycentric that falls to zero at the opposite edge, and the blend faded to black
-            // instead of to a neighbour. `RVN2141` refuses that arrangement now.
-            if (f.x + f.y <= 1f) {
-                colour = Sample(Clamped(corner), 1f - f.x - f.y)
-                colour += Sample(Clamped(corner + float2(1f, 0f)), f.x)
-                colour += Sample(Clamped(corner + float2(0f, 1f)), f.y)
-            } else {
-                colour = Sample(Clamped(corner + float2(1f, 1f)), f.x + f.y - 1f)
-                colour += Sample(Clamped(corner + float2(0f, 1f)), 1f - f.x)
-                colour += Sample(Clamped(corner + float2(1f, 0f)), 1f - f.y)
-            }
+            val upper = f.x + f.y > 1f
+            val right = Sample(corner + float2(1f, 0f), upper ? 1f - f.y : f.x)
+            val below = Sample(corner + float2(0f, 1f), upper ? 1f - f.x : f.y)
+            val third = Sample(upper ? corner + float2(1f, 1f) : corner, abs(1f - f.x - f.y))
+
+            seen.colour = right.colour + below.colour + third.colour
+            seen.normal = right.normal + below.normal + third.normal
         } else {
-            colour = Sample(Clamped(floor(g + float2(0.5f, 0.5f))), 1f)
+            seen = Sample(floor(g + float2(0.5f, 0.5f)), 1f)
         }
+
+        val colour = seen.colour
 
         // ⚠ Cut out rather than blended. An impostor is a silhouette with a lot of empty texels, and
         // a forest of translucent quads sorts against itself — the same argument the grass shader
@@ -261,8 +266,7 @@ shader Impostor {
             discard
         }
 
-        val taken = Math.FromUnorm(normalAtlas.Sample(atlasSampler, ImpostorMath.AtlasUv(atlas, Clamped(corner), uv)).rgb)
-        val normal = Math.SafeNormalize(Instancing.RotateByQuaternion(rotation, taken))
+        val normal = Math.SafeNormalize(Instancing.RotateByQuaternion(rotation, seen.normal))
 
         val light = saturate(dot(normal, Math.SafeNormalize(float3(0.4f, 0.8f, 0.3f))))
 
