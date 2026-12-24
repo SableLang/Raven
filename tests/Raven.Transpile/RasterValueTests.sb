@@ -7,6 +7,7 @@ module RasterValueTests
 // number is the issue's (github.com/SableLang/Raven).
 
 import LibraryValues
+import Raven.CodeGen.Spirv
 import RavenTestSupport
 import Sable.Testing
 
@@ -242,4 +243,40 @@ fn aClusterKnowsItsVertices() throws {
         """, results: 256, threads: 256)
     assertEqual(found, (1...256).map({ F32($0) }))
     assertEqual(readFile("Library/Pipeline/ClusterSoftwareRaster.rvn").split("Decode(").count, 2)
+}
+
+/// #392: in the SPIR-V of the three shaders, no arithmetic between a page and a
+/// clip position may be fused.
+@test(arguments: ["ClusterRaster.vert", "ClusterSoftwareRaster.comp", "VisibilityResolve.comp"])
+fn aVertexIsPlacedWithoutFusing(_ entry: String) throws {
+    let packages = ["Core", "Shading", "Geometry", "Material", "DistanceFields", "IrradianceFields", "SurfaceCache", "PunctualShadows", "VirtualShadows", "Pipeline"]
+    let listing = try generated(packages, "", entry: entry, backend: SpirvBackend())
+    var kept: String[] = []
+    for line in listing.split("\n") where line.hasPrefix("OpDecorate ") && line.hasSuffix(" NoContraction") {
+        kept.append(line.split(" ")[1])
+    }
+
+    // The names of the functions, and what each has of its own.
+    var names: [String: String] = [:]
+    var function = ""
+    var checked = 0
+    for line in listing.split("\n") {
+        if line.hasPrefix("OpName ") {
+            let parts = line.split(" ")
+            names[parts[1]] = parts[2]
+        }
+
+        let trimmed = "\(line.trimmed())"
+        if trimmed.contains(" = OpFunction ") {
+            function = names[trimmed.split(" ")[0]] ?? ""
+        }
+
+        let isPlacing = ["Decode", "Morphed", "Place", "ObjectToClip", "TransformPoint", "BlendMatrix", "NormalizeWeights", "RotateByQuaternion"].contains(where: { function.contains("\($0)\"") })
+        if isPlacing && [" = OpFMul ", " = OpFAdd ", " = OpMatrixTimesVector ", " = OpVectorTimesScalar ", " = OpMatrixTimesScalar "].contains(where: { trimmed.contains($0) }) {
+            expect(kept.contains(trimmed.split(" ")[0]), "\(function): \(trimmed)")
+            checked += 1
+        }
+    }
+
+    expect(checked > 20, "\(checked)")
 }
