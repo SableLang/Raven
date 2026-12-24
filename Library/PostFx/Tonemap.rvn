@@ -377,8 +377,10 @@ shader Tonemap {
 
     /// A hue rotation, as a matrix through YIQ.
     ///
-    /// Luminance is preserved exactly because Y is untouched, which is the property that makes this
-    /// safe to do before the tonemap: a hue shift that changed brightness would change the exposure.
+    /// Luminance is preserved, which is the property that makes this safe to do before the tonemap: a hue
+    /// shift that changed brightness would change the exposure. The Y of YIQ is not this library's
+    /// luminance, and a saturated colour is turned out of the gamut. So what is negative is cut off first,
+    /// and the rest scaled back to the luminance there was.
     func RotateHue(color: float3, radians: float): float3 {
         val c = cos(radians)
         val s = sin(radians)
@@ -390,11 +392,16 @@ shader Tonemap {
         val ri = i * c - q * s
         val rq = i * s + q * c
 
-        return float3(
-            y + 0.9563f * ri + 0.6210f * rq,
-            y - 0.2721f * ri - 0.6474f * rq,
-            y - 1.1070f * ri + 1.7046f * rq
+        val turned = max(
+            float3(
+                y + 0.9563f * ri + 0.6210f * rq,
+                y - 0.2721f * ri - 0.6474f * rq,
+                y - 1.1070f * ri + 1.7046f * rq
+            ),
+            float3(0f)
         )
+
+        return turned * (max(ColorSpaces.Luminance(color), 0f) / max(ColorSpaces.Luminance(turned), 0.0000000001f))
     }
 
     /// Samples a 3D grading LUT with the half-texel inset a linear-filtered LUT needs.
