@@ -94,3 +94,56 @@ fn anEdgeBetweenTheRastersHasNoHoles() throws {
 
     assertEqual(wrong, 0)
 }
+
+/// #390: small triangles cover the same pixels as in a wider box, and most of
+/// them are done before the first.
+@test
+fn aBoxHasEveryPixelThatIsCovered() throws {
+    let found = try ran(raster, """
+        shader S {
+            var results: RWBuffer<float>
+
+            [ComputeShader(1)]
+            func Main([Semantic("SV_DispatchThreadID")] id: uint3) {
+                val at = float(id.x)
+                var a = float2(4f, 4f) + frac(at * float2(0.754877f, 0.569840f)) * 2f
+                var b = a + (frac(at * float2(0.819172f, 0.671043f)) - 0.5f) * 1.4f
+                val c = a + (frac(at * float2(0.856674f, 0.733891f)) - 0.5f) * 1.4f
+
+                if (Software.Edge(a, b, c) < 0f) {
+                    val swap = a
+                    a = b
+                    b = swap
+                }
+
+                val x0 = Software.First(min(min(a.x, b.x), c.x))
+                val y0 = Software.First(min(min(a.y, b.y), c.y))
+                val x1 = Software.Last(max(max(a.x, b.x), c.x))
+                val y1 = Software.Last(max(max(a.y, b.y), c.y))
+                var covered = 0f
+                var missed = 0f
+
+                for (y in 0 .. 9) {
+                    for (x in 0 .. 9) {
+                        if (Software.Covers(a, b, c, float2(float(x) + 0.5f, float(y) + 0.5f))) {
+                            val isIn = x >= x0 && x <= x1 && y >= y0 && y <= y1
+                            covered += isIn ? 1f : 0f
+                            missed += isIn ? 0f : 1f
+                        }
+                    }
+                }
+
+                val tested = max(x1 - x0 + 1, 0) * max(y1 - y0 + 1, 0)
+                results[int(id.x) * 3] = covered
+                results[int(id.x) * 3 + 1] = missed
+                results[int(id.x) * 3 + 2] = float(tested)
+            }
+        }
+        """, results: 12000, threads: 4000)
+    var totals = [F32(0), 0, 0]
+    for (at, value) in found.enumerated() {
+        totals[at % 3] += value
+    }
+
+    expect(totals[0] > 100 && totals[1] == 0 && totals[2] < 4000, "\(totals)")
+}
