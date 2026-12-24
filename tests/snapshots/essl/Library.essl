@@ -180,8 +180,8 @@ vec3 SafeNormalize(vec3 v)
 float SignedOne(float x)
 {
     float x_1 = x;
-    float _101 = -1.0;
-    return (x_1 >= 0.0) ? 1.0 : _101;
+    float _103 = -1.0;
+    return (x_1 >= 0.0) ? 1.0 : _103;
 }
 
 vec3 DecodeOctahedral(vec2 encoded)
@@ -244,6 +244,15 @@ vec3 UvDepthToWorld(mat4 inverseViewProjection, vec2 uv, float deviceDepth)
     vec2 ndc = UvToNdc(uv_1);
     vec4 clip = inverseViewProjection_1 * vec4(ndc.x, ndc.y, deviceDepth_1, 1.0);
     return clip.xyz / vec3(max(clip.w, 9.9999999600419720025001879548654e-13));
+}
+
+vec3 FaceForward(vec3 normal, vec3 v)
+{
+    vec3 normal_1 = normal;
+    vec3 v_1 = v;
+    vec3 _306 = -normal_1;
+    bvec3 _309 = bvec3(dot(normal_1, v_1) < 0.0);
+    return vec3(_309.x ? _306.x : normal_1.x, _309.y ? _306.y : normal_1.y, _309.z ? _306.z : normal_1.z);
 }
 
 float Pow2(float x)
@@ -416,8 +425,8 @@ vec3 MultiScatter(vec3 f0, vec2 dfg)
     vec2 dfg_1 = dfg;
     float ess = dfg_1.x + dfg_1.y;
     float ems = max(1.0 - ess, 0.0);
-    float _864 = 1.0 / 21.0;
-    vec3 favg = f0_1 + ((vec3(1.0) - f0_1) * vec3(_864));
+    float _882 = 1.0 / 21.0;
+    vec3 favg = f0_1 + ((vec3(1.0) - f0_1) * vec3(_882));
     vec3 fssEss = (f0_1 * vec3(dfg_1.x)) + vec3(dfg_1.y);
     vec3 fms = (fssEss * favg) / max(vec3(1.0) - (vec3(ems) * favg), vec3(9.9999997473787516355514526367188e-05));
     return fssEss + (fms * vec3(ems));
@@ -456,17 +465,23 @@ vec3 Ambient(MaterialData d, vec3 n, vec3 v)
     return (specular + diffuse) * vec3(deferredPerMaterialUniforms.ambientIntensity);
 }
 
+vec3 Lit(MaterialData d, vec3 v)
+{
+    MaterialData d_1 = d;
+    vec3 v_1 = v;
+    vec3 n = FaceForward(SafeNormalize(d_1.normalWS), v_1);
+    float alpha = Alpha(d_1.perceptualRoughness);
+    vec3 color = Direct(d_1, n, v_1, alpha);
+    color += Ambient(d_1, n, v_1);
+    return color + d_1.emissive;
+}
+
 vec4 Fragment()
 {
     MaterialData d = Sample(vary_0, target0, target1, target2);
     float deviceDepth = texture(depthBuffer, vary_0).x;
     vec3 positionWS = UvDepthToWorld(deferredPerMaterialUniforms.inverseViewProjection, vary_0, deviceDepth);
-    vec3 v = SafeNormalize(deferredPerMaterialUniforms.cameraPosition - positionWS);
-    vec3 n = SafeNormalize(d.normalWS);
-    float alpha = Alpha(d.perceptualRoughness);
-    vec3 color = Direct(d, n, v, alpha);
-    color += Ambient(d, n, v);
-    return vec4(color + d.emissive, 1.0);
+    return vec4(Lit(d, SafeNormalize(deferredPerMaterialUniforms.cameraPosition - positionWS)), 1.0);
 }
 
 void main()

@@ -9883,6 +9883,7 @@ vec3 SafeNormalize(vec3 v);
 float SignedOne(float x);
 vec3 DecodeOctahedral(vec2 encoded);
 vec3 FromUnorm(vec3 v);
+vec3 FaceForward(vec3 normal, vec3 v);
 vec2 UvToNdc(vec2 uv);
 vec3 UvDepthToWorld(mat4 inverseViewProjection1, vec2 uv, float deviceDepth);
 MaterialData Decode(GBufferTargets targets);
@@ -9905,6 +9906,7 @@ LightSample Directional(vec3 direction, vec3 color);
 vec3 Ggx(vec3 f0, ShadingAngles a, float alpha);
 vec3 MultiScatter(vec3 f0, vec2 dfg);
 vec4 Fragment();
+vec3 Lit(MaterialData d, vec3 v);
 vec3 Direct(MaterialData d, vec3 n, vec3 v, float alpha);
 vec3 Ambient(MaterialData d, vec3 n, vec3 v);
 
@@ -10010,6 +10012,18 @@ vec3 FromUnorm(vec3 v) {
     vec3 _5 = vec3(1.0);
     vec3 _6 = (_3 - _5);
     return _6;
+}
+
+vec3 FaceForward(vec3 normal, vec3 v) {
+    vec3 _0 = normal;
+    vec3 _1 = v;
+    float _2 = dot(_0, _1);
+    bool _4 = (_2 < 0.0);
+    vec3 _5 = normal;
+    vec3 _6 = -_5;
+    vec3 _7 = normal;
+    vec3 _8 = _4 ? _6 : _7;
+    return _8;
 }
 
 vec2 UvToNdc(vec2 uv) {
@@ -10608,10 +10622,6 @@ vec4 Fragment() {
     MaterialData d;
     float deviceDepth;
     vec3 positionWS;
-    vec3 v;
-    vec3 n;
-    float alpha;
-    vec3 color;
 
     vec2 _4 = in_uv;
     MaterialData _5 = Sample(target0, target1, target2, gbufferSampler, _4);
@@ -10625,35 +10635,46 @@ vec4 Fragment() {
     float _13 = deviceDepth;
     vec3 _14 = UvDepthToWorld(_11, _12, _13);
     positionWS = _14;
-    vec3 _15 = cameraPosition;
-    vec3 _16 = positionWS;
-    vec3 _17 = (_15 - _16);
-    vec3 _18 = SafeNormalize(_17);
-    v = _18;
-    vec3 _19 = d.normalWS;
-    vec3 _20 = SafeNormalize(_19);
-    n = _20;
-    float _21 = d.perceptualRoughness;
-    float _22 = Alpha(_21);
-    alpha = _22;
-    MaterialData _23 = d;
-    vec3 _24 = n;
-    vec3 _25 = v;
-    float _26 = alpha;
-    vec3 _27 = Direct(_23, _24, _25, _26);
-    color = _27;
-    vec3 _28 = color;
-    MaterialData _29 = d;
-    vec3 _30 = n;
-    vec3 _31 = v;
-    vec3 _32 = Ambient(_29, _30, _31);
-    vec3 _33 = (_28 + _32);
-    color = _33;
-    vec3 _34 = color;
-    vec3 _35 = d.emissive;
-    vec3 _36 = (_34 + _35);
-    vec4 _38 = vec4(_36, 1.0);
-    return _38;
+    MaterialData _15 = d;
+    vec3 _16 = cameraPosition;
+    vec3 _17 = positionWS;
+    vec3 _18 = (_16 - _17);
+    vec3 _19 = SafeNormalize(_18);
+    vec3 _20 = Lit(_15, _19);
+    vec4 _22 = vec4(_20, 1.0);
+    return _22;
+}
+
+vec3 Lit(MaterialData d, vec3 v) {
+    vec3 n;
+    float alpha;
+    vec3 color;
+
+    vec3 _0 = d.normalWS;
+    vec3 _1 = SafeNormalize(_0);
+    vec3 _2 = v;
+    vec3 _3 = FaceForward(_1, _2);
+    n = _3;
+    float _4 = d.perceptualRoughness;
+    float _5 = Alpha(_4);
+    alpha = _5;
+    MaterialData _6 = d;
+    vec3 _7 = n;
+    vec3 _8 = v;
+    float _9 = alpha;
+    vec3 _10 = Direct(_6, _7, _8, _9);
+    color = _10;
+    vec3 _11 = color;
+    MaterialData _12 = d;
+    vec3 _13 = n;
+    vec3 _14 = v;
+    vec3 _15 = Ambient(_12, _13, _14);
+    vec3 _16 = (_11 + _15);
+    color = _16;
+    vec3 _17 = color;
+    vec3 _18 = d.emissive;
+    vec3 _19 = (_17 + _18);
+    return _19;
 }
 
 vec3 Direct(MaterialData d, vec3 n, vec3 v, float alpha) {

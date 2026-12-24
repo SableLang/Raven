@@ -176,3 +176,31 @@ fn aSurfaceComesBackFromTheGBuffer() throws {
         }
         """)
 }
+
+/// #370: a surface seen from behind is lit as the forward pass lights it, with
+/// its normal towards the viewer.
+@test
+fn aDeferredSurfaceFacesTheViewer() throws {
+    let found = try ran(["Core", "Shading", "Geometry", "Material", "Pipeline/GBuffer.rvn", "Pipeline/Deferred.rvn"], """
+        shader S : Deferred {
+            var results: RWBuffer<float>
+
+            [ComputeShader(1)]
+            func Main() {
+                val v = Math.SafeNormalize(float3(0.3f, 0f, 1f))
+                var d: MaterialData
+                MaterialDefaults.Reset(d)
+                d.diffuseColor = float3(0.5f)
+                d.normalWS = float3(0f, 0f, 1f)
+                results[0] = Lit(d, v).x
+                d.normalWS = float3(0f, 0f, -1f)
+                results[1] = Lit(d, v).x
+                d.normalWS = Normals.FaceForward(d.normalWS, v)
+                results[2] = Lit(d, v).x
+            }
+        }
+        """, results: 3, permutations: ["UseImageBasedLighting=false"], stubs: [
+        ("Lighting.Directional(lightDirection, lightColor)", "Lighting.Directional(float3(0f, 0f, -1f), float3(1f))"),
+    ])
+    expect(found[0] > 0.1 && found[1] == found[0] && found[2] == found[0], "\(found)")
+}
