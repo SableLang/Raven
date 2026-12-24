@@ -242,8 +242,9 @@ the `)`. Nothing in the grammar begins with a `,` or a `)`, so a newline in fron
 the end of anything — which is what makes these three safe and the rest not. A newline in the
 middle of a parameter or an argument is still a terminator, and still an error.
 
-The body of a `while` or a `repeat` may stand on the next line, a `{` or a single statement:
-nothing can end between the `)` and it.
+The body of an `if`, an `else`, a `for`, a `while` or a `repeat` is a `{ … }` or a single
+statement, and may stand on the next line: nothing can end between the `)` and it. The `{` of a
+`switch` may too; that of a declaration stays on the line of its name.
 
 The newlines are trivia, so the tree still reproduces the file, and a signature reads the same
 however it is laid out.

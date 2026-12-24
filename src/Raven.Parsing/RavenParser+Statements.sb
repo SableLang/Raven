@@ -28,7 +28,7 @@ extension RavenParser {
         return BlockSyntax.make(attributeLists: attributes ?? GreenNode.list([]), openBraceToken: opener, statements: .list(statements), closeBraceToken: close)
     }
 
-    // The statement a loop is around: a block or another, on this line or
+    // The statement a loop, an 'if' or an 'else' is around: a block or another, on this line or
     // the next. A line break is not one, or 'while (c)' with its '{' on a line
     // of its own would do nothing for ever.
     fn parseBody() -> GreenNode {
@@ -164,7 +164,7 @@ extension RavenParser {
         let inKeyword = expect(.InKeyword, .InKeyword)
         let expression = parseExpression()
         let close = expect(.CloseParen, .CloseParenToken)
-        let block = parseBlock()
+        let block = parseBody()
         return ForStatementSyntax.make(attributeLists: attributes, forKeyword: forKeyword, openParenToken: opener, identifier: identifier, inKeyword: inKeyword, expression: expression, closeParenToken: close, statement: block)
     }
 
@@ -173,10 +173,11 @@ extension RavenParser {
         let opener = expect(.OpenParen, .OpenParenToken)
         let condition = parseExpression()
         let close = expect(.CloseParen, .CloseParenToken)
-        let block = parseBlock()
+        let block = parseBody()
         var elseClause: GreenNode? = none
         if stream.at(.ElseKeyword) {
             let elseKeyword = take(.ElseKeyword)
+            skipNewLines()
             // 'else if' chains: the clause holds a statement, so the 'if' after
             // it is the alternative itself rather than a block around one. It
             // has no attributes: there is nowhere to write them.
@@ -186,7 +187,7 @@ extension RavenParser {
                 leave()
             }
 
-            elseClause = ElseClauseSyntax.make(elseKeyword: elseKeyword, statement: alternative ?? parseBlock())
+            elseClause = ElseClauseSyntax.make(elseKeyword: elseKeyword, statement: alternative ?? parseBody())
         }
 
         return IfStatementSyntax.make(attributeLists: attributes, ifKeyword: ifKeyword, openParenToken: opener, condition: condition, closeParenToken: close, statement: block, `else`: elseClause)
@@ -194,7 +195,7 @@ extension RavenParser {
 
     fn parseReturnStatement(_ attributes: GreenNode) -> GreenNode {
         let keyword = take(.ReturnKeyword)
-        let expression = atNewLine || stream.isAtEnd || stream.at(.CloseBrace) ? none : parseExpression()
+        let expression = atNewLine || atStatementEnd || stream.at(.CloseBrace) ? none : parseExpression()
         expectSingleNewLine()
         return ReturnStatementSyntax.make(attributeLists: attributes, returnKeyword: keyword, expression: expression)
     }
@@ -213,6 +214,7 @@ extension RavenParser {
         let opener = expect(.OpenParen, .OpenParenToken)
         let expression = parseExpression()
         let close = expect(.CloseParen, .CloseParenToken)
+        skipNewLines()
         let openBrace = expect(.OpenBrace, .OpenBraceToken)
         skipNewLines()
         var sections: GreenNode[] = []
