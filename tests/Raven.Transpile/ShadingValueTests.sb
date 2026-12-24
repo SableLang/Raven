@@ -23,3 +23,49 @@ fn aSmoothSurfaceKeepsItsHighlight() throws {
     values.append(Value("Brdf.DistributionGgx(1f, 0f) / 79577.47f", 1, within: 0.001))
     try expectValues(["Core", "Shading"], values)
 }
+
+/// #70: the ray meets the wall it points at, in every octant.
+@test
+fn aBoxProbeIsMetOnEverySide() throws {
+    let helpers = """
+            static func Box(): ProbeBox {
+                var box: ProbeBox
+                box.minimum = float3(-5f, 0f, -5f)
+                box.maximum = float3(5f, 3f, 5f)
+                box.center = float3(0f, 1.5f, 0f)
+                return box
+            }
+
+            /// How far the library's direction is from the one to the wall, stepped to.
+            static func Off(x: float, y: float, z: float): float {
+                val reflected = normalize(float3(x, y, z))
+                val position = float3(3f, 1f, 2f)
+                var near = 0f
+                var far = 30f
+                for (i in 0 .. 39) {
+                    val middle = (near + far) * 0.5f
+                    val p = position + reflected * middle
+                    if (all(p >= Box().minimum) && all(p <= Box().maximum)) {
+                        near = middle
+                    } else {
+                        far = middle
+                    }
+                }
+
+                val wanted = normalize(position + reflected * near - Box().center)
+                return length(Ibl.ParallaxCorrect(reflected, position, Box()) - wanted)
+            }
+        """
+    var values: Value[] = []
+    for x in [-1.0, 0.0, 1.0] {
+        for y in [-0.7, 0.0, 0.7] {
+            for z in [-0.4, 0.0, 0.4] {
+                if x != 0 || y != 0 || z != 0 {
+                    values.append(Value("T.Off(\(x)f, \(y)f, \(z)f)", 0, within: 0.001))
+                }
+            }
+        }
+    }
+
+    try expectValues(["Core", "Shading"], values, helpers: helpers)
+}
