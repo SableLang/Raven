@@ -61624,24 +61624,27 @@ float SignedOne(float x) {
 
 uint Hash(uint seed) {
     uint state;
+    uint word;
 
     uint _0 = seed;
-    state = _0;
-    uint _1 = state;
-    uint _2 = state;
-    uint _4 = (_2 >> 16);
-    uint _5 = (_1 ^ _4);
-    state = _5;
+    uint _2 = (_0 * 747796405u);
+    uint _4 = (_2 + 2891336453u);
+    state = _4;
+    uint _5 = state;
     uint _6 = state;
-    uint _8 = (_6 * 747796405u);
-    state = _8;
-    uint _9 = state;
-    uint _10 = state;
-    uint _12 = (_10 >> 16);
-    uint _13 = (_9 ^ _12);
-    state = _13;
-    uint _14 = state;
-    return _14;
+    uint _8 = (_6 >> 28);
+    int _9 = int(_8);
+    int _11 = (_9 + 4);
+    uint _12 = (_5 >> _11);
+    uint _13 = state;
+    uint _14 = (_12 ^ _13);
+    uint _16 = (_14 * 277803737u);
+    word = _16;
+    uint _17 = word;
+    uint _19 = (_17 >> 22);
+    uint _20 = word;
+    uint _21 = (_19 ^ _20);
+    return _21;
 }
 
 uint Combine(uint a, uint b) {
@@ -67208,24 +67211,27 @@ float Luminance(vec3 linear) {
 
 uint Hash(uint seed) {
     uint state;
+    uint word;
 
     uint _0 = seed;
-    state = _0;
-    uint _1 = state;
-    uint _2 = state;
-    uint _4 = (_2 >> 16);
-    uint _5 = (_1 ^ _4);
-    state = _5;
+    uint _2 = (_0 * 747796405u);
+    uint _4 = (_2 + 2891336453u);
+    state = _4;
+    uint _5 = state;
     uint _6 = state;
-    uint _8 = (_6 * 747796405u);
-    state = _8;
-    uint _9 = state;
-    uint _10 = state;
-    uint _12 = (_10 >> 16);
-    uint _13 = (_9 ^ _12);
-    state = _13;
-    uint _14 = state;
-    return _14;
+    uint _8 = (_6 >> 28);
+    int _9 = int(_8);
+    int _11 = (_9 + 4);
+    uint _12 = (_5 >> _11);
+    uint _13 = state;
+    uint _14 = (_12 ^ _13);
+    uint _16 = (_14 * 277803737u);
+    word = _16;
+    uint _17 = word;
+    uint _19 = (_17 >> 22);
+    uint _20 = word;
+    uint _21 = (_19 ^ _20);
+    return _21;
 }
 
 uint Combine(uint a, uint b) {
@@ -113498,24 +113504,27 @@ vec4 PerceptualMix(float t);
 
 uint Hash(uint seed) {
     uint state;
+    uint word;
 
     uint _0 = seed;
-    state = _0;
-    uint _1 = state;
-    uint _2 = state;
-    uint _4 = (_2 >> 16);
-    uint _5 = (_1 ^ _4);
-    state = _5;
+    uint _2 = (_0 * 747796405u);
+    uint _4 = (_2 + 2891336453u);
+    state = _4;
+    uint _5 = state;
     uint _6 = state;
-    uint _8 = (_6 * 747796405u);
-    state = _8;
-    uint _9 = state;
-    uint _10 = state;
-    uint _12 = (_10 >> 16);
-    uint _13 = (_9 ^ _12);
-    state = _13;
-    uint _14 = state;
-    return _14;
+    uint _8 = (_6 >> 28);
+    int _9 = int(_8);
+    int _11 = (_9 + 4);
+    uint _12 = (_5 >> _11);
+    uint _13 = state;
+    uint _14 = (_12 ^ _13);
+    uint _16 = (_14 * 277803737u);
+    word = _16;
+    uint _17 = word;
+    uint _19 = (_17 >> 22);
+    uint _20 = word;
+    uint _21 = (_19 ^ _20);
+    return _21;
 }
 
 uint Combine(uint a, uint b) {
@@ -126133,24 +126142,27 @@ vec3 SphericalToCartesian(float phi, float cosTheta) {
 
 uint Hash(uint seed) {
     uint state;
+    uint word;
 
     uint _0 = seed;
-    state = _0;
-    uint _1 = state;
-    uint _2 = state;
-    uint _4 = (_2 >> 16);
-    uint _5 = (_1 ^ _4);
-    state = _5;
+    uint _2 = (_0 * 747796405u);
+    uint _4 = (_2 + 2891336453u);
+    state = _4;
+    uint _5 = state;
     uint _6 = state;
-    uint _8 = (_6 * 747796405u);
-    state = _8;
-    uint _9 = state;
-    uint _10 = state;
-    uint _12 = (_10 >> 16);
-    uint _13 = (_9 ^ _12);
-    state = _13;
-    uint _14 = state;
-    return _14;
+    uint _8 = (_6 >> 28);
+    int _9 = int(_8);
+    int _11 = (_9 + 4);
+    uint _12 = (_5 >> _11);
+    uint _13 = state;
+    uint _14 = (_12 ^ _13);
+    uint _16 = (_14 * 277803737u);
+    word = _16;
+    uint _17 = word;
+    uint _19 = (_17 >> 22);
+    uint _20 = word;
+    uint _21 = (_19 ^ _20);
+    return _21;
 }
 
 uint Combine(uint a, uint b) {

@@ -8,6 +8,79 @@ module CoreValueTests
 import LibraryValues
 import Sable.Testing
 
+/// #72: neighbouring cells, and seeds a constant apart, have nothing to do
+/// with each other.
+@test
+fn aRandomValueSaysNothingOfItsNeighbour() throws {
+    let helpers = """
+            static func Between(kind: int, distance: uint): float {
+                var a = 0f
+                var b = 0f
+                var aa = 0f
+                var bb = 0f
+                var ab = 0f
+                for (i in 0 .. 4095) {
+                    val x = uint(i) & 63u
+                    val y = uint(i) >> 6
+                    val seed = uint(i)
+                    val p = kind == 0 ? Random.Float01(Random.Hash2(x, y)) : Random.Float01(seed)
+                    var q = 0f
+                    if (kind == 0) {
+                        q = Random.Float01(Random.Hash2(x + distance, y))
+                    } else {
+                        q = kind == 1 ? Random.Float01(seed ^ distance) : Random.Float01(seed + distance)
+                    }
+
+                    a += p
+                    b += q
+                    aa += p * p
+                    bb += q * q
+                    ab += p * q
+                }
+
+                val n = 4096f
+                return (ab / n - a / n * (b / n)) / sqrt((aa / n - a / n * (a / n)) * (bb / n - b / n * (b / n)))
+            }
+
+            static func Mean(moment: int): float {
+                var sum = 0f
+                for (i in 0 .. 4095) {
+                    val p = Random.InDisk(uint(i))
+                    sum += moment == 0 ? dot(p, p) : moment == 1 ? p.x : length(Random.OnSphere(uint(i)))
+                }
+
+                return sum / 4096f
+            }
+        """
+    var values: Value[] = []
+    for distance in [1, 2, 3, 4] {
+        values.append(Value("T.Between(0, \(distance)u)", 0, within: 0.06))
+        values.append(Value("T.Between(1, \(distance)u)", 0, within: 0.06))
+        values.append(Value("T.Between(2, \(distance)u)", 0, within: 0.06))
+    }
+
+    values.append(Value("T.Between(1, 0x68BC21EBu)", 0, within: 0.06))
+    values.append(Value("T.Between(1, 0x02E5BE93u)", 0, within: 0.06))
+    // PCG's published hash of 0, 1 and 2, by their high and low halves.
+    for (seed, hash) in [(0, pcg(0)), (1, pcg(1)), (2, pcg(2))] {
+        values.append(Value("float(Random.Hash(\(seed)u) >> 16)", F64(hash >> 16)))
+        values.append(Value("float(Random.Hash(\(seed)u) & 0xFFFFu)", F64(hash & 0xFFFF)))
+    }
+
+    values.append(Value("Random.Hash(0u) == 0u ? 1f : 0f", 0))
+    // A uniform disk's mean squared radius is a half.
+    values.append(Value("T.Mean(0)", 0.5, within: 0.02))
+    values.append(Value("T.Mean(1)", 0, within: 0.02))
+    values.append(Value("T.Mean(2)", 1))
+    try expectValues(["Core"], values, helpers: helpers)
+}
+
+fn pcg(_ seed: U32) -> U32 {
+    let state = seed &* 747796405 &+ 2891336453
+    let word = ((state >> ((state >> 28) + 4)) ^ state) &* 277803737
+    return (word >> 22) ^ word
+}
+
 @test
 fn theSequencesAndTheirDirections() throws {
     let helpers = """
