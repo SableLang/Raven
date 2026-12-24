@@ -70139,6 +70139,7 @@ int VComponent(int axis);
 SurfaceCardProjection Project(SurfaceCacheCard card, vec3 world);
 float SampleField(vec3 world);
 vec3 GradientField(vec3 world);
+float Read1(int level, vec3 world);
 DistanceFieldHit TraceField(vec3 origin, vec3 direction, float maxDistance1, int maxSteps1, float threshold, float stepScale1);
 IrradianceProbe Probe(vec3 world, vec3 normal, vec3 view);
 IrradianceSample Sample1(vec3 world, vec3 normal, vec3 view);
@@ -70810,100 +70811,140 @@ float SampleField(vec3 world) {
 }
 
 vec3 GradientField(vec3 world) {
-    float cell;
-    bool found;
     int level;
     int level_limit;
-    bool and_;
+    DistanceFieldVolume volume;
+    bool or_;
+    vec3 at;
+    float cell;
+    vec3 above;
+    vec3 below;
     float dx;
     float dy;
     float dz;
 
-    int _3 = (4 - 1);
-    float _4 = distanceFieldVolumes[_3].inverseCellSize;
-    float _5 = (1.0 / _4);
-    cell = _5;
-    found = false;
     level = 0;
-    int _10 = (4 - 1);
-    level_limit = _10;
+    int _3 = (4 - 1);
+    level_limit = _3;
     bool _loop1_first = true;
     while (true) {
         if (_loop1_first) {
             _loop1_first = false;
         } else {
-            int _27 = level;
-            int _29 = (_27 + 1);
-            level = _29;
+            int _87 = level;
+            int _89 = (_87 + 1);
+            level = _89;
         }
-        int _11 = level;
-        int _12 = level_limit;
-        bool _13 = (_11 <= _12);
-        if (!(_13)) {
+        int _4 = level;
+        int _5 = level_limit;
+        bool _6 = (_4 <= _5);
+        if (!(_6)) {
             break;
         }
-        bool _14 = found;
+        int _7 = level;
+        DistanceFieldVolume _8 = distanceFieldVolumes[_7];
+        volume = _8;
+        int _9 = level;
+        int _12 = (4 - 1);
+        bool _13 = (_9 == _12);
+        or_ = _13;
+        bool _14 = or_;
         bool _15 = !_14;
-        and_ = _15;
-        bool _16 = and_;
-        if (_16) {
-            int _17 = level;
-            DistanceFieldVolume _18 = distanceFieldVolumes[_17];
-            vec3 _19 = world;
-            bool _20 = Contains(_18, _19);
-            and_ = _20;
+        if (_15) {
+            DistanceFieldVolume _16 = volume;
+            vec3 _17 = world;
+            bool _18 = Contains(_16, _17);
+            or_ = _18;
         }
-        bool _21 = and_;
-        if (_21) {
-            int _23 = level;
-            float _24 = distanceFieldVolumes[_23].inverseCellSize;
-            float _25 = (1.0 / _24);
-            cell = _25;
-            found = true;
+        bool _19 = or_;
+        if (_19) {
+            vec3 _20 = world;
+            vec3 _21 = volume.minimum;
+            vec3 _22 = volume.maximum;
+            vec3 _23 = clamp(_20, _21, _22);
+            at = _23;
+            float _25 = volume.inverseCellSize;
+            float _26 = (1.0 / _25);
+            cell = _26;
+            vec3 _27 = at;
+            float _28 = cell;
+            vec3 _29 = vec3(_28);
+            vec3 _30 = (_27 + _29);
+            vec3 _31 = volume.maximum;
+            vec3 _32 = min(_30, _31);
+            above = _32;
+            vec3 _33 = at;
+            float _34 = cell;
+            vec3 _35 = vec3(_34);
+            vec3 _36 = (_33 - _35);
+            vec3 _37 = volume.minimum;
+            vec3 _38 = max(_36, _37);
+            below = _38;
+            int _39 = level;
+            float _40 = above.x;
+            float _41 = at.y;
+            float _42 = at.z;
+            vec3 _43 = vec3(_40, _41, _42);
+            float _44 = Read1(_39, _43);
+            int _45 = level;
+            float _46 = below.x;
+            float _47 = at.y;
+            float _48 = at.z;
+            vec3 _49 = vec3(_46, _47, _48);
+            float _50 = Read1(_45, _49);
+            float _51 = (_44 - _50);
+            dx = _51;
+            int _52 = level;
+            float _53 = at.x;
+            float _54 = above.y;
+            float _55 = at.z;
+            vec3 _56 = vec3(_53, _54, _55);
+            float _57 = Read1(_52, _56);
+            int _58 = level;
+            float _59 = at.x;
+            float _60 = below.y;
+            float _61 = at.z;
+            vec3 _62 = vec3(_59, _60, _61);
+            float _63 = Read1(_58, _62);
+            float _64 = (_57 - _63);
+            dy = _64;
+            int _65 = level;
+            float _66 = at.x;
+            float _67 = at.y;
+            float _68 = above.z;
+            vec3 _69 = vec3(_66, _67, _68);
+            float _70 = Read1(_65, _69);
+            int _71 = level;
+            float _72 = at.x;
+            float _73 = at.y;
+            float _74 = below.z;
+            vec3 _75 = vec3(_72, _73, _74);
+            float _76 = Read1(_71, _75);
+            float _77 = (_70 - _76);
+            dz = _77;
+            float _78 = dx;
+            float _79 = dy;
+            float _80 = dz;
+            vec3 _81 = vec3(_78, _79, _80);
+            vec3 _82 = above;
+            vec3 _83 = below;
+            vec3 _84 = (_82 - _83);
+            vec3 _85 = (_81 / _84);
+            vec3 _86 = SafeNormalize(_85);
+            return _86;
         }
     }
-    vec3 _30 = world;
-    float _31 = cell;
-    vec3 _34 = vec3(_31, 0.0, 0.0);
-    vec3 _35 = (_30 + _34);
-    float _36 = SampleField(_35);
-    vec3 _37 = world;
-    float _38 = cell;
-    vec3 _41 = vec3(_38, 0.0, 0.0);
-    vec3 _42 = (_37 - _41);
-    float _43 = SampleField(_42);
-    float _44 = (_36 - _43);
-    dx = _44;
-    vec3 _45 = world;
-    float _47 = cell;
-    vec3 _49 = vec3(0.0, _47, 0.0);
-    vec3 _50 = (_45 + _49);
-    float _51 = SampleField(_50);
-    vec3 _52 = world;
-    float _54 = cell;
-    vec3 _56 = vec3(0.0, _54, 0.0);
-    vec3 _57 = (_52 - _56);
-    float _58 = SampleField(_57);
-    float _59 = (_51 - _58);
-    dy = _59;
-    vec3 _60 = world;
-    float _63 = cell;
-    vec3 _64 = vec3(0.0, 0.0, _63);
-    vec3 _65 = (_60 + _64);
-    float _66 = SampleField(_65);
-    vec3 _67 = world;
-    float _70 = cell;
-    vec3 _71 = vec3(0.0, 0.0, _70);
-    vec3 _72 = (_67 - _71);
-    float _73 = SampleField(_72);
-    float _74 = (_66 - _73);
-    dz = _74;
-    float _75 = dx;
-    float _76 = dy;
-    float _77 = dz;
-    vec3 _78 = vec3(_75, _76, _77);
-    vec3 _79 = SafeNormalize(_78);
-    return _79;
+    vec3 _91 = vec3(0.0);
+    return _91;
+}
+
+float Read1(int level, vec3 world) {
+    int _0 = level;
+    DistanceFieldVolume _1 = distanceFieldVolumes[_0];
+    int _2 = level;
+    vec3 _5 = world;
+    float _6 = Sample(_1, distanceFieldLevels[_2], distanceFieldSampler, _5);
+    return _6;
 }
 
 DistanceFieldHit TraceField(vec3 origin, vec3 direction, float maxDistance1, int maxSteps1, float threshold, float stepScale1) {
@@ -76010,6 +76051,7 @@ int VComponent(int axis);
 SurfaceCardProjection Project(SurfaceCacheCard card, vec3 world);
 float SampleField(vec3 world);
 vec3 GradientField(vec3 world);
+float Read1(int level, vec3 world);
 DistanceFieldHit TraceField(vec3 origin, vec3 direction, float maxDistance1, int maxSteps1, float threshold, float stepScale1);
 IrradianceProbe Probe(vec3 world, vec3 normal, vec3 view);
 vec4 Radiance1(vec3 world, vec3 direction);
@@ -76700,100 +76742,140 @@ float SampleField(vec3 world) {
 }
 
 vec3 GradientField(vec3 world) {
-    float cell;
-    bool found;
     int level;
     int level_limit;
-    bool and_;
+    DistanceFieldVolume volume;
+    bool or_;
+    vec3 at;
+    float cell;
+    vec3 above;
+    vec3 below;
     float dx;
     float dy;
     float dz;
 
-    int _3 = (4 - 1);
-    float _4 = distanceFieldVolumes[_3].inverseCellSize;
-    float _5 = (1.0 / _4);
-    cell = _5;
-    found = false;
     level = 0;
-    int _10 = (4 - 1);
-    level_limit = _10;
+    int _3 = (4 - 1);
+    level_limit = _3;
     bool _loop1_first = true;
     while (true) {
         if (_loop1_first) {
             _loop1_first = false;
         } else {
-            int _27 = level;
-            int _29 = (_27 + 1);
-            level = _29;
+            int _87 = level;
+            int _89 = (_87 + 1);
+            level = _89;
         }
-        int _11 = level;
-        int _12 = level_limit;
-        bool _13 = (_11 <= _12);
-        if (!(_13)) {
+        int _4 = level;
+        int _5 = level_limit;
+        bool _6 = (_4 <= _5);
+        if (!(_6)) {
             break;
         }
-        bool _14 = found;
+        int _7 = level;
+        DistanceFieldVolume _8 = distanceFieldVolumes[_7];
+        volume = _8;
+        int _9 = level;
+        int _12 = (4 - 1);
+        bool _13 = (_9 == _12);
+        or_ = _13;
+        bool _14 = or_;
         bool _15 = !_14;
-        and_ = _15;
-        bool _16 = and_;
-        if (_16) {
-            int _17 = level;
-            DistanceFieldVolume _18 = distanceFieldVolumes[_17];
-            vec3 _19 = world;
-            bool _20 = Contains(_18, _19);
-            and_ = _20;
+        if (_15) {
+            DistanceFieldVolume _16 = volume;
+            vec3 _17 = world;
+            bool _18 = Contains(_16, _17);
+            or_ = _18;
         }
-        bool _21 = and_;
-        if (_21) {
-            int _23 = level;
-            float _24 = distanceFieldVolumes[_23].inverseCellSize;
-            float _25 = (1.0 / _24);
-            cell = _25;
-            found = true;
+        bool _19 = or_;
+        if (_19) {
+            vec3 _20 = world;
+            vec3 _21 = volume.minimum;
+            vec3 _22 = volume.maximum;
+            vec3 _23 = clamp(_20, _21, _22);
+            at = _23;
+            float _25 = volume.inverseCellSize;
+            float _26 = (1.0 / _25);
+            cell = _26;
+            vec3 _27 = at;
+            float _28 = cell;
+            vec3 _29 = vec3(_28);
+            vec3 _30 = (_27 + _29);
+            vec3 _31 = volume.maximum;
+            vec3 _32 = min(_30, _31);
+            above = _32;
+            vec3 _33 = at;
+            float _34 = cell;
+            vec3 _35 = vec3(_34);
+            vec3 _36 = (_33 - _35);
+            vec3 _37 = volume.minimum;
+            vec3 _38 = max(_36, _37);
+            below = _38;
+            int _39 = level;
+            float _40 = above.x;
+            float _41 = at.y;
+            float _42 = at.z;
+            vec3 _43 = vec3(_40, _41, _42);
+            float _44 = Read1(_39, _43);
+            int _45 = level;
+            float _46 = below.x;
+            float _47 = at.y;
+            float _48 = at.z;
+            vec3 _49 = vec3(_46, _47, _48);
+            float _50 = Read1(_45, _49);
+            float _51 = (_44 - _50);
+            dx = _51;
+            int _52 = level;
+            float _53 = at.x;
+            float _54 = above.y;
+            float _55 = at.z;
+            vec3 _56 = vec3(_53, _54, _55);
+            float _57 = Read1(_52, _56);
+            int _58 = level;
+            float _59 = at.x;
+            float _60 = below.y;
+            float _61 = at.z;
+            vec3 _62 = vec3(_59, _60, _61);
+            float _63 = Read1(_58, _62);
+            float _64 = (_57 - _63);
+            dy = _64;
+            int _65 = level;
+            float _66 = at.x;
+            float _67 = at.y;
+            float _68 = above.z;
+            vec3 _69 = vec3(_66, _67, _68);
+            float _70 = Read1(_65, _69);
+            int _71 = level;
+            float _72 = at.x;
+            float _73 = at.y;
+            float _74 = below.z;
+            vec3 _75 = vec3(_72, _73, _74);
+            float _76 = Read1(_71, _75);
+            float _77 = (_70 - _76);
+            dz = _77;
+            float _78 = dx;
+            float _79 = dy;
+            float _80 = dz;
+            vec3 _81 = vec3(_78, _79, _80);
+            vec3 _82 = above;
+            vec3 _83 = below;
+            vec3 _84 = (_82 - _83);
+            vec3 _85 = (_81 / _84);
+            vec3 _86 = SafeNormalize(_85);
+            return _86;
         }
     }
-    vec3 _30 = world;
-    float _31 = cell;
-    vec3 _34 = vec3(_31, 0.0, 0.0);
-    vec3 _35 = (_30 + _34);
-    float _36 = SampleField(_35);
-    vec3 _37 = world;
-    float _38 = cell;
-    vec3 _41 = vec3(_38, 0.0, 0.0);
-    vec3 _42 = (_37 - _41);
-    float _43 = SampleField(_42);
-    float _44 = (_36 - _43);
-    dx = _44;
-    vec3 _45 = world;
-    float _47 = cell;
-    vec3 _49 = vec3(0.0, _47, 0.0);
-    vec3 _50 = (_45 + _49);
-    float _51 = SampleField(_50);
-    vec3 _52 = world;
-    float _54 = cell;
-    vec3 _56 = vec3(0.0, _54, 0.0);
-    vec3 _57 = (_52 - _56);
-    float _58 = SampleField(_57);
-    float _59 = (_51 - _58);
-    dy = _59;
-    vec3 _60 = world;
-    float _63 = cell;
-    vec3 _64 = vec3(0.0, 0.0, _63);
-    vec3 _65 = (_60 + _64);
-    float _66 = SampleField(_65);
-    vec3 _67 = world;
-    float _70 = cell;
-    vec3 _71 = vec3(0.0, 0.0, _70);
-    vec3 _72 = (_67 - _71);
-    float _73 = SampleField(_72);
-    float _74 = (_66 - _73);
-    dz = _74;
-    float _75 = dx;
-    float _76 = dy;
-    float _77 = dz;
-    vec3 _78 = vec3(_75, _76, _77);
-    vec3 _79 = SafeNormalize(_78);
-    return _79;
+    vec3 _91 = vec3(0.0);
+    return _91;
+}
+
+float Read1(int level, vec3 world) {
+    int _0 = level;
+    DistanceFieldVolume _1 = distanceFieldVolumes[_0];
+    int _2 = level;
+    vec3 _5 = world;
+    float _6 = Sample(_1, distanceFieldLevels[_2], distanceFieldSampler, _5);
+    return _6;
 }
 
 DistanceFieldHit TraceField(vec3 origin, vec3 direction, float maxDistance1, int maxSteps1, float threshold, float stepScale1) {
@@ -78938,6 +79020,7 @@ SurfaceCardProjection Project(SurfaceCacheCard card, vec3 world);
 float RadicalInverse(int index);
 float SampleField(vec3 world);
 vec3 GradientField(vec3 world);
+float Read(int level, vec3 world);
 DistanceFieldHit TraceField(vec3 origin, vec3 direction, float maxDistance1, int maxSteps1, float threshold, float stepScale1);
 vec4 SurfaceRadiance(vec3 position, vec3 normal);
 void Main(uvec3 group, uvec3 thread);
@@ -79484,100 +79567,140 @@ float SampleField(vec3 world) {
 }
 
 vec3 GradientField(vec3 world) {
-    float cell;
-    bool found;
     int level;
     int level_limit;
-    bool and_;
+    DistanceFieldVolume volume;
+    bool or_;
+    vec3 at;
+    float cell;
+    vec3 above;
+    vec3 below;
     float dx;
     float dy;
     float dz;
 
-    int _3 = (4 - 1);
-    float _4 = distanceFieldVolumes[_3].inverseCellSize;
-    float _5 = (1.0 / _4);
-    cell = _5;
-    found = false;
     level = 0;
-    int _10 = (4 - 1);
-    level_limit = _10;
+    int _3 = (4 - 1);
+    level_limit = _3;
     bool _loop2_first = true;
     while (true) {
         if (_loop2_first) {
             _loop2_first = false;
         } else {
-            int _27 = level;
-            int _29 = (_27 + 1);
-            level = _29;
+            int _87 = level;
+            int _89 = (_87 + 1);
+            level = _89;
         }
-        int _11 = level;
-        int _12 = level_limit;
-        bool _13 = (_11 <= _12);
-        if (!(_13)) {
+        int _4 = level;
+        int _5 = level_limit;
+        bool _6 = (_4 <= _5);
+        if (!(_6)) {
             break;
         }
-        bool _14 = found;
+        int _7 = level;
+        DistanceFieldVolume _8 = distanceFieldVolumes[_7];
+        volume = _8;
+        int _9 = level;
+        int _12 = (4 - 1);
+        bool _13 = (_9 == _12);
+        or_ = _13;
+        bool _14 = or_;
         bool _15 = !_14;
-        and_ = _15;
-        bool _16 = and_;
-        if (_16) {
-            int _17 = level;
-            DistanceFieldVolume _18 = distanceFieldVolumes[_17];
-            vec3 _19 = world;
-            bool _20 = Contains(_18, _19);
-            and_ = _20;
+        if (_15) {
+            DistanceFieldVolume _16 = volume;
+            vec3 _17 = world;
+            bool _18 = Contains(_16, _17);
+            or_ = _18;
         }
-        bool _21 = and_;
-        if (_21) {
-            int _23 = level;
-            float _24 = distanceFieldVolumes[_23].inverseCellSize;
-            float _25 = (1.0 / _24);
-            cell = _25;
-            found = true;
+        bool _19 = or_;
+        if (_19) {
+            vec3 _20 = world;
+            vec3 _21 = volume.minimum;
+            vec3 _22 = volume.maximum;
+            vec3 _23 = clamp(_20, _21, _22);
+            at = _23;
+            float _25 = volume.inverseCellSize;
+            float _26 = (1.0 / _25);
+            cell = _26;
+            vec3 _27 = at;
+            float _28 = cell;
+            vec3 _29 = vec3(_28);
+            vec3 _30 = (_27 + _29);
+            vec3 _31 = volume.maximum;
+            vec3 _32 = min(_30, _31);
+            above = _32;
+            vec3 _33 = at;
+            float _34 = cell;
+            vec3 _35 = vec3(_34);
+            vec3 _36 = (_33 - _35);
+            vec3 _37 = volume.minimum;
+            vec3 _38 = max(_36, _37);
+            below = _38;
+            int _39 = level;
+            float _40 = above.x;
+            float _41 = at.y;
+            float _42 = at.z;
+            vec3 _43 = vec3(_40, _41, _42);
+            float _44 = Read(_39, _43);
+            int _45 = level;
+            float _46 = below.x;
+            float _47 = at.y;
+            float _48 = at.z;
+            vec3 _49 = vec3(_46, _47, _48);
+            float _50 = Read(_45, _49);
+            float _51 = (_44 - _50);
+            dx = _51;
+            int _52 = level;
+            float _53 = at.x;
+            float _54 = above.y;
+            float _55 = at.z;
+            vec3 _56 = vec3(_53, _54, _55);
+            float _57 = Read(_52, _56);
+            int _58 = level;
+            float _59 = at.x;
+            float _60 = below.y;
+            float _61 = at.z;
+            vec3 _62 = vec3(_59, _60, _61);
+            float _63 = Read(_58, _62);
+            float _64 = (_57 - _63);
+            dy = _64;
+            int _65 = level;
+            float _66 = at.x;
+            float _67 = at.y;
+            float _68 = above.z;
+            vec3 _69 = vec3(_66, _67, _68);
+            float _70 = Read(_65, _69);
+            int _71 = level;
+            float _72 = at.x;
+            float _73 = at.y;
+            float _74 = below.z;
+            vec3 _75 = vec3(_72, _73, _74);
+            float _76 = Read(_71, _75);
+            float _77 = (_70 - _76);
+            dz = _77;
+            float _78 = dx;
+            float _79 = dy;
+            float _80 = dz;
+            vec3 _81 = vec3(_78, _79, _80);
+            vec3 _82 = above;
+            vec3 _83 = below;
+            vec3 _84 = (_82 - _83);
+            vec3 _85 = (_81 / _84);
+            vec3 _86 = SafeNormalize(_85);
+            return _86;
         }
     }
-    vec3 _30 = world;
-    float _31 = cell;
-    vec3 _34 = vec3(_31, 0.0, 0.0);
-    vec3 _35 = (_30 + _34);
-    float _36 = SampleField(_35);
-    vec3 _37 = world;
-    float _38 = cell;
-    vec3 _41 = vec3(_38, 0.0, 0.0);
-    vec3 _42 = (_37 - _41);
-    float _43 = SampleField(_42);
-    float _44 = (_36 - _43);
-    dx = _44;
-    vec3 _45 = world;
-    float _47 = cell;
-    vec3 _49 = vec3(0.0, _47, 0.0);
-    vec3 _50 = (_45 + _49);
-    float _51 = SampleField(_50);
-    vec3 _52 = world;
-    float _54 = cell;
-    vec3 _56 = vec3(0.0, _54, 0.0);
-    vec3 _57 = (_52 - _56);
-    float _58 = SampleField(_57);
-    float _59 = (_51 - _58);
-    dy = _59;
-    vec3 _60 = world;
-    float _63 = cell;
-    vec3 _64 = vec3(0.0, 0.0, _63);
-    vec3 _65 = (_60 + _64);
-    float _66 = SampleField(_65);
-    vec3 _67 = world;
-    float _70 = cell;
-    vec3 _71 = vec3(0.0, 0.0, _70);
-    vec3 _72 = (_67 - _71);
-    float _73 = SampleField(_72);
-    float _74 = (_66 - _73);
-    dz = _74;
-    float _75 = dx;
-    float _76 = dy;
-    float _77 = dz;
-    vec3 _78 = vec3(_75, _76, _77);
-    vec3 _79 = SafeNormalize(_78);
-    return _79;
+    vec3 _91 = vec3(0.0);
+    return _91;
+}
+
+float Read(int level, vec3 world) {
+    int _0 = level;
+    DistanceFieldVolume _1 = distanceFieldVolumes[_0];
+    int _2 = level;
+    vec3 _5 = world;
+    float _6 = Sample(_1, distanceFieldLevels[_2], distanceFieldSampler, _5);
+    return _6;
 }
 
 DistanceFieldHit TraceField(vec3 origin, vec3 direction, float maxDistance1, int maxSteps1, float threshold, float stepScale1) {

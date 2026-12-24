@@ -185,22 +185,32 @@ shader GlobalDistanceField : IDistanceFieldSource {
     ///
     /// A difference finer than a cell reads that cell's own constant gradient and learns nothing. The
     /// step is taken from the level that covers the point, so a normal is as sharp as the data under it.
+    ///
+    /// All six samples are of that one level, and none is beyond its edge: there the difference is over
+    /// the part of the step that is inside. Outside every level it is the coarsest one's at its edge.
     func GradientField(world: float3): float3 {
-        var cell = 1f / distanceFieldVolumes[LevelCount - 1].inverseCellSize
-        var found = false
-
         for (level in 0 .. LevelCount - 1) {
-            if (!found && DistanceField.Contains(distanceFieldVolumes[level], world)) {
-                cell = 1f / distanceFieldVolumes[level].inverseCellSize
-                found = true
+            val volume = distanceFieldVolumes[level]
+
+            if (level == LevelCount - 1 || DistanceField.Contains(volume, world)) {
+                val at = clamp(world, volume.minimum, volume.maximum)
+                val cell = 1f / volume.inverseCellSize
+                val above = min(at + float3(cell), volume.maximum)
+                val below = max(at - float3(cell), volume.minimum)
+
+                val dx = Read(level, float3(above.x, at.y, at.z)) - Read(level, float3(below.x, at.y, at.z))
+                val dy = Read(level, float3(at.x, above.y, at.z)) - Read(level, float3(at.x, below.y, at.z))
+                val dz = Read(level, float3(at.x, at.y, above.z)) - Read(level, float3(at.x, at.y, below.z))
+                return Math.SafeNormalize(float3(dx, dy, dz) / (above - below))
             }
         }
 
-        val dx = SampleField(world + float3(cell, 0f, 0f)) - SampleField(world - float3(cell, 0f, 0f))
-        val dy = SampleField(world + float3(0f, cell, 0f)) - SampleField(world - float3(0f, cell, 0f))
-        val dz = SampleField(world + float3(0f, 0f, cell)) - SampleField(world - float3(0f, 0f, cell))
+        return float3(0f)
+    }
 
-        return Math.SafeNormalize(float3(dx, dy, dz))
+    /// One level's own answer.
+    func Read(level: int, world: float3): float {
+        return DistanceField.Sample(distanceFieldVolumes[level], distanceFieldLevels[level], distanceFieldSampler, world)
     }
 
     /// Marches a ray through the whole clipmap until it reaches a surface or runs out of road.
