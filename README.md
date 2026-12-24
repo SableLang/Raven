@@ -247,6 +247,9 @@ statement, and may stand on the next line: nothing can end between the `)` and i
 `switch` may too; that of a declaration stays on the line of its name. An `else` may
 start a line, as no statement does.
 
+A `}` ends what is before it, so a body may be on one line: `{ return }`,
+`struct P { var x: float }`.
+
 The newlines are trivia, so the tree still reproduces the file, and a signature reads the same
 however it is laid out.
 
