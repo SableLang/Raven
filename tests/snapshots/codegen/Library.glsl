@@ -24038,6 +24038,7 @@ vec3 TransformPoint(mat4 m, vec3 position);
 vec3 TransformDirection(mat4 m, vec3 direction);
 vec3 TransformNormalRigid(mat4 m, vec3 normal);
 vec4 Vertex(vec3 position, vec3 normal, vec2 texcoord, vec4 bones0, vec4 weights0);
+vec3 DrawnIn(vec3 positionWS, vec3 normalWS);
 
 vec3 SafeNormalize(vec3 v) {
     float lengthSquared;
@@ -24091,7 +24092,6 @@ vec4 Vertex(vec3 position, vec3 normal, vec2 texcoord, vec4 bones0, vec4 weights
     vec3 localNormal;
     vec3 worldPosition;
     vec3 worldNormal;
-    vec3 offset;
 
     vec2 _0 = texcoord;
     out_uv = _0;
@@ -24107,18 +24107,23 @@ vec4 Vertex(vec3 position, vec3 normal, vec2 texcoord, vec4 bones0, vec4 weights
     vec3 _7 = localNormal;
     vec3 _8 = TransformNormalRigid(_6, _7);
     worldNormal = _8;
-    vec3 _9 = worldPosition;
-    vec3 _10 = worldNormal;
-    float _11 = normalBias;
-    vec3 _12 = vec3(_11);
-    vec3 _13 = (_10 * _12);
-    vec3 _14 = (_9 + _13);
-    offset = _14;
-    mat4 _15 = viewProjection;
-    vec3 _16 = offset;
-    vec4 _18 = vec4(_16, 1.0);
-    vec4 _19 = (_15 * _18);
-    return _19;
+    mat4 _9 = viewProjection;
+    vec3 _10 = worldPosition;
+    vec3 _11 = worldNormal;
+    vec3 _12 = DrawnIn(_10, _11);
+    vec4 _14 = vec4(_12, 1.0);
+    vec4 _15 = (_9 * _14);
+    return _15;
+}
+
+vec3 DrawnIn(vec3 positionWS, vec3 normalWS) {
+    vec3 _0 = positionWS;
+    vec3 _1 = normalWS;
+    float _2 = normalBias;
+    vec3 _3 = vec3(_2);
+    vec3 _4 = (_1 * _3);
+    vec3 _5 = (_0 - _4);
+    return _5;
 }
 
 void main() {
