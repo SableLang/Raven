@@ -56,6 +56,10 @@ public struct MemberReuse {
     var reuse: SyntaxReuse
     let oldTokens: LexedToken<RavenTokenKind>[]
     let oldDiagnostics: Diagnostic[]
+    let oldReach: [Int: Int]
+
+    // Where the old tree's members start, in order.
+    let oldStarts: Int[]
 
     /// What may be taken of the old tree (its root, tokens, diagnostics and
     /// how far each member's parse looked) after the changes, in its text's
@@ -64,12 +68,22 @@ public struct MemberReuse {
         self.reuse = SyntaxReuse(old: root, changes, reach: reach)
         self.oldTokens = tokens
         self.oldDiagnostics = diagnostics
+        self.oldReach = reach
+        var starts: Int[] = []
+        starts.reserveCapacity(reach.count)
+        for (start, _) in reach {
+            starts.append(start)
+        }
+
+        self.oldStarts = starts.sorted()
     }
 
     init() {
         self.reuse = .nothing
         self.oldTokens = []
         self.oldDiagnostics = []
+        self.oldReach = [:]
+        self.oldStarts = []
     }
 
     /// Nothing to take: what a first parse has.
@@ -95,6 +109,35 @@ public struct MemberReuse {
         return reuse.take(at: newFullStart, old: oldTokens, new: newTokens, where: { node in
             MemberReuse.isCandidate(node, context, oldStart, oldTokens, oldDiagnostics)
         })
+    }
+
+    // For the old tree's node that is at that start in the new text: where it
+    // and each member inside it start there, and how far the parse of each
+    // looked.
+    fn reaches(of node: GreenNode, at newStart: Int) -> (Int, Int)[] {
+        guard let oldStart = reuse.oldPosition(of: newStart) else {
+            return []
+        }
+
+        var low = 0
+        var high = oldStarts.count
+        while low < high {
+            let middle = (low + high) / 2
+            if oldStarts[middle] < oldStart {
+                low = middle + 1
+            } else {
+                high = middle
+            }
+        }
+
+        var found: (Int, Int)[] = []
+        while low < oldStarts.count && oldStarts[low] < oldStart + node.width {
+            let start = oldStarts[low]
+            found.append((start - oldStart + newStart, oldReach[start]! - oldStart + newStart))
+            low += 1
+        }
+
+        return found
     }
 
     // Whether a node of the old tree, at that start, is a member of the loop

@@ -502,6 +502,8 @@ Deliberate, and each tested:
   a name, as in C#. None is in the corpus.
 - `(a) - b`, `(a) + b`, `(a)++` and `(a)[0]` with a plain name in the parentheses are not casts
   (#162); the ANTLR front end's reading, which C# kept, was a cast.
+- A member reused keeps the reach its first parse had, and so do the members inside it (#163). C#'s
+  loop recorded its own over it, so a second reparse could keep a member an edit had changed.
 - At most one syntax error is reported at a token (#167), where C# went on to report what followed
   from it: a missing expression, then a missing line break, then the token itself.
 - `DiagnosticFormatter` ends lines with `\n` on every platform; C# used the host's line ending.
@@ -542,12 +544,6 @@ Deliberate, and each tested:
   (Unicode decimal digits beyond ASCII would differ; Raven's names are ASCII).
 - A call graph with a cycle (`IrFunction.body` holding a call to itself) is an ARC cycle that is
   never freed; the binder refuses recursion, so none is made (`IrBlock.items` is `@sideways`).
-
-Kept although odd, to be the same:
-
-- After a member is reused, the member loop records its reach again as the parser's own
-  high-water mark, overwriting the reach `TryReuseMember` had lent it (C#'s `RecordReach` is called
-  twice). `RavenParser.parseMemberOfList` does the same.
 
 ## The files
 

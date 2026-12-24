@@ -267,3 +267,27 @@ fn aBrokenLineIsSkippedOnce() {
     assertEqual(tree.diagnostics.count, 4)
     assertEqual(tree.compilationUnit.members.count, 2)
 }
+
+// The tree after the changes, each to the text the one before made, which is
+// the tree of a whole parse each time.
+fn edited(_ text: String, _ changes: TextChange[]) -> RavenSyntaxTree {
+    var tree = RavenSyntaxTree.parse(text, path: "a.rvn")
+    for change in changes {
+        tree = tree.withChangedText(tree.text!.withChanges([change]))
+        assertEqualText(snapshot(tree), snapshot(RavenSyntaxTree.parse(tree.text!.text, path: "a.rvn")))
+    }
+
+    return tree
+}
+
+/// #163: what decided how a member reads decides it after a reparse too.
+@test
+fn aReusedMemberKeepsHowFarItsParseLooked() {
+    let text = "package A\nfunc G(): float[A(E{a, 1)]\n[C(8)]\nval z\n"
+    // Further on, where G is reused; then in the text that made its return
+    // type a plain 'float'.
+    _ = edited(text, [TextChange(TextSpan(start: offset(of: "z", in: text), length: 1), "yy"), TextChange(TextSpan(start: offset(of: "E{a, 1)]", in: text), length: 10), "(")])
+    // The same for a member inside the one reused.
+    let inner = "package A\n\nstruct S {\n    func G(): float[A(E{a, 1)]\n    [C(8)]\n    val y: int\n    val w: int\n}\n\nstruct Z {\n    val z: int\n}\n"
+    _ = edited(inner, [TextChange(TextSpan(start: offset(of: "z: int", in: inner), length: 1), "yy"), TextChange(TextSpan(start: offset(of: "E{a, 1)]", in: inner), length: 10), "(")])
+}
