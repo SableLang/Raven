@@ -87164,6 +87164,8 @@ layout(std430, set = 2, binding = 7) readonly buffer parametersBlock {
     FoliageCullParameters parameters[];
 };
 
+// Binding defaults are host-side data: a GLSL uniform cannot be initialized here.
+
 layout(location = 0) out vec2 out_uv;  // stream
 layout(location = 1) out vec3 out_normalWS;  // stream
 layout(location = 2) out vec3 out_positionWS;  // stream
@@ -87945,6 +87947,8 @@ layout(std430, set = 2, binding = 6) readonly buffer survivorsBlock {
 layout(std430, set = 2, binding = 7) readonly buffer parametersBlock {
     FoliageCullParameters parameters[];
 };
+
+// Binding defaults are host-side data: a GLSL uniform cannot be initialized here.
 
 layout(location = 0) in vec2 in_uv;  // stream
 layout(location = 1) in vec3 in_normalWS;  // stream
@@ -93974,6 +93978,8 @@ layout(std430, set = 2, binding = 5) readonly buffer bladesBlock {
     GrassInstance blades[];
 };
 
+// Binding defaults are host-side data: a GLSL uniform cannot be initialized here.
+
 layout(location = 0) out vec3 out_groundWS;  // stream
 layout(location = 1) out vec3 out_rootWS;  // stream
 layout(location = 2) out vec2 out_uv;  // stream
@@ -94857,6 +94863,8 @@ layout(set = 2, binding = 4) uniform sampler albedoSampler;
 layout(std430, set = 2, binding = 5) readonly buffer bladesBlock {
     GrassInstance blades[];
 };
+
+// Binding defaults are host-side data: a GLSL uniform cannot be initialized here.
 
 layout(location = 0) in vec3 in_groundWS;  // stream
 layout(location = 1) in vec3 in_rootWS;  // stream
@@ -106811,6 +106819,8 @@ layout(std430, set = 2, binding = 16) readonly buffer layerBlendsBlock {
     vec2 layerBlends[];
 };
 
+// Binding defaults are host-side data: a GLSL uniform cannot be initialized here.
+
 layout(location = 0) out vec3 out_positionWS;  // stream
 layout(location = 1) out vec3 out_normalWS;  // stream
 layout(location = 2) out vec2 out_sampleCoord;  // stream
@@ -107731,6 +107741,8 @@ layout(std430, set = 2, binding = 15) readonly buffer layerScalesBlock {
 layout(std430, set = 2, binding = 16) readonly buffer layerBlendsBlock {
     vec2 layerBlends[];
 };
+
+// Binding defaults are host-side data: a GLSL uniform cannot be initialized here.
 
 layout(location = 0) in vec3 in_positionWS;  // stream
 layout(location = 1) in vec3 in_normalWS;  // stream
