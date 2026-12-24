@@ -400,22 +400,6 @@ struct PunctualLight {
     float halfLength;
 };
 
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
-};
-
 struct BackLight {
     vec3 n;
     vec3 v;
@@ -1763,22 +1747,6 @@ struct PunctualLight {
     float halfLength;
 };
 
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
-};
-
 struct BackLight {
     vec3 n;
     vec3 v;
@@ -3006,22 +2974,6 @@ struct PunctualLight {
     float halfLength;
 };
 
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
-};
-
 struct BackLight {
     vec3 n;
     vec3 v;
@@ -4019,22 +3971,6 @@ struct PunctualLight {
     float padding;
     vec3 tangent;
     float halfLength;
-};
-
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
 };
 
 struct BackLight {
@@ -5286,22 +5222,6 @@ struct PunctualLight {
     float halfLength;
 };
 
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
-};
-
 struct BackLight {
     vec3 n;
     vec3 v;
@@ -5991,22 +5911,6 @@ struct PunctualLight {
     float padding;
     vec3 tangent;
     float halfLength;
-};
-
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
 };
 
 struct BackLight {
@@ -7751,22 +7655,6 @@ struct PunctualLight {
     float halfLength;
 };
 
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
-};
-
 struct BackLight {
     vec3 n;
     vec3 v;
@@ -8976,22 +8864,6 @@ struct PunctualLight {
     float halfLength;
 };
 
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
-};
-
 struct BackLight {
     vec3 n;
     vec3 v;
@@ -9689,22 +9561,6 @@ struct PunctualLight {
     float padding;
     vec3 tangent;
     float halfLength;
-};
-
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
 };
 
 struct BackLight {
@@ -11243,22 +11099,6 @@ struct PunctualLight {
     float halfLength;
 };
 
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
-};
-
 struct BackLight {
     vec3 n;
     vec3 v;
@@ -11929,22 +11769,6 @@ struct PunctualLight {
     float halfLength;
 };
 
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
-};
-
 struct BackLight {
     vec3 n;
     vec3 v;
@@ -12595,22 +12419,6 @@ struct PunctualLight {
     float padding;
     vec3 tangent;
     float halfLength;
-};
-
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
 };
 
 struct BackLight {
@@ -13331,22 +13139,6 @@ struct PunctualLight {
     float padding;
     vec3 tangent;
     float halfLength;
-};
-
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
 };
 
 struct BackLight {
@@ -14160,22 +13952,6 @@ struct PunctualLight {
     float padding;
     vec3 tangent;
     float halfLength;
-};
-
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
 };
 
 struct BackLight {
@@ -16977,22 +16753,6 @@ struct PunctualLight {
     float halfLength;
 };
 
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
-};
-
 struct BackLight {
     vec3 n;
     vec3 v;
@@ -17747,22 +17507,6 @@ struct PunctualLight {
     float padding;
     vec3 tangent;
     float halfLength;
-};
-
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
 };
 
 struct BackLight {
@@ -18753,22 +18497,6 @@ struct PunctualLight {
     float halfLength;
 };
 
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
-};
-
 struct BackLight {
     vec3 n;
     vec3 v;
@@ -19506,22 +19234,6 @@ struct PunctualLight {
     float padding;
     vec3 tangent;
     float halfLength;
-};
-
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
 };
 
 struct BackLight {
@@ -20328,22 +20040,6 @@ struct PunctualLight {
     float halfLength;
 };
 
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
-};
-
 struct BackLight {
     vec3 n;
     vec3 v;
@@ -21053,22 +20749,6 @@ struct PunctualLight {
     float halfLength;
 };
 
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
-};
-
 struct BackLight {
     vec3 n;
     vec3 v;
@@ -21762,22 +21442,6 @@ struct PunctualLight {
     float padding;
     vec3 tangent;
     float halfLength;
-};
-
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
 };
 
 struct BackLight {
@@ -22519,22 +22183,6 @@ struct PunctualLight {
     float halfLength;
 };
 
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
-};
-
 struct BackLight {
     vec3 n;
     vec3 v;
@@ -23194,22 +22842,6 @@ struct PunctualLight {
     float padding;
     vec3 tangent;
     float halfLength;
-};
-
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
 };
 
 struct BackLight {
@@ -23877,22 +23509,6 @@ struct PunctualLight {
     float padding;
     vec3 tangent;
     float halfLength;
-};
-
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
 };
 
 struct BackLight {
@@ -24645,22 +24261,6 @@ struct PunctualLight {
     float halfLength;
 };
 
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
-};
-
 struct BackLight {
     vec3 n;
     vec3 v;
@@ -25319,22 +24919,6 @@ struct PunctualLight {
     float padding;
     vec3 tangent;
     float halfLength;
-};
-
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
 };
 
 struct BackLight {
@@ -26462,22 +26046,6 @@ struct PunctualLight {
     float padding;
     vec3 tangent;
     float halfLength;
-};
-
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
 };
 
 struct BackLight {
@@ -30637,22 +30205,6 @@ struct PunctualLight {
     float halfLength;
 };
 
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
-};
-
 struct BackLight {
     vec3 n;
     vec3 v;
@@ -31547,22 +31099,6 @@ struct PunctualLight {
     float halfLength;
 };
 
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
-};
-
 struct BackLight {
     vec3 n;
     vec3 v;
@@ -32291,22 +31827,6 @@ struct PunctualLight {
     float padding;
     vec3 tangent;
     float halfLength;
-};
-
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
 };
 
 struct BackLight {
@@ -33711,22 +33231,6 @@ struct PunctualLight {
     float halfLength;
 };
 
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
-};
-
 struct BackLight {
     vec3 n;
     vec3 v;
@@ -34918,22 +34422,6 @@ struct PunctualLight {
     float halfLength;
 };
 
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
-};
-
 struct BackLight {
     vec3 n;
     vec3 v;
@@ -35642,22 +35130,6 @@ struct PunctualLight {
     float padding;
     vec3 tangent;
     float halfLength;
-};
-
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
 };
 
 struct BackLight {
@@ -36647,22 +36119,6 @@ struct PunctualLight {
     float halfLength;
 };
 
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
-};
-
 struct BackLight {
     vec3 n;
     vec3 v;
@@ -37376,22 +36832,6 @@ struct PunctualLight {
     float padding;
     vec3 tangent;
     float halfLength;
-};
-
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
 };
 
 struct BackLight {
@@ -38284,22 +37724,6 @@ struct PunctualLight {
     float halfLength;
 };
 
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
-};
-
 struct BackLight {
     vec3 n;
     vec3 v;
@@ -39021,22 +38445,6 @@ struct PunctualLight {
     float padding;
     vec3 tangent;
     float halfLength;
-};
-
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
 };
 
 struct BackLight {
@@ -40193,22 +39601,6 @@ struct PunctualLight {
     float halfLength;
 };
 
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
-};
-
 struct BackLight {
     vec3 n;
     vec3 v;
@@ -40929,22 +40321,6 @@ struct PunctualLight {
     float padding;
     vec3 tangent;
     float halfLength;
-};
-
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
 };
 
 struct BackLight {
@@ -41846,22 +41222,6 @@ struct PunctualLight {
     float halfLength;
 };
 
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
-};
-
 struct BackLight {
     vec3 n;
     vec3 v;
@@ -42568,22 +41928,6 @@ struct PunctualLight {
     float padding;
     vec3 tangent;
     float halfLength;
-};
-
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
 };
 
 struct BackLight {
@@ -43449,22 +42793,6 @@ struct PunctualLight {
     float halfLength;
 };
 
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
-};
-
 struct BackLight {
     vec3 n;
     vec3 v;
@@ -44182,22 +43510,6 @@ struct PunctualLight {
     float padding;
     vec3 tangent;
     float halfLength;
-};
-
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
 };
 
 struct BackLight {
@@ -45329,22 +44641,6 @@ struct PunctualLight {
     float halfLength;
 };
 
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
-};
-
 struct BackLight {
     vec3 n;
     vec3 v;
@@ -46060,22 +45356,6 @@ struct PunctualLight {
     float padding;
     vec3 tangent;
     float halfLength;
-};
-
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
 };
 
 struct BackLight {
@@ -46998,22 +46278,6 @@ struct PunctualLight {
     float halfLength;
 };
 
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
-};
-
 struct BackLight {
     vec3 n;
     vec3 v;
@@ -47725,22 +46989,6 @@ struct PunctualLight {
     float padding;
     vec3 tangent;
     float halfLength;
-};
-
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
 };
 
 struct BackLight {
@@ -48583,22 +47831,6 @@ struct PunctualLight {
     float halfLength;
 };
 
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
-};
-
 struct BackLight {
     vec3 n;
     vec3 v;
@@ -49313,22 +48545,6 @@ struct PunctualLight {
     float padding;
     vec3 tangent;
     float halfLength;
-};
-
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
 };
 
 struct BackLight {
@@ -50262,22 +49478,6 @@ struct PunctualLight {
     float halfLength;
 };
 
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
-};
-
 struct BackLight {
     vec3 n;
     vec3 v;
@@ -50986,22 +50186,6 @@ struct PunctualLight {
     float padding;
     vec3 tangent;
     float halfLength;
-};
-
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
 };
 
 struct BackLight {
@@ -51910,22 +51094,6 @@ struct PunctualLight {
     float halfLength;
 };
 
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
-};
-
 struct BackLight {
     vec3 n;
     vec3 v;
@@ -52638,22 +51806,6 @@ struct PunctualLight {
     float padding;
     vec3 tangent;
     float halfLength;
-};
-
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
 };
 
 struct BackLight {
@@ -53529,22 +52681,6 @@ struct PunctualLight {
     float halfLength;
 };
 
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
-};
-
 struct BackLight {
     vec3 n;
     vec3 v;
@@ -54262,22 +53398,6 @@ struct PunctualLight {
     float padding;
     vec3 tangent;
     float halfLength;
-};
-
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
 };
 
 struct BackLight {
@@ -55430,22 +54550,6 @@ struct PunctualLight {
     float halfLength;
 };
 
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
-};
-
 struct BackLight {
     vec3 n;
     vec3 v;
@@ -56150,22 +55254,6 @@ struct PunctualLight {
     float padding;
     vec3 tangent;
     float halfLength;
-};
-
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
 };
 
 struct BackLight {
@@ -56932,22 +56020,6 @@ struct PunctualLight {
     float halfLength;
 };
 
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
-};
-
 struct BackLight {
     vec3 n;
     vec3 v;
@@ -57654,22 +56726,6 @@ struct PunctualLight {
     float padding;
     vec3 tangent;
     float halfLength;
-};
-
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
 };
 
 struct BackLight {
@@ -58422,22 +57478,6 @@ struct PunctualLight {
     float halfLength;
 };
 
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
-};
-
 struct BackLight {
     vec3 n;
     vec3 v;
@@ -59150,22 +58190,6 @@ struct PunctualLight {
     float padding;
     vec3 tangent;
     float halfLength;
-};
-
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
 };
 
 struct BackLight {
@@ -60453,22 +59477,6 @@ struct PunctualLight {
     float halfLength;
 };
 
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
-};
-
 struct BackLight {
     vec3 n;
     vec3 v;
@@ -61181,22 +60189,6 @@ struct PunctualLight {
     float padding;
     vec3 tangent;
     float halfLength;
-};
-
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
 };
 
 struct BackLight {
@@ -62406,22 +61398,6 @@ struct PunctualLight {
     float halfLength;
 };
 
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
-};
-
 struct BackLight {
     vec3 n;
     vec3 v;
@@ -63131,22 +62107,6 @@ struct PunctualLight {
     float padding;
     vec3 tangent;
     float halfLength;
-};
-
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
 };
 
 struct BackLight {
@@ -64054,22 +63014,6 @@ struct PunctualLight {
     float halfLength;
 };
 
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
-};
-
 struct BackLight {
     vec3 n;
     vec3 v;
@@ -64824,22 +63768,6 @@ struct PunctualLight {
     float padding;
     vec3 tangent;
     float halfLength;
-};
-
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
 };
 
 struct BackLight {
@@ -66044,22 +64972,6 @@ struct PunctualLight {
     float halfLength;
 };
 
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
-};
-
 struct BackLight {
     vec3 n;
     vec3 v;
@@ -66779,22 +65691,6 @@ struct PunctualLight {
     float padding;
     vec3 tangent;
     float halfLength;
-};
-
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
 };
 
 struct BackLight {
@@ -67729,22 +66625,6 @@ struct PunctualLight {
     float halfLength;
 };
 
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
-};
-
 struct BackLight {
     vec3 n;
     vec3 v;
@@ -68578,22 +67458,6 @@ struct PunctualLight {
     float padding;
     vec3 tangent;
     float halfLength;
-};
-
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
 };
 
 struct BackLight {
@@ -70962,22 +69826,6 @@ struct PunctualLight {
     float padding;
     vec3 tangent;
     float halfLength;
-};
-
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
 };
 
 struct BackLight {
@@ -74007,22 +72855,6 @@ struct PunctualLight {
     float halfLength;
 };
 
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
-};
-
 struct BackLight {
     vec3 n;
     vec3 v;
@@ -74994,22 +73826,6 @@ struct PunctualLight {
     float halfLength;
 };
 
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
-};
-
 struct BackLight {
     vec3 n;
     vec3 v;
@@ -75906,22 +74722,6 @@ struct PunctualLight {
     float padding;
     vec3 tangent;
     float halfLength;
-};
-
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
 };
 
 struct BackLight {
@@ -76906,22 +75706,6 @@ struct PunctualLight {
     float padding;
     vec3 tangent;
     float halfLength;
-};
-
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
 };
 
 struct BackLight {
@@ -79883,22 +78667,6 @@ struct PunctualLight {
     float halfLength;
 };
 
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
-};
-
 struct BackLight {
     vec3 n;
     vec3 v;
@@ -81744,22 +80512,6 @@ struct PunctualLight {
     float halfLength;
 };
 
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
-};
-
 struct BackLight {
     vec3 n;
     vec3 v;
@@ -83003,22 +81755,6 @@ struct PunctualLight {
     float halfLength;
 };
 
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
-};
-
 struct BackLight {
     vec3 n;
     vec3 v;
@@ -83679,22 +82415,6 @@ struct PunctualLight {
     float padding;
     vec3 tangent;
     float halfLength;
-};
-
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
 };
 
 struct BackLight {
@@ -84384,22 +83104,6 @@ struct PunctualLight {
     float padding;
     vec3 tangent;
     float halfLength;
-};
-
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
 };
 
 struct BackLight {
@@ -85171,22 +83875,6 @@ struct PunctualLight {
     float halfLength;
 };
 
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
-};
-
 struct BackLight {
     vec3 n;
     vec3 v;
@@ -85950,22 +84638,6 @@ struct PunctualLight {
     float padding;
     vec3 tangent;
     float halfLength;
-};
-
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
 };
 
 struct BackLight {
@@ -86751,22 +85423,6 @@ struct PunctualLight {
     float halfLength;
 };
 
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
-};
-
 struct BackLight {
     vec3 n;
     vec3 v;
@@ -87509,22 +86165,6 @@ struct PunctualLight {
     float padding;
     vec3 tangent;
     float halfLength;
-};
-
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
 };
 
 struct BackLight {
@@ -88306,22 +86946,6 @@ struct PunctualLight {
     float padding;
     vec3 tangent;
     float halfLength;
-};
-
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
 };
 
 struct BackLight {
@@ -89766,22 +88390,6 @@ struct PunctualLight {
     float halfLength;
 };
 
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
-};
-
 struct BackLight {
     vec3 n;
     vec3 v;
@@ -91106,22 +89714,6 @@ struct PunctualLight {
     float halfLength;
 };
 
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
-};
-
 struct BackLight {
     vec3 n;
     vec3 v;
@@ -91978,22 +90570,6 @@ struct PunctualLight {
     float halfLength;
 };
 
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
-};
-
 struct BackLight {
     vec3 n;
     vec3 v;
@@ -92757,22 +91333,6 @@ struct PunctualLight {
     float padding;
     vec3 tangent;
     float halfLength;
-};
-
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
 };
 
 struct BackLight {
@@ -93673,22 +92233,6 @@ struct PunctualLight {
     float halfLength;
 };
 
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
-};
-
 struct BackLight {
     vec3 n;
     vec3 v;
@@ -94428,22 +92972,6 @@ struct PunctualLight {
     float padding;
     vec3 tangent;
     float halfLength;
-};
-
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
 };
 
 struct BackLight {
@@ -95327,22 +93855,6 @@ struct PunctualLight {
     float padding;
     vec3 tangent;
     float halfLength;
-};
-
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
 };
 
 struct BackLight {
@@ -96789,22 +95301,6 @@ struct PunctualLight {
     float halfLength;
 };
 
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
-};
-
 struct BackLight {
     vec3 n;
     vec3 v;
@@ -98229,22 +96725,6 @@ struct PunctualLight {
     float halfLength;
 };
 
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
-};
-
 struct BackLight {
     vec3 n;
     vec3 v;
@@ -99012,22 +97492,6 @@ struct PunctualLight {
     float padding;
     vec3 tangent;
     float halfLength;
-};
-
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
 };
 
 struct BackLight {
@@ -99972,22 +98436,6 @@ struct PunctualLight {
     float halfLength;
 };
 
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
-};
-
 struct BackLight {
     vec3 n;
     vec3 v;
@@ -100654,22 +99102,6 @@ struct PunctualLight {
     float halfLength;
 };
 
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
-};
-
 struct BackLight {
     vec3 n;
     vec3 v;
@@ -101332,22 +99764,6 @@ struct PunctualLight {
     float padding;
     vec3 tangent;
     float halfLength;
-};
-
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
 };
 
 struct BackLight {
@@ -102198,22 +100614,6 @@ struct PunctualLight {
     float padding;
     vec3 tangent;
     float halfLength;
-};
-
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
 };
 
 struct BackLight {
@@ -103109,22 +101509,6 @@ struct PunctualLight {
     float padding;
     vec3 tangent;
     float halfLength;
-};
-
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
 };
 
 struct BackLight {
@@ -104101,22 +102485,6 @@ struct PunctualLight {
     float halfLength;
 };
 
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
-};
-
 struct BackLight {
     vec3 n;
     vec3 v;
@@ -105011,22 +103379,6 @@ struct PunctualLight {
     float halfLength;
 };
 
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
-};
-
 struct BackLight {
     vec3 n;
     vec3 v;
@@ -105749,22 +104101,6 @@ struct PunctualLight {
     float padding;
     vec3 tangent;
     float halfLength;
-};
-
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
 };
 
 struct BackLight {
@@ -106675,22 +105011,6 @@ struct PunctualLight {
     float halfLength;
 };
 
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
-};
-
 struct BackLight {
     vec3 n;
     vec3 v;
@@ -107447,22 +105767,6 @@ struct PunctualLight {
     float padding;
     vec3 tangent;
     float halfLength;
-};
-
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
 };
 
 struct BackLight {
@@ -108383,22 +106687,6 @@ struct PunctualLight {
     float padding;
     vec3 tangent;
     float halfLength;
-};
-
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
 };
 
 struct BackLight {
@@ -110730,22 +109018,6 @@ struct PunctualLight {
     float halfLength;
 };
 
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
-};
-
 struct BackLight {
     vec3 n;
     vec3 v;
@@ -111407,22 +109679,6 @@ struct PunctualLight {
     float padding;
     vec3 tangent;
     float halfLength;
-};
-
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
 };
 
 struct BackLight {
@@ -112150,22 +110406,6 @@ struct PunctualLight {
     float halfLength;
 };
 
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
-};
-
 struct BackLight {
     vec3 n;
     vec3 v;
@@ -112828,22 +111068,6 @@ struct PunctualLight {
     float padding;
     vec3 tangent;
     float halfLength;
-};
-
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
 };
 
 struct BackLight {
@@ -113686,22 +111910,6 @@ struct PunctualLight {
     float halfLength;
 };
 
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
-};
-
 struct BackLight {
     vec3 n;
     vec3 v;
@@ -114370,22 +112578,6 @@ struct PunctualLight {
     float padding;
     vec3 tangent;
     float halfLength;
-};
-
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
 };
 
 struct BackLight {
@@ -115140,22 +113332,6 @@ struct PunctualLight {
     float halfLength;
 };
 
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
-};
-
 struct BackLight {
     vec3 n;
     vec3 v;
@@ -115819,22 +113995,6 @@ struct PunctualLight {
     float padding;
     vec3 tangent;
     float halfLength;
-};
-
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
 };
 
 struct BackLight {
@@ -116639,22 +114799,6 @@ struct PunctualLight {
     float halfLength;
 };
 
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
-};
-
 struct BackLight {
     vec3 n;
     vec3 v;
@@ -117322,22 +115466,6 @@ struct PunctualLight {
     float padding;
     vec3 tangent;
     float halfLength;
-};
-
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
 };
 
 struct BackLight {
@@ -118019,22 +116147,6 @@ struct PunctualLight {
     float padding;
     vec3 tangent;
     float halfLength;
-};
-
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
 };
 
 struct BackLight {
@@ -118928,22 +117040,6 @@ struct PunctualLight {
     float halfLength;
 };
 
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
-};
-
 struct BackLight {
     vec3 n;
     vec3 v;
@@ -119630,22 +117726,6 @@ struct PunctualLight {
     float halfLength;
 };
 
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
-};
-
 struct BackLight {
     vec3 n;
     vec3 v;
@@ -120327,22 +118407,6 @@ struct PunctualLight {
     float halfLength;
 };
 
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
-};
-
 struct BackLight {
     vec3 n;
     vec3 v;
@@ -121005,22 +119069,6 @@ struct PunctualLight {
     float padding;
     vec3 tangent;
     float halfLength;
-};
-
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
 };
 
 struct BackLight {
@@ -121774,22 +119822,6 @@ struct PunctualLight {
     float halfLength;
 };
 
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
-};
-
 struct BackLight {
     vec3 n;
     vec3 v;
@@ -122458,22 +120490,6 @@ struct PunctualLight {
     float padding;
     vec3 tangent;
     float halfLength;
-};
-
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
 };
 
 struct BackLight {
@@ -123207,22 +121223,6 @@ struct PunctualLight {
     float halfLength;
 };
 
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
-};
-
 struct BackLight {
     vec3 n;
     vec3 v;
@@ -123944,22 +121944,6 @@ struct PunctualLight {
     float halfLength;
 };
 
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
-};
-
 struct BackLight {
     vec3 n;
     vec3 v;
@@ -124624,22 +122608,6 @@ struct PunctualLight {
     float padding;
     vec3 tangent;
     float halfLength;
-};
-
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
 };
 
 struct BackLight {
@@ -125330,22 +123298,6 @@ struct PunctualLight {
     float padding;
     vec3 tangent;
     float halfLength;
-};
-
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
 };
 
 struct BackLight {
@@ -126439,22 +124391,6 @@ struct PunctualLight {
     float halfLength;
 };
 
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
-};
-
 struct BackLight {
     vec3 n;
     vec3 v;
@@ -127167,22 +125103,6 @@ struct PunctualLight {
     float padding;
     vec3 tangent;
     float halfLength;
-};
-
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
 };
 
 struct BackLight {
@@ -128120,22 +126040,6 @@ struct PunctualLight {
     float padding;
     vec3 tangent;
     float halfLength;
-};
-
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
 };
 
 struct BackLight {
@@ -129077,22 +126981,6 @@ struct PunctualLight {
     float halfLength;
 };
 
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
-};
-
 struct BackLight {
     vec3 n;
     vec3 v;
@@ -129817,22 +127705,6 @@ struct PunctualLight {
     float padding;
     vec3 tangent;
     float halfLength;
-};
-
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
 };
 
 struct BackLight {
@@ -130906,22 +128778,6 @@ struct PunctualLight {
     float halfLength;
 };
 
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
-};
-
 struct BackLight {
     vec3 n;
     vec3 v;
@@ -131645,22 +129501,6 @@ struct PunctualLight {
     float padding;
     vec3 tangent;
     float halfLength;
-};
-
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
 };
 
 struct BackLight {
@@ -132753,22 +130593,6 @@ struct PunctualLight {
     float padding;
     vec3 tangent;
     float halfLength;
-};
-
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
 };
 
 struct BackLight {
@@ -134026,22 +131850,6 @@ struct PunctualLight {
     float halfLength;
 };
 
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
-};
-
 struct BackLight {
     vec3 n;
     vec3 v;
@@ -134762,22 +132570,6 @@ struct PunctualLight {
     float padding;
     vec3 tangent;
     float halfLength;
-};
-
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float range;
-    float cosInner;
-    float cosOuter;
-};
-
-struct SphereLight {
-    vec3 position;
-    vec3 color;
-    float radius;
-    float range;
 };
 
 struct BackLight {

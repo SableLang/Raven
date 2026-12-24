@@ -91,3 +91,113 @@ fn depthGivesThePlaceBack() throws {
         Value("T.Previous(float3(1f, 1f, -2f)).y", 0.25),
     ], helpers: helpers)
 }
+
+/// A quarter turn about z and a step of (1, 2, 3), as a matrix, as a dual
+/// quaternion and as an instance.
+@test
+fn whatMovesAPointMovesItAlike() throws {
+    let helpers = """
+            static func Turn(): float4 => float4(0f, 0f, 0.70710678f, 0.70710678f)
+
+            static func Bone(): mat4 {
+                return mat4(float4(0f, 1f, 0f, 0f), float4(-1f, 0f, 0f, 0f), float4(0f, 0f, 1f, 0f), float4(1f, 2f, 3f, 1f))
+            }
+
+            static func Rest(): mat4 {
+                return mat4(float4(1f, 0f, 0f, 0f), float4(0f, 1f, 0f, 0f), float4(0f, 0f, 1f, 0f), float4(0f, 0f, 0f, 1f))
+            }
+
+            static func Bones(): BonePalette {
+                var bones: BonePalette
+                bones.bone0 = Bone()
+                bones.bone1 = Rest()
+                bones.bone2 = Bone()
+                bones.bone3 = Rest()
+                return bones
+            }
+
+            /// Half the step times the turn, which is the dual part.
+            static func Dual(sign: float): float4 {
+                val t = float3(1f, 2f, 3f)
+                val q = Turn()
+                return float4((t * q.w + cross(t, q.xyz)) * 0.5f, -0.5f * dot(t, q.xyz)) * sign
+            }
+
+            static func Blended(): DualQuaternion {
+                var bones: DualQuaternionPalette
+                bones.real0 = Turn()
+                bones.dual0 = Dual(1f)
+                bones.real1 = -Turn()
+                bones.dual1 = Dual(-1f)
+                bones.real2 = Turn()
+                bones.dual2 = Dual(1f)
+                bones.real3 = Turn()
+                bones.dual3 = Dual(1f)
+                return Skinning.BlendDualQuaternion(bones, float4(0.5f, 0.5f, 0f, 0f))
+            }
+
+            static func Instance(): InstanceTransform {
+                var instance: InstanceTransform
+                instance.position = float3(1f, 2f, 3f)
+                instance.scale = 2f
+                instance.rotation = Turn()
+                return instance
+            }
+        """
+    let p = "float3(4f, 5f, 6f)"
+    var values: Value[] = []
+    // (x, y, z) goes to (1 - y, 2 + x, 3 + z), and twice the size for the instance.
+    for (made, to) in [
+        ("Skinning.Position(T.Bones(), float4(2f, 0f, 2f, 0f), \(p))", [-4.0, 6.0, 9.0]),
+        ("Skinning.Position(T.Bones(), float4(0f, 1f, 0f, 0f), \(p))", [4.0, 5.0, 6.0]),
+        ("Skinning.Direction(T.Bones(), float4(1f, 0f, 0f, 0f), float3(2f, 0f, 0f))", [0.0, 1.0, 0.0]),
+        ("Skinning.TransformByDualQuaternion(T.Blended(), \(p))", [-4.0, 6.0, 9.0]),
+        ("Skinning.RotateByDualQuaternion(T.Blended(), float3(1f, 0f, 0f))", [0.0, 1.0, 0.0]),
+        ("Instancing.TransformPosition(T.Instance(), \(p))", [-9.0, 10.0, 15.0]),
+        ("Math.TransformPoint(Instancing.ToMatrix(T.Instance()), \(p))", [-9.0, 10.0, 15.0]),
+        ("Instancing.TransformDirection(T.Instance(), float3(1f, 0f, 0f))", [0.0, 1.0, 0.0]),
+    ] {
+        for (lane, name) in ["x", "y", "z"].enumerated() {
+            values.append(Value("\(made).\(name)", to[lane]))
+        }
+    }
+
+    values.append(Value("Instancing.DistanceFade(float3(0f), float3(15f, 0f, 0f), 10f, 20f)", 0.5))
+    values.append(Value("Instancing.DistanceFade(float3(0f), float3(5f, 0f, 0f), 10f, 20f)", 1))
+    values.append(Value("Instancing.Variation(7u) - Random.Float01(7u)", 0))
+    values.append(Value("Instancing.Variation3(7u).x - Instancing.Variation3(7u).y == 0f ? 1f : 0f", 0))
+    try expectValues(["Core", "Geometry"], values, helpers: helpers)
+}
+
+@test
+fn verticesMoveAndCornersBlend() throws {
+    let helpers = """
+            static func Weights(): Barycentrics {
+                var b: Barycentrics
+                b.weights = float3(0.5f, 0.25f, 0.25f)
+                return b
+            }
+
+            static func Swayed(height: float): float3 {
+                var wind: WindParameters
+                wind.direction = float2(0f, 1f)
+                wind.strength = 2f
+                wind.frequency = 0f
+                wind.speed = 1f
+                wind.flutter = 0f
+                wind.height = 2f
+                return Displacement.Wind(float3(0f, height, 0f), float3(0f), wind, Const.HalfPi)
+            }
+        """
+    try expectValues(["Core", "Geometry"], [
+        Value("Displacement.AlongNormal(float3(1f), float3(0f, 1f, 0f), 0.75f, 2f, 0.5f).y", 1.5),
+        Value("T.Swayed(0f).z", 0),
+        Value("T.Swayed(1f).z", 0.5),
+        Value("T.Swayed(2f).z", 2),
+        // The view leans to +x, so a height above the middle is seen toward it.
+        Value("Displacement.ParallaxOffset(float2(0.5f), float3(0.6f, 0f, 0.8f), 1f, 0.1f).x", 0.5375),
+        Value("Displacement.ParallaxOffset(float2(0.5f), float3(0.6f, 0f, 0.8f), 0f, 0.1f).x", 0.4625),
+        Value("Barycentric.Lerp1(T.Weights(), 1f, 2f, 4f)", 2),
+        Value("Barycentric.Lerp4(T.Weights(), float4(1f), float4(2f), float4(4f)).w", 2),
+    ], helpers: helpers)
+}
