@@ -15523,6 +15523,7 @@ LightSample Rect(PunctualLight light, vec3 surfacePosition, float alpha, vec3 re
 }
 
 LightSample Resolve(PunctualLight light, vec3 surfacePosition, float alpha, vec3 reflected) {
+    LightSample directional;
     LightSample sample_;
     float cone;
     float distance_;
@@ -15534,68 +15535,72 @@ LightSample Resolve(PunctualLight light, vec3 surfacePosition, float alpha, vec3
         vec3 _3 = light.direction;
         vec3 _4 = light.color;
         LightSample _5 = Directional(_3, _4);
-        return _5;
+        directional = _5;
+        float _6 = alpha;
+        directional.alphaPrime = _6;
+        LightSample _7 = directional;
+        return _7;
     }
-    float _6 = light.kind;
-    bool _8 = (_6 == 3.0);
-    if (_8) {
-        PunctualLight _9 = light;
-        vec3 _10 = surfacePosition;
-        float _11 = alpha;
-        vec3 _12 = reflected;
-        LightSample _13 = Tube(_9, _10, _11, _12);
-        return _13;
+    float _8 = light.kind;
+    bool _10 = (_8 == 3.0);
+    if (_10) {
+        PunctualLight _11 = light;
+        vec3 _12 = surfacePosition;
+        float _13 = alpha;
+        vec3 _14 = reflected;
+        LightSample _15 = Tube(_11, _12, _13, _14);
+        return _15;
     }
-    float _14 = light.kind;
-    bool _16 = (_14 == 4.0);
-    if (_16) {
-        PunctualLight _17 = light;
-        vec3 _18 = surfacePosition;
-        float _19 = alpha;
-        vec3 _20 = reflected;
-        LightSample _21 = Rect(_17, _18, _19, _20);
-        return _21;
+    float _16 = light.kind;
+    bool _18 = (_16 == 4.0);
+    if (_18) {
+        PunctualLight _19 = light;
+        vec3 _20 = surfacePosition;
+        float _21 = alpha;
+        vec3 _22 = reflected;
+        LightSample _23 = Rect(_19, _20, _21, _22);
+        return _23;
     }
-    vec3 _22 = light.position;
-    vec3 _23 = surfacePosition;
-    vec3 _24 = light.color;
-    float _25 = light.range;
-    LightSample _26 = Point(_22, _23, _24, _25);
-    sample_ = _26;
-    float _27 = light.kind;
-    bool _29 = (_27 == 2.0);
-    if (_29) {
-        vec3 _30 = sample_.l;
-        vec3 _31 = light.direction;
-        float _32 = light.cosInner;
-        float _33 = light.cosOuter;
-        float _34 = SpotAttenuation(_30, _31, _32, _33);
-        cone = _34;
-        vec3 _35 = sample_.radiance;
-        float _36 = cone;
-        vec3 _37 = vec3(_36);
-        vec3 _38 = (_35 * _37);
-        sample_.radiance = _38;
+    vec3 _24 = light.position;
+    vec3 _25 = surfacePosition;
+    vec3 _26 = light.color;
+    float _27 = light.range;
+    LightSample _28 = Point(_24, _25, _26, _27);
+    sample_ = _28;
+    float _29 = light.kind;
+    bool _31 = (_29 == 2.0);
+    if (_31) {
+        vec3 _32 = sample_.l;
+        vec3 _33 = light.direction;
+        float _34 = light.cosInner;
+        float _35 = light.cosOuter;
+        float _36 = SpotAttenuation(_32, _33, _34, _35);
+        cone = _36;
+        vec3 _37 = sample_.radiance;
+        float _38 = cone;
+        vec3 _39 = vec3(_38);
+        vec3 _40 = (_37 * _39);
+        sample_.radiance = _40;
     }
-    vec3 _39 = light.position;
-    vec3 _40 = surfacePosition;
-    vec3 _41 = (_39 - _40);
-    float _42 = length(_41);
-    distance_ = _42;
-    float _43 = light.radius;
-    float _44 = distance_;
-    float _46 = max(_44, 0.0001);
-    float _47 = (_43 / _46);
-    float _48 = clamp(_47, float(0.0), float(1.0));
-    halfAngle = _48;
-    float _49 = alpha;
-    float _50 = halfAngle;
-    float _52 = (_50 * 0.5);
-    float _53 = (_49 + _52);
-    float _54 = clamp(_53, float(0.0), float(1.0));
-    sample_.alphaPrime = _54;
-    LightSample _55 = sample_;
-    return _55;
+    vec3 _41 = light.position;
+    vec3 _42 = surfacePosition;
+    vec3 _43 = (_41 - _42);
+    float _44 = length(_43);
+    distance_ = _44;
+    float _45 = light.radius;
+    float _46 = distance_;
+    float _48 = max(_46, 0.0001);
+    float _49 = (_45 / _48);
+    float _50 = clamp(_49, float(0.0), float(1.0));
+    halfAngle = _50;
+    float _51 = alpha;
+    float _52 = halfAngle;
+    float _54 = (_52 * 0.5);
+    float _55 = (_51 + _54);
+    float _56 = clamp(_55, float(0.0), float(1.0));
+    sample_.alphaPrime = _56;
+    LightSample _57 = sample_;
+    return _57;
 }
 
 float ShadowBias(float NdotL, float constantBias, float slopeBias) {
@@ -28435,6 +28440,7 @@ LightSample Rect(PunctualLight light, vec3 surfacePosition, float alpha, vec3 re
 }
 
 LightSample Resolve(PunctualLight light, vec3 surfacePosition, float alpha, vec3 reflected) {
+    LightSample directional;
     LightSample sample_;
     float cone;
     float distance_;
@@ -28446,68 +28452,72 @@ LightSample Resolve(PunctualLight light, vec3 surfacePosition, float alpha, vec3
         vec3 _3 = light.direction;
         vec3 _4 = light.color;
         LightSample _5 = Directional(_3, _4);
-        return _5;
+        directional = _5;
+        float _6 = alpha;
+        directional.alphaPrime = _6;
+        LightSample _7 = directional;
+        return _7;
     }
-    float _6 = light.kind;
-    bool _8 = (_6 == 3.0);
-    if (_8) {
-        PunctualLight _9 = light;
-        vec3 _10 = surfacePosition;
-        float _11 = alpha;
-        vec3 _12 = reflected;
-        LightSample _13 = Tube(_9, _10, _11, _12);
-        return _13;
+    float _8 = light.kind;
+    bool _10 = (_8 == 3.0);
+    if (_10) {
+        PunctualLight _11 = light;
+        vec3 _12 = surfacePosition;
+        float _13 = alpha;
+        vec3 _14 = reflected;
+        LightSample _15 = Tube(_11, _12, _13, _14);
+        return _15;
     }
-    float _14 = light.kind;
-    bool _16 = (_14 == 4.0);
-    if (_16) {
-        PunctualLight _17 = light;
-        vec3 _18 = surfacePosition;
-        float _19 = alpha;
-        vec3 _20 = reflected;
-        LightSample _21 = Rect(_17, _18, _19, _20);
-        return _21;
+    float _16 = light.kind;
+    bool _18 = (_16 == 4.0);
+    if (_18) {
+        PunctualLight _19 = light;
+        vec3 _20 = surfacePosition;
+        float _21 = alpha;
+        vec3 _22 = reflected;
+        LightSample _23 = Rect(_19, _20, _21, _22);
+        return _23;
     }
-    vec3 _22 = light.position;
-    vec3 _23 = surfacePosition;
-    vec3 _24 = light.color;
-    float _25 = light.range;
-    LightSample _26 = Point(_22, _23, _24, _25);
-    sample_ = _26;
-    float _27 = light.kind;
-    bool _29 = (_27 == 2.0);
-    if (_29) {
-        vec3 _30 = sample_.l;
-        vec3 _31 = light.direction;
-        float _32 = light.cosInner;
-        float _33 = light.cosOuter;
-        float _34 = SpotAttenuation(_30, _31, _32, _33);
-        cone = _34;
-        vec3 _35 = sample_.radiance;
-        float _36 = cone;
-        vec3 _37 = vec3(_36);
-        vec3 _38 = (_35 * _37);
-        sample_.radiance = _38;
+    vec3 _24 = light.position;
+    vec3 _25 = surfacePosition;
+    vec3 _26 = light.color;
+    float _27 = light.range;
+    LightSample _28 = Point(_24, _25, _26, _27);
+    sample_ = _28;
+    float _29 = light.kind;
+    bool _31 = (_29 == 2.0);
+    if (_31) {
+        vec3 _32 = sample_.l;
+        vec3 _33 = light.direction;
+        float _34 = light.cosInner;
+        float _35 = light.cosOuter;
+        float _36 = SpotAttenuation(_32, _33, _34, _35);
+        cone = _36;
+        vec3 _37 = sample_.radiance;
+        float _38 = cone;
+        vec3 _39 = vec3(_38);
+        vec3 _40 = (_37 * _39);
+        sample_.radiance = _40;
     }
-    vec3 _39 = light.position;
-    vec3 _40 = surfacePosition;
-    vec3 _41 = (_39 - _40);
-    float _42 = length(_41);
-    distance_ = _42;
-    float _43 = light.radius;
-    float _44 = distance_;
-    float _46 = max(_44, 0.0001);
-    float _47 = (_43 / _46);
-    float _48 = clamp(_47, float(0.0), float(1.0));
-    halfAngle = _48;
-    float _49 = alpha;
-    float _50 = halfAngle;
-    float _52 = (_50 * 0.5);
-    float _53 = (_49 + _52);
-    float _54 = clamp(_53, float(0.0), float(1.0));
-    sample_.alphaPrime = _54;
-    LightSample _55 = sample_;
-    return _55;
+    vec3 _41 = light.position;
+    vec3 _42 = surfacePosition;
+    vec3 _43 = (_41 - _42);
+    float _44 = length(_43);
+    distance_ = _44;
+    float _45 = light.radius;
+    float _46 = distance_;
+    float _48 = max(_46, 0.0001);
+    float _49 = (_45 / _48);
+    float _50 = clamp(_49, float(0.0), float(1.0));
+    halfAngle = _50;
+    float _51 = alpha;
+    float _52 = halfAngle;
+    float _54 = (_52 * 0.5);
+    float _55 = (_51 + _54);
+    float _56 = clamp(_55, float(0.0), float(1.0));
+    sample_.alphaPrime = _56;
+    LightSample _57 = sample_;
+    return _57;
 }
 
 float ShadowBias(float NdotL, float constantBias, float slopeBias) {
@@ -69641,6 +69651,7 @@ LightSample Rect(PunctualLight light, vec3 surfacePosition, float alpha, vec3 re
 }
 
 LightSample Resolve(PunctualLight light, vec3 surfacePosition, float alpha, vec3 reflected) {
+    LightSample directional;
     LightSample sample_;
     float cone;
     float distance_;
@@ -69652,68 +69663,72 @@ LightSample Resolve(PunctualLight light, vec3 surfacePosition, float alpha, vec3
         vec3 _3 = light.direction;
         vec3 _4 = light.color;
         LightSample _5 = Directional(_3, _4);
-        return _5;
+        directional = _5;
+        float _6 = alpha;
+        directional.alphaPrime = _6;
+        LightSample _7 = directional;
+        return _7;
     }
-    float _6 = light.kind;
-    bool _8 = (_6 == 3.0);
-    if (_8) {
-        PunctualLight _9 = light;
-        vec3 _10 = surfacePosition;
-        float _11 = alpha;
-        vec3 _12 = reflected;
-        LightSample _13 = Tube(_9, _10, _11, _12);
-        return _13;
+    float _8 = light.kind;
+    bool _10 = (_8 == 3.0);
+    if (_10) {
+        PunctualLight _11 = light;
+        vec3 _12 = surfacePosition;
+        float _13 = alpha;
+        vec3 _14 = reflected;
+        LightSample _15 = Tube(_11, _12, _13, _14);
+        return _15;
     }
-    float _14 = light.kind;
-    bool _16 = (_14 == 4.0);
-    if (_16) {
-        PunctualLight _17 = light;
-        vec3 _18 = surfacePosition;
-        float _19 = alpha;
-        vec3 _20 = reflected;
-        LightSample _21 = Rect(_17, _18, _19, _20);
-        return _21;
+    float _16 = light.kind;
+    bool _18 = (_16 == 4.0);
+    if (_18) {
+        PunctualLight _19 = light;
+        vec3 _20 = surfacePosition;
+        float _21 = alpha;
+        vec3 _22 = reflected;
+        LightSample _23 = Rect(_19, _20, _21, _22);
+        return _23;
     }
-    vec3 _22 = light.position;
-    vec3 _23 = surfacePosition;
-    vec3 _24 = light.color;
-    float _25 = light.range;
-    LightSample _26 = Point(_22, _23, _24, _25);
-    sample_ = _26;
-    float _27 = light.kind;
-    bool _29 = (_27 == 2.0);
-    if (_29) {
-        vec3 _30 = sample_.l;
-        vec3 _31 = light.direction;
-        float _32 = light.cosInner;
-        float _33 = light.cosOuter;
-        float _34 = SpotAttenuation(_30, _31, _32, _33);
-        cone = _34;
-        vec3 _35 = sample_.radiance;
-        float _36 = cone;
-        vec3 _37 = vec3(_36);
-        vec3 _38 = (_35 * _37);
-        sample_.radiance = _38;
+    vec3 _24 = light.position;
+    vec3 _25 = surfacePosition;
+    vec3 _26 = light.color;
+    float _27 = light.range;
+    LightSample _28 = Point(_24, _25, _26, _27);
+    sample_ = _28;
+    float _29 = light.kind;
+    bool _31 = (_29 == 2.0);
+    if (_31) {
+        vec3 _32 = sample_.l;
+        vec3 _33 = light.direction;
+        float _34 = light.cosInner;
+        float _35 = light.cosOuter;
+        float _36 = SpotAttenuation(_32, _33, _34, _35);
+        cone = _36;
+        vec3 _37 = sample_.radiance;
+        float _38 = cone;
+        vec3 _39 = vec3(_38);
+        vec3 _40 = (_37 * _39);
+        sample_.radiance = _40;
     }
-    vec3 _39 = light.position;
-    vec3 _40 = surfacePosition;
-    vec3 _41 = (_39 - _40);
-    float _42 = length(_41);
-    distance_ = _42;
-    float _43 = light.radius;
-    float _44 = distance_;
-    float _46 = max(_44, 0.0001);
-    float _47 = (_43 / _46);
-    float _48 = clamp(_47, float(0.0), float(1.0));
-    halfAngle = _48;
-    float _49 = alpha;
-    float _50 = halfAngle;
-    float _52 = (_50 * 0.5);
-    float _53 = (_49 + _52);
-    float _54 = clamp(_53, float(0.0), float(1.0));
-    sample_.alphaPrime = _54;
-    LightSample _55 = sample_;
-    return _55;
+    vec3 _41 = light.position;
+    vec3 _42 = surfacePosition;
+    vec3 _43 = (_41 - _42);
+    float _44 = length(_43);
+    distance_ = _44;
+    float _45 = light.radius;
+    float _46 = distance_;
+    float _48 = max(_46, 0.0001);
+    float _49 = (_45 / _48);
+    float _50 = clamp(_49, float(0.0), float(1.0));
+    halfAngle = _50;
+    float _51 = alpha;
+    float _52 = halfAngle;
+    float _54 = (_52 * 0.5);
+    float _55 = (_51 + _54);
+    float _56 = clamp(_55, float(0.0), float(1.0));
+    sample_.alphaPrime = _56;
+    LightSample _57 = sample_;
+    return _57;
 }
 
 float ShadowBias(float NdotL, float constantBias, float slopeBias) {
@@ -109689,6 +109704,7 @@ LightSample Rect(PunctualLight light, vec3 surfacePosition, float alpha, vec3 re
 }
 
 LightSample Resolve(PunctualLight light, vec3 surfacePosition, float alpha, vec3 reflected) {
+    LightSample directional;
     LightSample sample_;
     float cone;
     float distance_;
@@ -109700,68 +109716,72 @@ LightSample Resolve(PunctualLight light, vec3 surfacePosition, float alpha, vec3
         vec3 _3 = light.direction;
         vec3 _4 = light.color;
         LightSample _5 = Directional(_3, _4);
-        return _5;
+        directional = _5;
+        float _6 = alpha;
+        directional.alphaPrime = _6;
+        LightSample _7 = directional;
+        return _7;
     }
-    float _6 = light.kind;
-    bool _8 = (_6 == 3.0);
-    if (_8) {
-        PunctualLight _9 = light;
-        vec3 _10 = surfacePosition;
-        float _11 = alpha;
-        vec3 _12 = reflected;
-        LightSample _13 = Tube(_9, _10, _11, _12);
-        return _13;
+    float _8 = light.kind;
+    bool _10 = (_8 == 3.0);
+    if (_10) {
+        PunctualLight _11 = light;
+        vec3 _12 = surfacePosition;
+        float _13 = alpha;
+        vec3 _14 = reflected;
+        LightSample _15 = Tube(_11, _12, _13, _14);
+        return _15;
     }
-    float _14 = light.kind;
-    bool _16 = (_14 == 4.0);
-    if (_16) {
-        PunctualLight _17 = light;
-        vec3 _18 = surfacePosition;
-        float _19 = alpha;
-        vec3 _20 = reflected;
-        LightSample _21 = Rect(_17, _18, _19, _20);
-        return _21;
+    float _16 = light.kind;
+    bool _18 = (_16 == 4.0);
+    if (_18) {
+        PunctualLight _19 = light;
+        vec3 _20 = surfacePosition;
+        float _21 = alpha;
+        vec3 _22 = reflected;
+        LightSample _23 = Rect(_19, _20, _21, _22);
+        return _23;
     }
-    vec3 _22 = light.position;
-    vec3 _23 = surfacePosition;
-    vec3 _24 = light.color;
-    float _25 = light.range;
-    LightSample _26 = Point(_22, _23, _24, _25);
-    sample_ = _26;
-    float _27 = light.kind;
-    bool _29 = (_27 == 2.0);
-    if (_29) {
-        vec3 _30 = sample_.l;
-        vec3 _31 = light.direction;
-        float _32 = light.cosInner;
-        float _33 = light.cosOuter;
-        float _34 = SpotAttenuation(_30, _31, _32, _33);
-        cone = _34;
-        vec3 _35 = sample_.radiance;
-        float _36 = cone;
-        vec3 _37 = vec3(_36);
-        vec3 _38 = (_35 * _37);
-        sample_.radiance = _38;
+    vec3 _24 = light.position;
+    vec3 _25 = surfacePosition;
+    vec3 _26 = light.color;
+    float _27 = light.range;
+    LightSample _28 = Point(_24, _25, _26, _27);
+    sample_ = _28;
+    float _29 = light.kind;
+    bool _31 = (_29 == 2.0);
+    if (_31) {
+        vec3 _32 = sample_.l;
+        vec3 _33 = light.direction;
+        float _34 = light.cosInner;
+        float _35 = light.cosOuter;
+        float _36 = SpotAttenuation(_32, _33, _34, _35);
+        cone = _36;
+        vec3 _37 = sample_.radiance;
+        float _38 = cone;
+        vec3 _39 = vec3(_38);
+        vec3 _40 = (_37 * _39);
+        sample_.radiance = _40;
     }
-    vec3 _39 = light.position;
-    vec3 _40 = surfacePosition;
-    vec3 _41 = (_39 - _40);
-    float _42 = length(_41);
-    distance_ = _42;
-    float _43 = light.radius;
-    float _44 = distance_;
-    float _46 = max(_44, 0.0001);
-    float _47 = (_43 / _46);
-    float _48 = clamp(_47, float(0.0), float(1.0));
-    halfAngle = _48;
-    float _49 = alpha;
-    float _50 = halfAngle;
-    float _52 = (_50 * 0.5);
-    float _53 = (_49 + _52);
-    float _54 = clamp(_53, float(0.0), float(1.0));
-    sample_.alphaPrime = _54;
-    LightSample _55 = sample_;
-    return _55;
+    vec3 _41 = light.position;
+    vec3 _42 = surfacePosition;
+    vec3 _43 = (_41 - _42);
+    float _44 = length(_43);
+    distance_ = _44;
+    float _45 = light.radius;
+    float _46 = distance_;
+    float _48 = max(_46, 0.0001);
+    float _49 = (_45 / _48);
+    float _50 = clamp(_49, float(0.0), float(1.0));
+    halfAngle = _50;
+    float _51 = alpha;
+    float _52 = halfAngle;
+    float _54 = (_52 * 0.5);
+    float _55 = (_51 + _54);
+    float _56 = clamp(_55, float(0.0), float(1.0));
+    sample_.alphaPrime = _56;
+    LightSample _57 = sample_;
+    return _57;
 }
 
 float ShadowBias(float NdotL, float constantBias, float slopeBias) {
