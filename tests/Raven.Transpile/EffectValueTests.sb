@@ -552,3 +552,33 @@ fn aClipKeepsTheInside() throws {
     """, results: 4)
     assertEqual(found, [1, 0, 0, 0.5])
 }
+
+/// #560: what each texel has in the blur adds up to 1, and falls ever faster, as
+/// a Gaussian does.
+@test(arguments: [2, 3])
+fn aBlurIsAGaussian(_ taps: Int) throws {
+    let found = try effect(["Ui/Blur.rvn"], "Blur", "results[int(id.x)] = Fragment(float(id.x)).x", results: 8, threads: 8, permutations: ["Taps=\(taps)"], stubs: [
+        ("    stream var uv: float2\n", ""),
+        ("        uv = texcoord\n", ""),
+        ("    func Fragment(): float4 {", "    func Fragment(texel: float): float4 {"),
+        ("texelSize * direction * radiusScale", "float2(1f, 0f)"),
+        // What a linear filter gives of one white texel.
+        ("source.Sample(sourceSampler, uv + offset)", "float4(saturate(1f - abs(offset.x - texel)))"),
+        ("source.Sample(sourceSampler, uv - offset)", "float4(saturate(1f - abs(-offset.x - texel)))"),
+        ("source.Sample(sourceSampler, uv)", "float4(saturate(1f - texel))"),
+        ("Tap(step * 1", "Tap(texel, step * 1"),
+        ("Tap(step * 3", "Tap(texel, step * 3"),
+        ("Tap(step * 5", "Tap(texel, step * 5"),
+        ("func Tap(offset", "func Tap(texel: float, offset"),
+    ])
+    let last = taps == 2 ? 4 : 6
+    var sum = found[0]
+    for i in 1...last {
+        sum += found[i] * 2
+    }
+
+    expect((sum - 1).abs() < 0.0001 && found[last + 1] == 0, "\(found)")
+    for i in 2...last {
+        expect(found[i] / found[i - 1] < found[i - 1] / found[i - 2], "\(found)")
+    }
+}
