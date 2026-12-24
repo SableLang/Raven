@@ -329,3 +329,26 @@ fn aResolvedFrameIsTheForwardOne(_ side: F64) throws {
         """, results: 3)
     expect(found[0] < 0.001 && found[1] < 0.001 && found[2] == 1, "\(found)")
 }
+
+/// #387: along the edge of a floor, equal steps on the screen are equal steps
+/// of the checker.
+@test
+fn thePlaceholderIsFlatOnTheScreen() throws {
+    let found = try ran(["Pipeline/Placeholder.rvn"], """
+        shader S : Placeholder {
+            var results: RWBuffer<float>
+
+            [ComputeShader(1)]
+            func Main([Semantic("SV_DispatchThreadID")] id: uint3) {
+                // From (0, -0.8) at a w of 1 to (0, 0.8) at 20, as the rasterizer interpolates.
+                val near = float4(0f, -0.8f, 0f, 1f)
+                val far = float4(0f, 16f, 0f, 20f)
+                val t = (float(id.x) + 0.25f) / 16f
+                val weight = (t / far.w) / ((1f - t) / near.w + t / far.w)
+                results[int(id.x)] = CellOf(near + (far - near) * weight).y
+            }
+        }
+        """, results: 16, threads: 16)
+    // 24 cells from -1 to 1, so 19.2 of them in 16 steps.
+    assertEqual(found, (0..<16).map({ (2.4 + (F32($0) + 0.25) * 1.2).floor() }))
+}

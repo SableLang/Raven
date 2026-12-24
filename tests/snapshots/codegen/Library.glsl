@@ -22743,26 +22743,18 @@ layout(std140, set = 2, binding = 0) uniform PlaceholderPerMaterialUniforms {
     mat4 worldViewProjection;
 };
 
-layout(location = 0) out vec2 out_ndc;  // stream
+layout(location = 0) out vec4 out_clip;  // stream
 
 layout(location = 1) in vec3 in_position;
 
 vec4 Vertex(vec3 position) {
-    vec4 clip;
-
     mat4 _0 = worldViewProjection;
     vec3 _1 = position;
     vec4 _3 = vec4(_1, 1.0);
     vec4 _4 = (_0 * _3);
-    clip = _4;
-    vec2 _5 = clip.xy;
-    float _6 = clip.w;
-    float _8 = max(_6, 1E-06);
-    vec2 _9 = vec2(_8);
-    vec2 _10 = (_5 / _9);
-    out_ndc = _10;
-    vec4 _11 = clip;
-    return _11;
+    out_clip = _4;
+    vec4 _5 = out_clip;
+    return _5;
 }
 
 void main() {
@@ -23405,32 +23397,44 @@ layout(std140, set = 2, binding = 0) uniform PlaceholderPerMaterialUniforms {
     mat4 worldViewProjection;
 };
 
-layout(location = 0) in vec2 in_ndc;  // stream
+layout(location = 0) in vec4 in_clip;  // stream
 
 layout(location = 0) out vec4 out_result;  // SV_Target
+
+vec4 Fragment();
+vec2 CellOf(vec4 position);
 
 vec4 Fragment() {
     vec2 cell;
     float checker;
 
-    vec2 _0 = in_ndc;
-    vec2 _2 = vec2(0.5);
-    vec2 _3 = (_0 * _2);
-    vec2 _6 = vec2(0.5, 0.5);
-    vec2 _7 = (_3 + _6);
-    vec2 _9 = vec2(24.0);
-    vec2 _10 = (_7 * _9);
-    vec2 _11 = floor(_10);
-    cell = _11;
-    float _12 = cell.x;
-    float _13 = cell.y;
-    float _14 = (_12 + _13);
-    float _16 = mod(_14, 2.0);
-    checker = _16;
-    float _18 = checker;
-    float _20 = (_18 * 0.35);
-    vec4 _23 = vec4(1.0, _20, 1.0, 1.0);
-    return _23;
+    vec4 _0 = in_clip;
+    vec2 _1 = CellOf(_0);
+    cell = _1;
+    float _2 = cell.x;
+    float _3 = cell.y;
+    float _4 = (_2 + _3);
+    float _6 = mod(_4, 2.0);
+    checker = _6;
+    float _8 = checker;
+    float _10 = (_8 * 0.35);
+    vec4 _13 = vec4(1.0, _10, 1.0, 1.0);
+    return _13;
+}
+
+vec2 CellOf(vec4 position) {
+    vec2 _0 = position.xy;
+    float _1 = position.w;
+    vec2 _2 = vec2(_1);
+    vec2 _3 = (_0 / _2);
+    vec2 _5 = vec2(0.5);
+    vec2 _6 = (_3 * _5);
+    vec2 _9 = vec2(0.5, 0.5);
+    vec2 _10 = (_6 + _9);
+    vec2 _12 = vec2(24.0);
+    vec2 _13 = (_10 * _12);
+    vec2 _14 = floor(_13);
+    return _14;
 }
 
 void main() {

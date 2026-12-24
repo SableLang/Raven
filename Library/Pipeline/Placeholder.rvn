@@ -30,31 +30,34 @@ shader Placeholder {
 
     var worldViewProjection: mat4
 
-    /// Normalised device coordinates, carried so the checker is in screen space.
+    /// The clip position, carried so the checker is in screen space.
     ///
     /// Screen space rather than UV space on purpose: a placeholder has to draw for a mesh that has no
     /// texture coordinates at all, and one that sampled `uv` would be a flat colour on exactly the
     /// geometry most likely to be missing its shader.
-    stream var ndc: float2
+    ///
+    /// Not divided by `w` yet. The interpolator corrects for perspective, and that is right for a clip
+    /// position and wrong for what is already on the screen: the checker would swim with the surface.
+    stream var clip: float4
 
     [VertexShader]
     [Semantic("SV_Position")]
     func Vertex(position: float3): float4 {
-        val clip = worldViewProjection * float4(position, 1f)
-
-        // Divided here rather than in the fragment stage, where `w` is no longer available: the
-        // interpolator gives the fragment a perspective-correct `ndc` from these, which is what makes
-        // the checker sit still on the screen instead of swimming with the surface.
-        ndc = clip.xy / max(clip.w, 1e-6f)
+        clip = worldViewProjection * float4(position, 1f)
         return clip
     }
 
     [FragmentShader]
     [Semantic("SV_Target")]
     func Fragment(): float4 {
-        val cell = floor((ndc * 0.5f + float2(0.5f, 0.5f)) * float(Cells))
+        val cell = CellOf(clip)
         val checker = mod(cell.x + cell.y, 2f)
 
         return float4(1f, checker * 0.35f, 1f, 1f)
+    }
+
+    /// Which cell of the checker a pixel is in, from its clip position.
+    func CellOf(position: float4): float2 {
+        return floor((position.xy / position.w * 0.5f + float2(0.5f, 0.5f)) * float(Cells))
     }
 }
