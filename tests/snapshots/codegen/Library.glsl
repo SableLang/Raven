@@ -52951,6 +52951,7 @@ float LinearizeReverseZ(float deviceDepth, float near, float far);
 vec4 Fragment();
 float DepthEdge(vec2 offset);
 float NormalEdge(vec2 offset);
+float Turn(vec3 a, vec3 b);
 float LinearDepth(vec2 at);
 vec3 SampleNormal(vec2 at);
 
@@ -53127,20 +53128,35 @@ float NormalEdge(vec2 offset) {
     vec2 _26 = (_22 + _25);
     vec3 _27 = SampleNormal(_26);
     br = _27;
-    vec3 _29 = tl;
-    vec3 _30 = br;
-    float _31 = dot(_29, _30);
-    float _32 = (1.0 - _31);
-    vec3 _34 = tr;
-    vec3 _35 = bl;
-    float _36 = dot(_34, _35);
-    float _37 = (1.0 - _36);
-    float _38 = (_32 + _37);
-    difference = _38;
-    float _39 = normalThreshold;
-    float _40 = difference;
-    float _41 = step(_39, _40);
-    return _41;
+    vec3 _28 = tl;
+    vec3 _29 = br;
+    float _30 = Turn(_28, _29);
+    vec3 _31 = tr;
+    vec3 _32 = bl;
+    float _33 = Turn(_31, _32);
+    float _34 = (_30 + _33);
+    difference = _34;
+    float _35 = normalThreshold;
+    float _36 = difference;
+    float _37 = step(_35, _36);
+    return _37;
+}
+
+float Turn(vec3 a, vec3 b) {
+    vec3 _0 = a;
+    vec3 _1 = a;
+    float _2 = dot(_0, _1);
+    vec3 _3 = b;
+    vec3 _4 = b;
+    float _5 = dot(_3, _4);
+    float _6 = (_2 + _5);
+    bool _8 = (_6 <= 0.0);
+    vec3 _11 = a;
+    vec3 _12 = b;
+    float _13 = dot(_11, _12);
+    float _14 = (1.0 - _13);
+    float _15 = _8 ? 0.0 : _14;
+    return _15;
 }
 
 float LinearDepth(vec2 at) {
