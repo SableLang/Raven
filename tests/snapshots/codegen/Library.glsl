@@ -10619,30 +10619,37 @@ vec3 MultiScatter(vec3 f0, vec2 dfg) {
 }
 
 vec4 Fragment() {
-    MaterialData d;
     float deviceDepth;
     vec3 positionWS;
+    MaterialData d;
 
-    vec2 _4 = in_uv;
-    MaterialData _5 = Sample(target0, target1, target2, gbufferSampler, _4);
-    d = _5;
+    vec2 _3 = in_uv;
+    vec4 _4 = texture(sampler2D(depthBuffer, gbufferSampler), _3);
+    float _0 = _4.x;
+    deviceDepth = _0;
+    float _5 = deviceDepth;
+    bool _7 = (_5 <= 0.0);
+    if (_7) {
+        discard;
+    }
+    mat4 _8 = inverseViewProjection;
     vec2 _9 = in_uv;
-    vec4 _10 = texture(sampler2D(depthBuffer, gbufferSampler), _9);
-    float _6 = _10.x;
-    deviceDepth = _6;
-    mat4 _11 = inverseViewProjection;
-    vec2 _12 = in_uv;
-    float _13 = deviceDepth;
-    vec3 _14 = UvDepthToWorld(_11, _12, _13);
-    positionWS = _14;
-    MaterialData _15 = d;
-    vec3 _16 = cameraPosition;
-    vec3 _17 = positionWS;
-    vec3 _18 = (_16 - _17);
-    vec3 _19 = SafeNormalize(_18);
-    vec3 _20 = Lit(_15, _19);
-    vec4 _22 = vec4(_20, 1.0);
-    return _22;
+    float _10 = deviceDepth;
+    vec3 _11 = UvDepthToWorld(_8, _9, _10);
+    positionWS = _11;
+    vec2 _16 = in_uv;
+    MaterialData _17 = Sample(target0, target1, target2, gbufferSampler, _16);
+    d = _17;
+    MaterialData _18 = d;
+    vec3 _19 = cameraPosition;
+    vec3 _20 = positionWS;
+    vec3 _21 = (_19 - _20);
+    vec3 _22 = SafeNormalize(_21);
+    vec3 _23 = Lit(_18, _22);
+    vec4 _25 = vec4(_23, 1.0);
+    return _25;
+    vec4 _discarded0;
+    return _discarded0;
 }
 
 vec3 Lit(MaterialData d, vec3 v) {

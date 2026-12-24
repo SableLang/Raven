@@ -21,6 +21,8 @@ import Vixen.Shaders.Material
 //
 // Drawn as a fullscreen triangle rather than a quad: three vertices, no diagonal seam, and the UV comes
 // out of the vertex id, so there is no vertex buffer at all.
+//
+// A pixel whose depth is zero, which is the far plane, has no surface and is discarded.
 
 shader Deferred {
     [Permutation] val UseImageBasedLighting: bool = true
@@ -66,12 +68,18 @@ shader Deferred {
     [FragmentShader]
     [Semantic("SV_Target")]
     func Fragment(): float4 {
-        val d = GBuffer.Sample(target0, target1, target2, gbufferSampler, uv)
-
         // Position comes from depth rather than from a G-buffer channel: storing it would cost three
         // more channels for something the depth buffer already determines.
         val deviceDepth = depthBuffer.Sample(gbufferSampler, uv).r
+
+        // The far plane: nothing was drawn here. Discarded, so what the target holds stays, a sky drawn
+        // before this pass included.
+        if (deviceDepth <= 0f) {
+            discard
+        }
+
         val positionWS = Transform.UvDepthToWorld(inverseViewProjection, uv, deviceDepth)
+        val d = GBuffer.Sample(target0, target1, target2, gbufferSampler, uv)
 
         return float4(Lit(d, Math.SafeNormalize(cameraPosition - positionWS)), 1f)
     }
