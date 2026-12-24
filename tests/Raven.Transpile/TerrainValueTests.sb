@@ -264,3 +264,30 @@ fn anImpostorsSmallLevelsKeepToTheirView() throws {
         expect(found[level * 3] > -0.0001 && found[level * 3 + 1] > -0.0001 && found[level * 3 + 2].abs() < 0.001, "\(level): \(found)")
     }
 }
+
+/// #537: a gutter texel as far from the silhouette as the gutter is wide gets
+/// its colour, and one that is further away does not.
+@test(arguments: ["4", "16"])
+fn theWholeGutterIsFilled(_ padding: String) throws {
+    let shader = "shader S : ImpostorFinish {\n    var results: RWBuffer<float>\n\n    [ComputeShader(1)]\n    func Main([Semantic(\"SV_DispatchThreadID\")] id: uint3) {\n        results[int(id.x)] = Dilate(int2(20 + int(id.x), 5))\n    }\n}\n"
+    let found = try ran(["Core", "Terrain/ImpostorFinish.rvn"], shader, results: 24, threads: 24, stubs: [
+        ("    [ComputeShader(8, 8, 1)]\n    func Main(", "    func Whole("),
+        ("target.GetDimensions()", "int2(64, 64)"),
+        ("            Downsample(coord)\n", ""),
+        ("func Dilate(coord: int2) {", "func Texel(at: int2): float4 => at.x <= 20 ? float4(0.7f, 0.7f, 0.7f, 1f) : float4(0f)\n\n    func Dilate(coord: int2): float {"),
+        ("            return\n        }\n\n        val cell =", "            return 1f\n        }\n\n        val cell ="),
+        ("target.Load(", "Texel("),
+        ("    var padding: int\n", ""),
+        ("    var cellSize: int\n", ""),
+        ("-padding .. padding", "-\(padding) .. \(padding)"),
+        ("(coord, cellSize)", "(coord, 64)"),
+        ("(cell, cellSize)", "(cell, 64)"),
+        ("origin, cellSize)", "origin, 64)"),
+        ("cellSize * 2", "128"),
+        ("        if (found) {\n            target.Store(coord, float4(best, 0f))\n        }\n", "        return best.x\n"),
+    ])
+    let width = padding == "4" ? 4 : 16
+    for (distance, colour) in found.enumerated() where distance > 0 {
+        expect((colour - (distance <= width ? 0.7 : 0)).abs() < 0.0001, "\(distance): \(colour)")
+    }
+}
