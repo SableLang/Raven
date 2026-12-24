@@ -220,3 +220,33 @@ fn aNameInParenthesesIsNoCastBeforeASign() {
 
     assertEqual(errors("(a)++"), [])
 }
+
+// The parser of a text that has parsed it.
+fn parser(_ text: String) -> RavenParser {
+    let bag = DiagnosticBag()
+    let source = SourceText(text)
+    let parser = RavenParser(RavenLexer.lex(text, bag, source), bag, source, "", MemberReuse.nothing)
+    assertEqualText(parser.parseCompilationUnit().fullText, text)
+    return parser
+}
+
+/// #164: twice the tokens are twice the work.
+@test
+fn scanningATypeIsLinear() {
+    fn deep(_ n: Int) -> String {
+        return "\("A<".repeated(50))float[\("1 ".repeated(n))]\(">".repeated(50))"
+    }
+
+    let sources: ((Int) -> String)[] = [
+        { "package A\n\nstruct P {\n    var x: float[\("1 ".repeated($0))]\n}\n" },
+        { "package A\n\nstruct P {\n    var x: float\("[".repeated($0))\n}\n" },
+        { inBody("x = a[\(",".repeated($0))1]") },
+        { "package A\n\nstruct P {\n    var x: \(deep($0))\n}\n" },
+    ]
+    for source in sources {
+        let once = parser(source(1000)).work.scanned
+        let twice = parser(source(2000)).work.scanned
+        expect(once > 0 && twice <= once * 2 + 100, "\(once), then \(twice)")
+        expect(twice < 2000 * 10, "\(twice)")
+    }
+}

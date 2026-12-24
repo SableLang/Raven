@@ -8,6 +8,15 @@ import Raven.Syntax
 import Sable.Collections
 import Sable.Syntax
 
+/// How much a parse looked at, for a test to count: what a parser does more
+/// than once for a token is what makes it slow.
+public final class ParseWork {
+    /// How many tokens the scans went over that build nothing.
+    public internal(set) var scanned: Int = 0
+
+    init() { }
+}
+
 /// Raven's parser: recursive descent, written by hand, over the lexer's
 /// tokens. It was a translation of the retired `RavenParser.g4`, and keeps
 /// what the tree had from the ANTLR front end: line breaks matter to the
@@ -38,6 +47,10 @@ public final class RavenParser {
     // parse read, as the scan of 'float[...' runs to the end of the line, so
     // the reuse of a member is judged by this as well, MemberReuse).
     let stream: TokenStream<RavenTokenKind>
+
+    /// How much it has looked at.
+    public let work: ParseWork = ParseWork()
+
     let diagnostics: DiagnosticBag
     let text: SourceText
     let filePath: String
@@ -393,9 +406,11 @@ public final class RavenParser {
         return name
     }
 
+    // Inside a type argument list, the scan of that list has been over every one
+    // in it.
     fn parseSimpleName(inExpression: Bool = false) -> GreenNode {
         let identifier = expectIdentifier()
-        if stream.at(.LessThan) && scanTypeArgumentList(inExpression) {
+        if stream.at(.LessThan) && (typeArgumentDepth > 0 || scanTypeArgumentList(inExpression)) {
             let before = expressionDepth
             expressionDepth = 0
             let typeArguments = parseTypeArgumentList()
@@ -565,12 +580,16 @@ public final class RavenParser {
     // Whether the '[' ahead opens an array rank rather than an element access:
     // '[' commas ']' always, '[' expression ']' only where a size may be.
     fn scanArrayRank(_ allowSizes: Bool) -> Bool {
-        var n = 1
-        while stream.peekKind(n) == .Comma {
-            n += 1
+        let mark = stream.index
+        _ = stream.advance()
+        while stream.at(.Comma) {
+            work.scanned += 1
+            _ = stream.advance()
         }
 
-        if stream.peekKind(n) == .CloseBracket {
+        let isEmpty = stream.at(.CloseBracket)
+        stream.reset(to: mark)
+        if isEmpty {
             return true
         }
 
@@ -582,10 +601,16 @@ public final class RavenParser {
     // access in the size; it stops at a line break, so that an attribute list
     // after a type that failed is not swallowed.
     fn scanArraySize() -> Bool {
+        let mark = stream.index
+        defer {
+            stream.reset(to: mark)
+        }
+
         var depth = 0
         var n = 0
         while true {
-            let next = stream.peekKind(n)
+            let next = kind
+            work.scanned += 1
             if next == .OpenBracket {
                 depth += 1
             } else if next == .CloseBracket {
@@ -597,6 +622,7 @@ public final class RavenParser {
                 return false
             }
 
+            _ = stream.advance()
             n += 1
         }
     }
@@ -697,6 +723,7 @@ public final class RavenParser {
             return false
         }
 
+        work.scanned += 1
         scanNesting += 1
         defer {
             scanNesting -= 1
@@ -778,6 +805,7 @@ public final class RavenParser {
                 }
             }
 
+            work.scanned += 1
             _ = stream.advance()
         }
 
