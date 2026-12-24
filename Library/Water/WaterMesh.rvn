@@ -106,6 +106,9 @@ shader WaterMesh {
     /// horizon looks like anyway, and is why it costs one permutation rather than a second shader.
     [Permutation] val FarMesh: bool = false
 
+    /// Whether the ripple field is added to the surface: the wakes and splashes of `Ripples.rvn`.
+    [Permutation] val Rippled: bool = false
+
     /// The sea state.
     ///
     /// A `compose` slot rather than a call, for the reason `IWaterWaves` states: a buffer cannot be a
@@ -127,6 +130,13 @@ shader WaterMesh {
     /// The info field: surface height in `r`, flow in `gb`, the ground beneath in `a`.
     var waterInfo: Texture2D
     var infoSampler: Sampler
+
+    /// The field `Ripples` advances, `Rippled` only: the displacement in metres in `r`.
+    var ripples: Texture2D
+
+    /// Where the middle of its first texel is, on the ground plane, and how far apart two texels are.
+    var rippleOrigin: float2
+    var rippleSpacing: float = 0.25f
 
     /// The window's low corner, on the ground plane, and how many metres it spans.
     var windowOrigin: float2
@@ -217,6 +227,14 @@ shader WaterMesh {
         )
 
         normalWS = displacement.normal
+
+        if (Rippled) {
+            // Not damped as the waves are: the field fades to nothing at its own edge.
+            val ripple = Ripple(ground)
+            positionWS.y = positionWS.y + ripple.x
+            normalWS = Tilted(normalWS, ripple.yz)
+        }
+
         coverage = WaterInfo.CoverageOf(sample, shoreDepth)
         foam = Foam(depth, displacement.offset.y)
 
@@ -267,6 +285,44 @@ shader WaterMesh {
         val along = (ground - windowOrigin) / max(windowExtent, Const.Epsilon)
 
         return (along * (resolution - 1f) + 0.5f) / resolution
+    }
+
+    /// The ripples at a place on the ground plane: the height in `x`, and how much it rises per metre along
+    /// the two axes in `yz`. All zero outside of their window.
+    func Ripple(ground: float2): float3 {
+        val size = ripples.GetDimensions(0)
+        val spacing = max(rippleSpacing, Const.Epsilon)
+        val at = (ground - rippleOrigin) / spacing
+
+        if (at.x < 0f || at.y < 0f || at.x > float(size.x - 1) || at.y > float(size.y - 1)) {
+            return float3(0f)
+        }
+
+        val dx = RippleHeight(at + float2(1f, 0f), size) - RippleHeight(at - float2(1f, 0f), size)
+        val dz = RippleHeight(at + float2(0f, 1f), size) - RippleHeight(at - float2(0f, 1f), size)
+
+        return float3(RippleHeight(at, size), dx / (2f * spacing), dz / (2f * spacing))
+    }
+
+    /// The height of the ripples at a place in texels, between the four that are round it.
+    func RippleHeight(at: float2, size: int2): float {
+        val low = floor(at)
+        val part = at - low
+        val x = int(low.x)
+        val z = int(low.y)
+        val near = lerp(RippleTexel(x, z, size), RippleTexel(x + 1, z, size), part.x)
+        val far = lerp(RippleTexel(x, z + 1, size), RippleTexel(x + 1, z + 1, size), part.x)
+
+        return lerp(near, far, part.y)
+    }
+
+    func RippleTexel(x: int, z: int, size: int2): float {
+        return ripples.Load(int3(clamp(x, 0, size.x - 1), clamp(z, 0, size.y - 1), 0)).r
+    }
+
+    /// The normal of a surface that a slope was added to.
+    func Tilted(normal: float3, slope: float2): float3 {
+        return Math.SafeNormalize(normal - float3(slope.x, 0f, slope.y) * normal.y)
     }
 
     /// How much of the sea state survives at a place, before the depth attenuation.
