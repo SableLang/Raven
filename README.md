@@ -85,6 +85,9 @@ The `essl` target (GLSL ES 3.00) and the `metal` target go through SPIRV-Cross's
 when one is used: `RAVEN_SPIRV_CROSS` names the file, and otherwise `libspirv-cross-c-shared` is
 looked up by the system loader. The other targets need nothing installed.
 
+The names of the files do not say the target: `glsl` and `essl` both write `<Shader>.<stage>.glsl`, and an
+effect is `<Shader>.rvnfx` for every one. Give each target an output directory of its own.
+
 ### Metal
 
 `--target metal` writes Metal Shading Language source, one `.metal` per entry point. It needs MSL 3.2
