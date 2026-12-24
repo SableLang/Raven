@@ -68,19 +68,9 @@ public final class EsslBackend: TargetBackend {
         // and `bitCount` only from 3.10: before, they are spelled out.
         let modules = SpirvBackend(SpirvOptions(expandsBitIntrinsics: dialect.version < 310)).generate(irModule, diagnostics)
 
-        // Keyed by the name the SPIR-V backend writes, `<shader>.<stage
-        // suffix>`: a unit carries a name and a stage, not its shader, and a
-        // lookup does not split a shader name that has a dot in it.
-        var shaders: [String: IrShader] = [:]
-        for shader in irModule.shaders {
-            for entryPoint in shader.entryPoints {
-                shaders["\(shader.name).\(ShaderStageNames.suffix(entryPoint.stage))"] = shader
-            }
-        }
-
         var generated: GeneratedSource[] = []
         for unit in modules {
-            if let reason = refuses(unit, shaders[unit.name]) {
+            if let reason = refuses(unit, unit.shader) {
                 // RVN4001, not a transpile failure: the module is valid, and
                 // the target version has no such thing.
                 diagnostics.add(BackendDiagnostics.notExpressible, .nowhere, [reason, dialect.describe()])
@@ -96,8 +86,8 @@ public final class EsslBackend: TargetBackend {
             }
 
             do {
-                let transpiled = try SpirvCrossTranspiler.transpile(binary, dialect, unit.stage, EsslBackend.interpolations(shaders[unit.name], unit.stage))
-                generated.append(GeneratedSource(unit.name, unit.stage, EsslBackend.annotate(transpiled, unit)))
+                let transpiled = try SpirvCrossTranspiler.transpile(binary, dialect, unit.stage, EsslBackend.interpolations(unit.shader, unit.stage))
+                generated.append(GeneratedSource(unit.name, unit.stage, EsslBackend.annotate(transpiled, unit), shader: unit.shader, entryPoint: unit.entryPoint))
             } catch {
                 diagnostics.add(BackendDiagnostics.notImplemented, .nowhere, ["'\(unit.name)' (\(error.message))", EsslBackend.targetName])
             }

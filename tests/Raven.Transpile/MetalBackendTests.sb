@@ -182,7 +182,8 @@ fn metalCompilesTheLibrary() async throws {
     let made = library()
     let refusals = await withTaskGroup(of: String?.self) { group in
         for unit in made.units {
-            group.spawn { device.refusal(unit.code).map({ "\(unit.name): \($0)" }) }
+            let (name, code) = (unit.name, unit.code)
+            group.spawn { device.refusal(code).map({ "\(name): \($0)" }) }
         }
 
         var all: String[] = []
@@ -412,4 +413,27 @@ fn aDispatchStartsAtItsBase() throws {
 
         assertEqual(results[0], expected, "from \(x), \(y)")
     }
+}
+
+/// #506: of two shaders of one name, each is judged by itself, in either order
+/// and by both backends.
+@test(arguments: [true, false])
+fn twoShadersOfOneNameAreToldApart(_ wideFirst: Bool) throws {
+    try requireSpirvCross()
+    let wide = "package A\n\nshader S {\n    var Out: RWBuffer<double>\n\n    [ComputeShader(1)]\n    func Main() {\n        Out[0] = Out[1] * 2.0\n    }\n}\n"
+    let plain = "package B\n\nshader S {\n    var Pad: RWBuffer<float>\n    var Out: RWBuffer<float>\n\n    [ComputeShader(8, 8, 1)]\n    func Main() {\n        Out[0] = 1f + Pad[0]\n    }\n}\n"
+    let compilation = Compilation.create("Test", (wideFirst ? [wide, plain] : [plain, wide]).enumerated().map({ RavenSyntaxTree.parse($0.element, path: "\($0.offset).rvn") }))
+    require(compilation.getDiagnostics().isEmpty, "\(compilation.getDiagnostics())")
+    let bag = DiagnosticBag()
+    let irModule = Lowerer.lower(compilation, bag)
+    let backends: (any TargetBackend)[] = [MetalBackend(), EsslBackend(.Essl310)]
+    for backend in backends {
+        let refused = DiagnosticBag()
+        let units = backend.generate(irModule, refused)
+        assertEqual(units.map({ $0.shaderName }), ["B.S"])
+        assertEqual(refused.toArray().filter({ $0.isError }).map({ $0.code }), ["RVN4001"])
+    }
+
+    let made = MetalBackend().generate(irModule, DiagnosticBag())
+    expect(made[0].code.contains("workgroup 8 x 8 x 1"), made[0].code)
 }

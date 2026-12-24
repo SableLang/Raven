@@ -50,17 +50,9 @@ public final class MetalBackend: TargetBackend {
     public fn generate(_ irModule: IrModule, _ diagnostics: DiagnosticBag) -> GeneratedSource[] {
         let modules = SpirvBackend().generate(irModule, diagnostics)
 
-        // By the name the SPIR-V backend gives a unit, as in `EsslBackend`.
-        var shaders: [String: (shader: IrShader, entryPoint: IrEntryPoint)] = [:]
-        for shader in irModule.shaders {
-            for entryPoint in shader.entryPoints {
-                shaders["\(shader.name).\(ShaderStageNames.suffix(entryPoint.stage))"] = (shader: shader, entryPoint: entryPoint)
-            }
-        }
-
         var generated: GeneratedSource[] = []
         for unit in modules {
-            guard let binary = unit.binary, let (shader, entryPoint) = shaders[unit.name] else {
+            guard let binary = unit.binary, let shader = unit.shader, let entryPoint = unit.entryPoint else {
                 diagnostics.add(BackendDiagnostics.notImplemented, .nowhere, ["A module that is not the SPIR-V of an entry point ('\(unit.name)')", MetalBackend.targetName])
                 continue
             }
@@ -72,7 +64,7 @@ public final class MetalBackend: TargetBackend {
 
             do {
                 let source = try SpirvCrossTranspiler.transpileToMetal(binary, unit.stage, BindingPlan.of(shader), workgroupSize: entryPoint.workgroupSize)
-                generated.append(GeneratedSource(unit.name, unit.stage, MetalBackend.header(unit.name, entryPoint) + source))
+                generated.append(GeneratedSource(entryPoint, of: shader, MetalBackend.header(unit.name, entryPoint) + source))
             } catch {
                 diagnostics.add(BackendDiagnostics.notImplemented, .nowhere, ["'\(unit.name)' (\(error.message))", MetalBackend.targetName])
             }
