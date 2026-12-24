@@ -43,3 +43,32 @@ fn anyDeadSlotMayRespawn(_ asked: Int) throws {
 
     assertEqual(respawned, asked.min(140))
 }
+
+/// #492: over 16 frames of 64 slots no seed comes twice, and no slot's draws
+/// are another's.
+@test
+fn noTwoParticlesShareTheirNumbers() throws {
+    let source = readFile("Library/Vfx/ParticleUpdate.rvn")
+    expect(source.contains("Spawn(Random.Combine(uint(index), spawnSalt), emitter)"))
+    let seeds = try effect(["Vfx/ParticleSimulate.rvn"], "", "results[int(id.x)] = asfloat(Random.Combine(id.x % 64u, id.x / 64u))", results: 1024, threads: 1024).map({ $0.bits })
+    let sorted = seeds.sorted()
+    for i in 1..<1024 {
+        expect(sorted[i - 1] != sorted[i])
+    }
+
+    // What a particle draws, each of a range of its own.
+    let drawn = try effect(["Vfx/ParticleSimulate.rvn"], "", """
+        val emitter = ParticleEmitter(float3(0f), 0f, float3(0f, 1f, 0f), 0f, 1f, 0f, 1f, 0f, 1f, 1f, float4(1f))
+        val p = ParticleSimulate.Spawn(Random.Combine(id.x, 0u), emitter)
+        val i = int(id.x) * 4
+        results[i] = p.lifetime
+        results[i + 1] = length(p.velocity)
+        results[i + 2] = p.size
+        results[i + 3] = p.rotation / Const.TwoPi
+    """, results: 1024, threads: 256)
+    for i in 0..<1024 {
+        for j in 0..<i where (drawn[i] - drawn[j]).abs() < 1e-7 {
+            expect(false, "draws \(j) and \(i) are both \(drawn[i])")
+        }
+    }
+}
