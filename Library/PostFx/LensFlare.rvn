@@ -71,7 +71,10 @@ shader LensFlare {
     /// How bright the ghosts are.
     var ghostIntensity: float = 0.06f
 
-    /// How far out the halo ring sits, in UV.
+    /// The width of the picture for a height of one, for a ring that is round and spikes that are even.
+    var aspectRatio: float = 1.7777778f
+
+    /// How far out the halo ring sits, in heights of the picture.
     var haloRadius: float = 0.45f
 
     /// How thick it is.
@@ -83,7 +86,10 @@ shader LensFlare {
     /// How far the three channels are sampled apart, in UV. Zero is no fringing.
     var chromaticOffset: float = 0.006f
 
-    /// How many diffraction spikes. Six blades give six, or twelve for an even count.
+    /// How many blades the diaphragm has.
+    ///
+    /// Each edge makes two spikes, on opposite sides. With an even count those of two edges fall on each
+    /// other, so six blades give six spikes, and five give ten.
     var starburstBlades: float = 6f
 
     /// How strongly the spikes modulate the ghosts.
@@ -148,23 +154,33 @@ shader LensFlare {
         if (UseHalo) {
             // The halo is one ghost at a fixed radius rather than a fixed scale, so it stays a ring
             // as the source moves instead of sliding along with it.
-            val direction = Math.SafeNormalize2(toCentre)
-            val at = flipped + direction * haloRadius
-            val distance = abs(length(flipped - float2(0.5f, 0.5f)) - haloRadius)
+            val direction = Math.SafeNormalize2(Square(toCentre))
+            val at = flipped + float2(direction.x / aspectRatio, direction.y) * haloRadius
+            val distance = abs(length(Square(toCentre)) - haloRadius)
             val ring = saturate(1f - distance / max(haloThickness, Const.Epsilon))
 
             flare += Fringed(at) * (ring * ring * haloIntensity)
         }
 
         if (UseStarburst) {
-            val offset = uv - float2(0.5f, 0.5f)
-            val angle = atan2(offset.y, offset.x) + starburstAngle
-            val spikes = abs(cos(angle * starburstBlades * 0.5f))
-
-            flare = flare * lerp(1f, spikes, saturate(starburstIntensity))
+            flare = flare * lerp(1f, Spikes(uv - float2(0.5f, 0.5f)), saturate(starburstIntensity))
         }
 
         return float4(scene.rgb + flare * tint, scene.a)
+    }
+
+    /// A way in UV, in units that are as long across as down.
+    func Square(way: float2): float2 => float2(way.x * aspectRatio, way.y)
+
+    /// How much of a spike is in a direction from the centre, which is in UV.
+    func Spikes(way: float2): float {
+        val square = Square(way)
+        val angle = atan2(square.y, square.x) + starburstAngle
+        val blades = floor(starburstBlades + 0.5f)
+
+        // The cosine's size has as many peaks in a turn as twice what it is multiplied by.
+        val odd = blades - 2f * floor(blades * 0.5f) > 0.5f
+        return abs(cos(angle * (odd ? blades : blades * 0.5f)))
     }
 
     /// How bright a ghost is for its size.
