@@ -73,6 +73,9 @@ shader IrradianceRepair {
     /// four on ALL of them, because the same-size brick whose far corner is this position is this brick,
     /// which `Beyond` already refuses. So a face reads only owned probes, an edge reads at worst a face,
     /// the corner reads at worst an edge — and a rank never reads what its own dispatch writes.
+    ///
+    /// That is between bricks of one size. Of a finer one, whose class comes later, no border is read at
+    /// all: see `OwnedSide`.
     [Permutation] val Rank: int = 1
 
     /// Turn this pass's repairs from provisional into believed.
@@ -287,6 +290,16 @@ shader IrradianceRepair {
         return IrradianceProbe(l00 * scale, l1m1 * scale, l10 * scale, l11 * scale, believed, shadow * scale)
     }
 
+    /// A place in a brick, moved onto its last owned probes where it is on the outer face of the field.
+    ///
+    /// The border there takes the value of those probes, as nothing is beyond it. A finer brick's is not
+    /// written yet when a coarser one asks for it, so ask for what it is going to hold.
+    func OwnedSide(voxel: float3, local: float3): float3 {
+        val last = float3(float(Owned - 1) / float(Owned))
+        val outer = step(irradianceField.resolution, voxel)
+        return lerp(local, min(local, last), outer)
+    }
+
     /// What a border texel should hold — `IrradianceField.Borrowed`.
     ///
     /// Asked as a world position rather than as a neighbouring cell, because which brick is beyond a border
@@ -311,7 +324,7 @@ shader IrradianceRepair {
 
             // Different sizes, so the neighbour has no probe at this position to copy — interpolate its own
             // field instead, which is what makes the two agree at the boundary.
-            return Interpolated(origin, local)
+            return Interpolated(origin, OwnedSide(voxel, local))
         }
 
         return Fetch(job.origin + int3(min(probe.x, Owned - 1), min(probe.y, Owned - 1), min(probe.z, Owned - 1)))

@@ -205,3 +205,32 @@ fn aSolidNeighbourTakesNoLightAway() throws {
     let found = try ran(["Core", "IrradianceFields/IrradianceField.rvn"], "shader S {\n    var results: RWBuffer<float>\n\n    [ComputeShader(1)]\n    func Main() {\n        val probe = IrradianceField.Unweighted(IrradianceProbe(float3(5f), float3(1f), float3(2f), float3(3f), 0.5f, 0.5f))\n        results[0] = probe.l00.x\n        results[1] = probe.l11.x\n        results[2] = probe.validity\n        results[3] = probe.sunShadow\n        results[4] = IrradianceField.Unweighted(IrradianceProbe(float3(0f), float3(0f), float3(0f), float3(0f), 0f, 0f)).l00.x\n    }\n}\n", results: 5)
     assertEqual(found, [10, 6, 0.5, 1, 0])
 }
+
+/// #549: every border of a coarse brick with finer ones beside it, at the top of
+/// the grid, has the light that all probes have, while the finer bricks' own
+/// borders are not written yet.
+@test
+fn aCoarseBrickAsksForNoFineBorder() throws {
+    let shader = """
+    shader S : IrradianceRepair {
+        var results: RWBuffer<float>
+
+        [ComputeShader(1)]
+        func Main([Semantic("SV_DispatchThreadID")] id: uint3) {
+            val i = int(id.x)
+            val probe = int3(i % 5, i / 5 % 5, i / 25)
+            val job = IrradianceRepairJob(int3(0), float3(0f), float3(0.5f), 2f)
+            results[i] = probe.x == 4 || probe.y == 4 || probe.z == 4 ? Beyond(job, probe, job.spacing * float3(probe)).l00.x : 1f
+        }
+    }
+    """
+    let volume = "IrradianceFieldVolume(float3(0f), float3(3f, 2f, 2f), float3(1f), float3(3f, 2f, 2f), float3(1f), 0f, 0f)"
+    // The brick of two cells is at 0, and those of one at (2, y, z).
+    let found = try ran(["Core", "IrradianceFields/IrradianceField.rvn", "IrradianceFields/IrradianceRepair.rvn"], shader, results: 125, threads: 125, stubs: [
+        ("(irradianceField, ", "(\(volume), "),
+        ("irradianceField.resolution", "float3(3f, 2f, 2f)"),
+        ("indirection.SampleLevel(point, uvw, 0f)", "(uvw.x < 0.6f ? float4(0f, 0f, 0f, 2f) : float4(5f, floor(uvw.y * 2f) * 5f, floor(uvw.z * 2f) * 5f, 1f))"),
+        ("    func Fetch(texel: int3): IrradianceProbe {", "    func Fetch(texel: int3): IrradianceProbe {\n        if (texel.x >= 0) {\n            val unwritten = texel.x % 5 == 4 || texel.y % 5 == 4 || texel.z % 5 == 4\n            return IrradianceProbe(float3(unwritten ? 0f : 1f), float3(0f), float3(0f), float3(0f), 1f, 1f)\n        }\n"),
+    ])
+    expect(!found.contains(where: { ($0 - 1).abs() > 0.0001 }), "\(found)")
+}
