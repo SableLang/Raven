@@ -214,3 +214,51 @@ fn aFlipbookOfNoColumnsIsOneCell() throws {
         Value("ComputeColor.FlipbookUv(float2(0.25f), float2(0f), 0f).y", 0.25),
     ])
 }
+
+/// What a layered surface of a red and a green layer makes of its weights:
+/// the red, the green and the roughness, from a surface of 0.25, 0.25 and 0.5,
+/// each to the nearest 1/1024.
+fn layered(_ surface: String, weights: (F32, F32), splat: String = "", heights: String = "", blended: Bool = false) throws -> F32[] {
+    let shader = """
+        shader S : \(surface) {
+            var results: RWBuffer<float>
+
+            [ComputeShader(1)]
+            func Main() {
+                var d: MaterialData
+                MaterialDefaults.Reset(d)
+                d.diffuseColor = float3(0.25f)
+                d.perceptualRoughness = 0.5f
+                Compute(d)
+                results[0] = d.diffuseColor.x
+                results[1] = d.diffuseColor.y
+                results[2] = d.perceptualRoughness
+            }
+        }
+        """
+    let layers = [F32(1), 0, 0, 0, 0.75, weights.0, 0, 0, 0, 1, 0, 0, 0.75, weights.1, 0, 0]
+    if splat.isEmpty {
+        return try ran(["Core", "Shading", "Geometry", "Material"], shader, results: 3, uniforms: layers).map({ ($0 * 1024).rounded() / 1024 })
+    }
+
+    // splatIndex, paintedChannels, heightIndex, heightContrast, heightTransition.
+    var uniforms = [F32(0), F32.fromBits(3), F32.fromBits(1), 0.25, 0.1, 0, 0, 0]
+    uniforms.append(contentsOf: layers)
+    let read = "materialTextures[int(index)].SampleGrad(materialSampler, d.uv, d.uvDdx, d.uvDdy)"
+    return try ran(["Core", "Shading", "Geometry", "Material"], shader, results: 3, uniforms: uniforms, permutations: ["UseAnalyticGradients=true", "HeightBlended=\(blended)"], stubs: [(read, "(index == 0u ? \(splat) : \(heights))")]).map({ ($0 * 1024).rounded() / 1024 })
+}
+
+/// #93: a layer that is switched off or not painted has no share, whatever
+/// the heights are and however thin the paint of the others.
+@test
+fn aLayerThatIsNotThereHasNoShare() throws {
+    let surface = "TexturedMaterialLayersSurface"
+    let off = try layered(surface, weights: (1, 0), splat: "float4(0.05f, 1f, 0f, 1f)", heights: "float4(0f)", blended: true)
+    assertEqual(off, [1, 0, 0.75])
+    let unpainted = try layered(surface, weights: (1, 1), splat: "float4(0.1f, 0f, 0f, 1f)", heights: "float4(0f, 1f, 0f, 1f)", blended: true)
+    assertEqual(unpainted, [1, 0, 0.75])
+
+    // Where both are painted the higher shows.
+    let both = try layered(surface, weights: (1, 1), splat: "float4(0.5f, 0.5f, 0f, 1f)", heights: "float4(0f, 1f, 0f, 1f)", blended: true)
+    assertEqual(both, [0, 1, 0.75])
+}
