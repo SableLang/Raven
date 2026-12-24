@@ -1,0 +1,40 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module PostFxValueTests
+
+// What the shaders of Library/PostFx work out. The number is the issue's
+// (github.com/SableLang/Raven).
+
+import LibraryValues
+import RavenTestSupport
+import Sable.Math
+import Sable.Testing
+
+/// What a compute shader derived from a full-screen one leaves in its results.
+/// `body` is of its `Main`, where `id.x` is the thread's.
+fn effect(_ base: String, _ body: String, results count: Int, threads: Int = 1, uniforms: F32[] = [], uses: String[] = [], permutations: String[] = [], stubs: (String, String)[] = []) throws -> F32[] {
+    let shader = "shader S : \(base) {\n    var results: RWBuffer<float>\n\n    [ComputeShader(1)]\n    func Main([Semantic(\"SV_DispatchThreadID\")] id: uint3) {\n\(body)\n    }\n}\n"
+    var packages = ["Core", "Geometry"]
+    packages.append(contentsOf: uses)
+    packages.append("PostFx/Fullscreen.rvn")
+    packages.append("PostFx/\(base).rvn")
+    // A compute stage has no streams.
+    let stream = "    stream var uv: float2"
+    var all = readFile("Library/PostFx/\(base).rvn").contains(stream) ? [(stream, "    groupshared var uv: float2")] : []
+    all.append(contentsOf: stubs)
+    return try ran(packages, shader, results: count, threads: threads, uniforms: uniforms, permutations: permutations, stubs: all)
+}
+
+/// #437: a traced reflection is weighed as the specular ambient that it
+/// replaces, occlusion included.
+@test
+fn aTracedReflectionIsWeighedAsTheAmbient() throws {
+    let found = try effect("AmbientCombine", """
+                val up = float3(0f, 0f, 1f)
+                val f0 = float3(0.5f)
+                results[0] = Mirrored(float4(100f, 100f, 100f, 1f), Reflectance(f0, up, 0.5f), 0.3f).x
+                results[1] = Ibl.Specular(float3(100f), f0, Ibl.EnvironmentDfg(1f, 0.5f), 0.3f).x
+        """, results: 2, uses: ["Shading"], stubs: [("if (useView > 0f) {", "if (useView > 2f) {")])
+    expect(found[1] > 1 && (found[0] - found[1]).abs() < 0.001, "\(found)")
+}

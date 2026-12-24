@@ -32624,6 +32624,7 @@ vec2 EnvironmentDfg(float NdotV, float perceptualRoughness);
 vec3 IrradianceSh9(vec3 n, ShCoefficients sh);
 vec3 MultiScatter(vec3 f0, vec2 dfg);
 vec4 Fragment();
+vec3 Mirrored(vec4 mirror, vec3 reflectance, float materialOcclusion);
 vec3 Reflectance(vec3 f0, vec3 n, float perceptualRoughness);
 vec4 Upsample(texture2D plane, vec2 texel, vec3 world, vec3 n);
 
@@ -33147,22 +33148,33 @@ vec4 Fragment() {
     vec3 _150 = Reflectance(_147, _148, _149);
     reflectance = _150;
     vec3 _151 = color;
-    vec3 _152 = mirror.xyz;
+    vec4 _152 = mirror;
     vec3 _153 = reflectance;
-    vec3 _154 = (_152 * _153);
-    float _155 = mirror.w;
-    float _156 = clamp(_155, float(0.0), float(1.0));
+    float _154 = material.w;
+    vec3 _155 = Mirrored(_152, _153, _154);
+    float _156 = useReflections;
     vec3 _157 = vec3(_156);
-    vec3 _158 = (_154 * _157);
-    float _159 = useReflections;
-    vec3 _160 = vec3(_159);
-    vec3 _161 = (_158 * _160);
-    vec3 _162 = (_151 + _161);
-    color = _162;
-    vec3 _163 = color;
-    float _164 = lit.w;
-    vec4 _165 = vec4(_163, _164);
-    return _165;
+    vec3 _158 = (_155 * _157);
+    vec3 _159 = (_151 + _158);
+    color = _159;
+    vec3 _160 = color;
+    float _161 = lit.w;
+    vec4 _162 = vec4(_160, _161);
+    return _162;
+}
+
+vec3 Mirrored(vec4 mirror, vec3 reflectance, float materialOcclusion) {
+    vec3 _0 = mirror.xyz;
+    vec3 _1 = reflectance;
+    vec3 _2 = (_0 * _1);
+    float _3 = mirror.w;
+    float _4 = clamp(_3, float(0.0), float(1.0));
+    vec3 _5 = vec3(_4);
+    vec3 _6 = (_2 * _5);
+    float _7 = materialOcclusion;
+    vec3 _8 = vec3(_7);
+    vec3 _9 = (_6 * _8);
+    return _9;
 }
 
 vec3 Reflectance(vec3 f0, vec3 n, float perceptualRoughness) {
