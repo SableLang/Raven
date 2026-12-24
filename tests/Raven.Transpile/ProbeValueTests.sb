@@ -64,3 +64,36 @@ fn aBorderTakesTheNextBricksFirstProbe(_ minimum: F32, _ size: F32, _ cells: Int
         assertEqual(found[cells + brick], F32(brick > 0 ? (brick - 1) * 5 + 3 : 0), "before brick \(brick)")
     }
 }
+
+/// #488: a probe beside a wall that glows gets light from that side, and with
+/// no cache behind the slot it gets none.
+@test(arguments: ["NoSurfaceCache", "Glow"])
+fn aGlowingWallLightsTheField(_ cache: String) throws {
+    // The wall is at x = 2, and the sky black.
+    let glow = "/// A cache whose surfaces all glow.\nshader Glow : ISurfaceCacheSource {\n    func SurfaceRadiance(position: float3, normal: float3): float4 => float4(3f, 2f, 1f, 1f)\n}\n\n/// No cache:"
+    let base = "shader S : IrradianceFill {\n    var results: RWBuffer<float>\n\n    [ComputeShader(1)]\n    func Main() {\n        Fill(uint3(0u), uint3(0u))\n    }\n}\n"
+    let found = try ran(["Core", "DistanceFields", "SurfaceCache/SurfaceCache.rvn", "IrradianceFields/IrradianceField.rvn", "IrradianceFields/IrradianceFill.rvn"], base, results: 4, stubs: [
+        (": IDistanceFieldSource = NoDistanceField", ": IDistanceFieldSource = GlobalDistanceField"),
+        (": ISurfaceCacheSource = NoSurfaceCache", ": ISurfaceCacheSource = \(cache)"),
+        ("/// No cache:", glow),
+        ("    func GradientField(world: float3): float3 {", "    func GradientField(world: float3): float3 => float3(-1f, 0f, 0f)\n\n    func Slope(world: float3): float3 {"),
+        ("    func SampleField(world: float3): float {", "    func SampleField(world: float3): float => 2f - world.x\n\n    func Sampled(world: float3): float {"),
+        ("    [ComputeShader(4, 4, 4)]\n    func Main([Semantic(\"SV_GroupID\")] group: uint3, [Semantic(\"SV_GroupThreadID\")] thread: uint3) {", "    var results: RWBuffer<float>\n\n    func Fill(group: uint3, thread: uint3) {"),
+        ("jobs[int(group.z)]", "IrradianceFillJob(int3(0, 0, 0), float3(0f), float3(1f))"),
+        ("distanceField.ShadowField(\n            position,\n            sunward,\n            maxDistance,\n            sunSoftness,\n            shadowBias,\n            maxSteps,\n            surfaceThreshold,\n            stepScale\n        )", "sunward.x"),
+        ("    var rayCount", "    const val rayCount"),
+        ("    var maxDistance", "    const val maxDistance"),
+        ("    var maxSteps", "    const val maxSteps"),
+        ("    var surfaceThreshold", "    const val surfaceThreshold"),
+        ("    var stepScale", "    const val stepScale"),
+        ("    var hysteresis", "    const val hysteresis"),
+        ("var arriving = skyColor", "var arriving = float3(0f)"),
+        ("        fillL0.Store(texel, float4(l00, validity))\n", "        results[0] = l00.x\n        results[1] = l11.x\n        results[2] = l1m1.x\n        results[3] = l11.z\n"),
+        ("        fillL1R.Store(texel, float4(l1m1.x, l10.x, l11.x, sun))\n        fillL1G.Store(texel, float4(l1m1.y, l10.y, l11.y, 0f))\n        fillL1B.Store(texel, float4(l1m1.z, l10.z, l11.z, 0f))\n", ""),
+    ])
+    if cache == "Glow" {
+        expect(found[0] > 1 && found[1] > 1 && found[2].abs() < found[1] * 0.1 && (found[1] / found[3] - 3).abs() < 0.001, "\(found)")
+    } else {
+        assertEqual(found[0], 0)
+    }
+}
