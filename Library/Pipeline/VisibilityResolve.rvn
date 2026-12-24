@@ -142,6 +142,9 @@ shader VisibilityResolve : ClusteredShading {
     /// This material's tile list, `tileBase` words into the shared buffer.
     var tiles: Buffer<uint>
 
+    /// What `VisibilityTiles` left: the count of this material's tiles is among it.
+    var tileArguments: Buffer<uint>
+
     /// Where this dispatch's tiles start in `tiles`, and which material it is shading.
     var tileBase: uint
 
@@ -171,11 +174,17 @@ shader VisibilityResolve : ClusteredShading {
 
     /// One workgroup per tile of this material's bin, one invocation per pixel.
     ///
-    /// The dispatch is indirect: `VisibilityTiles.rvn` wrote the tile count into the argument triple
-    /// this reads, so the host never learns how much of the screen this material covers.
+    /// The dispatch is indirect: `VisibilityTiles.rvn` wrote its extent, so the host never learns how much of
+    /// the screen this material covers. The groups are rows of `VisibilityTile.Row`, and those of the last
+    /// one that have no tile end at once.
     [ComputeShader(64)]
     func Main([Semantic("SV_GroupID")] group: uint3, [Semantic("SV_GroupIndex")] lane: uint) {
-        val index = int(tileBase + group.x)
+        val nth = group.y * uint(VisibilityTile.Row) + group.x
+        val index = int(tileBase + nth)
+
+        if (nth >= tileArguments[int(material) * VisibilityTile.ArgumentWords + VisibilityTile.ArgumentCount]) {
+            return
+        }
 
         if (index >= tiles.Length) {
             return

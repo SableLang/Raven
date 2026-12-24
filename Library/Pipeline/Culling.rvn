@@ -446,6 +446,10 @@ struct Cull {
     /// Where the software count sits.
     const val VisibleSoftware = 1
 
+    /// The most clusters the software raster is given. ⚠ They are one workgroup each, and no device has to
+    /// take more than this along an axis. What is beyond goes to the hardware raster.
+    const val MaxSoftware = 65535u
+
     /// Where the shared reservation sits.
     const val VisibleReserved = 2
 
@@ -1111,8 +1115,14 @@ shader Culling {
         // way, so nothing downstream has to know which raster drew it — see `Raster.Pack`.
         if (Software(center, radius, view)) {
             val at = atomicAdd(visible[Cull.VisibleSoftware], 1u)
-            visible[visible.Length - 1 - int(at)] = packed
-            return
+
+            if (at < Cull.MaxSoftware) {
+                visible[visible.Length - 1 - int(at)] = packed
+                return
+            }
+
+            // Given back, so that the count stays one that can be dispatched.
+            val full = atomicAdd(visible[Cull.VisibleSoftware], 0xFFFFFFFFu)
         }
 
         val at = atomicAdd(visible[Cull.VisibleHardware], 1u)

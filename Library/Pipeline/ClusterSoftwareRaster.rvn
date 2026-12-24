@@ -182,20 +182,18 @@ shader ClusterSoftwareRaster : ClusterPages {
     /// The camera. The same matrix `ClusterRaster` is handed, because it draws the same clusters.
     var viewProjection: mat4
 
-    /// One workgroup per software-routed cluster, or one invocation per pixel of the merge.
+    /// One workgroup per software-routed cluster, or one per tile of the merge.
     ///
     /// The raster's dispatch is indirect — its `x` extent is the traversal's own count word, so the host
-    /// never learns how many clusters went this way — and the merge's is the screen, which the host does
-    /// know. Sixty-four lanes either way: a cluster's triangles are dealt out to them a stride at a
-    /// time, and a merge lane owns one pixel.
+    /// never learns how many clusters went this way — and the merge's is `(tiles in x, tiles in y, 1)`, with
+    /// `VisibilityTile.CountFor` of the screen: numbered along one axis, a 4K screen would have more
+    /// workgroups than a device has to take. Sixty-four lanes either way: a cluster's triangles are dealt out
+    /// to them a stride at a time, and a merge lane owns one pixel.
     [ComputeShader(64)]
-    func Main(
-        [Semantic("SV_DispatchThreadID")] id: uint3,
-        [Semantic("SV_GroupID")] group: uint3,
-        [Semantic("SV_GroupIndex")] lane: uint
-    ) {
+    func Main([Semantic("SV_GroupID")] group: uint3, [Semantic("SV_GroupIndex")] lane: uint) {
         if (Merge) {
-            Land(int(id.x))
+            val offset = int2(int(lane) % VisibilityTile.Size, int(lane) / VisibilityTile.Size)
+            Land(int2(int(group.x), int(group.y)) * VisibilityTile.Size + offset)
             return
         }
 
@@ -385,19 +383,18 @@ shader ClusterSoftwareRaster : ClusterPages {
     ///
     /// **And it clears as it reads.** The next frame's raster wants an empty buffer, and this pass
     /// visits every pixel of it anyway.
-    func Land(index: int) {
-        if (index >= screen.x * screen.y) {
+    func Land(pixel: int2) {
+        if (pixel.x >= screen.x || pixel.y >= screen.y) {
             return
         }
 
+        val index = pixel.y * screen.x + pixel.x
         val key = depths[index]
         depths[index] = Software.Empty()
 
         if (key == Software.Empty()) {
             return
         }
-
-        val pixel = int2(index % screen.x, index / screen.x)
 
         if (Software.Depth(key) <= hardwareDepth.Load(int3(pixel.x, pixel.y, 0)).x) {
             return
