@@ -59534,22 +59534,28 @@ vec4 Weigh() {
     vec2 e;
     vec4 result;
     int left;
+    bool and_;
     int i;
     int i_limit;
     vec2 step_;
+    bool or_;
     int right;
     int i_1;
     int i_1_limit;
     vec2 step_1;
+    bool or_1;
     vec2 coverage;
     int up;
+    bool and_1;
     int i_2;
     int i_2_limit;
     vec2 step_2;
+    bool or_2;
     int down;
     int i_3;
     int i_3_limit;
     vec2 step_3;
+    bool or_3;
     vec2 coverage_1;
 
     vec2 _2 = Edge(0, 0);
@@ -59562,7 +59568,17 @@ vec4 Weigh() {
         left = 0;
         float _12 = e.x;
         bool _14 = (_12 < 0.5);
-        if (_14) {
+        and_ = _14;
+        bool _15 = and_;
+        if (_15) {
+            int _19 = -1;
+            vec2 _20 = Edge(0, _19);
+            float _16 = _20.x;
+            bool _22 = (_16 < 0.5);
+            and_ = _22;
+        }
+        bool _23 = and_;
+        if (_23) {
             i = 1;
             i_limit = 16;
             bool _loop0_first = true;
@@ -59570,30 +59586,43 @@ vec4 Weigh() {
                 if (_loop0_first) {
                     _loop0_first = false;
                 } else {
-                    int _31 = i;
-                    int _33 = (_31 + 1);
-                    i = _33;
+                    int _51 = i;
+                    int _53 = (_51 + 1);
+                    i = _53;
                 }
-                int _17 = i;
-                int _18 = i_limit;
-                bool _19 = (_17 <= _18);
-                if (!(_19)) {
+                int _26 = i;
+                int _27 = i_limit;
+                bool _28 = (_26 <= _27);
+                if (!(_28)) {
                     break;
                 }
-                int _20 = i;
-                int _21 = -_20;
-                vec2 _23 = Edge(_21, 0);
-                step_ = _23;
-                float _24 = step_.y;
-                bool _26 = (_24 < 0.5);
-                if (_26) {
+                int _29 = i;
+                int _30 = -_29;
+                vec2 _32 = Edge(_30, 0);
+                step_ = _32;
+                float _33 = step_.y;
+                bool _35 = (_33 < 0.5);
+                if (_35) {
                     break;
                 }
-                int _27 = i;
-                left = _27;
-                float _28 = step_.x;
-                bool _30 = (_28 > 0.5);
-                if (_30) {
+                int _36 = i;
+                left = _36;
+                float _37 = step_.x;
+                bool _39 = (_37 > 0.5);
+                or_ = _39;
+                bool _40 = or_;
+                bool _41 = !_40;
+                if (_41) {
+                    int _43 = i;
+                    int _44 = -_43;
+                    int _46 = -1;
+                    vec2 _47 = Edge(_44, _46);
+                    float _42 = _47.x;
+                    bool _49 = (_42 > 0.5);
+                    or_ = _49;
+                }
+                bool _50 = or_;
+                if (_50) {
                     break;
                 }
             }
@@ -59606,64 +59635,86 @@ vec4 Weigh() {
             if (_loop1_first) {
                 _loop1_first = false;
             } else {
-                int _51 = i_1;
-                int _53 = (_51 + 1);
-                i_1 = _53;
+                int _81 = i_1;
+                int _83 = (_81 + 1);
+                i_1 = _83;
             }
-            int _37 = i_1;
-            int _38 = i_1_limit;
-            bool _39 = (_37 <= _38);
-            if (!(_39)) {
+            int _57 = i_1;
+            int _58 = i_1_limit;
+            bool _59 = (_57 <= _58);
+            if (!(_59)) {
                 break;
             }
-            int _40 = i_1;
-            vec2 _42 = Edge(_40, 0);
-            step_1 = _42;
-            float _43 = step_1.y;
-            bool _45 = (_43 < 0.5);
-            float _46 = step_1.x;
-            bool _48 = (_46 > 0.5);
-            bool _49 = (_45 || _48);
-            if (_49) {
+            int _60 = i_1;
+            vec2 _62 = Edge(_60, 0);
+            step_1 = _62;
+            float _63 = step_1.y;
+            bool _65 = (_63 < 0.5);
+            float _66 = step_1.x;
+            bool _68 = (_66 > 0.5);
+            bool _69 = (_65 || _68);
+            or_1 = _69;
+            bool _70 = or_1;
+            bool _71 = !_70;
+            if (_71) {
+                int _73 = i_1;
+                int _75 = -1;
+                vec2 _76 = Edge(_73, _75);
+                float _72 = _76.x;
+                bool _78 = (_72 > 0.5);
+                or_1 = _78;
+            }
+            bool _79 = or_1;
+            if (_79) {
                 break;
             }
-            int _50 = i_1;
-            right = _50;
+            int _80 = i_1;
+            right = _80;
         }
-        int _54 = left;
-        int _55 = right;
-        int _57 = left;
-        int _58 = -_57;
-        vec2 _60 = Edge(_58, 0);
-        float _56 = _60.x;
-        int _62 = left;
-        int _63 = -_62;
-        int _65 = -1;
-        vec2 _66 = Edge(_63, _65);
-        float _61 = _66.x;
-        int _68 = right;
-        int _70 = (_68 + 1);
-        vec2 _72 = Edge(_70, 0);
-        float _67 = _72.x;
-        int _74 = right;
-        int _76 = (_74 + 1);
-        int _78 = -1;
-        vec2 _79 = Edge(_76, _78);
-        float _73 = _79.x;
-        vec2 _80 = Coverage(_54, _55, _56, _61, _67, _73);
-        coverage = _80;
-        float _81 = coverage.x;
-        result.x = _81;
-        float _82 = coverage.y;
-        result.y = _82;
+        int _84 = left;
+        int _85 = right;
+        int _87 = left;
+        int _88 = -_87;
+        vec2 _90 = Edge(_88, 0);
+        float _86 = _90.x;
+        int _92 = left;
+        int _93 = -_92;
+        int _95 = -1;
+        vec2 _96 = Edge(_93, _95);
+        float _91 = _96.x;
+        int _98 = right;
+        int _100 = (_98 + 1);
+        vec2 _102 = Edge(_100, 0);
+        float _97 = _102.x;
+        int _104 = right;
+        int _106 = (_104 + 1);
+        int _108 = -1;
+        vec2 _109 = Edge(_106, _108);
+        float _103 = _109.x;
+        vec2 _110 = Coverage(_84, _85, _86, _91, _97, _103);
+        coverage = _110;
+        float _111 = coverage.x;
+        result.x = _111;
+        float _112 = coverage.y;
+        result.y = _112;
     }
-    float _83 = e.x;
-    bool _85 = (_83 > 0.5);
-    if (_85) {
+    float _113 = e.x;
+    bool _115 = (_113 > 0.5);
+    if (_115) {
         up = 0;
-        float _87 = e.y;
-        bool _89 = (_87 < 0.5);
-        if (_89) {
+        float _117 = e.y;
+        bool _119 = (_117 < 0.5);
+        and_1 = _119;
+        bool _120 = and_1;
+        if (_120) {
+            int _123 = -1;
+            vec2 _125 = Edge(_123, 0);
+            float _121 = _125.y;
+            bool _127 = (_121 < 0.5);
+            and_1 = _127;
+        }
+        bool _128 = and_1;
+        if (_128) {
             i_2 = 1;
             i_2_limit = 16;
             bool _loop2_first = true;
@@ -59671,30 +59722,43 @@ vec4 Weigh() {
                 if (_loop2_first) {
                     _loop2_first = false;
                 } else {
-                    int _106 = i_2;
-                    int _108 = (_106 + 1);
-                    i_2 = _108;
+                    int _156 = i_2;
+                    int _158 = (_156 + 1);
+                    i_2 = _158;
                 }
-                int _92 = i_2;
-                int _93 = i_2_limit;
-                bool _94 = (_92 <= _93);
-                if (!(_94)) {
+                int _131 = i_2;
+                int _132 = i_2_limit;
+                bool _133 = (_131 <= _132);
+                if (!(_133)) {
                     break;
                 }
-                int _96 = i_2;
-                int _97 = -_96;
-                vec2 _98 = Edge(0, _97);
-                step_2 = _98;
-                float _99 = step_2.x;
-                bool _101 = (_99 < 0.5);
-                if (_101) {
+                int _135 = i_2;
+                int _136 = -_135;
+                vec2 _137 = Edge(0, _136);
+                step_2 = _137;
+                float _138 = step_2.x;
+                bool _140 = (_138 < 0.5);
+                if (_140) {
                     break;
                 }
-                int _102 = i_2;
-                up = _102;
-                float _103 = step_2.y;
-                bool _105 = (_103 > 0.5);
-                if (_105) {
+                int _141 = i_2;
+                up = _141;
+                float _142 = step_2.y;
+                bool _144 = (_142 > 0.5);
+                or_2 = _144;
+                bool _145 = or_2;
+                bool _146 = !_145;
+                if (_146) {
+                    int _149 = -1;
+                    int _150 = i_2;
+                    int _151 = -_150;
+                    vec2 _152 = Edge(_149, _151);
+                    float _147 = _152.y;
+                    bool _154 = (_147 > 0.5);
+                    or_2 = _154;
+                }
+                bool _155 = or_2;
+                if (_155) {
                     break;
                 }
             }
@@ -59707,59 +59771,71 @@ vec4 Weigh() {
             if (_loop3_first) {
                 _loop3_first = false;
             } else {
-                int _126 = i_3;
-                int _128 = (_126 + 1);
-                i_3 = _128;
+                int _186 = i_3;
+                int _188 = (_186 + 1);
+                i_3 = _188;
             }
-            int _112 = i_3;
-            int _113 = i_3_limit;
-            bool _114 = (_112 <= _113);
-            if (!(_114)) {
+            int _162 = i_3;
+            int _163 = i_3_limit;
+            bool _164 = (_162 <= _163);
+            if (!(_164)) {
                 break;
             }
-            int _116 = i_3;
-            vec2 _117 = Edge(0, _116);
-            step_3 = _117;
-            float _118 = step_3.x;
-            bool _120 = (_118 < 0.5);
-            float _121 = step_3.y;
-            bool _123 = (_121 > 0.5);
-            bool _124 = (_120 || _123);
-            if (_124) {
+            int _166 = i_3;
+            vec2 _167 = Edge(0, _166);
+            step_3 = _167;
+            float _168 = step_3.x;
+            bool _170 = (_168 < 0.5);
+            float _171 = step_3.y;
+            bool _173 = (_171 > 0.5);
+            bool _174 = (_170 || _173);
+            or_3 = _174;
+            bool _175 = or_3;
+            bool _176 = !_175;
+            if (_176) {
+                int _179 = -1;
+                int _180 = i_3;
+                vec2 _181 = Edge(_179, _180);
+                float _177 = _181.y;
+                bool _183 = (_177 > 0.5);
+                or_3 = _183;
+            }
+            bool _184 = or_3;
+            if (_184) {
                 break;
             }
-            int _125 = i_3;
-            down = _125;
+            int _185 = i_3;
+            down = _185;
         }
-        int _129 = up;
-        int _130 = down;
-        int _133 = up;
-        int _134 = -_133;
-        vec2 _135 = Edge(0, _134);
-        float _131 = _135.y;
-        int _138 = -1;
-        int _139 = up;
-        int _140 = -_139;
-        vec2 _141 = Edge(_138, _140);
-        float _136 = _141.y;
-        int _144 = down;
-        int _146 = (_144 + 1);
-        vec2 _147 = Edge(0, _146);
-        float _142 = _147.y;
-        int _150 = -1;
-        int _151 = down;
-        int _153 = (_151 + 1);
-        vec2 _154 = Edge(_150, _153);
-        float _148 = _154.y;
-        vec2 _155 = Coverage(_129, _130, _131, _136, _142, _148);
-        coverage_1 = _155;
-        float _156 = coverage_1.x;
-        result.z = _156;
-        float _157 = coverage_1.y;
-        result.w = _157;
+        int _189 = up;
+        int _190 = down;
+        int _193 = up;
+        int _194 = -_193;
+        vec2 _195 = Edge(0, _194);
+        float _191 = _195.y;
+        int _198 = -1;
+        int _199 = up;
+        int _200 = -_199;
+        vec2 _201 = Edge(_198, _200);
+        float _196 = _201.y;
+        int _204 = down;
+        int _206 = (_204 + 1);
+        vec2 _207 = Edge(0, _206);
+        float _202 = _207.y;
+        int _210 = -1;
+        int _211 = down;
+        int _213 = (_211 + 1);
+        vec2 _214 = Edge(_210, _213);
+        float _208 = _214.y;
+        vec2 _215 = Coverage(_189, _190, _191, _196, _202, _208);
+        coverage_1 = _215;
+        float _216 = coverage_1.x;
+        result.z = _216;
+        float _217 = coverage_1.y;
+        result.w = _217;
     }
-    vec4 _158 = result;
-    return _158;
+    vec4 _218 = result;
+    return _218;
 }
 
 vec4 Blend() {
