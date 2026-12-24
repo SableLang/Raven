@@ -40,12 +40,6 @@ struct WindParameters {
     float height;
 };
 
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
-};
-
 struct InstanceTransform {
     vec3 position;
     float scale;
@@ -1416,12 +1410,6 @@ struct WindParameters {
     float height;
 };
 
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
-};
-
 struct InstanceTransform {
     vec3 position;
     float scale;
@@ -2672,12 +2660,6 @@ struct WindParameters {
     float height;
 };
 
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
-};
-
 struct InstanceTransform {
     vec3 position;
     float scale;
@@ -3698,12 +3680,6 @@ struct WindParameters {
     float speed;
     float flutter;
     float height;
-};
-
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
 };
 
 struct InstanceTransform {
@@ -4978,12 +4954,6 @@ struct WindParameters {
     float height;
 };
 
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
-};
-
 struct InstanceTransform {
     vec3 position;
     float scale;
@@ -5696,12 +5666,6 @@ struct WindParameters {
     float speed;
     float flutter;
     float height;
-};
-
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
 };
 
 struct InstanceTransform {
@@ -7469,12 +7433,6 @@ struct WindParameters {
     float height;
 };
 
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
-};
-
 struct InstanceTransform {
     vec3 position;
     float scale;
@@ -8707,12 +8665,6 @@ struct WindParameters {
     float height;
 };
 
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
-};
-
 struct InstanceTransform {
     vec3 position;
     float scale;
@@ -9433,12 +9385,6 @@ struct WindParameters {
     float speed;
     float flutter;
     float height;
-};
-
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
 };
 
 struct InstanceTransform {
@@ -10939,12 +10885,6 @@ struct WindParameters {
     float height;
 };
 
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
-};
-
 struct InstanceTransform {
     vec3 position;
     float scale;
@@ -11638,12 +11578,6 @@ struct WindParameters {
     float height;
 };
 
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
-};
-
 struct InstanceTransform {
     vec3 position;
     float scale;
@@ -12317,12 +12251,6 @@ struct WindParameters {
     float speed;
     float flutter;
     float height;
-};
-
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
 };
 
 struct InstanceTransform {
@@ -13066,12 +12994,6 @@ struct WindParameters {
     float speed;
     float flutter;
     float height;
-};
-
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
 };
 
 struct InstanceTransform {
@@ -13908,12 +13830,6 @@ struct WindParameters {
     float speed;
     float flutter;
     float height;
-};
-
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
 };
 
 struct InstanceTransform {
@@ -16677,12 +16593,6 @@ struct WindParameters {
     float height;
 };
 
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
-};
-
 struct InstanceTransform {
     vec3 position;
     float scale;
@@ -17460,12 +17370,6 @@ struct WindParameters {
     float speed;
     float flutter;
     float height;
-};
-
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
 };
 
 struct InstanceTransform {
@@ -18478,12 +18382,6 @@ struct WindParameters {
     float height;
 };
 
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
-};
-
 struct InstanceTransform {
     vec3 position;
     float scale;
@@ -19244,12 +19142,6 @@ struct WindParameters {
     float speed;
     float flutter;
     float height;
-};
-
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
 };
 
 struct InstanceTransform {
@@ -20079,12 +19971,6 @@ struct WindParameters {
     float height;
 };
 
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
-};
-
 struct InstanceTransform {
     vec3 position;
     float scale;
@@ -20817,12 +20703,6 @@ struct WindParameters {
     float height;
 };
 
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
-};
-
 struct InstanceTransform {
     vec3 position;
     float scale;
@@ -21539,12 +21419,6 @@ struct WindParameters {
     float speed;
     float flutter;
     float height;
-};
-
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
 };
 
 struct InstanceTransform {
@@ -22309,12 +22183,6 @@ struct WindParameters {
     float height;
 };
 
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
-};
-
 struct InstanceTransform {
     vec3 position;
     float scale;
@@ -22997,12 +22865,6 @@ struct WindParameters {
     float speed;
     float flutter;
     float height;
-};
-
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
 };
 
 struct InstanceTransform {
@@ -23693,12 +23555,6 @@ struct WindParameters {
     float speed;
     float flutter;
     float height;
-};
-
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
 };
 
 struct InstanceTransform {
@@ -24474,12 +24330,6 @@ struct WindParameters {
     float height;
 };
 
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
-};
-
 struct InstanceTransform {
     vec3 position;
     float scale;
@@ -25161,12 +25011,6 @@ struct WindParameters {
     float speed;
     float flutter;
     float height;
-};
-
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
 };
 
 struct InstanceTransform {
@@ -26317,12 +26161,6 @@ struct WindParameters {
     float speed;
     float flutter;
     float height;
-};
-
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
 };
 
 struct InstanceTransform {
@@ -30444,12 +30282,6 @@ struct WindParameters {
     float height;
 };
 
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
-};
-
 struct InstanceTransform {
     vec3 position;
     float scale;
@@ -31367,12 +31199,6 @@ struct WindParameters {
     float height;
 };
 
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
-};
-
 struct InstanceTransform {
     vec3 position;
     float scale;
@@ -32124,12 +31950,6 @@ struct WindParameters {
     float speed;
     float flutter;
     float height;
-};
-
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
 };
 
 struct InstanceTransform {
@@ -33496,12 +33316,6 @@ struct WindParameters {
     float height;
 };
 
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
-};
-
 struct InstanceTransform {
     vec3 position;
     float scale;
@@ -34716,12 +34530,6 @@ struct WindParameters {
     float height;
 };
 
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
-};
-
 struct InstanceTransform {
     vec3 position;
     float scale;
@@ -35453,12 +35261,6 @@ struct WindParameters {
     float speed;
     float flutter;
     float height;
-};
-
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
 };
 
 struct InstanceTransform {
@@ -36471,12 +36273,6 @@ struct WindParameters {
     float height;
 };
 
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
-};
-
 struct InstanceTransform {
     vec3 position;
     float scale;
@@ -37213,12 +37009,6 @@ struct WindParameters {
     float speed;
     float flutter;
     float height;
-};
-
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
 };
 
 struct InstanceTransform {
@@ -38134,12 +37924,6 @@ struct WindParameters {
     float height;
 };
 
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
-};
-
 struct InstanceTransform {
     vec3 position;
     float scale;
@@ -38884,12 +38668,6 @@ struct WindParameters {
     float speed;
     float flutter;
     float height;
-};
-
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
 };
 
 struct InstanceTransform {
@@ -40069,12 +39847,6 @@ struct WindParameters {
     float height;
 };
 
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
-};
-
 struct InstanceTransform {
     vec3 position;
     float scale;
@@ -40818,12 +40590,6 @@ struct WindParameters {
     float speed;
     float flutter;
     float height;
-};
-
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
 };
 
 struct InstanceTransform {
@@ -41736,12 +41502,6 @@ struct WindParameters {
     float height;
 };
 
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
-};
-
 struct InstanceTransform {
     vec3 position;
     float scale;
@@ -42471,12 +42231,6 @@ struct WindParameters {
     float speed;
     float flutter;
     float height;
-};
-
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
 };
 
 struct InstanceTransform {
@@ -43365,12 +43119,6 @@ struct WindParameters {
     float height;
 };
 
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
-};
-
 struct InstanceTransform {
     vec3 position;
     float scale;
@@ -44111,12 +43859,6 @@ struct WindParameters {
     float speed;
     float flutter;
     float height;
-};
-
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
 };
 
 struct InstanceTransform {
@@ -45271,12 +45013,6 @@ struct WindParameters {
     float height;
 };
 
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
-};
-
 struct InstanceTransform {
     vec3 position;
     float scale;
@@ -46015,12 +45751,6 @@ struct WindParameters {
     float speed;
     float flutter;
     float height;
-};
-
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
 };
 
 struct InstanceTransform {
@@ -46966,12 +46696,6 @@ struct WindParameters {
     float height;
 };
 
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
-};
-
 struct InstanceTransform {
     vec3 position;
     float scale;
@@ -47706,12 +47430,6 @@ struct WindParameters {
     float speed;
     float flutter;
     float height;
-};
-
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
 };
 
 struct InstanceTransform {
@@ -48577,12 +48295,6 @@ struct WindParameters {
     float height;
 };
 
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
-};
-
 struct InstanceTransform {
     vec3 position;
     float scale;
@@ -49320,12 +49032,6 @@ struct WindParameters {
     float speed;
     float flutter;
     float height;
-};
-
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
 };
 
 struct InstanceTransform {
@@ -50282,12 +49988,6 @@ struct WindParameters {
     float height;
 };
 
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
-};
-
 struct InstanceTransform {
     vec3 position;
     float scale;
@@ -51019,12 +50719,6 @@ struct WindParameters {
     float speed;
     float flutter;
     float height;
-};
-
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
 };
 
 struct InstanceTransform {
@@ -51956,12 +51650,6 @@ struct WindParameters {
     float height;
 };
 
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
-};
-
 struct InstanceTransform {
     vec3 position;
     float scale;
@@ -52697,12 +52385,6 @@ struct WindParameters {
     float speed;
     float flutter;
     float height;
-};
-
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
 };
 
 struct InstanceTransform {
@@ -53601,12 +53283,6 @@ struct WindParameters {
     float height;
 };
 
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
-};
-
 struct InstanceTransform {
     vec3 position;
     float scale;
@@ -54347,12 +54023,6 @@ struct WindParameters {
     float speed;
     float flutter;
     float height;
-};
-
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
 };
 
 struct InstanceTransform {
@@ -55528,12 +55198,6 @@ struct WindParameters {
     float height;
 };
 
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
-};
-
 struct InstanceTransform {
     vec3 position;
     float scale;
@@ -56261,12 +55925,6 @@ struct WindParameters {
     float speed;
     float flutter;
     float height;
-};
-
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
 };
 
 struct InstanceTransform {
@@ -57056,12 +56714,6 @@ struct WindParameters {
     float height;
 };
 
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
-};
-
 struct InstanceTransform {
     vec3 position;
     float scale;
@@ -57791,12 +57443,6 @@ struct WindParameters {
     float speed;
     float flutter;
     float height;
-};
-
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
 };
 
 struct InstanceTransform {
@@ -58572,12 +58218,6 @@ struct WindParameters {
     float height;
 };
 
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
-};
-
 struct InstanceTransform {
     vec3 position;
     float scale;
@@ -59313,12 +58953,6 @@ struct WindParameters {
     float speed;
     float flutter;
     float height;
-};
-
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
 };
 
 struct InstanceTransform {
@@ -60629,12 +60263,6 @@ struct WindParameters {
     float height;
 };
 
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
-};
-
 struct InstanceTransform {
     vec3 position;
     float scale;
@@ -61370,12 +60998,6 @@ struct WindParameters {
     float speed;
     float flutter;
     float height;
-};
-
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
 };
 
 struct InstanceTransform {
@@ -62608,12 +62230,6 @@ struct WindParameters {
     float height;
 };
 
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
-};
-
 struct InstanceTransform {
     vec3 position;
     float scale;
@@ -63346,12 +62962,6 @@ struct WindParameters {
     float speed;
     float flutter;
     float height;
-};
-
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
 };
 
 struct InstanceTransform {
@@ -64282,12 +63892,6 @@ struct WindParameters {
     float height;
 };
 
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
-};
-
 struct InstanceTransform {
     vec3 position;
     float scale;
@@ -65065,12 +64669,6 @@ struct WindParameters {
     float speed;
     float flutter;
     float height;
-};
-
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
 };
 
 struct InstanceTransform {
@@ -66298,12 +65896,6 @@ struct WindParameters {
     float height;
 };
 
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
-};
-
 struct InstanceTransform {
     vec3 position;
     float scale;
@@ -67046,12 +66638,6 @@ struct WindParameters {
     float speed;
     float flutter;
     float height;
-};
-
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
 };
 
 struct InstanceTransform {
@@ -68009,12 +67595,6 @@ struct WindParameters {
     float height;
 };
 
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
-};
-
 struct InstanceTransform {
     vec3 position;
     float scale;
@@ -68871,12 +68451,6 @@ struct WindParameters {
     float speed;
     float flutter;
     float height;
-};
-
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
 };
 
 struct InstanceTransform {
@@ -71268,12 +70842,6 @@ struct WindParameters {
     float speed;
     float flutter;
     float height;
-};
-
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
 };
 
 struct InstanceTransform {
@@ -74326,12 +73894,6 @@ struct WindParameters {
     float height;
 };
 
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
-};
-
 struct InstanceTransform {
     vec3 position;
     float scale;
@@ -75326,12 +74888,6 @@ struct WindParameters {
     float height;
 };
 
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
-};
-
 struct InstanceTransform {
     vec3 position;
     float scale;
@@ -76251,12 +75807,6 @@ struct WindParameters {
     float speed;
     float flutter;
     float height;
-};
-
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
 };
 
 struct InstanceTransform {
@@ -77264,12 +76814,6 @@ struct WindParameters {
     float speed;
     float flutter;
     float height;
-};
-
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
 };
 
 struct InstanceTransform {
@@ -80254,12 +79798,6 @@ struct WindParameters {
     float height;
 };
 
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
-};
-
 struct InstanceTransform {
     vec3 position;
     float scale;
@@ -82128,12 +81666,6 @@ struct WindParameters {
     float height;
 };
 
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
-};
-
 struct InstanceTransform {
     vec3 position;
     float scale;
@@ -83400,12 +82932,6 @@ struct WindParameters {
     float height;
 };
 
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
-};
-
 struct InstanceTransform {
     vec3 position;
     float scale;
@@ -84089,12 +83615,6 @@ struct WindParameters {
     float speed;
     float flutter;
     float height;
-};
-
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
 };
 
 struct InstanceTransform {
@@ -84807,12 +84327,6 @@ struct WindParameters {
     float speed;
     float flutter;
     float height;
-};
-
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
 };
 
 struct InstanceTransform {
@@ -85607,12 +85121,6 @@ struct WindParameters {
     float height;
 };
 
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
-};
-
 struct InstanceTransform {
     vec3 position;
     float scale;
@@ -86399,12 +85907,6 @@ struct WindParameters {
     float speed;
     float flutter;
     float height;
-};
-
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
 };
 
 struct InstanceTransform {
@@ -87213,12 +86715,6 @@ struct WindParameters {
     float height;
 };
 
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
-};
-
 struct InstanceTransform {
     vec3 position;
     float scale;
@@ -87984,12 +87480,6 @@ struct WindParameters {
     float speed;
     float flutter;
     float height;
-};
-
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
 };
 
 struct InstanceTransform {
@@ -88794,12 +88284,6 @@ struct WindParameters {
     float speed;
     float flutter;
     float height;
-};
-
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
 };
 
 struct InstanceTransform {
@@ -90267,12 +89751,6 @@ struct WindParameters {
     float height;
 };
 
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
-};
-
 struct InstanceTransform {
     vec3 position;
     float scale;
@@ -91620,12 +91098,6 @@ struct WindParameters {
     float height;
 };
 
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
-};
-
 struct InstanceTransform {
     vec3 position;
     float scale;
@@ -92505,12 +91977,6 @@ struct WindParameters {
     float height;
 };
 
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
-};
-
 struct InstanceTransform {
     vec3 position;
     float scale;
@@ -93297,12 +92763,6 @@ struct WindParameters {
     float speed;
     float flutter;
     float height;
-};
-
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
 };
 
 struct InstanceTransform {
@@ -94226,12 +93686,6 @@ struct WindParameters {
     float height;
 };
 
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
-};
-
 struct InstanceTransform {
     vec3 position;
     float scale;
@@ -94994,12 +94448,6 @@ struct WindParameters {
     float speed;
     float flutter;
     float height;
-};
-
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
 };
 
 struct InstanceTransform {
@@ -95906,12 +95354,6 @@ struct WindParameters {
     float speed;
     float flutter;
     float height;
-};
-
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
 };
 
 struct InstanceTransform {
@@ -97381,12 +96823,6 @@ struct WindParameters {
     float height;
 };
 
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
-};
-
 struct InstanceTransform {
     vec3 position;
     float scale;
@@ -98834,12 +98270,6 @@ struct WindParameters {
     float height;
 };
 
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
-};
-
 struct InstanceTransform {
     vec3 position;
     float scale;
@@ -99630,12 +99060,6 @@ struct WindParameters {
     float speed;
     float flutter;
     float height;
-};
-
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
 };
 
 struct InstanceTransform {
@@ -100603,12 +100027,6 @@ struct WindParameters {
     float height;
 };
 
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
-};
-
 struct InstanceTransform {
     vec3 position;
     float scale;
@@ -101298,12 +100716,6 @@ struct WindParameters {
     float height;
 };
 
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
-};
-
 struct InstanceTransform {
     vec3 position;
     float scale;
@@ -101989,12 +101401,6 @@ struct WindParameters {
     float speed;
     float flutter;
     float height;
-};
-
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
 };
 
 struct InstanceTransform {
@@ -102868,12 +102274,6 @@ struct WindParameters {
     float speed;
     float flutter;
     float height;
-};
-
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
 };
 
 struct InstanceTransform {
@@ -103792,12 +103192,6 @@ struct WindParameters {
     float speed;
     float flutter;
     float height;
-};
-
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
 };
 
 struct InstanceTransform {
@@ -104797,12 +104191,6 @@ struct WindParameters {
     float height;
 };
 
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
-};
-
 struct InstanceTransform {
     vec3 position;
     float scale;
@@ -105720,12 +105108,6 @@ struct WindParameters {
     float height;
 };
 
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
-};
-
 struct InstanceTransform {
     vec3 position;
     float scale;
@@ -106471,12 +105853,6 @@ struct WindParameters {
     float speed;
     float flutter;
     float height;
-};
-
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
 };
 
 struct InstanceTransform {
@@ -107410,12 +106786,6 @@ struct WindParameters {
     float height;
 };
 
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
-};
-
 struct InstanceTransform {
     vec3 position;
     float scale;
@@ -108195,12 +107565,6 @@ struct WindParameters {
     float speed;
     float flutter;
     float height;
-};
-
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
 };
 
 struct InstanceTransform {
@@ -109144,12 +108508,6 @@ struct WindParameters {
     float speed;
     float flutter;
     float height;
-};
-
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
 };
 
 struct InstanceTransform {
@@ -111504,12 +110862,6 @@ struct WindParameters {
     float height;
 };
 
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
-};
-
 struct InstanceTransform {
     vec3 position;
     float scale;
@@ -112194,12 +111546,6 @@ struct WindParameters {
     float speed;
     float flutter;
     float height;
-};
-
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
 };
 
 struct InstanceTransform {
@@ -112950,12 +112296,6 @@ struct WindParameters {
     float height;
 };
 
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
-};
-
 struct InstanceTransform {
     vec3 position;
     float scale;
@@ -113641,12 +112981,6 @@ struct WindParameters {
     float speed;
     float flutter;
     float height;
-};
-
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
 };
 
 struct InstanceTransform {
@@ -114512,12 +113846,6 @@ struct WindParameters {
     float height;
 };
 
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
-};
-
 struct InstanceTransform {
     vec3 position;
     float scale;
@@ -115209,12 +114537,6 @@ struct WindParameters {
     float speed;
     float flutter;
     float height;
-};
-
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
 };
 
 struct InstanceTransform {
@@ -115992,12 +115314,6 @@ struct WindParameters {
     float height;
 };
 
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
-};
-
 struct InstanceTransform {
     vec3 position;
     float scale;
@@ -116684,12 +116000,6 @@ struct WindParameters {
     float speed;
     float flutter;
     float height;
-};
-
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
 };
 
 struct InstanceTransform {
@@ -117517,12 +116827,6 @@ struct WindParameters {
     float height;
 };
 
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
-};
-
 struct InstanceTransform {
     vec3 position;
     float scale;
@@ -118213,12 +117517,6 @@ struct WindParameters {
     float speed;
     float flutter;
     float height;
-};
-
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
 };
 
 struct InstanceTransform {
@@ -118923,12 +118221,6 @@ struct WindParameters {
     float speed;
     float flutter;
     float height;
-};
-
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
 };
 
 struct InstanceTransform {
@@ -119845,12 +119137,6 @@ struct WindParameters {
     float height;
 };
 
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
-};
-
 struct InstanceTransform {
     vec3 position;
     float scale;
@@ -120560,12 +119846,6 @@ struct WindParameters {
     float height;
 };
 
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
-};
-
 struct InstanceTransform {
     vec3 position;
     float scale;
@@ -121270,12 +120550,6 @@ struct WindParameters {
     float height;
 };
 
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
-};
-
 struct InstanceTransform {
     vec3 position;
     float scale;
@@ -121961,12 +121235,6 @@ struct WindParameters {
     float speed;
     float flutter;
     float height;
-};
-
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
 };
 
 struct InstanceTransform {
@@ -122743,12 +122011,6 @@ struct WindParameters {
     float height;
 };
 
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
-};
-
 struct InstanceTransform {
     vec3 position;
     float scale;
@@ -123440,12 +122702,6 @@ struct WindParameters {
     float speed;
     float flutter;
     float height;
-};
-
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
 };
 
 struct InstanceTransform {
@@ -124202,12 +123458,6 @@ struct WindParameters {
     float height;
 };
 
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
-};
-
 struct InstanceTransform {
     vec3 position;
     float scale;
@@ -124952,12 +124202,6 @@ struct WindParameters {
     float height;
 };
 
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
-};
-
 struct InstanceTransform {
     vec3 position;
     float scale;
@@ -125645,12 +124889,6 @@ struct WindParameters {
     float speed;
     float flutter;
     float height;
-};
-
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
 };
 
 struct InstanceTransform {
@@ -126364,12 +125602,6 @@ struct WindParameters {
     float speed;
     float flutter;
     float height;
-};
-
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
 };
 
 struct InstanceTransform {
@@ -127486,12 +126718,6 @@ struct WindParameters {
     float height;
 };
 
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
-};
-
 struct InstanceTransform {
     vec3 position;
     float scale;
@@ -128227,12 +127453,6 @@ struct WindParameters {
     float speed;
     float flutter;
     float height;
-};
-
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
 };
 
 struct InstanceTransform {
@@ -129193,12 +128413,6 @@ struct WindParameters {
     float speed;
     float flutter;
     float height;
-};
-
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
 };
 
 struct InstanceTransform {
@@ -130163,12 +129377,6 @@ struct WindParameters {
     float height;
 };
 
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
-};
-
 struct InstanceTransform {
     vec3 position;
     float scale;
@@ -130916,12 +130124,6 @@ struct WindParameters {
     float speed;
     float flutter;
     float height;
-};
-
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
 };
 
 struct InstanceTransform {
@@ -132018,12 +131220,6 @@ struct WindParameters {
     float height;
 };
 
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
-};
-
 struct InstanceTransform {
     vec3 position;
     float scale;
@@ -132770,12 +131966,6 @@ struct WindParameters {
     float speed;
     float flutter;
     float height;
-};
-
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
 };
 
 struct InstanceTransform {
@@ -133891,12 +133081,6 @@ struct WindParameters {
     float speed;
     float flutter;
     float height;
-};
-
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
 };
 
 struct InstanceTransform {
@@ -135177,12 +134361,6 @@ struct WindParameters {
     float height;
 };
 
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
-};
-
 struct InstanceTransform {
     vec3 position;
     float scale;
@@ -135926,12 +135104,6 @@ struct WindParameters {
     float speed;
     float flutter;
     float height;
-};
-
-struct ParallaxRay {
-    vec2 uv;
-    vec2 viewTangentXy;
-    float scale;
 };
 
 struct InstanceTransform {
