@@ -350,14 +350,10 @@ shader VolumetricFog {
         val toCamera = -Math.SafeNormalize(FroxelGrid.Ray(GridUv(x, y), tanHalfFov))
         val toSun = Math.SafeNormalize(-sunDirection)
 
-        // The angle between where the light came *from* and where it is going. `Scattering.Phase`
-        // takes it in exactly these terms.
-        val cosTheta = dot(toCamera, toSun)
-
         // ⚠ **On the direct term only.** The ambient is what arrives from the whole sky, and a
         // froxel the sun cannot reach still sees most of it — multiplying both by one visibility
         // makes every shadowed pocket of air black, which is the hole `ambientColour` exists to stop.
-        val direct = sunColour * Scattering.Phase(cosTheta, phaseG) * SunVisibility(world, positionVS)
+        val direct = sunColour * Scattered(toCamera, toSun) * SunVisibility(world, positionVS)
         val inscatter = scattering * (direct + Punctual(world, positionVS, toCamera) + ambientColour)
 
         // ⚠ The in-scatter is averaged and the extinction is not. Extinction is what the medium *is*,
@@ -366,6 +362,12 @@ shader VolumetricFog {
         // several frames, which is a volume boundary that lags behind the geometry making it.
         target.Store(int3(x, y, z), float4(Reprojected(world, inscatter), extinction))
     }
+
+    /// How much of a light the medium turns to the camera, in sr⁻¹.
+    ///
+    /// ⚠ The angle is between the way *from* the camera and the way to the light. It is 0 for a froxel
+    /// before the sun, whose light goes straight on into the lens, and that is where the peak is.
+    func Scattered(toCamera: float3, toLight: float3): float => Scattering.Phase(dot(-toCamera, toLight), phaseG)
 
     /// This frame's in-scatter blended with where the same world point sat in the last grid.
     ///
@@ -460,7 +462,7 @@ shader VolumetricFog {
                 // what makes `Resolve`'s lobe widening vanish.
                 val sample = Lighting.Resolve(lightBuffer[index], world, 1f, -toCamera)
 
-                total += sample.radiance * Scattering.Phase(dot(toCamera, sample.l), phaseG)
+                total += sample.radiance * Scattered(toCamera, sample.l)
             }
         }
 

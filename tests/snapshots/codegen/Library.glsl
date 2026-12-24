@@ -68967,6 +68967,7 @@ vec2 GridUv(int x, int y);
 vec2 CentreUv(int x, int y);
 vec3 VolumeUvw(int x, int y, int z);
 void Scatter(int x, int y, int z);
+float Scattered(vec3 toCamera, vec3 toLight);
 vec3 Reprojected(vec3 world, vec3 inscatter);
 vec3 Punctual(vec3 world, vec3 positionVS, vec3 toCamera);
 float SunVisibility(vec3 world, vec3 positionVS);
@@ -70239,7 +70240,6 @@ void Scatter(int x, int y, int z) {
     vec3 world;
     vec3 toCamera;
     vec3 toSun;
-    float cosTheta;
     vec3 direct;
     vec3 inscatter;
 
@@ -70278,43 +70278,49 @@ void Scatter(int x, int y, int z) {
     vec3 _32 = -_31;
     vec3 _33 = SafeNormalize(_32);
     toSun = _33;
-    vec3 _34 = toCamera;
-    vec3 _35 = toSun;
-    float _36 = dot(_34, _35);
-    cosTheta = _36;
-    vec3 _37 = sunColour;
-    float _38 = cosTheta;
-    float _39 = phaseG;
-    float _40 = Phase(_38, _39);
-    vec3 _41 = vec3(_40);
-    vec3 _42 = (_37 * _41);
-    vec3 _43 = world;
-    vec3 _44 = positionVS;
-    float _45 = SunVisibility(_43, _44);
-    vec3 _46 = vec3(_45);
-    vec3 _47 = (_42 * _46);
-    direct = _47;
-    vec3 _48 = scattering;
-    vec3 _49 = direct;
-    vec3 _50 = world;
-    vec3 _51 = positionVS;
-    vec3 _52 = toCamera;
-    vec3 _53 = Punctual(_50, _51, _52);
-    vec3 _54 = (_49 + _53);
-    vec3 _55 = ambientColour;
-    vec3 _56 = (_54 + _55);
-    vec3 _57 = (_48 * _56);
-    inscatter = _57;
-    int _59 = x;
-    int _60 = y;
-    int _61 = z;
-    ivec3 _62 = ivec3(_59, _60, _61);
-    vec3 _63 = world;
-    vec3 _64 = inscatter;
-    vec3 _65 = Reprojected(_63, _64);
-    float _66 = extinction;
-    vec4 _67 = vec4(_65, _66);
-    imageStore(target, _62, _67);
+    vec3 _34 = sunColour;
+    vec3 _35 = toCamera;
+    vec3 _36 = toSun;
+    float _37 = Scattered(_35, _36);
+    vec3 _38 = vec3(_37);
+    vec3 _39 = (_34 * _38);
+    vec3 _40 = world;
+    vec3 _41 = positionVS;
+    float _42 = SunVisibility(_40, _41);
+    vec3 _43 = vec3(_42);
+    vec3 _44 = (_39 * _43);
+    direct = _44;
+    vec3 _45 = scattering;
+    vec3 _46 = direct;
+    vec3 _47 = world;
+    vec3 _48 = positionVS;
+    vec3 _49 = toCamera;
+    vec3 _50 = Punctual(_47, _48, _49);
+    vec3 _51 = (_46 + _50);
+    vec3 _52 = ambientColour;
+    vec3 _53 = (_51 + _52);
+    vec3 _54 = (_45 * _53);
+    inscatter = _54;
+    int _56 = x;
+    int _57 = y;
+    int _58 = z;
+    ivec3 _59 = ivec3(_56, _57, _58);
+    vec3 _60 = world;
+    vec3 _61 = inscatter;
+    vec3 _62 = Reprojected(_60, _61);
+    float _63 = extinction;
+    vec4 _64 = vec4(_62, _63);
+    imageStore(target, _59, _64);
+}
+
+float Scattered(vec3 toCamera, vec3 toLight) {
+    vec3 _0 = toCamera;
+    vec3 _1 = -_0;
+    vec3 _2 = toLight;
+    float _3 = dot(_1, _2);
+    float _4 = phaseG;
+    float _5 = Phase(_3, _4);
+    return _5;
 }
 
 vec3 Reprojected(vec3 world, vec3 inscatter) {
@@ -70440,9 +70446,9 @@ vec3 Punctual(vec3 world, vec3 positionVS, vec3 toCamera) {
         if (_loop3_first) {
             _loop3_first = false;
         } else {
-            int _52 = i;
-            int _54 = (_52 + 1);
-            i = _54;
+            int _50 = i;
+            int _52 = (_50 + 1);
+            i = _52;
         }
         int _22 = i;
         int _23 = i_limit;
@@ -70476,17 +70482,15 @@ vec3 Punctual(vec3 world, vec3 positionVS, vec3 toCamera) {
             vec3 _43 = sample_.radiance;
             vec3 _44 = toCamera;
             vec3 _45 = sample_.l;
-            float _46 = dot(_44, _45);
-            float _47 = phaseG;
-            float _48 = Phase(_46, _47);
-            vec3 _49 = vec3(_48);
-            vec3 _50 = (_43 * _49);
-            vec3 _51 = (_42 + _50);
-            total = _51;
+            float _46 = Scattered(_44, _45);
+            vec3 _47 = vec3(_46);
+            vec3 _48 = (_43 * _47);
+            vec3 _49 = (_42 + _48);
+            total = _49;
         }
     }
-    vec3 _55 = total;
-    return _55;
+    vec3 _53 = total;
+    return _53;
 }
 
 float SunVisibility(vec3 world, vec3 positionVS) {
