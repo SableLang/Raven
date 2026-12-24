@@ -33,13 +33,12 @@ shader Bloom {
 
     /// Whether the first downsample Karis-averages its taps, which stops highlight flicker.
     ///
-    /// The weight belongs to that pass and to no other. It makes the 13 taps a *weighted* average —
+    /// The weight belongs to the first two passes. It makes the 13 taps a *weighted* average —
     /// `1 / (1 + luma)` per tap, before summing — so a highlight sitting in one texel is pulled
     /// towards its neighbours instead of dragging the whole kernel up with it, and stops flickering as
-    /// it crosses a texel boundary. That is why it is not in `Prefilter()`, which takes one tap: on a
-    /// single sample the weight is not an average at all, only a darkening. And it is not further down
-    /// the chain because every level below the first has already been averaged, so applying it again
-    /// buys no stability and costs brightness.
+    /// it crosses a texel boundary. `Prefilter()` weighs its four texels in the same way, as its image is
+    /// a level of the result too, and the sharpest. It is not further down the chain because every level
+    /// there has already been averaged, so applying it again buys no stability and costs brightness.
     [Permutation] val KarisAverage: bool = true
 
     var source: Texture2D
@@ -92,8 +91,24 @@ shader Bloom {
     ///
     /// A hard threshold makes bloom pop in and out as a highlight's luminance crosses it, which is
     /// obvious in motion. The knee is what turns that into a fade.
+    ///
+    /// The target is half as large as the source, so a pixel of it lies on the corner of four texels. They
+    /// are read one by one, `texelSize` being the source's: a single tap would be their plain average.
     func Prefilter(): float3 {
-        val color = source.Sample(sourceSampler, uv).rgb
+        val d = texelSize * 0.5f
+        val total = Kept(-d.x, -d.y) + Kept(d.x, -d.y) + Kept(-d.x, d.y) + Kept(d.x, d.y)
+        return total.rgb / total.w
+    }
+
+    /// What is kept of one texel, times its weight in the average, which is in `w`.
+    func Kept(offsetX: float, offsetY: float): float4 {
+        val color = Bright(Texel(offsetX, offsetY))
+        val weight = KarisAverage ? Fullscreen.KarisWeight(color) : 1f
+        return float4(color * weight, weight)
+    }
+
+    /// What is above the threshold in a colour.
+    func Bright(color: float3): float3 {
         val luma = Fullscreen.Luminance(color)
 
         val soft = clamp(luma - threshold + knee, 0f, 2f * knee)

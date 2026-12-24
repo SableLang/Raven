@@ -35924,6 +35924,8 @@ float KarisWeight(vec3 color);
 float Luminance1(vec3 color);
 vec4 Fragment();
 vec3 Prefilter();
+vec4 Kept(float offsetX, float offsetY);
+vec3 Bright(vec3 color);
 vec3 Downsample();
 vec3 Upsample();
 vec3 Texel(float offsetX, float offsetY);
@@ -35969,47 +35971,105 @@ vec4 Fragment() {
 }
 
 vec3 Prefilter() {
+    vec2 d;
+    vec4 total;
+
+    vec2 _0 = texelSize;
+    vec2 _2 = vec2(0.5);
+    vec2 _3 = (_0 * _2);
+    d = _3;
+    float _4 = d.x;
+    float _5 = -_4;
+    float _6 = d.y;
+    float _7 = -_6;
+    vec4 _8 = Kept(_5, _7);
+    float _9 = d.x;
+    float _10 = d.y;
+    float _11 = -_10;
+    vec4 _12 = Kept(_9, _11);
+    vec4 _13 = (_8 + _12);
+    float _14 = d.x;
+    float _15 = -_14;
+    float _16 = d.y;
+    vec4 _17 = Kept(_15, _16);
+    vec4 _18 = (_13 + _17);
+    float _19 = d.x;
+    float _20 = d.y;
+    vec4 _21 = Kept(_19, _20);
+    vec4 _22 = (_18 + _21);
+    total = _22;
+    vec3 _23 = total.xyz;
+    float _24 = total.w;
+    vec3 _25 = vec3(_24);
+    vec3 _26 = (_23 / _25);
+    return _26;
+}
+
+vec4 Kept(float offsetX, float offsetY) {
     vec3 color;
+    float weight;
+    float cond;
+
+    float _0 = offsetX;
+    float _1 = offsetY;
+    vec3 _2 = Texel(_0, _1);
+    vec3 _3 = Bright(_2);
+    color = _3;
+    if (true) {
+        vec3 _5 = color;
+        float _6 = KarisWeight(_5);
+        cond = _6;
+    } else {
+        cond = 1.0;
+    }
+    float _8 = cond;
+    weight = _8;
+    vec3 _9 = color;
+    float _10 = weight;
+    vec3 _11 = vec3(_10);
+    vec3 _12 = (_9 * _11);
+    float _13 = weight;
+    vec4 _14 = vec4(_12, _13);
+    return _14;
+}
+
+vec3 Bright(vec3 color) {
     float luma;
     float soft;
     float contribution;
 
-    vec2 _3 = in_uv;
-    vec4 _4 = texture(sampler2D(source, sourceSampler), _3);
-    vec3 _0 = _4.xyz;
-    color = _0;
-    vec3 _5 = color;
-    float _6 = Luminance1(_5);
-    luma = _6;
-    float _7 = luma;
-    float _8 = threshold;
-    float _9 = (_7 - _8);
-    float _10 = knee;
-    float _11 = (_9 + _10);
-    float _14 = knee;
-    float _15 = (2.0 * _14);
-    float _16 = clamp(_11, 0.0, _15);
-    soft = _16;
-    float _17 = soft;
-    float _18 = soft;
-    float _19 = (_17 * _18);
-    float _21 = knee;
-    float _22 = (4.0 * _21);
-    float _24 = max(_22, 0.0001);
-    float _25 = (_19 / _24);
-    float _26 = luma;
-    float _27 = threshold;
-    float _28 = (_26 - _27);
-    float _29 = max(_25, _28);
-    contribution = _29;
-    vec3 _30 = color;
-    float _31 = contribution;
-    float _32 = luma;
-    float _34 = max(_32, 0.0001);
-    float _35 = (_31 / _34);
-    vec3 _36 = vec3(_35);
-    vec3 _37 = (_30 * _36);
-    return _37;
+    vec3 _0 = color;
+    float _1 = Luminance1(_0);
+    luma = _1;
+    float _2 = luma;
+    float _3 = threshold;
+    float _4 = (_2 - _3);
+    float _5 = knee;
+    float _6 = (_4 + _5);
+    float _9 = knee;
+    float _10 = (2.0 * _9);
+    float _11 = clamp(_6, 0.0, _10);
+    soft = _11;
+    float _12 = soft;
+    float _13 = soft;
+    float _14 = (_12 * _13);
+    float _16 = knee;
+    float _17 = (4.0 * _16);
+    float _19 = max(_17, 0.0001);
+    float _20 = (_14 / _19);
+    float _21 = luma;
+    float _22 = threshold;
+    float _23 = (_21 - _22);
+    float _24 = max(_20, _23);
+    contribution = _24;
+    vec3 _25 = color;
+    float _26 = contribution;
+    float _27 = luma;
+    float _29 = max(_27, 0.0001);
+    float _30 = (_26 / _29);
+    vec3 _31 = vec3(_30);
+    vec3 _32 = (_25 * _31);
+    return _32;
 }
 
 vec3 Downsample() {
