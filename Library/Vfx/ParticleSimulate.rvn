@@ -61,8 +61,7 @@ struct ParticleSimulate {
     static func Accelerate(p: Particle, forces: ParticleForces): float3 {
         var acceleration = forces.gravity
 
-        // Turbulence from position rather than from a noise texture: no binding, and it is exactly
-        // reproducible on the CPU, which the bit-for-bit comparison needs.
+        // Turbulence from the position rather than from a noise texture: there is nothing to bind.
         if (forces.turbulence > 0f) {
             acceleration += Turbulence(p.position * forces.turbulenceScale) * forces.turbulence
         }
@@ -83,20 +82,39 @@ struct ParticleSimulate {
         return acceleration
     }
 
-    /// Curl-free turbulence from three offset noise samples.
+    /// A push of -1..1 along each axis: three fields of value noise.
     ///
-    /// Not true curl noise, which needs the noise's gradient: this is three independent value-noise
-    /// fields, which is visibly less swirly and a third of the cost. Good enough for particles, where
-    /// the eye tracks the motion rather than the field.
+    /// It changes smoothly from place to place, so a path is the same path in long steps and in short ones.
+    /// ⚠ Not curl noise, which would need the gradient of the noise and keep particles from gathering: this
+    /// one does gather them a little. The eye follows the motion and not the density.
     static func Turbulence(position: float3): float3 {
-        val x = uint(int(position.x * 64f))
-        val y = uint(int(position.y * 64f))
-        val z = uint(int(position.z * 64f))
+        return float3(Noise(position, 0u), Noise(position, 1u), Noise(position, 2u))
+    }
 
-        val a = Random.Signed(Random.Hash3(x, y, z))
-        val b = Random.Signed(Random.Hash3(y, z, x))
-        val c = Random.Signed(Random.Hash3(z, x, y))
-        return float3(a, b, c)
+    /// Value noise, -1..1: a random number at each whole place, and a smooth way between them. Each
+    /// `channel` is a field of its own.
+    static func Noise(position: float3, channel: uint): float {
+        val cell = floor(position)
+        val local = position - cell
+        val weights = local * local * (3f - 2f * local)
+        val corner = int3(int(cell.x), int(cell.y), int(cell.z))
+
+        val near = lerp(
+            lerp(Lattice(corner, channel), Lattice(corner + int3(1, 0, 0), channel), weights.x),
+            lerp(Lattice(corner + int3(0, 1, 0), channel), Lattice(corner + int3(1, 1, 0), channel), weights.x),
+            weights.y
+        )
+        val far = lerp(
+            lerp(Lattice(corner + int3(0, 0, 1), channel), Lattice(corner + int3(1, 0, 1), channel), weights.x),
+            lerp(Lattice(corner + int3(0, 1, 1), channel), Lattice(corner + int3(1, 1, 1), channel), weights.x),
+            weights.y
+        )
+
+        return lerp(near, far, weights.z)
+    }
+
+    static func Lattice(at: int3, channel: uint): float {
+        return Random.Signed(Random.Combine(Random.Hash3(uint(at.x), uint(at.y), uint(at.z)), channel))
     }
 
     // --- Lifetime curves --------------------------------------------------
@@ -155,6 +173,8 @@ struct ParticleForces {
     var drag: float
 
     var turbulence: float
+
+    /// How many cells of the noise a unit of the world has. Eddies are about a cell across.
     var turbulenceScale: float
 
     var attractorPosition: float3
