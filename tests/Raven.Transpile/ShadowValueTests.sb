@@ -57,7 +57,8 @@ fn lamplit(_ members: String, kind: String, count: Int) throws -> F32[] {
     let shader = "shader S : PunctualShadowAtlas {\n    var results: RWBuffer<float>\n\n    [ComputeShader(1)]\n    func Main([Semantic(\"SV_DispatchThreadID\")] id: uint3) {\n        var light: PunctualLight\n        light.position = Lamp()\n        light.kind = LightKind.\(kind)\n        light.shadowIndex = 0f\n        val at = At(int(id.x))\n        results[int(id.x)] = Visibility(light, at, float3(0f, 1f, 0f), normalize(Lamp() - at).y)\n    }\n}\n"
     return try ran(["Core", "Geometry", "Shading", "PunctualShadows"], shader, results: count, threads: count, stubs: [
         ("    /// How much of the light reaches the surface.\n", "\(members)\n\n    /// How much of the light reaches the surface.\n"),
-        ("val tile = tiles[index]", "val tile = PunctualShadowTile(Tile(index), float2(1f), float2(0f))"),
+        ("tiles[index]", "PunctualShadowTile(Tile(index), float2(1f), float2(0f))"),
+        ("tiles[near]", "PunctualShadowTile(Tile(near), float2(1f), float2(0f))"),
         ("tiles.Length", "6"),
         ("[PerFrame] var constantBias", "const val constantBias"),
         ("[PerFrame] var slopeBias", "const val slopeBias"),
@@ -99,4 +100,26 @@ fn aCasterNearTheFloorShadowsIt(_ height: F32, _ expected: F32) throws {
     for lit in found {
         expect((lit - expected).abs() < 0.001, "\(found)")
     }
+}
+
+/// #485: where the faces -Y and +X of a lamp 2 m over a floor meet, all of the
+/// floor behind a caster is in shadow.
+@test
+fn noLightGetsThroughBetweenTwoFaces() throws {
+    let found = try lamplit("""
+        func Lamp(): float3 => float3(0f, 2f, 0f)
+
+        func At(i: int): float3 => float3(1.96f + float(i) * 0.001f, 0f, 0.3f)
+
+        func Tile(index: int): mat4 {
+            if (index == 0) {
+                return mat4(float4(0f, 0f, 0f, 1f), float4(0f, 1f, 0f, 0f), float4(1f, 0f, 0f, 0f), float4(0f, -2f, 0.05f, 0f))
+            }
+
+            return mat4(float4(1f, 0f, 0f, 0f), float4(0f, 0f, 0f, -1f), float4(0f, 1f, 0f, 0f), float4(0f, 0f, 0.05f, 2f))
+        }
+
+        func Seen(uv: float2, depth: float): float => 0f
+    """, kind: "Point", count: 80)
+    assertEqual(found, F32[](repeating: 0, count: 80))
 }
