@@ -342,6 +342,9 @@ shader AmbientCombine {
         val n = Math.SafeNormalize(surface.xyz)
 
         val material = albedo.Sample(pointSampler, uv)
+
+        // ⚠ Each plane that may be missing is read only where it is there. Its stand-in may hold an infinity,
+        // as the direct light does, and that times a switch of nought is no number.
         var field = float2(1f, 1f)
         var contactPlane = float4(1f, 1f, 1f, 1f)
 
@@ -351,11 +354,21 @@ shader AmbientCombine {
             val deviceDepth = depthBuffer.Sample(pointSampler, uv).r
             val world = Transform.UvDepthToWorld(inverseViewProjection, uv, deviceDepth)
 
-            field = Upsample(occlusion, occlusionTexel, world, n).rg
-            contactPlane = Upsample(contactOcclusion, contactTexel, world, n)
+            if (useOcclusion > 0f) {
+                field = Upsample(occlusion, occlusionTexel, world, n).rg
+            }
+
+            if (useContactOcclusion > 0f || useBentNormal > 0f) {
+                contactPlane = Upsample(contactOcclusion, contactTexel, world, n)
+            }
         } else {
-            field = occlusion.Sample(linearSampler, uv).rg
-            contactPlane = contactOcclusion.Sample(linearSampler, uv)
+            if (useOcclusion > 0f) {
+                field = occlusion.SampleLevel(linearSampler, uv, 0f).rg
+            }
+
+            if (useContactOcclusion > 0f || useBentNormal > 0f) {
+                contactPlane = contactOcclusion.SampleLevel(linearSampler, uv, 0f)
+            }
         }
 
         // Which channel the contact term is in, which the layout decides — `r` for a plain occlusion
@@ -401,7 +414,11 @@ shader AmbientCombine {
         // A lerp rather than a sum, and `useIrradiance` is only ever 0 or 1: a screen plane's
         // irradiance already contains what the sky sends — the gather's rays hit it and the field's
         // did — so adding this to it would count the sky twice. It is a fallback, not a term.
-        val incoming = lerp(sky, irradiance.Sample(linearSampler, uv).rgb, useIrradiance)
+        var incoming = sky
+
+        if (useIrradiance > 0f) {
+            incoming = lerp(sky, irradiance.SampleLevel(linearSampler, uv, 0f).rgb, useIrradiance)
+        }
 
         // The material's own occlusion rides in the albedo plane's alpha, so it multiplies here
         // exactly as `Ibl.Diffuse` multiplied it before the split — and the two screen terms
@@ -423,11 +440,16 @@ shader AmbientCombine {
         // arithmetic is a sum. A miss — alpha zero — is then genuinely nothing, which is honest:
         // `ReflectionTrace` writes 1 at every pixel that has a surface, so the only misses are the
         // pixels this function already returned early for.
-        val mirror = reflections.Sample(linearSampler, uv)
-        val f0 = lerp(float3(0.04f, 0.04f, 0.04f), specular.Sample(pointSampler, uv).rgb, useSpecular)
-        val reflectance = Reflectance(f0, n, surface.a)
+        if (useReflections > 0f) {
+            val mirror = reflections.SampleLevel(linearSampler, uv, 0f)
+            var f0 = float3(0.04f, 0.04f, 0.04f)
 
-        color += Mirrored(mirror, reflectance, material.a) * useReflections
+            if (useSpecular > 0f) {
+                f0 = lerp(f0, specular.SampleLevel(pointSampler, uv, 0f).rgb, useSpecular)
+            }
+
+            color += Mirrored(mirror, Reflectance(f0, n, surface.a), material.a) * useReflections
+        }
 
         return float4(color, lit.a)
     }
