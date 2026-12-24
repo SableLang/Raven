@@ -58,6 +58,13 @@ struct TangentFrame {
     vec3 normal;
 };
 
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
+};
+
 struct BoneMatrix {
     mat4 matrix;
 };
@@ -1427,6 +1434,13 @@ struct TangentFrame {
     vec3 normal;
 };
 
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
+};
+
 struct BoneMatrix {
     mat4 matrix;
 };
@@ -2676,6 +2690,13 @@ struct TangentFrame {
     vec3 normal;
 };
 
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
+};
+
 struct BoneMatrix {
     mat4 matrix;
 };
@@ -3695,6 +3716,13 @@ struct TangentFrame {
     vec3 tangent;
     vec3 bitangent;
     vec3 normal;
+};
+
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
 };
 
 struct BoneMatrix {
@@ -4968,6 +4996,13 @@ struct TangentFrame {
     vec3 normal;
 };
 
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
+};
+
 struct BoneMatrix {
     mat4 matrix;
 };
@@ -5679,6 +5714,13 @@ struct TangentFrame {
     vec3 tangent;
     vec3 bitangent;
     vec3 normal;
+};
+
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
 };
 
 struct BoneMatrix {
@@ -7445,6 +7487,13 @@ struct TangentFrame {
     vec3 normal;
 };
 
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
+};
+
 struct BoneMatrix {
     mat4 matrix;
 };
@@ -8676,6 +8725,13 @@ struct TangentFrame {
     vec3 normal;
 };
 
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
+};
+
 struct BoneMatrix {
     mat4 matrix;
 };
@@ -9395,6 +9451,13 @@ struct TangentFrame {
     vec3 tangent;
     vec3 bitangent;
     vec3 normal;
+};
+
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
 };
 
 struct BoneMatrix {
@@ -10894,6 +10957,13 @@ struct TangentFrame {
     vec3 normal;
 };
 
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
+};
+
 struct BoneMatrix {
     mat4 matrix;
 };
@@ -11586,6 +11656,13 @@ struct TangentFrame {
     vec3 normal;
 };
 
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
+};
+
 struct BoneMatrix {
     mat4 matrix;
 };
@@ -12258,6 +12335,13 @@ struct TangentFrame {
     vec3 tangent;
     vec3 bitangent;
     vec3 normal;
+};
+
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
 };
 
 struct BoneMatrix {
@@ -13000,6 +13084,13 @@ struct TangentFrame {
     vec3 tangent;
     vec3 bitangent;
     vec3 normal;
+};
+
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
 };
 
 struct BoneMatrix {
@@ -13835,6 +13926,13 @@ struct TangentFrame {
     vec3 tangent;
     vec3 bitangent;
     vec3 normal;
+};
+
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
 };
 
 struct BoneMatrix {
@@ -16597,6 +16695,13 @@ struct TangentFrame {
     vec3 normal;
 };
 
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
+};
+
 struct BoneMatrix {
     mat4 matrix;
 };
@@ -17373,6 +17478,13 @@ struct TangentFrame {
     vec3 tangent;
     vec3 bitangent;
     vec3 normal;
+};
+
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
 };
 
 struct BoneMatrix {
@@ -18384,6 +18496,13 @@ struct TangentFrame {
     vec3 normal;
 };
 
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
+};
+
 struct BoneMatrix {
     mat4 matrix;
 };
@@ -19143,6 +19262,13 @@ struct TangentFrame {
     vec3 tangent;
     vec3 bitangent;
     vec3 normal;
+};
+
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
 };
 
 struct BoneMatrix {
@@ -19971,6 +20097,13 @@ struct TangentFrame {
     vec3 normal;
 };
 
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
+};
+
 struct BoneMatrix {
     mat4 matrix;
 };
@@ -20702,6 +20835,13 @@ struct TangentFrame {
     vec3 normal;
 };
 
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
+};
+
 struct BoneMatrix {
     mat4 matrix;
 };
@@ -21417,6 +21557,13 @@ struct TangentFrame {
     vec3 tangent;
     vec3 bitangent;
     vec3 normal;
+};
+
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
 };
 
 struct BoneMatrix {
@@ -22180,6 +22327,13 @@ struct TangentFrame {
     vec3 normal;
 };
 
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
+};
+
 struct BoneMatrix {
     mat4 matrix;
 };
@@ -22861,6 +23015,13 @@ struct TangentFrame {
     vec3 tangent;
     vec3 bitangent;
     vec3 normal;
+};
+
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
 };
 
 struct BoneMatrix {
@@ -23550,6 +23711,13 @@ struct TangentFrame {
     vec3 tangent;
     vec3 bitangent;
     vec3 normal;
+};
+
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
 };
 
 struct BoneMatrix {
@@ -24324,6 +24492,13 @@ struct TangentFrame {
     vec3 normal;
 };
 
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
+};
+
 struct BoneMatrix {
     mat4 matrix;
 };
@@ -25004,6 +25179,13 @@ struct TangentFrame {
     vec3 tangent;
     vec3 bitangent;
     vec3 normal;
+};
+
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
 };
 
 struct BoneMatrix {
@@ -26153,6 +26335,13 @@ struct TangentFrame {
     vec3 tangent;
     vec3 bitangent;
     vec3 normal;
+};
+
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
 };
 
 struct BoneMatrix {
@@ -30273,6 +30462,13 @@ struct TangentFrame {
     vec3 normal;
 };
 
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
+};
+
 struct BoneMatrix {
     mat4 matrix;
 };
@@ -31189,6 +31385,13 @@ struct TangentFrame {
     vec3 normal;
 };
 
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
+};
+
 struct BoneMatrix {
     mat4 matrix;
 };
@@ -31939,6 +32142,13 @@ struct TangentFrame {
     vec3 tangent;
     vec3 bitangent;
     vec3 normal;
+};
+
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
 };
 
 struct BoneMatrix {
@@ -33304,6 +33514,13 @@ struct TangentFrame {
     vec3 normal;
 };
 
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
+};
+
 struct BoneMatrix {
     mat4 matrix;
 };
@@ -34517,6 +34734,13 @@ struct TangentFrame {
     vec3 normal;
 };
 
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
+};
+
 struct BoneMatrix {
     mat4 matrix;
 };
@@ -35247,6 +35471,13 @@ struct TangentFrame {
     vec3 tangent;
     vec3 bitangent;
     vec3 normal;
+};
+
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
 };
 
 struct BoneMatrix {
@@ -36258,6 +36489,13 @@ struct TangentFrame {
     vec3 normal;
 };
 
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
+};
+
 struct BoneMatrix {
     mat4 matrix;
 };
@@ -36993,6 +37231,13 @@ struct TangentFrame {
     vec3 tangent;
     vec3 bitangent;
     vec3 normal;
+};
+
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
 };
 
 struct BoneMatrix {
@@ -37907,6 +38152,13 @@ struct TangentFrame {
     vec3 normal;
 };
 
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
+};
+
 struct BoneMatrix {
     mat4 matrix;
 };
@@ -38650,6 +38902,13 @@ struct TangentFrame {
     vec3 tangent;
     vec3 bitangent;
     vec3 normal;
+};
+
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
 };
 
 struct BoneMatrix {
@@ -39828,6 +40087,13 @@ struct TangentFrame {
     vec3 normal;
 };
 
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
+};
+
 struct BoneMatrix {
     mat4 matrix;
 };
@@ -40570,6 +40836,13 @@ struct TangentFrame {
     vec3 tangent;
     vec3 bitangent;
     vec3 normal;
+};
+
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
 };
 
 struct BoneMatrix {
@@ -41481,6 +41754,13 @@ struct TangentFrame {
     vec3 normal;
 };
 
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
+};
+
 struct BoneMatrix {
     mat4 matrix;
 };
@@ -42209,6 +42489,13 @@ struct TangentFrame {
     vec3 tangent;
     vec3 bitangent;
     vec3 normal;
+};
+
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
 };
 
 struct BoneMatrix {
@@ -43096,6 +43383,13 @@ struct TangentFrame {
     vec3 normal;
 };
 
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
+};
+
 struct BoneMatrix {
     mat4 matrix;
 };
@@ -43835,6 +44129,13 @@ struct TangentFrame {
     vec3 tangent;
     vec3 bitangent;
     vec3 normal;
+};
+
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
 };
 
 struct BoneMatrix {
@@ -44988,6 +45289,13 @@ struct TangentFrame {
     vec3 normal;
 };
 
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
+};
+
 struct BoneMatrix {
     mat4 matrix;
 };
@@ -45725,6 +46033,13 @@ struct TangentFrame {
     vec3 tangent;
     vec3 bitangent;
     vec3 normal;
+};
+
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
 };
 
 struct BoneMatrix {
@@ -46669,6 +46984,13 @@ struct TangentFrame {
     vec3 normal;
 };
 
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
+};
+
 struct BoneMatrix {
     mat4 matrix;
 };
@@ -47402,6 +47724,13 @@ struct TangentFrame {
     vec3 tangent;
     vec3 bitangent;
     vec3 normal;
+};
+
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
 };
 
 struct BoneMatrix {
@@ -48266,6 +48595,13 @@ struct TangentFrame {
     vec3 normal;
 };
 
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
+};
+
 struct BoneMatrix {
     mat4 matrix;
 };
@@ -49002,6 +49338,13 @@ struct TangentFrame {
     vec3 tangent;
     vec3 bitangent;
     vec3 normal;
+};
+
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
 };
 
 struct BoneMatrix {
@@ -49957,6 +50300,13 @@ struct TangentFrame {
     vec3 normal;
 };
 
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
+};
+
 struct BoneMatrix {
     mat4 matrix;
 };
@@ -50687,6 +51037,13 @@ struct TangentFrame {
     vec3 tangent;
     vec3 bitangent;
     vec3 normal;
+};
+
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
 };
 
 struct BoneMatrix {
@@ -51617,6 +51974,13 @@ struct TangentFrame {
     vec3 normal;
 };
 
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
+};
+
 struct BoneMatrix {
     mat4 matrix;
 };
@@ -52351,6 +52715,13 @@ struct TangentFrame {
     vec3 tangent;
     vec3 bitangent;
     vec3 normal;
+};
+
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
 };
 
 struct BoneMatrix {
@@ -53248,6 +53619,13 @@ struct TangentFrame {
     vec3 normal;
 };
 
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
+};
+
 struct BoneMatrix {
     mat4 matrix;
 };
@@ -53987,6 +54365,13 @@ struct TangentFrame {
     vec3 tangent;
     vec3 bitangent;
     vec3 normal;
+};
+
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
 };
 
 struct BoneMatrix {
@@ -55161,6 +55546,13 @@ struct TangentFrame {
     vec3 normal;
 };
 
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
+};
+
 struct BoneMatrix {
     mat4 matrix;
 };
@@ -55887,6 +56279,13 @@ struct TangentFrame {
     vec3 tangent;
     vec3 bitangent;
     vec3 normal;
+};
+
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
 };
 
 struct BoneMatrix {
@@ -56675,6 +57074,13 @@ struct TangentFrame {
     vec3 normal;
 };
 
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
+};
+
 struct BoneMatrix {
     mat4 matrix;
 };
@@ -57403,6 +57809,13 @@ struct TangentFrame {
     vec3 tangent;
     vec3 bitangent;
     vec3 normal;
+};
+
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
 };
 
 struct BoneMatrix {
@@ -58177,6 +58590,13 @@ struct TangentFrame {
     vec3 normal;
 };
 
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
+};
+
 struct BoneMatrix {
     mat4 matrix;
 };
@@ -58911,6 +59331,13 @@ struct TangentFrame {
     vec3 tangent;
     vec3 bitangent;
     vec3 normal;
+};
+
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
 };
 
 struct BoneMatrix {
@@ -60220,6 +60647,13 @@ struct TangentFrame {
     vec3 normal;
 };
 
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
+};
+
 struct BoneMatrix {
     mat4 matrix;
 };
@@ -60954,6 +61388,13 @@ struct TangentFrame {
     vec3 tangent;
     vec3 bitangent;
     vec3 normal;
+};
+
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
 };
 
 struct BoneMatrix {
@@ -62185,6 +62626,13 @@ struct TangentFrame {
     vec3 normal;
 };
 
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
+};
+
 struct BoneMatrix {
     mat4 matrix;
 };
@@ -62916,6 +63364,13 @@ struct TangentFrame {
     vec3 tangent;
     vec3 bitangent;
     vec3 normal;
+};
+
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
 };
 
 struct BoneMatrix {
@@ -63845,6 +64300,13 @@ struct TangentFrame {
     vec3 normal;
 };
 
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
+};
+
 struct BoneMatrix {
     mat4 matrix;
 };
@@ -64621,6 +65083,13 @@ struct TangentFrame {
     vec3 tangent;
     vec3 bitangent;
     vec3 normal;
+};
+
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
 };
 
 struct BoneMatrix {
@@ -65847,6 +66316,13 @@ struct TangentFrame {
     vec3 normal;
 };
 
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
+};
+
 struct BoneMatrix {
     mat4 matrix;
 };
@@ -66588,6 +67064,13 @@ struct TangentFrame {
     vec3 tangent;
     vec3 bitangent;
     vec3 normal;
+};
+
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
 };
 
 struct BoneMatrix {
@@ -67544,6 +68027,13 @@ struct TangentFrame {
     vec3 normal;
 };
 
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
+};
+
 struct BoneMatrix {
     mat4 matrix;
 };
@@ -68399,6 +68889,13 @@ struct TangentFrame {
     vec3 tangent;
     vec3 bitangent;
     vec3 normal;
+};
+
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
 };
 
 struct BoneMatrix {
@@ -70789,6 +71286,13 @@ struct TangentFrame {
     vec3 tangent;
     vec3 bitangent;
     vec3 normal;
+};
+
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
 };
 
 struct BoneMatrix {
@@ -73840,6 +74344,13 @@ struct TangentFrame {
     vec3 normal;
 };
 
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
+};
+
 struct BoneMatrix {
     mat4 matrix;
 };
@@ -74833,6 +75344,13 @@ struct TangentFrame {
     vec3 normal;
 };
 
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
+};
+
 struct BoneMatrix {
     mat4 matrix;
 };
@@ -75751,6 +76269,13 @@ struct TangentFrame {
     vec3 tangent;
     vec3 bitangent;
     vec3 normal;
+};
+
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
 };
 
 struct BoneMatrix {
@@ -76757,6 +77282,13 @@ struct TangentFrame {
     vec3 tangent;
     vec3 bitangent;
     vec3 normal;
+};
+
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
 };
 
 struct BoneMatrix {
@@ -79740,6 +80272,13 @@ struct TangentFrame {
     vec3 normal;
 };
 
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
+};
+
 struct BoneMatrix {
     mat4 matrix;
 };
@@ -81607,6 +82146,13 @@ struct TangentFrame {
     vec3 normal;
 };
 
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
+};
+
 struct BoneMatrix {
     mat4 matrix;
 };
@@ -82872,6 +83418,13 @@ struct TangentFrame {
     vec3 normal;
 };
 
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
+};
+
 struct BoneMatrix {
     mat4 matrix;
 };
@@ -83554,6 +84107,13 @@ struct TangentFrame {
     vec3 tangent;
     vec3 bitangent;
     vec3 normal;
+};
+
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
 };
 
 struct BoneMatrix {
@@ -84265,6 +84825,13 @@ struct TangentFrame {
     vec3 tangent;
     vec3 bitangent;
     vec3 normal;
+};
+
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
 };
 
 struct BoneMatrix {
@@ -85058,6 +85625,13 @@ struct TangentFrame {
     vec3 normal;
 };
 
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
+};
+
 struct BoneMatrix {
     mat4 matrix;
 };
@@ -85843,6 +86417,13 @@ struct TangentFrame {
     vec3 tangent;
     vec3 bitangent;
     vec3 normal;
+};
+
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
 };
 
 struct BoneMatrix {
@@ -86650,6 +87231,13 @@ struct TangentFrame {
     vec3 normal;
 };
 
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
+};
+
 struct BoneMatrix {
     mat4 matrix;
 };
@@ -87414,6 +88002,13 @@ struct TangentFrame {
     vec3 tangent;
     vec3 bitangent;
     vec3 normal;
+};
+
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
 };
 
 struct BoneMatrix {
@@ -88217,6 +88812,13 @@ struct TangentFrame {
     vec3 tangent;
     vec3 bitangent;
     vec3 normal;
+};
+
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
 };
 
 struct BoneMatrix {
@@ -89683,6 +90285,13 @@ struct TangentFrame {
     vec3 normal;
 };
 
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
+};
+
 struct BoneMatrix {
     mat4 matrix;
 };
@@ -91029,6 +91638,13 @@ struct TangentFrame {
     vec3 normal;
 };
 
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
+};
+
 struct BoneMatrix {
     mat4 matrix;
 };
@@ -91907,6 +92523,13 @@ struct TangentFrame {
     vec3 normal;
 };
 
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
+};
+
 struct BoneMatrix {
     mat4 matrix;
 };
@@ -92692,6 +93315,13 @@ struct TangentFrame {
     vec3 tangent;
     vec3 bitangent;
     vec3 normal;
+};
+
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
 };
 
 struct BoneMatrix {
@@ -93614,6 +94244,13 @@ struct TangentFrame {
     vec3 normal;
 };
 
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
+};
+
 struct BoneMatrix {
     mat4 matrix;
 };
@@ -94375,6 +95012,13 @@ struct TangentFrame {
     vec3 tangent;
     vec3 bitangent;
     vec3 normal;
+};
+
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
 };
 
 struct BoneMatrix {
@@ -95280,6 +95924,13 @@ struct TangentFrame {
     vec3 tangent;
     vec3 bitangent;
     vec3 normal;
+};
+
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
 };
 
 struct BoneMatrix {
@@ -96748,6 +97399,13 @@ struct TangentFrame {
     vec3 normal;
 };
 
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
+};
+
 struct BoneMatrix {
     mat4 matrix;
 };
@@ -98194,6 +98852,13 @@ struct TangentFrame {
     vec3 normal;
 };
 
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
+};
+
 struct BoneMatrix {
     mat4 matrix;
 };
@@ -98983,6 +99648,13 @@ struct TangentFrame {
     vec3 tangent;
     vec3 bitangent;
     vec3 normal;
+};
+
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
 };
 
 struct BoneMatrix {
@@ -99949,6 +100621,13 @@ struct TangentFrame {
     vec3 normal;
 };
 
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
+};
+
 struct BoneMatrix {
     mat4 matrix;
 };
@@ -100637,6 +101316,13 @@ struct TangentFrame {
     vec3 normal;
 };
 
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
+};
+
 struct BoneMatrix {
     mat4 matrix;
 };
@@ -101321,6 +102007,13 @@ struct TangentFrame {
     vec3 tangent;
     vec3 bitangent;
     vec3 normal;
+};
+
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
 };
 
 struct BoneMatrix {
@@ -102193,6 +102886,13 @@ struct TangentFrame {
     vec3 tangent;
     vec3 bitangent;
     vec3 normal;
+};
+
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
 };
 
 struct BoneMatrix {
@@ -103110,6 +103810,13 @@ struct TangentFrame {
     vec3 tangent;
     vec3 bitangent;
     vec3 normal;
+};
+
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
 };
 
 struct BoneMatrix {
@@ -104108,6 +104815,13 @@ struct TangentFrame {
     vec3 normal;
 };
 
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
+};
+
 struct BoneMatrix {
     mat4 matrix;
 };
@@ -105024,6 +105738,13 @@ struct TangentFrame {
     vec3 normal;
 };
 
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
+};
+
 struct BoneMatrix {
     mat4 matrix;
 };
@@ -105768,6 +106489,13 @@ struct TangentFrame {
     vec3 tangent;
     vec3 bitangent;
     vec3 normal;
+};
+
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
 };
 
 struct BoneMatrix {
@@ -106700,6 +107428,13 @@ struct TangentFrame {
     vec3 normal;
 };
 
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
+};
+
 struct BoneMatrix {
     mat4 matrix;
 };
@@ -107478,6 +108213,13 @@ struct TangentFrame {
     vec3 tangent;
     vec3 bitangent;
     vec3 normal;
+};
+
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
 };
 
 struct BoneMatrix {
@@ -108420,6 +109162,13 @@ struct TangentFrame {
     vec3 tangent;
     vec3 bitangent;
     vec3 normal;
+};
+
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
 };
 
 struct BoneMatrix {
@@ -110773,6 +111522,13 @@ struct TangentFrame {
     vec3 normal;
 };
 
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
+};
+
 struct BoneMatrix {
     mat4 matrix;
 };
@@ -111456,6 +112212,13 @@ struct TangentFrame {
     vec3 tangent;
     vec3 bitangent;
     vec3 normal;
+};
+
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
 };
 
 struct BoneMatrix {
@@ -112205,6 +112968,13 @@ struct TangentFrame {
     vec3 normal;
 };
 
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
+};
+
 struct BoneMatrix {
     mat4 matrix;
 };
@@ -112889,6 +113659,13 @@ struct TangentFrame {
     vec3 tangent;
     vec3 bitangent;
     vec3 normal;
+};
+
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
 };
 
 struct BoneMatrix {
@@ -113753,6 +114530,13 @@ struct TangentFrame {
     vec3 normal;
 };
 
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
+};
+
 struct BoneMatrix {
     mat4 matrix;
 };
@@ -114443,6 +115227,13 @@ struct TangentFrame {
     vec3 tangent;
     vec3 bitangent;
     vec3 normal;
+};
+
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
 };
 
 struct BoneMatrix {
@@ -115219,6 +116010,13 @@ struct TangentFrame {
     vec3 normal;
 };
 
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
+};
+
 struct BoneMatrix {
     mat4 matrix;
 };
@@ -115904,6 +116702,13 @@ struct TangentFrame {
     vec3 tangent;
     vec3 bitangent;
     vec3 normal;
+};
+
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
 };
 
 struct BoneMatrix {
@@ -116730,6 +117535,13 @@ struct TangentFrame {
     vec3 normal;
 };
 
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
+};
+
 struct BoneMatrix {
     mat4 matrix;
 };
@@ -117419,6 +118231,13 @@ struct TangentFrame {
     vec3 tangent;
     vec3 bitangent;
     vec3 normal;
+};
+
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
 };
 
 struct BoneMatrix {
@@ -118122,6 +118941,13 @@ struct TangentFrame {
     vec3 tangent;
     vec3 bitangent;
     vec3 normal;
+};
+
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
 };
 
 struct BoneMatrix {
@@ -119037,6 +119863,13 @@ struct TangentFrame {
     vec3 normal;
 };
 
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
+};
+
 struct BoneMatrix {
     mat4 matrix;
 };
@@ -119745,6 +120578,13 @@ struct TangentFrame {
     vec3 normal;
 };
 
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
+};
+
 struct BoneMatrix {
     mat4 matrix;
 };
@@ -120448,6 +121288,13 @@ struct TangentFrame {
     vec3 normal;
 };
 
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
+};
+
 struct BoneMatrix {
     mat4 matrix;
 };
@@ -121132,6 +121979,13 @@ struct TangentFrame {
     vec3 tangent;
     vec3 bitangent;
     vec3 normal;
+};
+
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
 };
 
 struct BoneMatrix {
@@ -121907,6 +122761,13 @@ struct TangentFrame {
     vec3 normal;
 };
 
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
+};
+
 struct BoneMatrix {
     mat4 matrix;
 };
@@ -122597,6 +123458,13 @@ struct TangentFrame {
     vec3 tangent;
     vec3 bitangent;
     vec3 normal;
+};
+
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
 };
 
 struct BoneMatrix {
@@ -123352,6 +124220,13 @@ struct TangentFrame {
     vec3 normal;
 };
 
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
+};
+
 struct BoneMatrix {
     mat4 matrix;
 };
@@ -124095,6 +124970,13 @@ struct TangentFrame {
     vec3 normal;
 };
 
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
+};
+
 struct BoneMatrix {
     mat4 matrix;
 };
@@ -124781,6 +125663,13 @@ struct TangentFrame {
     vec3 tangent;
     vec3 bitangent;
     vec3 normal;
+};
+
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
 };
 
 struct BoneMatrix {
@@ -125493,6 +126382,13 @@ struct TangentFrame {
     vec3 tangent;
     vec3 bitangent;
     vec3 normal;
+};
+
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
 };
 
 struct BoneMatrix {
@@ -126608,6 +127504,13 @@ struct TangentFrame {
     vec3 normal;
 };
 
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
+};
+
 struct BoneMatrix {
     mat4 matrix;
 };
@@ -127342,6 +128245,13 @@ struct TangentFrame {
     vec3 tangent;
     vec3 bitangent;
     vec3 normal;
+};
+
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
 };
 
 struct BoneMatrix {
@@ -128301,6 +129211,13 @@ struct TangentFrame {
     vec3 tangent;
     vec3 bitangent;
     vec3 normal;
+};
+
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
 };
 
 struct BoneMatrix {
@@ -129264,6 +130181,13 @@ struct TangentFrame {
     vec3 normal;
 };
 
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
+};
+
 struct BoneMatrix {
     mat4 matrix;
 };
@@ -130010,6 +130934,13 @@ struct TangentFrame {
     vec3 tangent;
     vec3 bitangent;
     vec3 normal;
+};
+
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
 };
 
 struct BoneMatrix {
@@ -131105,6 +132036,13 @@ struct TangentFrame {
     vec3 normal;
 };
 
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
+};
+
 struct BoneMatrix {
     mat4 matrix;
 };
@@ -131850,6 +132788,13 @@ struct TangentFrame {
     vec3 tangent;
     vec3 bitangent;
     vec3 normal;
+};
+
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
 };
 
 struct BoneMatrix {
@@ -132964,6 +133909,13 @@ struct TangentFrame {
     vec3 tangent;
     vec3 bitangent;
     vec3 normal;
+};
+
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
 };
 
 struct BoneMatrix {
@@ -134243,6 +135195,13 @@ struct TangentFrame {
     vec3 normal;
 };
 
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
+};
+
 struct BoneMatrix {
     mat4 matrix;
 };
@@ -134985,6 +135944,13 @@ struct TangentFrame {
     vec3 tangent;
     vec3 bitangent;
     vec3 normal;
+};
+
+struct SurfaceGradients {
+    vec3 positionDdx;
+    vec3 positionDdy;
+    vec2 uvDdx;
+    vec2 uvDdy;
 };
 
 struct BoneMatrix {
