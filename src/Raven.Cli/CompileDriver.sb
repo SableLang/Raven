@@ -60,6 +60,16 @@ public enum CompileDriver {
             return .UsageError
         }
 
+        // A library has no entry points and no target.
+        if request.emitLibrary {
+            for (given, option) in [(!request.shaders.isEmpty, "--shader"), (request.emitListing, "--emit-listing"), (request.emitReflection, "--emit-reflection"), (request.emitEffect, "--emit-effect"), (request.showCapabilities, "--capabilities")] {
+                if given {
+                    errors.writeLine("error: \(option) is about a shader for a target, and --emit-library writes neither")
+                    return .UsageError
+                }
+            }
+        }
+
         var trees: RavenSyntaxTree[] = []
         var read: Set<String> = Set()
         for input in request.inputs {
@@ -228,7 +238,12 @@ public enum CompileDriver {
         // target; the file in it is named after the library.
         let path = CompileDriver.namesFile(request.output) ? request.output : Path.join(request.output, library.name + CompiledLibraryFormat.fileExtension)
 
-        let files = [PlannedFile(path, { try CompileDriver.attempt({ try CompiledLibraryWriter.writeFile(path, library) }) })]
+        var files = [PlannedFile(path, { try CompileDriver.attempt({ try CompiledLibraryWriter.writeFile(path, library) }) })]
+        if request.emitIr {
+            let dump = CompileDriver.changeExtension(path, ".ir")
+            files.append(PlannedFile(dump, { try CompileDriver.writeText(dump, IrPrinter.print(lowered.irModule)) }))
+        }
+
         return CompileDriver.write(files, request, &output, &errors)
     }
 
