@@ -55,6 +55,11 @@ struct Software {
     /// The loop breaks at the cluster's own count, so this is the ceiling and never the cost.
     const val TriangleRounds = 2
 
+    /// The most vertices one cluster has: its triangles name them by a byte. And how many rounds of
+    /// sixty-four lanes transform them.
+    const val MaxVertices = 256
+    const val VertexRounds = 4
+
     /// One pixel's depth and identity as the word an `atomicMax` resolves.
     ///
     /// **Depth above identity, and unsigned.** Reverse-Z makes the nearer surface the larger number, so
@@ -197,6 +202,9 @@ shader ClusterSoftwareRaster : ClusterPages {
         Rasterize(group.x, lane)
     }
 
+    /// The cluster's vertices in clip space. Four kilobytes of the sixteen every device has.
+    groupshared var corners: float4[Software.MaxVertices]
+
     /// Rasterizes one cluster's triangles into the packed buffer.
     ///
     /// **The lanes share a cluster and not a triangle.** A sub-pixel triangle covers one pixel, so
@@ -226,6 +234,22 @@ shader ClusterSoftwareRaster : ClusterPages {
             return
         }
 
+        // Every vertex once, before any triangle: a cluster has about three times as many corners as it has
+        // vertices, and a vertex may take four matrices and as many shapes as move it.
+        val vertices = VertexCount(cluster)
+
+        for (i in 0 .. Software.VertexRounds - 1) {
+            val local = uint(i) * 64u + lane
+
+            if (local >= vertices) {
+                break
+            }
+
+            corners[int(local)] = viewProjection * float4(Decode(cluster, local, false).position, 1f)
+        }
+
+        barrier()
+
         for (i in 0 .. Software.TriangleRounds - 1) {
             val triangle = uint(i) * 64u + lane
 
@@ -237,11 +261,11 @@ shader ClusterSoftwareRaster : ClusterPages {
         }
     }
 
-    /// One triangle, from three page vertices to however many pixels it covers.
+    /// One triangle, from three vertices of `corners` to however many pixels it covers.
     func Triangle(slot: uint, triangle: uint, cluster: PageCluster) {
-        val c0 = viewProjection * float4(Decode(cluster, CornerOf(cluster, triangle, 0u), false).position, 1f)
-        val c1 = viewProjection * float4(Decode(cluster, CornerOf(cluster, triangle, 1u), false).position, 1f)
-        val c2 = viewProjection * float4(Decode(cluster, CornerOf(cluster, triangle, 2u), false).position, 1f)
+        val c0 = corners[int(CornerOf(cluster, triangle, 0u))]
+        val c1 = corners[int(CornerOf(cluster, triangle, 1u))]
+        val c2 = corners[int(CornerOf(cluster, triangle, 2u))]
 
         // Nothing here clips, and nothing here has to: the traversal only routes a cluster this way when
         // its whole bound is in front of the near plane — see `Culling.Software`. This is the assertion

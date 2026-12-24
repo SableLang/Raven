@@ -7,6 +7,7 @@ module RasterValueTests
 // number is the issue's (github.com/SableLang/Raven).
 
 import LibraryValues
+import RavenTestSupport
 import Sable.Testing
 
 let raster = ["Core", "Geometry", "Pipeline/Culling.rvn", "Pipeline/ClusterPages.rvn", "Pipeline/ClusterRaster.rvn", "Pipeline/ClusterSoftwareRaster.rvn"]
@@ -219,4 +220,26 @@ fn aTurnedInstanceHasTurnedVertices() throws {
 fn zipped(_ left: F32[], _ right: F32[]) -> (F32, F32)[] {
     assertEqual(left.count, right.count)
     return left.enumerated().map({ ($0.element, right[$0.offset]) })
+}
+
+/// #391: a cluster's vertices are counted by where they are, the padding after
+/// the last one left out, and the raster decodes in one place.
+@test
+fn aClusterKnowsItsVertices() throws {
+    let found = try ran(raster, """
+        shader S : ClusterPages {
+            var results: RWBuffer<float>
+
+            [ComputeShader(1)]
+            func Main([Semantic("SV_DispatchThreadID")] id: uint3) {
+                var cluster: PageCluster
+                cluster.record.vertexOffset = 128u
+                cluster.record.vertexStride = 6u
+                cluster.record.triangleOffset = 128u + ((id.x + 1u) * 6u + 3u) / 4u * 4u
+                results[int(id.x)] = float(VertexCount(cluster))
+            }
+        }
+        """, results: 256, threads: 256)
+    assertEqual(found, (1...256).map({ F32($0) }))
+    assertEqual(readFile("Library/Pipeline/ClusterSoftwareRaster.rvn").split("Decode(").count, 2)
 }
