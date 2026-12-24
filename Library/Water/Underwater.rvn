@@ -106,7 +106,8 @@ shader Underwater {
     /// How far the refraction wobble displaces what is seen, in UV.
     var distortionAmount: float = 0.004f
 
-    /// How many wobbles across the screen, and how fast they travel.
+    /// How fine the wobble is, in radians over the height of the screen: 12 is about two wobbles. And how
+    /// fast it travels, in radians a second.
     var distortionScale: float = 12f
     var distortionSpeed: float = 0.6f
 
@@ -114,11 +115,13 @@ shader Underwater {
     /// bright as it is, whatever the unit and the exposure of the frame.
     var causticAmount: float = 0.12f
 
-    /// How many metres a caustic cell is, and how fast the pattern drifts.
+    /// How fine the caustic pattern is, in eighths of a radian over the height of the screen: a larger number
+    /// has smaller cells. ⚠ Of the screen and not of the world, so they do not get smaller further away. And
+    /// how fast the pattern drifts, in radians a second.
     var causticScale: float = 1.5f
     var causticSpeed: float = 0.35f
 
-    /// How deep the caustics fade out over, in metres. ⚠ They are a surface phenomenon.
+    /// How deep the caustics and the distortion fade out over, in metres. ⚠ Both are of the surface.
     var causticDepth: float = 12f
 
     /// The simulation's water time. The one clock — see `WaterZoneSystem.WaterTime`. The patterns have no
@@ -262,15 +265,24 @@ shader Underwater {
     /// just under the surface wobbles, and one at ten metres does not.
     func Refract(at: float2, weight: float): float2 {
         val phase = waterTime * distortionSpeed
+        val place = Square(at)
         val wobble = float2(
-            sin((at.y * distortionScale) + phase),
-            cos((at.x * distortionScale * 0.87f) + (phase * 1.3f))
+            sin((place.y * distortionScale) + phase),
+            cos((place.x * distortionScale * 0.87f) + (phase * 1.3f))
         )
 
         // Nearest the surface is where the refraction is, because that is where the surface is.
         val depth = saturate(1f - (max(submersion, 0f) / max(causticDepth, Const.Epsilon)))
 
         return clamp(at + (wobble * distortionAmount * weight * depth), float2(0f), float2(1f))
+    }
+
+    /// A place on the screen in heights of the screen along both axes, so that a pattern is as wide as it is
+    /// high.
+    func Square(at: float2): float2 {
+        val size = sceneColourCopy.GetDimensions(0)
+
+        return float2(at.x * float(size.x) / max(float(size.y), 1f), at.y)
     }
 
     /// The moving bands of focused sunlight, as a share of what is seen that is added to it.
@@ -288,7 +300,7 @@ shader Underwater {
     /// wall he could touch. Fading by the path is the second of those applied to the first.
     func Caustic(at: float2): float3 {
         val phase = waterTime * causticSpeed
-        val scaled = at * causticScale * 8f
+        val scaled = Square(at) * causticScale * 8f
 
         // Two rotated lattices summed, which is what gives the cellular look rather than a grid.
         val a = sin(scaled.x + phase) * sin(scaled.y + (phase * 1.17f))
