@@ -144,3 +144,38 @@ fn aCelBandsEdgeIsAShareOfTheBand(_ steps: F64) throws {
         expect((value - wanted).abs() < 0.001, "\(value) is not \(wanted) at \(steps) steps")
     }
 }
+
+/// #98: with no wrap and no scattering, SubsurfaceShading is StandardShading.
+@test
+fn anUnscatteredSurfaceIsTheStandardOne() throws {
+    let shader = """
+        shader S : SubsurfaceShading {
+            compose val standard: IShadingModel = StandardShading
+            var results: RWBuffer<float>
+
+            func Share(toEye: float3): float {
+                var d: MaterialData
+                MaterialDefaults.Reset(d)
+                d.f0 = float3(0.04f)
+
+                var s: ShadingVectors
+                s.n = float3(0f, 0f, 1f)
+                s.v = normalize(toEye)
+                s.l = normalize(float3(0.3f, 0.4f, 0.5f))
+                val a = ShadingAngles.Of(s.n, s.v, s.l)
+                return Shade(d, a, s, 0.25f).x / standard.Shade(d, a, s, 0.25f).x
+            }
+
+            [ComputeShader(1)]
+            func Main() {
+                results[0] = Share(float3(0f, 0f, 1f))
+                results[1] = Share(float3(1f, 0f, 0.1f))
+            }
+        }
+        """
+    // wrap and transmissionPower.
+    let found = try ran(["Core", "Shading", "Geometry", "Material"], shader, results: 2, uniforms: [0, 4])
+    for value in found {
+        expect((value - 1).abs() < 0.001, "it is \(value) of StandardShading")
+    }
+}
