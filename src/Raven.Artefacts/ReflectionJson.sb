@@ -23,7 +23,7 @@ import Sable.Serialize.Json
 /// reflection.stages = [.Fragment]
 /// let text = ReflectionJson.text(reflection)
 /// assert(text.hasPrefix("{\"Sets\":[],\"VertexInputs\":[]"))
-/// assert(text.hasSuffix("\"UsedPermutationKeys\":[],\"Stages\":[\"Fragment\"]}"))
+/// assert(text.hasSuffix("\"UsedPermutationKeys\":[],\"Stages\":[\"Fragment\"],\"WorkgroupSize\":null}"))
 /// assert(try! ReflectionJson.read(try! parse(text)) == reflection)
 /// ```
 public enum ReflectionJson {
@@ -60,7 +60,25 @@ public enum ReflectionJson {
         reflection.requiredCapabilities = try JsonFields.list(value, "RequiredCapabilities", { try JsonFields.string($0) })
         reflection.usedPermutationKeys = try JsonFields.list(value, "UsedPermutationKeys", { try JsonFields.string($0) })
         reflection.stages = try JsonFields.list(value, "Stages", { try JsonFields.stage($0) })
+        reflection.workgroupSize = try ReflectionJson.readWorkgroupSize(value)
         return reflection
+    }
+
+    static fn readWorkgroupSize(_ owner: JsonValue) throws(ArtefactError) -> WorkgroupSize? {
+        guard let value = field(owner, "WorkgroupSize") else {
+            return none
+        }
+
+        if isNull(value) {
+            return none
+        }
+
+        let size = WorkgroupSize(x: try JsonFields.int(value, "X"), y: try JsonFields.int(value, "Y"), z: try JsonFields.int(value, "Z"))
+        if size.isInvalid {
+            throw JsonFields.wrong("WorkgroupSize", "three positive sizes")
+        }
+
+        return size
     }
 
     static fn readSet(_ value: JsonValue) throws(ArtefactError) -> DescriptorSetInfo {
@@ -304,6 +322,20 @@ struct ReflectionWriter {
         }
 
         json.endArray()
+        if let size = reflection.workgroupSize {
+            json.key("WorkgroupSize")
+            json.beginObject()
+            json.key("X")
+            json.int(size.x)
+            json.key("Y")
+            json.int(size.y)
+            json.key("Z")
+            json.int(size.z)
+            json.endObject()
+        } else {
+            optionalString("WorkgroupSize", none)
+        }
+
         json.endObject()
     }
 

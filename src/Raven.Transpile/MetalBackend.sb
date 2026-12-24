@@ -1,0 +1,122 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.Transpile
+
+import Raven.Binding
+import Raven.CodeGen
+import Raven.CodeGen.Spirv
+import Raven.CodeGen.Targets
+import Raven.Diagnostics
+import Raven.IR
+import Raven.Reflection
+import Sable.Syntax
+
+/// The `metal` target: SPIR-V, then SPIRV-Cross, then Metal Shading Language
+/// 3.2 as source, one library of one function (`main0`) per entry point.
+/// `MetalLayout` says where the resources are.
+///
+/// Clip space is as in the other targets, y up and depth from 0 to 1, so
+/// nothing is turned over. The workgroup size of a compute shader is not in
+/// MSL: a host takes it from the reflection (`RavenReflection.workgroupSize`)
+/// for the dispatch, and the source's first line says it to a reader.
+///
+/// Registered from the command line, as `EsslBackend` is.
+///
+/// ```sable
+/// let shader = IrShader("Extrude")
+/// let function = IrFunction("Main", IrType.void)
+/// shader.add(function)
+/// shader.add(IrEntryPoint(.Geometry, function, [], []))
+/// assert(MetalBackend.refuses("Extrude.geom", .Geometry, shader) == "The geometry entry point 'Extrude.geom'")
+/// MetalBackend.register()
+/// assert(TargetBackends.create("metal")?.fileExtension == ".metal")
+/// ```
+public final class MetalBackend: TargetBackend {
+    /// The name the command line accepts for this target.
+    public static let targetName: String = "metal"
+
+    public init() { }
+
+    public var name: String => MetalBackend.targetName
+
+    public var fileExtension: String => ".metal"
+
+    /// Adds this backend to `TargetBackends`. Idempotent.
+    public static fn register() {
+        TargetBackends.register(MetalBackend.targetName, { MetalBackend() })
+    }
+
+    public fn generate(_ irModule: IrModule, _ diagnostics: DiagnosticBag) -> GeneratedSource[] {
+        let modules = SpirvBackend().generate(irModule, diagnostics)
+
+        // By the name the SPIR-V backend gives a unit, as in `EsslBackend`.
+        var shaders: [String: (shader: IrShader, entryPoint: IrEntryPoint)] = [:]
+        for shader in irModule.shaders {
+            for entryPoint in shader.entryPoints {
+                shaders["\(shader.name).\(ShaderStageNames.suffix(entryPoint.stage))"] = (shader: shader, entryPoint: entryPoint)
+            }
+        }
+
+        var generated: GeneratedSource[] = []
+        for unit in modules {
+            guard let binary = unit.binary, let (shader, entryPoint) = shaders[unit.name] else {
+                diagnostics.add(BackendDiagnostics.notImplemented, .nowhere, ["A module that is not the SPIR-V of an entry point ('\(unit.name)')", MetalBackend.targetName])
+                continue
+            }
+
+            if let reason = MetalBackend.refuses(unit.name, unit.stage, shader) {
+                diagnostics.add(BackendDiagnostics.notExpressible, .nowhere, [reason, MetalLayout.language])
+                continue
+            }
+
+            do {
+                let source = try SpirvCrossTranspiler.transpileToMetal(binary, unit.stage, BindingPlan.of(shader), workgroupSize: entryPoint.workgroupSize)
+                generated.append(GeneratedSource(unit.name, unit.stage, MetalBackend.header(unit.name, entryPoint) + source))
+            } catch {
+                diagnostics.add(BackendDiagnostics.notImplemented, .nowhere, ["'\(unit.name)' (\(error.message))", MetalBackend.targetName])
+            }
+        }
+
+        return generated
+    }
+
+    static fn header(_ name: String, _ entryPoint: IrEntryPoint) -> String {
+        let workgroup = entryPoint.workgroupSize.map({ ", workgroup \($0.x) x \($0.y) x \($0.z)" }) ?? ""
+        return "// \(name): \(MetalLayout.language), function \(MetalLayout.entryPoint)\(workgroup)\n"
+    }
+
+    /// What Metal, or the layout, has no place for in a unit of a shader, as
+    /// RVN4001's `{0}`; none when it has. Asked before SPIRV-Cross is, which
+    /// refuses some of these in words that name no shader and lets others
+    /// through.
+    public static fn refuses(_ unit: String, _ stage: ShaderStage, _ shader: IrShader) -> String? {
+        if stage == .Geometry {
+            return "The geometry entry point '\(unit)'"
+        }
+
+        for capability in IrCapabilities.of(shader) {
+            if capability == IrCapability.float64 || capability == IrCapability.int64Atomics {
+                return "'\(unit)', which needs \(capability),"
+            }
+        }
+
+        for binding in BindingPlan.of(shader) {
+            if binding.binding >= Int(MetalLayout.bufferSizes) {
+                return "'\(unit)', whose '\(binding.name)' is binding \(binding.binding) of a set that has room for \(MetalLayout.bufferSizes),"
+            }
+
+            if let length = MetalLayout.length(binding), length > MetalLayout.arrayStride {
+                return "'\(unit)', whose '\(binding.name)' is an array of \(length) descriptors where \(MetalLayout.arrayStride) fit,"
+            }
+        }
+
+        for range in ReflectionBuilder.describe(shader).pushConstants {
+            if range.offset + range.size > MetalLayout.maxPushConstantSize {
+                return "'\(unit)', which has \(range.offset + range.size) bytes of push constants where \(MetalLayout.maxPushConstantSize) fit,"
+            }
+        }
+
+        return none
+    }
+}

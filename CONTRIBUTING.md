@@ -19,8 +19,8 @@
 The way from source to output:
 
 `Raven.Parsing` → `Raven.Binding` → `Raven.Lowering` → `Raven.IR` →
-`Raven.CodeGen.Glsl`, `Raven.CodeGen.Spirv` → `Raven.Transpile` (`essl`, from
-the SPIR-V)
+`Raven.CodeGen.Glsl`, `Raven.CodeGen.Spirv` → `Raven.Transpile` (`essl` and
+`metal`, from the SPIR-V)
 
 ## What to install
 
@@ -42,10 +42,16 @@ The rest of the tests skip, with the reason, until they find:
   sudo apt-get install spirv-tools glslang-tools
   ```
 
-- **SPIRV-Cross's C library**, for the `essl` target. Name the file in
+- **SPIRV-Cross's C library**, for the `essl` and `metal` targets. Name the file in
   `RAVEN_SPIRV_CROSS`. The snapshots were written with version 2.23.0 of
   Silk.NET's build, and another version may write other GLSL;
   [ci.yml](.github/workflows/ci.yml) has its address and its SHA-256.
+- **Metal**, for the tests that compile the `metal` target's output and run it on the GPU: macOS 15
+  or later, with nothing to install. Xcode's Metal toolchain is not needed, as it is Metal's
+  run-time compiler that is asked.
+
+`VIXEN_REQUIRE_SPIRV_CROSS=1` and `RAVEN_REQUIRE_METAL=1` make a test that would skip for want of
+either fail instead, as CI does on macOS.
 
 ## The commands
 

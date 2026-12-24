@@ -1,0 +1,154 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.Transpile
+
+import Raven.Binding
+import Raven.Reflection
+import Sable.Interop
+
+extension SpirvCrossTranspiler {
+    /// Cross-compiles one SPIR-V module to Metal Shading Language 3.2, its
+    /// resources where `MetalLayout` has them. `bindings` are the shader's
+    /// (`BindingPlan.of`); a module that has another is refused rather than
+    /// numbered by SPIRV-Cross. `workgroupSize` is a compute shader's.
+    ///
+    /// ```sable
+    /// do {
+    ///     _ = try SpirvCrossTranspiler.transpileToMetal([3, 2, 35], .Fragment, [])
+    ///     assert(false)
+    /// } catch {
+    ///     assert(error.message == "A SPIR-V module is a whole number of 32-bit words; this is 3 bytes.")
+    /// }
+    /// ```
+    public static fn transpileToMetal(_ spirv: U8[:], _ stage: ShaderStage, _ bindings: PlannedBinding[:], workgroupSize: WorkgroupSize? = none) throws(SpirvCrossError) -> String {
+        let words = try wordsOf(spirv)
+        let api = try SpirvCross.load()
+        guard let metal = api.metal else {
+            throw SpirvCrossError("This SPIRV-Cross is too old to place Metal's resources: it has no spvc_compiler_msl_add_resource_binding_2.")
+        }
+
+        let context = try createContext(api)
+        defer {
+            api.contextDestroy(context)
+        }
+
+        let compiler = try createCompiler(api, context, words, SpirvCross.backendMsl, "MSL")
+        try configureMetal(api, context, compiler)
+
+        let model = SpirvCrossMetal.executionModel(stage)
+        var sets: U32[] = []
+        for binding in bindings {
+            let set = MetalLayout.bufferIndex(binding.resourceSet)
+            let id = MetalLayout.id(binding)
+            // The count of an unbounded table is 0. SPIRV-Cross takes the
+            // number of the kind the resource is, so all three are its id.
+            let count = MetalLayout.length(binding) ?? 0
+            try place(api, metal, context, compiler, [model, set, U32(binding.binding), U32(count), id, id, id])
+            if !sets.contains(set) {
+                sets.append(set)
+            }
+        }
+
+        for set in sets {
+            try place(api, metal, context, compiler, [model, set, SpirvCrossMetal.argumentBufferBinding, 0, set, 0, 0])
+            try place(api, metal, context, compiler, [model, set, SpirvCrossMetal.bufferSizesBinding, 0, MetalLayout.bufferSizes, 0, 0])
+            // `device` and not `constant`: an unbounded table is refused in
+            // `constant`, and one rule does for every set.
+            try check(api, context, metal.setDeviceAddressSpace(compiler, set, 1), "put the sets in device memory of")
+        }
+
+        let push = MetalLayout.pushConstants
+        try place(api, metal, context, compiler, [model, SpirvCrossMetal.pushConstantSet, 0, 0, push, push, push])
+
+        let compiled = writing({ api.compile(compiler, $0) })
+        try check(api, context, compiled.result, "compile")
+        if compiled.value.isNull {
+            throw SpirvCrossError("SPIRV-Cross returned no source and no error.")
+        }
+
+        let padded = try MetalLayout.pad(text(compiled.value), bindings)
+        guard let workgroup = workgroupSize else {
+            return padded
+        }
+
+        return try MetalLayout.dispatchBaseInGroups(padded, workgroup)
+    }
+
+    // Each of these decides what the shader means or where its resources are,
+    // so unlike the GLSL options a refusal of one is an error.
+    static fn configureMetal(_ api: SpirvCross, _ context: RawPtr<Opaque>, _ compiler: RawPtr<Opaque>) throws(SpirvCrossError) {
+        let made = writing({ api.createOptions(compiler, $0) })
+        try check(api, context, made.result, "read the options of")
+        let options = made.value
+        try check(api, context, api.setUint(options, SpirvCrossMetal.optionVersion, MetalLayout.languageVersion), "set the MSL version of")
+        try check(api, context, api.setUint(options, SpirvCrossMetal.optionArgumentBuffersTier, 1), "set the argument buffer tier of")
+        try check(api, context, api.setUint(options, SpirvCrossMetal.optionBufferSizeBufferIndex, MetalLayout.unusedSizes), "place the buffer sizes of")
+        let flags = [
+            (option: SpirvCrossMetal.optionArgumentBuffers, what: "use argument buffers in"),
+            // A dispatch with a base: the first group is [[grid_origin]].
+            (option: SpirvCrossMetal.optionDispatchBase, what: "take the dispatch base of"),
+            // A render target with more components than the shader writes is
+            // refused by Metal and allowed by Vulkan.
+            (option: SpirvCrossMetal.optionPadFragmentOutput, what: "pad the fragment outputs of"),
+            // Metal lets a discarded fragment go on writing; SPIR-V does not.
+            (option: SpirvCrossMetal.optionCheckDiscardedFragmentStores, what: "guard the stores of"),
+            // Some GPUs bias the level a comparison in an array is asked at; a
+            // gradient of less than a texel is level zero on all of them.
+            (option: SpirvCrossMetal.optionSampleDrefLodArrayAsGrad, what: "compare in arrays of"),
+        ]
+
+        for flag in flags {
+            try check(api, context, api.setBool(options, flag.option, 1), flag.what)
+        }
+
+        try check(api, context, api.installOptions(compiler, options), "install options on")
+    }
+
+    // Adds a spvc_msl_resource_binding_2: stage, desc_set, binding, count,
+    // msl_buffer, msl_texture, msl_sampler, each a C `unsigned`.
+    static fn place(_ api: SpirvCross, _ metal: SpirvCrossMetal, _ context: RawPtr<Opaque>, _ compiler: RawPtr<Opaque>, _ fields: U32[]) throws(SpirvCrossError) {
+        let result = fields.withPointer { metal.addResourceBinding(compiler, $0) }
+        try check(api, context, result, "place the resources of")
+    }
+}
+
+// The functions and numbers of spirv_cross_c.h that only MSL needs.
+struct SpirvCrossMetal {
+    let addResourceBinding: (RawPtr<Opaque>, RawPtr<U32>) -> CInt
+    let setDeviceAddressSpace: (RawPtr<Opaque>, CUnsignedInt, U8) -> CInt
+
+    // SPVC_COMPILER_OPTION_MSL_*: the MSL bit (0x8000000) and the number.
+    static let optionVersion: CInt = 0x8000011
+    static let optionPadFragmentOutput: CInt = 0x800001D
+    static let optionArgumentBuffers: CInt = 0x8000020
+    static let optionBufferSizeBufferIndex: CInt = 0x8000024
+    static let optionDispatchBase: CInt = 0x800002A
+    static let optionCheckDiscardedFragmentStores: CInt = 0x8000052
+    static let optionArgumentBuffersTier: CInt = 0x8000054
+    static let optionSampleDrefLodArrayAsGrad: CInt = 0x8000055
+
+    // SPVC_MSL_PUSH_CONSTANT_DESC_SET, _BUFFER_SIZE_BUFFER_BINDING and
+    // _ARGUMENT_BUFFER_BINDING.
+    static let pushConstantSet: U32 = 0xFFFF_FFFF
+    static let bufferSizesBinding: U32 = 0xFFFF_FFFD
+    static let argumentBufferBinding: U32 = 0xFFFF_FFFC
+
+    // SpvExecutionModel.
+    static fn executionModel(_ stage: ShaderStage) -> U32 {
+        return match stage {
+            case .Geometry => 3
+            case .Fragment => 4
+            case .Compute  => 5
+            default        => 0
+        }
+    }
+
+    static fn bind(_ library: DynamicLibrary) throws(LibraryError) -> SpirvCrossMetal {
+        unsafe {
+            let addResourceBinding: (RawPtr<Opaque>, RawPtr<U32>) -> CInt = try library.function("spvc_compiler_msl_add_resource_binding_2")
+            let setDeviceAddressSpace: (RawPtr<Opaque>, CUnsignedInt, U8) -> CInt = try library.function("spvc_compiler_msl_set_argument_buffer_device_address_space")
+            return SpirvCrossMetal(addResourceBinding: addResourceBinding, setDeviceAddressSpace: setDeviceAddressSpace)
+        }
+    }
+}

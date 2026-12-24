@@ -23,8 +23,8 @@ mutants, the IR, GLSL, SPIR-V, GLSL ES, reflection, `.rvnfx` and `.rvnlib` of th
 the library in 34 variants, all byte for byte (`tests/snapshots/`); and the whole library built
 by both command lines, 7398 files the same. The Sable CLI compiles the library in about a quarter
 of the C# CLI's time and a third of its memory (the timing, below). The package depends on the
-Sable toolchain alone (`package.sb`: `dependencies: []`; SPIRV-Cross, for `essl` only, is
-opened at run time if it is there). No compiler gap is worked around: the fourteen the port found
+Sable toolchain alone (`package.sb`: `dependencies: []`; SPIRV-Cross, for `essl` and `metal`
+only, is opened at run time if it is there). No compiler gap is worked around: the fourteen the port found
 are fixed in Sable, and their workarounds undone ("Compiler and stdlib gaps"); what was not run is
 under "Not done, not verified".
 
@@ -59,7 +59,7 @@ Raven.Json  ←  Raven.Binding                               Raven.Lowering, Rav
 | `Raven.CodeGen.Glsl` | `GlslBackend`, `GlslOptions`, `GlslEmitter`, `GlslTypes`, `GlslIntrinsics` | `CodeGen/Glsl/` |
 | `Raven.CodeGen.Spirv` | `SpirvBackend`, `SpirvOptions`, `SpirvEmitter` (and `+Instructions`), `SpirvModule`, `SpirvInstruction`, `SpirvOp`, `SpirvEnums`, `SpirvIntrinsics`, `SpirvNames`, `SpirvTypes` | `CodeGen/Spirv/` |
 | `Raven.CodeGen.Targets` | `TargetBackends`, the table of backends by name: a module of its own, as it names both backends and each imports `Raven.CodeGen` | `ITargetBackend.cs`'s `TargetBackends` |
-| `Raven.Transpile` | `EsslBackend` (the `essl` target, registered into `TargetBackends` by `EsslBackend.register()`), `SpirvCrossTranspiler` (SPIRV-Cross's C API bound at run time with Sable.Interop's `DynamicLibrary`) and `SpirvCrossError`, `GlslDialect`, `CombinedSampler`, `TranspiledShader` (phase 6). No module before it names it, as no C# project before `Vixen.Raven.Transpile` did | `Vixen.Raven.Transpile` |
+| `Raven.Transpile` | `EsslBackend` (the `essl` target, registered into `TargetBackends` by `EsslBackend.register()`), `MetalBackend` (the `metal` target, the same way) and `MetalLayout`, `SpirvCrossTranspiler` (SPIRV-Cross's C API bound at run time with Sable.Interop's `DynamicLibrary`) and `SpirvCrossError`, `GlslDialect`, `CombinedSampler`, `TranspiledShader` (phase 6). No module before it names it, as no C# project before `Vixen.Raven.Transpile` did | `Vixen.Raven.Transpile` |
 | `Raven.Lowering` | `Lowerer` (in parts: `+Types`, `+Statements`, `+Expressions`, `+Inheritance`, `+Stages`, `+Linking`), `Monomorphiser`, `ImportPruner`, `LoweringResult`, `LibraryIrCodec` (`LibraryIrEncoder`, `LibraryIrDecoder`, `IrNames`), and the compilation's entry points (`Compilation+Lowering.sb`) | `Lowering/`, `Artefacts/LibraryIrCodec.cs` |
 | `Raven.Cli` | `ExitCode`, `CompileRequest`, `CompileDriver` (console-free: it writes to two `TextWriter`s), `RavenCommand` (the `raven compile` command line on Sable.CommandLine's `ArgumentParser`) (phase 6) | `Vixen.Raven.Cli` |
 | `Raven.Binding` | The symbols (`Symbols/`: the hierarchy, built-in types, intrinsics, conversions, source symbols and their checks in `Symbols/Source/`, the symbols read from a library in `Symbols/Metadata/`), the binder and bound trees (`Binding/`), `Compilation` (with its references), `RavenReference`, `SemanticModel`, `SymbolInfo`/`TypeInfo`, `PermutationValues`, `ComposeBindings`, `GlslBuiltIns`'s names, and the library artefact's model and format (`Artefacts/`: `CompiledLibrary`, `LibraryIr`, `CompiledLibraryFormat`, `ArtefactError`) | `Vixen.Raven/Symbols`, `Binding`, `Compilation.cs`, `SemanticModel.cs`, `SymbolInfo.cs`, `PermutationValues.cs`, `ComposeBindings.cs`, `CodeGen/Glsl/GlslBuiltIns.cs` (the set) |
@@ -405,13 +405,19 @@ Deliberate, and each tested:
 - So some snapshots are no longer C#'s but this compiler's: the library's GLSL (`Library.glsl` and
   its hashes: names, and `%` of an `int`), its essl (the header's pairs), every `.rvnlib` (format 6:
   64-bit and vector values, an enum's values, and what is below) and the reflection and effects
-  (format 2: the keys that attributes read, `Dimension`, `ComposedPermutations`). The trees, the IR
-  and the SPIR-V are still C#'s, byte for byte.
+  (format 3: the keys that attributes read, `Dimension`, `ComposedPermutations`, `WorkgroupSize`). The
+  trees, the IR and the SPIR-V are still C#'s, byte for byte.
   `make-snapshots.sh` would write C#'s over them.
 - **What C# has not.** `Texture2DArray`, `TextureCubeArray` and `DepthTexture2DArray` (#67), so
   `IrType.DepthTexture` has a dimension; `firstbitlow`, `firstbithigh` and `countbits` (#66); a
   binding's `Dimension` and the keys of the shaders in the `compose` slots, `ComposedPermutations`
-  (#68), in the reflection.
+  (#68), in the reflection; the `metal` target (#2) and, as Metal wants it at the dispatch, the
+  `WorkgroupSize` in the reflection.
+- **`metal` is SPIRV-Cross's MSL and two things done to its text** (`MetalLayout`). Padding is put
+  between the members of a set's struct, so that each is at eight times its id: SPIRV-Cross's own
+  needs the types of the resources, which its C API has no way to say. And the dispatch base is
+  divided by the workgroup size: SPIRV-Cross adds `[[grid_origin]]` as groups, and the host gives
+  threads. Text that is not as expected is an error (RVN4002), not passed on.
 - `EsslBackend` makes its SPIR-V with a `SpirvBackend` of its own, not the table's: ESSL 3.00 has no
   `findLSB`, `findMSB` or `bitCount`, so there `SpirvOptions.expandsBitIntrinsics` spells them out.
 
@@ -436,8 +442,8 @@ Deliberate, and each tested:
 - `CombinedSampler.isFetch` (the pair has no sampler) is new; C# compared `Sampler.Length == 0`.
 - **Phase 6.** The command line is parsed by Sable.CommandLine's `ArgumentParser`, not
   System.CommandLine, so what is said of a bad command line is its: `error: '<input>' is
-  required`, `error: 'metal' is not a value of '--target': it is one of glsl, spirv`, then the
-  usage and `For more information, try '--help'.`, all to the error writer, and the status 2 as in
+  required`, `error: 'hlsl' is not a value of '--target': it is one of essl, glsl,
+  metal, spirv`, then the usage and `For more information, try '--help'.`, all to the error writer, and the status 2 as in
   C# (`CliTests.aBadCommandLineIsAUsageError`); `--help` is ArgumentParser's help, written to the
   output, status 0 (`helpIsWrittenToTheOutputAndSucceeds`). Everything `CompileDriver` says, and
   every status, is C#'s: checked by running both executables on 21 command lines (every option,

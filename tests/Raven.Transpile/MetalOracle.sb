@@ -1,0 +1,385 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module MetalOracle
+
+// Metal itself, the oracle for the `metal` target: its run-time compiler, its
+// reflection, and a GPU to run a compute shader on. The frameworks are opened
+// as the test runs and spoken to through Objective-C's runtime, so nothing is
+// linked and nothing but macOS is needed.
+//
+// Elsewhere, and on a GPU below the target's floor, a test is skipped with
+// the reason; a runner that promises Metal, by setting RAVEN_REQUIRE_METAL,
+// fails instead.
+
+import Sable.Interop
+import Sable.IO
+import Sable.Testing
+
+/// The environment variable a runner sets to say it has Metal.
+public let metalPromise: String = "RAVEN_REQUIRE_METAL"
+
+/// Metal's MTLSize: three NSUIntegers.
+public struct MetalSize {
+    public var width: U64
+    public var height: U64
+    public var depth: U64
+}
+
+// Metal's MTLRegion, which only C reads.
+public struct MetalRegion {
+    public var origin: MetalSize
+    public var size: MetalSize
+}
+
+/// A descriptor as Metal's reflection has it.
+public struct MetalMember {
+    public let set: Int
+    public let name: String
+    public let id: Int
+    public let offset: Int
+}
+
+/// The system's GPU.
+public struct MetalDevice {
+    let objc: ObjCRuntime
+    let device: ObjCObject
+
+    /// The device, or a skip: see above.
+    public static fn required() throws -> MetalDevice {
+        let (device, reason) = MetalDevice.open()
+        if let found = device {
+            return found
+        }
+
+        let promised = Environment.variable(metalPromise) ?? ""
+        require(promised != "1" && promised != "true", "\(metalPromise) is set, so this may not be skipped. \(reason)")
+        try skip(reason)
+    }
+
+    static fn open() -> (device: MetalDevice?, reason: String) {
+        if Platform.os != "macos" {
+            return (device: none, reason: "Metal is macOS's; it is not a build dependency, so its check was skipped")
+        }
+
+        unsafe {
+            guard let library = try? DynamicLibrary.open("/System/Library/Frameworks/Metal.framework/Metal"), let objc = try? ObjCRuntime.load() else {
+                return (device: none, reason: "the Metal framework did not load")
+            }
+
+            let create: () -> ObjCObject = try! library.function("MTLCreateSystemDefaultDevice")
+            // Kept for the process, as the frameworks are.
+            RawPtr<DynamicLibrary>.allocate(count: 1).initialize(to: library)
+            let made = create()
+            if made.isNull {
+                return (device: none, reason: "this machine has no Metal device")
+            }
+
+            let device = MetalDevice(objc: objc, device: made)
+            // MTLArgumentBuffersTier2 is 1.
+            if device.number(made, "argumentBuffersSupport") < 1 {
+                return (device: none, reason: "this GPU has no argument buffers of tier 2")
+            }
+
+            let options = device.make("MTLCompileOptions")
+            defer {
+                objc.release(options)
+            }
+
+            // MTLLanguageVersion3_2, which a system before macOS 15 has not.
+            let answers: (ObjCObject, ObjCSelector, ObjCSelector) -> Bool = objc.messageSender()
+            if !answers(options, objc.selector("respondsToSelector:"), objc.selector("setMathMode:")) {
+                return (device: none, reason: "MSL 3.2 needs macOS 15")
+            }
+
+            return (device: device, reason: "")
+        }
+    }
+
+    // Messages of the shapes used below.
+    unsafe fn object(_ receiver: ObjCObject, _ name: String) -> ObjCObject {
+        unsafe {
+            let send: (ObjCObject, ObjCSelector) -> ObjCObject = objc.messageSender()
+            return send(receiver, objc.selector(name))
+        }
+    }
+
+    unsafe fn number(_ receiver: ObjCObject, _ name: String) -> U64 {
+        unsafe {
+            let send: (ObjCObject, ObjCSelector) -> U64 = objc.messageSender()
+            return send(receiver, objc.selector(name))
+        }
+    }
+
+    unsafe fn item(_ array: ObjCObject, _ index: U64) -> ObjCObject {
+        unsafe {
+            let send: (ObjCObject, ObjCSelector, U64) -> ObjCObject = objc.messageSender()
+            return send(array, objc.selector("objectAtIndex:"), index)
+        }
+    }
+
+    unsafe fn make(_ name: String) -> ObjCObject {
+        unsafe {
+            return object(object(objc.classNamed(name)!.object, "alloc"), "init")
+        }
+    }
+
+    unsafe fn text(_ string: ObjCObject) -> String {
+        unsafe {
+            let send: (ObjCObject, ObjCSelector) -> RawPtr<CChar> = objc.messageSender()
+            let bytes = send(string, objc.selector("UTF8String"))
+            return bytes.isNull ? "" : CStr.viewing(bytes).string
+        }
+    }
+
+    unsafe fn description(_ error: ObjCObject) -> String {
+        unsafe {
+            return error.isNull ? "Metal gave no reason" : text(object(error, "localizedDescription"))
+        }
+    }
+
+    // The one function of a source, owned; or why it does not compile.
+    unsafe fn function(_ source: String) -> (function: ObjCObject, reason: String) {
+        unsafe {
+            let options = make("MTLCompileOptions")
+            defer {
+                objc.release(options)
+            }
+
+            let set: (ObjCObject, ObjCSelector, U64) -> () = objc.messageSender()
+            set(options, objc.selector("setLanguageVersion:"), 0x30002)
+            // MTLMathModeSafe, as graphics-metal compiles.
+            set(options, objc.selector("setMathMode:"), 0)
+            let string: (ObjCObject, ObjCSelector, RawPtr<CChar>) -> ObjCObject = objc.messageSender()
+            let given = source.withCString { string(objc.classNamed("NSString")!.object, objc.selector("stringWithUTF8String:"), $0.pointer) }
+            var error = ObjCObject.null
+            let compile: (ObjCObject, ObjCSelector, ObjCObject, ObjCObject, RawPtr<ObjCObject>) -> ObjCObject = objc.messageSender()
+            let library = Memory.withPointer(to: &error) { compile(device, objc.selector("newLibraryWithSource:options:error:"), given, options, $0) }
+            if library.isNull {
+                return (function: .null, reason: description(error))
+            }
+
+            defer {
+                objc.release(library)
+            }
+
+            let names = object(library, "functionNames")
+            if number(names, "count") != 1 {
+                return (function: .null, reason: "the library has \(number(names, "count")) functions, not one")
+            }
+
+            let named: (ObjCObject, ObjCSelector, ObjCObject) -> ObjCObject = objc.messageSender()
+            return (function: named(library, objc.selector("newFunctionWithName:"), item(names, 0)), reason: "")
+        }
+    }
+
+    /// Why Metal does not compile a source to a library of one function; none
+    /// when it does.
+    public fn refusal(_ source: String) -> String? {
+        unsafe {
+            return objc.withAutoreleasePool {
+                unsafe {
+                    let (made, reason) = function(source)
+                    if made.isNull {
+                        return reason
+                    }
+
+                    objc.release(made)
+                    return none
+                }
+            }
+        }
+    }
+
+    // The compute pipeline of a source, owned, and its reflection. A test
+    // fails here where Metal refuses.
+    unsafe fn pipeline(_ source: String) -> (state: ObjCObject, reflection: ObjCObject) {
+        unsafe {
+            let (kernel, reason) = function(source)
+            require(!kernel.isNull, "\(reason)\n\(source)")
+            defer {
+                objc.release(kernel)
+            }
+
+            var reflection = ObjCObject.null
+            var error = ObjCObject.null
+            // MTLPipelineOptionBindingInfo and BufferTypeInfo.
+            let build: (ObjCObject, ObjCSelector, ObjCObject, U64, RawPtr<ObjCObject>, RawPtr<ObjCObject>) -> ObjCObject = objc.messageSender()
+            let state = Memory.withPointer(to: &reflection) { seen in
+                return Memory.withPointer(to: &error) { failed in
+                    return build(device, objc.selector("newComputePipelineStateWithFunction:options:reflection:error:"), kernel, 3, seen, failed)
+                }
+            }
+
+            require(!state.isNull, description(error))
+            return (state: state, reflection: reflection)
+        }
+    }
+
+    /// Makes the compute pipeline of a source, and gives the descriptors of
+    /// its sets as Metal's reflection has them, with the buffer indices the
+    /// shader uses.
+    public fn interface(_ source: String) -> (members: MetalMember[], buffers: Int[]) {
+        unsafe {
+            return objc.withAutoreleasePool {
+                unsafe {
+                    let (state, reflection) = pipeline(source)
+                    defer {
+                        objc.release(state)
+                    }
+
+                    var found: MetalMember[] = []
+                    var buffers: Int[] = []
+                    let bindings = object(reflection, "bindings")
+                    let isUsed: (ObjCObject, ObjCSelector) -> Bool = objc.messageSender()
+                    for i in (0 as U64)..<number(bindings, "count") {
+                        let binding = item(bindings, i)
+                        // MTLBindingTypeBuffer is 0, ThreadgroupMemory 1.
+                        let type = number(binding, "type")
+                        if type == 1 || !isUsed(binding, objc.selector("isUsed")) {
+                            continue
+                        }
+
+                        let index = Int(number(binding, "index"))
+                        require(type == 0, "'\(text(object(binding, "name")))' is bound directly, not in a set")
+                        buffers.append(index)
+                        let structure = object(binding, "bufferStructType")
+                        if index >= 8 || structure.isNull {
+                            continue
+                        }
+
+                        let members = object(structure, "members")
+                        for j in (0 as U64)..<number(members, "count") {
+                            let member = item(members, j)
+                            let name = text(object(member, "name"))
+                            if !name.hasPrefix("spvPadding") {
+                                found.append(MetalMember(set: index, name: name, id: Int(number(member, "argumentIndex")), offset: Int(number(member, "offset"))))
+                            }
+                        }
+                    }
+
+                    return (members: found, buffers: buffers)
+                }
+            }
+        }
+    }
+
+    /// Runs a compute shader as graphics-metal does, and gives what each
+    /// buffer holds after it. `buffers` are by set and id, eight times which
+    /// is where its address goes; the sizes of all are at id 120.
+    public fn run(_ source: String, workgroup: MetalSize, groups: MetalSize, buffers: (set: Int, id: Int, words: U32[])[], pushConstants: U32[] = [], base: MetalSize = MetalSize(width: 0, height: 0, depth: 0)) -> U32[][] {
+        unsafe {
+            return objc.withAutoreleasePool {
+                unsafe {
+                    let (state, _) = pipeline(source)
+                    let queue = object(device, "newCommandQueue")
+                    let list = object(queue, "commandBuffer")
+                    let encoder = object(list, "computeCommandEncoder")
+                    let bind: (ObjCObject, ObjCSelector, ObjCObject) -> () = objc.messageSender()
+                    let setBuffer: (ObjCObject, ObjCSelector, ObjCObject, U64, U64) -> () = objc.messageSender()
+                    let setBytes: (ObjCObject, ObjCSelector, RawPtr<U32>, U64, U64) -> () = objc.messageSender()
+                    let use: (ObjCObject, ObjCSelector, ObjCObject, U64) -> () = objc.messageSender()
+                    bind(encoder, objc.selector("setComputePipelineState:"), state)
+
+                    var owned = [state, queue]
+                    defer {
+                        for thing in owned {
+                            objc.release(thing)
+                        }
+                    }
+
+                    var made: ObjCObject[] = []
+                    for set in 0..<8 {
+                        var table = U64[](repeating: 0, count: 1024)
+                        var sizes = U32[](repeating: 0, count: 128)
+                        var isBound = false
+                        for buffer in buffers {
+                            if buffer.set == set {
+                                let contents = allocate(buffer.words)
+                                owned.append(contents)
+                                made.append(contents)
+                                table[buffer.id] = number(contents, "gpuAddress")
+                                sizes[buffer.id] = U32(buffer.words.count * 4)
+                                // MTLResourceUsageRead and Write.
+                                use(encoder, objc.selector("useResource:usage:"), contents, 3)
+                                isBound = true
+                            }
+                        }
+
+                        if !isBound {
+                            continue
+                        }
+
+                        let lengths = allocate(sizes)
+                        table[120] = number(lengths, "gpuAddress")
+                        use(encoder, objc.selector("useResource:usage:"), lengths, 1)
+                        var words: U32[] = []
+                        for entry in table {
+                            words.append(.truncating(entry))
+                            words.append(.truncating(entry >> 32))
+                        }
+
+                        let arguments = allocate(words)
+                        owned.append(lengths)
+                        owned.append(arguments)
+                        setBuffer(encoder, objc.selector("setBuffer:offset:atIndex:"), arguments, 0, U64(set))
+                    }
+
+                    if !pushConstants.isEmpty {
+                        pushConstants.withPointer { setBytes(encoder, objc.selector("setBytes:length:atIndex:"), $0, U64(pushConstants.count * 4), 8) }
+                    }
+
+                    if base.width + base.height + base.depth > 0 {
+                        // In threads, as graphics-metal gives it.
+                        let setRegion: (ObjCObject, ObjCSelector, MetalRegion) -> () = objc.messageSender()
+                        let origin = MetalSize(width: base.width * workgroup.width, height: base.height * workgroup.height, depth: base.depth * workgroup.depth)
+                        setRegion(encoder, objc.selector("setStageInRegion:"), MetalRegion(origin: origin, size: MetalSize(width: 1, height: 1, depth: 1)))
+                    }
+
+                    let dispatch: (ObjCObject, ObjCSelector, MetalSize, MetalSize) -> () = objc.messageSender()
+                    dispatch(encoder, objc.selector("dispatchThreadgroups:threadsPerThreadgroup:"), groups, workgroup)
+                    let tell: (ObjCObject, ObjCSelector) -> () = objc.messageSender()
+                    tell(encoder, objc.selector("endEncoding"))
+                    tell(list, objc.selector("commit"))
+                    tell(list, objc.selector("waitUntilCompleted"))
+                    // MTLCommandBufferStatusCompleted is 4.
+                    require(number(list, "status") == 4, description(object(list, "error")))
+
+                    var results: U32[][] = []
+                    var next = 0
+                    for set in 0..<8 {
+                        for buffer in buffers {
+                            if buffer.set == set {
+                                results.append(read(made[next], buffer.words.count))
+                                next += 1
+                            }
+                        }
+                    }
+
+                    return results
+                }
+            }
+        }
+    }
+
+    // A buffer the host shares, with the words in it, owned.
+    unsafe fn allocate(_ words: U32[]) -> ObjCObject {
+        unsafe {
+            let make: (ObjCObject, ObjCSelector, RawPtr<U32>, U64, U64) -> ObjCObject = objc.messageSender()
+            return words.withPointer { make(device, objc.selector("newBufferWithBytes:length:options:"), $0, U64(words.count * 4), 0) }
+        }
+    }
+
+    unsafe fn read(_ buffer: ObjCObject, _ count: Int) -> U32[] {
+        unsafe {
+            let contents: (ObjCObject, ObjCSelector) -> RawPtr<U32> = objc.messageSender()
+            let first = contents(buffer, objc.selector("contents"))
+            var words: U32[] = []
+            for i in 0..<count {
+                words.append(first.load(at: i))
+            }
+
+            return words
+        }
+    }
+}

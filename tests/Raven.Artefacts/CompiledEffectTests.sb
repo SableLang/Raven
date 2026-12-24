@@ -308,7 +308,7 @@ fn aTruncatedEffectIsRejected() {
 @test
 fn anUnreadableHeaderIsRejected() {
     var bytes = CompiledEffectFormat.magic
-    bytes.append(contentsOf: [2, 0, 0, 0, 3, 0, 0, 0])
+    bytes.append(contentsOf: [3, 0, 0, 0, 3, 0, 0, 0])
     bytes.append(contentsOf: "{x}".utf8.toArray())
 
     expectThrows(ArtefactError("Compiled effect has an unreadable header.")) {
@@ -340,6 +340,24 @@ fn theHeaderIsReadableJsonAndThePayloadIsRaw() {
 
     // Not base64: the SPIR-V words are appended verbatim after the header.
     expectDoesNotContain("\"Bytes\"", text)
+}
+
+/// #2: Metal takes the workgroup size with the dispatch, so it is beside the
+/// code; a size of nothing, as in a damaged file, is refused.
+@test
+fn aWorkgroupSizeSurvivesTheTrip() {
+    let original = build("package A\n\nshader Lit {\n    var output: RWBuffer<float>\n\n    [ComputeShader(8, 4, 2)]\n    func Main() {\n        output[0] = 1f\n    }\n}\n")
+    let restored = roundTrip(original)
+    expect(restored == original)
+    expect(restored.reflection.workgroupSize == WorkgroupSize(x: 8, y: 4, z: 2))
+    expect(build().reflection.workgroupSize == none)
+
+    let json = ReflectionJson.text(original.reflection)
+    expectContains("\"WorkgroupSize\":{\"X\":8,\"Y\":4,\"Z\":2}", json)
+    for damaged in ["{\"X\":0,\"Y\":4,\"Z\":2}", "{\"X\":8}", "7"] {
+        let value = try! parse(json.replacing("{\"X\":8,\"Y\":4,\"Z\":2}", with: damaged))
+        expect((try? ReflectionJson.read(value)) == none, damaged)
+    }
 }
 
 /// #67, #68: a view's dimension and the keys of a composed shader make the

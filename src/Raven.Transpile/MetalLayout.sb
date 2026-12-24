@@ -1,0 +1,192 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.Transpile
+
+import Raven.Binding
+import Raven.IR
+import Raven.Reflection
+
+/// Where the `metal` target puts what a shader binds. It is the layout of
+/// Platform's graphics-metal (its `MetalBindings`), which binds by these
+/// numbers and refuses a shader that has others:
+///
+/// | What | Where |
+/// | --- | --- |
+/// | descriptor set `n` | `[[buffer(n)]]`, an argument buffer of tier 2 |
+/// | push constants, 4,096 bytes at most | `[[buffer(8)]]` |
+/// | a table of sizes SPIRV-Cross declares and nothing reads | `[[buffer(10)]]`, never bound |
+/// | vertex attribute `l` | `[[attribute(l)]]`, by the host's vertex descriptor |
+///
+/// In a set, each descriptor is eight bytes at eight times its id:
+///
+/// | What | Id |
+/// | --- | --- |
+/// | binding `b` (0 to 119), not an array or an array of one | `b` |
+/// | element `e` of binding `b`, an array of up to 128 or an unbounded one | `128 × (b + 1) + e` |
+/// | a pointer to the sizes in bytes of the set's storage buffers, by id | 120 |
+///
+/// ```sable
+/// let shader = IrShader("Lit")
+/// let texture = IrType.Texture(.Texture2D, IrType.Vector(.Float, 4))
+/// shader.add(IrBinding(IrVariable("albedo", texture, .Global), .Texture, 0, none))
+/// shader.add(IrBinding(IrVariable("layers", IrType.Array(texture, 4), .Global), .Texture, 0, none))
+/// let plan = BindingPlan.of(shader)
+/// assert(MetalLayout.bufferIndex(plan[0].resourceSet) == 2)
+/// assert(MetalLayout.id(plan[0]) == 0 && MetalLayout.id(plan[1]) == 256)
+/// ```
+public enum MetalLayout {
+    /// The version of MSL the source is written in, as SPIRV-Cross counts:
+    /// 3.2, which macOS 15 has.
+    public static let languageVersion: U32 = 30200
+
+    /// The version's name, for a diagnostic.
+    public static let language: String = "MSL 3.2"
+
+    /// The function's name in every library: MSL allows no `main`.
+    public static let entryPoint: String = "main0"
+
+    /// The buffer push constants are in.
+    public static let pushConstants: U32 = 8
+
+    /// The most bytes of push constants.
+    public static let maxPushConstantSize: Int = 4096
+
+    /// The buffer SPIRV-Cross declares for sizes outside any set.
+    public static let unusedSizes: U32 = 10
+
+    /// The id of the pointer to the storage buffers' sizes, and the first
+    /// binding there is no room for.
+    public static let bufferSizes: U32 = 120
+
+    /// How far apart two arrays' first ids are, and the most elements of an
+    /// array of a fixed length.
+    public static let arrayStride: Int = 128
+
+    /// The buffer a descriptor set is.
+    public static fn bufferIndex(_ resourceSet: ResourceSet) -> U32 => U32(resourceSet as Int)
+
+    /// How many descriptors a binding has: 1 when it is no array, none when
+    /// it is unbounded. A storage buffer is one, though its type is an array:
+    /// that is what is in it.
+    public static fn length(_ binding: PlannedBinding) -> Int? {
+        if let resource = binding.resource, binding.kind != .StorageBuffer {
+            if case .Array(_, let length) = resource.variable.type {
+                return length
+            }
+        }
+
+        return 1
+    }
+
+    /// The id of a binding, or of its first element.
+    public static fn id(_ binding: PlannedBinding) -> U32 {
+        return U32(length(binding) == 1 ? binding.binding : arrayStride * (binding.binding + 1))
+    }
+
+    // Makes the base of a dispatch what the host gives. `[[grid_origin]]` is
+    // in threads, and SPIRV-Cross adds it as if it were in workgroups, so it
+    // is divided before the first line that adds it.
+    static fn dispatchBaseInGroups(_ source: String, _ workgroup: WorkgroupSize) throws(SpirvCrossError) -> String {
+        if !source.contains(" spvDispatchBase [[grid_origin]]") {
+            return source
+        }
+
+        var lines: String[] = []
+        var divided = false
+        for line in source.split("\n", omittingEmpty: false) {
+            if !divided && line.hasPrefix("    ") && line.contains(" += spvDispatchBase") {
+                lines.append("    spvDispatchBase /= uint3(\(workgroup.x), \(workgroup.y), \(workgroup.z));")
+                divided = true
+            }
+
+            lines.append(line)
+        }
+
+        if !divided {
+            throw SpirvCrossError("SPIRV-Cross takes the dispatch base in a way Raven does not know.")
+        }
+
+        return lines.joined(separator: "\n")
+    }
+
+    // Puts padding between the members of each set's struct, so that each is
+    // at eight times its id: `[[id(n)]]` names a descriptor to Metal and does
+    // not move it. SPIRV-Cross can pad, but not through its C API, which has
+    // no way to say the types it needs. It writes a member a line, in the
+    // order of the ids:
+    //
+    //     struct spvDescriptorSetBuffer2
+    //     {
+    //         texture2d<float> albedo [[id(1)]];
+    //     };
+    //
+    // A line that is not one of those, or an id the plan has not, is an
+    // error: the struct would be read from the wrong places.
+    static fn pad(_ source: String, _ bindings: PlannedBinding[:]) throws(SpirvCrossError) -> String {
+        var lines: String[] = []
+        var set: U32? = none
+        var next = 0
+        for line in source.split("\n", omittingEmpty: false) {
+            guard let current = set else {
+                lines.append(line)
+                if line.hasPrefix(structPrefix) {
+                    guard let number = try? U32.parse(String(line.dropFirst(structPrefix.count))) else {
+                        throw SpirvCrossError("SPIRV-Cross wrote a set Raven does not know: '\(line)'")
+                    }
+
+                    set = number
+                    next = 0
+                }
+
+                continue
+            }
+
+            if line == "};" {
+                set = none
+            } else if line != "{" {
+                guard let id = memberId(line), let slots = slots(id, current, bindings), id >= next else {
+                    throw SpirvCrossError("SPIRV-Cross wrote a member of set \(current) that Raven cannot place: '\(line.trimmed())'")
+                }
+
+                if id > next {
+                    lines.append("    ulong spvPadding\(next)[\(id - next)];")
+                }
+
+                next = id + slots
+            }
+
+            lines.append(line)
+        }
+
+        return lines.joined(separator: "\n")
+    }
+
+    static let structPrefix: String = "struct spvDescriptorSetBuffer"
+
+    // The number in a member's `[[id(n)]]`.
+    static fn memberId(_ line: String) -> Int? {
+        guard let (_, after) = line.splitOnce(" [[id("), let (number, _) = after.splitOnce(")]]") else {
+            return none
+        }
+
+        return try? Int.parse(String(number))
+    }
+
+    // How many descriptors long the member of an id is in the struct, where
+    // an unbounded array is declared as one of one; none for an id that is
+    // nobody's.
+    static fn slots(_ id: Int, _ set: U32, _ bindings: PlannedBinding[:]) -> Int? {
+        if id == Int(bufferSizes) {
+            return 1
+        }
+
+        for binding in bindings {
+            if bufferIndex(binding.resourceSet) == set && Int(MetalLayout.id(binding)) == id {
+                return length(binding) ?? 1
+            }
+        }
+
+        return none
+    }
+}

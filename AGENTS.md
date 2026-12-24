@@ -11,7 +11,7 @@ things.
 ## Ground rules
 
 - **Nothing but the toolchain.** No packages. SPIRV-Cross is the one outside
-  library, for the `essl` target only, and it is opened at run time if it is
+  library, for the `essl` and `metal` targets only, and it is opened at run time if it is
   there. The other targets need nothing installed.
 - **Input never traps.** A shader, a `.rvnlib`, a `.rvnfx` or a command line
   can be anything: cut short, damaged, nested a thousand deep. The answer is
@@ -90,7 +90,7 @@ sable fmt --check
   `--deny-warnings` fails. Add none.
 - The toolchain is pinned in `sable-toolchain`. Raising it is a change of its
   own, and `.github/workflows/ci.yml` names the same version.
-- **Look at what was skipped.** Without SPIRV-Cross the `essl` tests skip,
+- **Look at what was skipped.** Without SPIRV-Cross the `essl` and `metal` tests skip,
   and without `spirv-val` or a GLSL compiler the validation tests do.
   A backend change is not tested until they have run.
 

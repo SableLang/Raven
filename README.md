@@ -59,7 +59,7 @@ created if it is missing.
 
 | Option | |
 |---|---|
-| `-t`, `--target <name>` | the backend: `glsl` (the default), `spirv`, or `essl` |
+| `-t`, `--target <name>` | the backend: `glsl` (the default), `spirv`, `essl`, or `metal` |
 | `-D`, `--define <Name[=Value]>` | a `[Permutation]` key's value; a bare name means `true` |
 | `-C`, `--compose <slot=Shader>` | fill a `compose` slot; `Lit.diffuse=Lambert` names the shader too |
 | `-r`, `--reference <file.rvnlib>` | bind against a compiled library, linking in only what is reached |
@@ -80,9 +80,36 @@ every value up to the next option (`-D A B=2`), so give them after the input and
 `raven compile lit.rvn out -D A B=2`. The exit code is 0 when everything was written, 1 when the
 shader has errors, and 2 when the command line, an input, a reference or the output path is wrong.
 
-The `essl` target (GLSL ES 3.00) goes through SPIRV-Cross's C library, loaded when it is used:
-`RAVEN_SPIRV_CROSS` names the file, and otherwise `libspirv-cross-c-shared` is looked up by the
-system loader. The other targets need nothing installed.
+The `essl` target (GLSL ES 3.00) and the `metal` target go through SPIRV-Cross's C library, loaded
+when one is used: `RAVEN_SPIRV_CROSS` names the file, and otherwise `libspirv-cross-c-shared` is
+looked up by the system loader. The other targets need nothing installed.
+
+### Metal
+
+`--target metal` writes Metal Shading Language source, one `.metal` per entry point. It needs MSL 3.2
+(macOS 15) and a GPU with argument buffers of tier 2. The function is called `main0`, as MSL allows no
+`main`. The resources are where
+[Platform's graphics-metal](https://github.com/SableLang/Platform) binds them:
+
+| What | Where |
+|---|---|
+| descriptor set `n` | `[[buffer(n)]]`, an argument buffer |
+| push constants, 4,096 bytes at most | `[[buffer(8)]]` |
+| vertex input at location `l` | `[[attribute(l)]]`; the host's vertex descriptor says which buffer |
+| binding `b` of a set (0 to 119), not an array or an array of one | id `b` |
+| element `e` of binding `b`, an array of up to 128 or an unbounded one | id `128 × (b + 1) + e` |
+| a pointer to the sizes in bytes of the set's storage buffers (`uint`s, by id) | id 120 |
+
+A descriptor is eight bytes at eight times its id: a buffer's address, or the resource id of a
+texture, a sampler or an acceleration structure. `[[buffer(10)]]` is declared where a shader asks for
+a buffer's `Length`, and is never read.
+
+- **Workgroup size.** Metal takes it with the dispatch and not from the shader, so a host reads it
+  from the reflection: `workgroupSize`, or `WorkgroupSize` in the `.reflect.json` and the `.rvnfx`.
+- **A dispatch from a base** gives it as `[[grid_origin]]`, in threads.
+- **Clip space** is as in the other targets: y up, depth from 0 to 1.
+- **Refused** with RVN4001: `double`, 64-bit atomics and geometry shaders, which Metal has not, and a
+  shader with more bindings, elements or push constants than there is room for.
 
 ## Using the compiler as a library
 
@@ -90,7 +117,7 @@ Each stage is a module under `src/`: `Raven.Syntax` and `Raven.Parsing` (the tre
 `Raven.Binding` (the `Compilation`, its symbols and semantic model), `Raven.Lowering` and `Raven.IR`,
 the backends in `Raven.CodeGen.Glsl` and `Raven.CodeGen.Spirv` (picked by name through
 `Raven.CodeGen.Targets`), `Raven.Reflection` and `Raven.Artefacts` (`.rvnfx`, `.rvnlib`), and
-`Raven.Transpile` (`essl`). `Raven.Diagnostics` has Raven's diagnostic descriptors; the texts,
+`Raven.Transpile` (`essl`, `metal`). `Raven.Diagnostics` has Raven's diagnostic descriptors; the texts,
 diagnostics and their formatting (`SourceText`, `Diagnostic`, `DiagnosticBag`,
 `DiagnosticFormatter`) are Sable.Syntax's.
 

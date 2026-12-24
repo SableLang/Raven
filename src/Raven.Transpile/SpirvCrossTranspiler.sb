@@ -127,37 +127,14 @@ public enum SpirvCrossTranspiler {
     /// interpolated, by location: SPIR-V says it where a varying is read
     /// alone, and GLSL ES wants both ends to.
     public static fn transpile(_ spirv: U8[:], _ dialect: GlslDialect, _ stage: ShaderStage, _ interpolations: [U32: InterpolationMode] = [:]) throws(SpirvCrossError) -> TranspiledShader {
-        if spirv.isEmpty || spirv.count % 4 != 0 {
-            throw SpirvCrossError("A SPIR-V module is a whole number of 32-bit words; this is \(spirv.count) bytes.")
-        }
-
-        var words: U32[] = []
-        var at = 0
-        while at < spirv.count {
-            words.append(U32(spirv[at]) | (U32(spirv[at + 1]) << 8) | (U32(spirv[at + 2]) << 16) | (U32(spirv[at + 3]) << 24))
-            at += 4
-        }
-
+        let words = try wordsOf(spirv)
         let api = try SpirvCross.load()
-        let created = writing({ api.contextCreate($0) })
-        if created.result != 0 || created.value.isNull {
-            throw SpirvCrossError("SPIRV-Cross would not create a context.")
-        }
-
-        let context = created.value
+        let context = try createContext(api)
         defer {
             api.contextDestroy(context)
         }
 
-        let count = CSize(words.count)
-        let parsed = words.withPointer { first in
-            return writing({ api.parseSpirv(context, first, count, $0) })
-        }
-
-        try check(api, context, parsed.result, "parse")
-        let made = writing({ api.createCompiler(context, SpirvCross.backendGlsl, parsed.value, SpirvCross.takeOwnership, $0) })
-        try check(api, context, made.result, "create the GLSL compiler for")
-        let compiler = made.value
+        let compiler = try createCompiler(api, context, words, SpirvCross.backendGlsl, "GLSL")
         try configure(api, context, compiler, dialect)
 
         // Before the combining pass, and not optional: a `texture.Load(…)`
@@ -191,6 +168,45 @@ public enum SpirvCrossTranspiler {
         })
 
         return TranspiledShader(source: text(compiled.value), combinedSamplers: combined.map({ $0.sampler }))
+    }
+
+    // A module's bytes as the words they are.
+    static fn wordsOf(_ spirv: U8[:]) throws(SpirvCrossError) -> U32[] {
+        if spirv.isEmpty || spirv.count % 4 != 0 {
+            throw SpirvCrossError("A SPIR-V module is a whole number of 32-bit words; this is \(spirv.count) bytes.")
+        }
+
+        var words: U32[] = []
+        var at = 0
+        while at < spirv.count {
+            words.append(U32(spirv[at]) | (U32(spirv[at + 1]) << 8) | (U32(spirv[at + 2]) << 16) | (U32(spirv[at + 3]) << 24))
+            at += 4
+        }
+
+        return words
+    }
+
+    // A context, which owns everything made in it; the caller destroys it.
+    static fn createContext(_ api: SpirvCross) throws(SpirvCrossError) -> RawPtr<Opaque> {
+        let created = writing({ api.contextCreate($0) })
+        if created.result != 0 || created.value.isNull {
+            throw SpirvCrossError("SPIRV-Cross would not create a context.")
+        }
+
+        return created.value
+    }
+
+    // The compiler of a module to a language, by its SPVC_BACKEND number.
+    static fn createCompiler(_ api: SpirvCross, _ context: RawPtr<Opaque>, _ words: U32[], _ backend: CInt, _ language: String) throws(SpirvCrossError) -> RawPtr<Opaque> {
+        let count = CSize(words.count)
+        let parsed = words.withPointer { first in
+            return writing({ api.parseSpirv(context, first, count, $0) })
+        }
+
+        try check(api, context, parsed.result, "parse")
+        let made = writing({ api.createCompiler(context, backend, parsed.value, SpirvCross.takeOwnership, $0) })
+        try check(api, context, made.result, "create the \(language) compiler for")
+        return made.value
     }
 
     // The options that make the output a GLSL ES program rather than a
@@ -436,8 +452,13 @@ struct SpirvCross {
     let setDecoration: (RawPtr<Opaque>, U32, CInt, CUnsignedInt) -> ()
     let compile: (RawPtr<Opaque>, RawPtr<RawPtr<Opaque>>) -> CInt
 
-    // SPVC_BACKEND_GLSL and SPVC_CAPTURE_MODE_TAKE_OWNERSHIP.
+    // What only the `metal` target calls; none in a library too old to have
+    // it, which still does for `essl`.
+    let metal: SpirvCrossMetal?
+
+    // SPVC_BACKEND_GLSL, SPVC_BACKEND_MSL and SPVC_CAPTURE_MODE_TAKE_OWNERSHIP.
     static let backendGlsl: CInt = 1
+    static let backendMsl: CInt = 3
     static let takeOwnership: CInt = 1
 
     // SPVC_COMPILER_OPTION_GLSL_*: the GLSL bit (0x2000000) and the number.
@@ -547,7 +568,7 @@ struct SpirvCross {
             let getDecoration: (RawPtr<Opaque>, U32, CInt) -> CUnsignedInt = try library.function("spvc_compiler_get_decoration")
             let setDecoration: (RawPtr<Opaque>, U32, CInt, CUnsignedInt) -> () = try library.function("spvc_compiler_set_decoration")
             let compile: (RawPtr<Opaque>, RawPtr<RawPtr<Opaque>>) -> CInt = try library.function("spvc_compiler_compile")
-            return SpirvCross(contextCreate: contextCreate, contextDestroy: contextDestroy, lastError: lastError, parseSpirv: parseSpirv, createCompiler: createCompiler, createOptions: createOptions, setUint: setUint, setBool: setBool, installOptions: installOptions, buildDummySampler: buildDummySampler, buildCombined: buildCombined, getCombined: getCombined, getName: getName, setName: setName, createResources: createResources, resourceList: resourceList, getDecoration: getDecoration, setDecoration: setDecoration, compile: compile)
+            return SpirvCross(contextCreate: contextCreate, contextDestroy: contextDestroy, lastError: lastError, parseSpirv: parseSpirv, createCompiler: createCompiler, createOptions: createOptions, setUint: setUint, setBool: setBool, installOptions: installOptions, buildDummySampler: buildDummySampler, buildCombined: buildCombined, getCombined: getCombined, getName: getName, setName: setName, createResources: createResources, resourceList: resourceList, getDecoration: getDecoration, setDecoration: setDecoration, compile: compile, metal: try? SpirvCrossMetal.bind(library))
         }
     }
 }

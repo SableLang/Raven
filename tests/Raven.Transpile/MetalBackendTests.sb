@@ -1,0 +1,415 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module MetalBackendTests
+
+// #2: the `metal` target. What is refused, where the resources are (against
+// the reflection, which is what a host binds by), that Metal compiles it, and
+// that what a compute shader works out on the GPU is right. The layout is
+// Platform's (`MetalLayout`); what only Metal can say is asked of MetalOracle.
+
+import CrossCompilerRequirement
+import IrSnapshotTests
+import MetalOracle
+import Raven.Binding
+import Raven.CodeGen
+import Raven.IR
+import Raven.Lowering
+import Raven.Parsing
+import Raven.Reflection
+import Raven.Transpile
+import RavenTestSupport
+import Sable.Collections
+import Sable.Syntax
+import Sable.Testing
+import Sable.Text
+
+struct Made {
+    let irModule: IrModule
+    let units: GeneratedSource[]
+    let messages: String[]
+
+    fn code(_ name: String) -> String {
+        guard let unit = units.first(where: { $0.name == name }) else {
+            require(false, "no unit '\(name)': \(messages.joined(separator: "\n"))")
+            return ""
+        }
+
+        return unit.code
+    }
+}
+
+fn generated(_ compilation: Compilation) -> Made {
+    require(compilation.getDiagnostics().isEmpty, "\(compilation.getDiagnostics())")
+    let bag = DiagnosticBag()
+    let irModule = Lowerer.lower(compilation, bag)
+    require(!bag.hasErrors, "\(bag.toArray())")
+    let backendBag = DiagnosticBag()
+    let units = MetalBackend().generate(irModule, backendBag)
+    return Made(irModule: irModule, units: units, messages: backendBag.toArray().filter({ $0.isError }).map({ "\($0)" }))
+}
+
+fn metal(_ source: String) -> Made {
+    return generated(.create("Test", [.parse(source, path: "Test.rvn")]))
+}
+
+fn library() -> Made {
+    let variant = variants()[0]
+    return generated(.create("Library", .parse(variant.permutations), composition(variant.composition), libraryTrees()))
+}
+
+fn compute(_ members: String, _ body: String, size: String = "1", types: String = "") -> String {
+    return "package A\n\n\(types)\nshader S {\n\(members)\n\n    [ComputeShader(\(size))]\n    func Main([Semantic(\"SV_DispatchThreadID\")] id: uint3, [Semantic(\"SV_GroupID\")] group: uint3, [Semantic(\"SV_GroupIndex\")] local: uint) {\n\(body)\n    }\n}\n"
+}
+
+fn size(_ x: U64, _ y: U64 = 1, _ z: U64 = 1) -> MetalSize => MetalSize(width: x, height: y, depth: z)
+
+fn bits(_ value: F32) -> U32 => value.bits
+
+// ---- What a host binds by
+
+// The descriptor a set has at an id, by the reflection alone: Platform's
+// rule, written again here and not taken from MetalLayout.
+fn descriptors(_ shader: IrShader) -> [Int: DescriptorType] {
+    var found: [Int: DescriptorType] = [:]
+    for set in ReflectionBuilder.describe(shader).sets {
+        for binding in set.bindings {
+            // A storage buffer's count is 0, and it is one descriptor.
+            let isBuffer = binding.type == .UniformBuffer || binding.type == .StorageBuffer
+            let id = isBuffer || binding.count == 1 ? binding.binding : 128 * (binding.binding + 1)
+            found[set.resourceSet * 1000 + id] = binding.type
+        }
+    }
+
+    return found
+}
+
+// Holds the sets a source declares to the reflection, member by member: its
+// id is one the host fills, with that kind, and it is at eight times it.
+// Gives how many were looked at.
+fn checkLayout(_ code: String, _ shader: IrShader, _ unit: String) -> Int {
+    let expected = descriptors(shader)
+    var set: Int? = none
+    var offset = 0
+    var seen = 0
+    for line in code.split("\n", omittingEmpty: false) {
+        guard let current = set else {
+            if line.hasPrefix("struct spvDescriptorSetBuffer") {
+                set = try! Int.parse(String(line.dropFirst(29)))
+                offset = 0
+            }
+
+            continue
+        }
+
+        if line == "};" {
+            set = none
+        } else if line.hasPrefix("    ulong spvPadding") {
+            offset += 8 * number(line, after: "[", before: "]")
+        } else if line != "{" {
+            let id = number(line, after: "[[id(", before: ")]]")
+            assertEqual(offset, id * 8, "\(unit): \(line)")
+            seen += 1
+            offset += 8
+            if id == 120 {
+                expect(line.contains("constant uint* spvBufferSizeConstants "), "\(unit): \(line)")
+                continue
+            }
+
+            guard let type = expected[current * 1000 + id] else {
+                expect(false, "\(unit): the reflection has nothing at set \(current), id \(id): \(line)")
+                continue
+            }
+
+            let fits = match type {
+                case .SampledTexture, .StorageImage => line.contains("texture")
+                case .Sampler                       => line.contains(" sampler ")
+                case .AccelerationStructure         => line.contains("acceleration_structure")
+                default                             => line.contains("* ")
+            }
+
+            expect(fits, "\(unit): id \(id) is a \(type): \(line)")
+            if line.contains("array<") {
+                offset += 8 * (number(line, after: ">, ", before: ">") - 1)
+            }
+        }
+    }
+
+    return seen
+}
+
+fn number(_ line: String, after: String, before: String) -> Int {
+    guard let (_, rest) = line.splitOnce(after), let (digits, _) = rest.splitOnce(before), let value = try? Int.parse(String(digits)) else {
+        require(false, "no number after '\(after)' in '\(line)'")
+        return 0
+    }
+
+    return value
+}
+
+/// Every library shader is translated, or refused by name with the reason;
+/// and what is translated has each descriptor where the reflection's binding
+/// says.
+@test
+fn theLibraryIsTranslatedOrRefusedWithTheReason() throws {
+    try requireSpirvCross()
+    let made = library()
+    assertEqual(made.messages.count, 1, made.messages.joined(separator: "\n"))
+    expect(made.messages[0].contains("RVN4001") && made.messages[0].contains("'ClusterSoftwareRaster.comp', which needs Int64Atomics, cannot be expressed in MSL 3.2"), made.messages[0])
+
+    var entryPoints = 0
+    var seen = 0
+    for shader in made.irModule.shaders {
+        for entryPoint in shader.entryPoints {
+            entryPoints += 1
+            let name = "\(shader.name).\(ShaderStageNames.suffix(entryPoint.stage))"
+            if name != "ClusterSoftwareRaster.comp" {
+                seen += checkLayout(made.code(name), shader, name)
+            }
+        }
+    }
+
+    assertEqual(made.units.count, entryPoints - 1)
+    expect(seen > 400, "only \(seen) descriptors were looked at")
+}
+
+/// Metal compiles each to a library of one function, and its reflection of
+/// the compute ones has the descriptors where graphics-metal looks.
+@test
+fn metalCompilesTheLibrary() async throws {
+    try requireSpirvCross()
+    let device = try MetalDevice.required()
+    let made = library()
+    let refusals = await withTaskGroup(of: String?.self) { group in
+        for unit in made.units {
+            group.spawn { device.refusal(unit.code).map({ "\(unit.name): \($0)" }) }
+        }
+
+        var all: String[] = []
+        for await refusal in group {
+            if let said = refusal {
+                all.append(said)
+            }
+        }
+
+        return all
+    }
+
+    expect(refusals.isEmpty, refusals.joined(separator: "\n"))
+    var members = 0
+    for unit in made.units {
+        if unit.stage != .Compute {
+            continue
+        }
+
+        let seen = device.interface(unit.code)
+        for member in seen.members {
+            members += 1
+            assertEqual(member.offset, member.id * 8, "\(unit.name): \(member.name)")
+        }
+
+        expect(seen.buffers.allSatisfy({ $0 < 5 || $0 == 8 }), "\(unit.name) reads buffers \(seen.buffers)")
+    }
+
+    expect(members > 50, "only \(members) descriptors were seen")
+}
+
+let tables: String = """
+    package A
+
+    shader S {
+        var first: Texture2D
+        var one: Texture2D[1]
+        var four: Texture2D[4]
+        var plain: Sampler
+        var data: Buffer<float>
+        [Bindless] var many: Texture2D[]
+
+        [FragmentShader]
+        func Fragment(uv: float2, which: float): float4 {
+            val i = int(which)
+            return first.Sample(plain, uv) + one[0].Sample(plain, uv) + four[i].Sample(plain, uv) + many[i].Sample(plain, uv) * data[i] * float(data.Length)
+        }
+    }
+
+    """
+
+/// An array starts at 128 times its binding and one; an array of one is no
+/// array, and neither is a storage buffer, whose elements are not descriptors.
+@test
+fn anArrayHasIdsOfItsOwn() throws {
+    try requireSpirvCross()
+    let made = metal(tables)
+    let code = made.code("S.frag")
+    assertEqual(checkLayout(code, made.irModule.shaders[0], "S.frag"), 7)
+    for (name, id) in [("first", 0), ("one", 1), ("four", 384), ("plain", 3), ("data", 4), ("spvBufferSizeConstants", 120), ("many", 128)] {
+        expect(code.contains(" \(name) [[id(\(id))]]"), "\(name) is not at \(id):\n\(code)")
+    }
+
+    let device = try MetalDevice.required()
+    if let reason = device.refusal(code) {
+        expect(false, reason)
+    }
+}
+
+// ---- What is refused
+
+@test(arguments: [
+    ("    var d: RWBuffer<double>", "d[0] = d[1]", "'S.comp', which needs Float64,"),
+    ("    var t: Texture2D[129]\n    var o: RWBuffer<float4>", "o[0] = t[int(id.x)].Load(int3(0))", "'S.comp', whose 't' is an array of 129 descriptors where 128 fit,"),
+    ("    [PushConstant] var p: float4[257]\n    var o: RWBuffer<float4>", "o[0] = p[int(id.x)]", "'S.comp', which has 4112 bytes of push constants where 4096 fit,"),
+])
+fn whatMetalHasNoPlaceForIsRefused(_ members: String, _ body: String, _ reason: String) {
+    let made = metal(compute(members, body))
+    expect(made.units.isEmpty)
+    assertEqual(made.messages.count, 1, made.messages.joined(separator: "\n"))
+    expect(made.messages[0].contains("RVN4001") && made.messages[0].contains("\(reason) cannot be expressed in MSL 3.2"), made.messages[0])
+}
+
+/// Binding 119 is the last there is room for.
+@test
+fn aSetHasRoomForSoManyBindings() throws {
+    fn source(_ count: Int) -> String {
+        var members = ["    var o: RWBuffer<float4>"]
+        var sum: String[] = []
+        for i in 0..<count {
+            members.append("    var t\(i): Texture2D")
+            sum.append("t\(i).Load(int3(0))")
+        }
+
+        return compute(members.joined(separator: "\n"), "o[0] = \(sum.joined(separator: " + "))")
+    }
+
+    // The buffer comes after the textures.
+    let refused = metal(source(120))
+    expect(refused.units.isEmpty && refused.messages.count == 1 && refused.messages[0].contains("'S.comp', whose 'o' is binding 120 of a set that has room for 120, cannot be expressed in MSL 3.2"), "\(refused.messages)")
+    try requireSpirvCross()
+    let taken = metal(source(119))
+    expect(taken.messages.isEmpty && taken.code("S.comp").contains(" o [[id(119)]]"), "\(taken.messages)")
+}
+
+// ---- What a compute shader works out
+
+let mixed: String = compute("""
+        var transform: mat4
+        var scale: float
+        var axis: float3
+        var turn: mat3
+        [PushConstant] var add: uint
+        [PushConstant] var factor: float2
+        [PerFrame] var items: Buffer<Item>
+        [PerView] var output: RWBuffer<uint>
+        [PerView] var floats: RWBuffer<float>
+        groupshared var tile: uint[4]
+    """, """
+            val item = items[int(id.x)]
+            tile[int(local)] = item.id
+            barrier()
+            output[int(id.x)] = tile[3 - int(local)] + add
+            val moved = transform * float4(item.position, 1f)
+            floats[int(id.x) * 4] = moved.x
+            floats[int(id.x) * 4 + 1] = moved.y
+            floats[int(id.x) * 4 + 2] = dot(turn * item.direction, axis) * scale
+            floats[int(id.x) * 4 + 3] = item.weight * factor.y
+            if (id.x == 0u) {
+                output[8] = uint(items.Length)
+                output[9] = uint(output.Length)
+                output[10] = uint(floats.Length)
+            }
+    """, size: "4", types: """
+    struct Item {
+        var position: float3
+        var weight: float
+        var direction: float3
+        var id: uint
+    }
+
+    """)
+
+/// Uniforms, push constants, structs in storage buffers, a workgroup's own
+/// storage and the lengths of buffers, each in its place: any of them read
+/// from elsewhere gives another number.
+@test
+fn aComputeShaderWorksOutTheRightNumbers() throws {
+    try requireSpirvCross()
+    let device = try MetalDevice.required()
+    let made = metal(mixed)
+    let code = made.code("S.comp")
+    let reflection = ReflectionBuilder.describe(made.irModule.shaders[0])
+    require(reflection.workgroupSize == WorkgroupSize(x: 4, y: 1, z: 1), "the reflection says another size")
+
+    // Item i: position (i, 2i, 3i), weight i + 0.5, direction (1, i, 2), id 100 + i.
+    var items: U32[] = []
+    for i in 0..<8 {
+        let x = F32(i)
+        items.append(contentsOf: [bits(x), bits(2 * x), bits(3 * x), bits(x + 0.5), bits(1), bits(x), bits(2), U32(100 + i)])
+    }
+
+    // By columns: x' = x + 10, y' = 2y + z.
+    let columns: F32[] = [1, 0, 0, 0, 0, 2, 0, 0, 0, 1, 1, 0, 10, 0, 0, 1]
+    var uniforms = columns.map({ bits($0) })
+    uniforms.append(contentsOf: [bits(0.5), 0, 0, 0, bits(3), bits(4), bits(5), 0])
+    // A mat3, each column in the room of a float4: (x, y, z) to (z, x, y).
+    let turn: F32[] = [0, 1, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0]
+    uniforms.append(contentsOf: turn.map({ bits($0) }))
+
+    let results = device.run(code, workgroup: size(4), groups: size(2), buffers: [
+        (set: 0, id: 0, words: items),
+        (set: 1, id: 0, words: U32[](repeating: 0, count: 12)),
+        (set: 1, id: 1, words: U32[](repeating: 0, count: 40)),
+        (set: 2, id: 0, words: uniforms),
+    ], pushConstants: [1000, 0, bits(7), bits(4)])
+
+    // Each reads what its opposite in the group wrote, and 1000 more.
+    assertEqual(results[1], [1103, 1102, 1101, 1100, 1107, 1106, 1105, 1104, 8, 12, 40, 0])
+    for i in 0..<8 {
+        let x = F32(i)
+        assertEqual([results[2][i * 4], results[2][i * 4 + 1], results[2][i * 4 + 2], results[2][i * 4 + 3]], [bits(x + 10), bits(7 * x), bits((10 + 5 * x) * 0.5), bits((x + 0.5) * 4)], "item \(i)")
+    }
+}
+
+/// Zero has no bit, and a negative number's highest is its highest clear one,
+/// as in every target.
+@test
+fn theBitsAreCountedAsElsewhere() throws {
+    try requireSpirvCross()
+    let device = try MetalDevice.required()
+    let code = metal(compute("    var i: RWBuffer<int>\n    var u: RWBuffer<uint>", """
+                val at = int(id.x)
+                val a = i[at]
+                val b = u[at]
+                i[8 + at * 3] = firstbitlow(a)
+                i[9 + at * 3] = firstbithigh(a)
+                i[10 + at * 3] = countbits(a)
+                u[8 + at * 3] = uint(firstbitlow(b) + 1)
+                u[9 + at * 3] = uint(firstbithigh(b) + 1)
+                u[10 + at * 3] = uint(countbits(b))
+        """, size: "8")).code("S.comp")
+    let ones: U32 = 0xFFFF_FFFF
+    let given = [0, 1, 12, 0x8000_0000, ones, 0xFFFF_FFFE, 0x7FFF_FFFF, 0x0001_0000]
+    var words = given
+    words.append(contentsOf: U32[](repeating: 0, count: 24))
+    let results = device.run(code, workgroup: size(8), groups: size(1), buffers: [(set: 2, id: 0, words: words), (set: 2, id: 1, words: words)])
+    assertEqual(results[0][8..<32].toArray(), [ones, ones, 0, 0, 0, 1, 2, 3, 2, 31, 30, 1, 0, ones, 32, 1, 0, 31, 0, 30, 31, 16, 16, 1])
+    assertEqual(results[1][8..<32].toArray(), [0, 0, 0, 1, 1, 1, 3, 4, 2, 32, 32, 1, 1, 32, 32, 2, 32, 31, 1, 31, 31, 17, 17, 1])
+}
+
+/// A dispatch from a base: Metal gives it in threads, and the shader's groups
+/// and threads both count from it.
+@test
+fn aDispatchStartsAtItsBase() throws {
+    try requireSpirvCross()
+    let device = try MetalDevice.required()
+    let code = metal(compute("    var output: RWBuffer<uint>", "output[int(id.y * 16u + id.x)] = 1u + group.y * 16u + group.x", size: "4, 2, 1")).code("S.comp")
+    for (x, y) in [(0, 0), (1, 2)] {
+        let results = device.run(code, workgroup: size(4, 2), groups: size(2, 1), buffers: [(set: 2, id: 0, words: U32[](repeating: 0, count: 128))], base: size(U64(x), U64(y), 0))
+        var expected = U32[](repeating: 0, count: 128)
+        for row in 0..<2 {
+            for column in 0..<8 {
+                expected[(y * 2 + row) * 16 + x * 4 + column] = U32(1 + y * 16 + x + column / 4)
+            }
+        }
+
+        assertEqual(results[0], expected, "from \(x), \(y)")
+    }
+}
