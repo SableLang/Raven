@@ -481,6 +481,18 @@ public struct RavenLexer {
             return make(.RealLiteral, start)
         }
 
+        // `1.f` and `1.`, as in HLSL and GLSL: a point and nothing a member or a
+        // range could go on with.
+        if peek() == 0x2E && peek(1) != 0x2E {
+            let digits = slice(start, position)
+            let hasSuffix = RavenLexer.isRealSuffix(peek(1)) && !RavenLexer.isWordByte(peek(2))
+            if hasSuffix || !RavenLexer.isWordByte(peek(1)) {
+                advance(hasSuffix ? 2 : 1)
+                report(SyntaxDiagnostics.syntaxError, start, position, "a real literal needs a digit after its point: write '\(digits).0f' or '\(digits)f'")
+                return make(.RealLiteral, start)
+            }
+        }
+
         if peeksExponent() {
             scanExponent()
             scanRealSuffix()
@@ -637,6 +649,12 @@ public struct RavenLexer {
 
     static fn isBinaryDigit(_ byte: U8) -> Bool {
         return byte == 0x30 || byte == 0x31
+    }
+
+    // Whether the byte may be part of a name: a letter, a digit, an underscore
+    // or a piece of a character outside ASCII.
+    static fn isWordByte(_ byte: U8) -> Bool {
+        return byte == 0x5F || (byte >= 0x41 && byte <= 0x5A) || (byte >= 0x61 && byte <= 0x7A) || isDigit(byte) || (byte >= 0x80 && byte != RavenLexer.pastEnd)
     }
 
     static fn isRealSuffix(_ byte: U8) -> Bool {

@@ -609,6 +609,7 @@ An attribute of another name is ignored, with the warning `RVN2138`.
 - A struct field has no initializer (`RVN2150`): `P()` is zeroed, or as its `init` makes it. A struct
   is built from its base's fields and then its own.
 - Structs are compared by an `==` or `!=` they declare; there is none by default.
+- A digit follows the point of a real literal: `1.0f` or `1f`, not `1.f`.
 - The default of a parameter is a constant.
 - `ddx` and `ddy` need a fragment stage, however they are reached (`RVN3014`).
 - Nesting deeper than the parser reads is `RVN1003`, and the rest of the file is skipped. Each `else if`
