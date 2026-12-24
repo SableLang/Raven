@@ -84,3 +84,31 @@ fn aCascadeBlendsOnlyIntoOneThatReaches() throws {
         expect((value - wanted).abs() < 0.001, "\(found)")
     }
 }
+
+/// #267: a pass with no render object, as VisibilityResolve is, takes the
+/// probe of the block where others take their record's.
+@test
+fn aPixelOfNoObjectUsesTheBlock() throws {
+    let found = try shaded("""
+            func Put(at: int, objectIndex: int) {
+                var p: ShadingPoint
+                p.positionWS = float3(0f)
+                p.positionVS = float3(0f)
+                p.objectIndex = objectIndex
+                results[at] = float(ProbeIndex(p))
+                results[at + 1] = ProbeWeight(p)
+            }
+
+            [ComputeShader(1)]
+            func Main() {
+                Put(0, 0)
+                Put(2, -1)
+            }
+        """, results: 4, permutations: ["UseObjectRecords=true"], stubs: [
+        ("objects[objectBase + p.objectIndex].probeIndex", "2"),
+        ("objects[objectBase + p.objectIndex].probeWeight", "0.75f"),
+        ("[PerDraw] [DynamicOffset] var probeIndex: int = 0", "const val probeIndex = 1"),
+        ("[PerDraw] [DynamicOffset] var probeWeight: float = 0f", "const val probeWeight = 0.5f"),
+    ])
+    assertEqual(found, [2, 0.75, 1, 0.5])
+}
