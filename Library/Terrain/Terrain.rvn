@@ -244,60 +244,19 @@ shader TerrainBase {
         return saturate((distance(here, eyePosition) - node.morphStart) / range)
     }
 
-    /// Where a sample coordinate lands in the atlas. `TerrainAtlas.UvOf`, transliterated.
-    ///
-    /// ⚠ **The blocks duplicate their boundary samples rather than sharing them**, which is what
-    /// makes this a linear map inside every block and therefore continuous across the seam: the last
-    /// texel of tile *k* and the first of tile *k+1* hold the same number, so a tap that crosses
-    /// blends a value with itself. That is level 0; from level 1 on the two texels are the maximum of
-    /// different samples, and a tap across the seam may blend two heights.
-    ///
-    /// ⚠ **A sample exactly on a boundary belongs to the *upper* tile**, which is
-    /// `TerrainDescription.TileOf`'s choice and not a second one: `x / tileQuads` sends sample 127 of
-    /// a 128-sample tiling to tile 1. Two answers to "which tile is sample 127 in" is a terrain that
-    /// reads one block and was written into another. The lower tile still holds that sample in its
-    /// last column, which is the duplication that keeps the seam continuous.
-    func AtlasUv(sample: float2): float2 {
-        val tile = clamp(floor(sample / tileQuads), float2(0f, 0f), atlasTiles - float2(1f, 1f))
-        val local = sample - tile * tileQuads
-
-        return (tile * tileSamples + local + float2(0.5f, 0.5f)) / heightMapSize
+    /// How the atlas is laid out, and what its numbers stand for.
+    func Atlas(): TerrainAtlas {
+        return TerrainAtlas(atlasTiles, tileQuads, tileSamples, heightMapSize, heightRange, metresPerQuad)
     }
 
     /// The height at a sample coordinate, in metres, read at a patch's own level.
-    ///
-    /// `SampleLevel` rather than `Sample`, and it has to be: a vertex stage has no derivatives, so
-    /// `Sample` outside a fragment stage never meant what it looked like — SPIR-V was quietly
-    /// substituting level zero. See `docs/plan/07`, where this was the reason `SampleLevel` landed.
-    ///
-    /// ⚠ **The level is the patch's and not zero, which is what stops a coarse patch shimmering.**
-    /// A patch at level three samples every eighth texel; reading level 0 gives it a height nothing
-    /// between its own vertices ever had, so the surface swims as the camera moves. The chain is
-    /// reduced by the *maximum* — see `TerrainMips` — so a distant ridge stays a ridge.
     func Height(sample: float2, level: float): float {
-        val stored = heightMap.SampleLevel(heightSampler, AtlasUv(sample), level).r
-
-        return lerp(heightRange.x, heightRange.y, stored)
+        return TerrainAtlas.Height(heightMap, heightSampler, Atlas(), sample, level)
     }
 
     /// The surface normal at a sample coordinate, differenced at a patch's own step.
     func Normal(sample: float2, step: float, level: float): float3 {
-        val span = max(step, 1f)
-
-        // At the terrain's edge there is nothing on one side, so the two are nearer to each other.
-        val low = max(sample - span, float2(0f))
-        val high = min(sample + span, atlasTiles * tileQuads)
-
-        val left = Height(float2(low.x, sample.y), level)
-        val right = Height(float2(high.x, sample.y), level)
-        val down = Height(float2(sample.x, low.y), level)
-        val up = Height(float2(sample.x, high.y), level)
-
-        // The cross product of the two tangents, written out. The run is in the world, and leaving it out
-        // is what makes a normal that changes with the resolution rather than with the ground.
-        val run = max(high - low, float2(Const.Epsilon)) * metresPerQuad
-
-        return Math.SafeNormalize(float3((left - right) / run.x, 1f, (down - up) / run.y))
+        return TerrainAtlas.Normal(heightMap, heightSampler, Atlas(), sample, step, level)
     }
 
     /// The blended albedo at a fragment.
@@ -423,24 +382,7 @@ shader TerrainBase {
     }
 
     /// Whether the terrain has no surface at a sample coordinate.
-    ///
-    /// ⚠ **A quad is missing when any of its four samples is a hole**, whole. That is the rule of the
-    /// collider and of `TerrainSurface`, so it is the one here and in `GrassScatter.rvn` too. A filtered
-    /// tap would leave ground between a hole and its neighbour that nothing can stand on. Each tap is at
-    /// the centre of a texel, where a filter has nothing to mix.
-    func Hole(sample: float2): bool {
-        val quad = clamp(floor(sample), float2(0f), atlasTiles * tileQuads - 1f)
-
-        for (i in 0 .. 3) {
-            val corner = quad + float2(float(i % 2), float(i / 2))
-
-            if (holeMap.SampleLevel(holeSampler, AtlasUv(corner), 0f).r > 0.5f) {
-                return true
-            }
-        }
-
-        return false
-    }
+    func Hole(sample: float2): bool => TerrainAtlas.Hole(holeMap, holeSampler, Atlas(), sample)
 
     /// One layer's weight at a fragment, out of the weightmap that holds it.
     ///
@@ -454,25 +396,12 @@ shader TerrainBase {
         val duv = float2(1f, 1f) / (heightMapSize * metresPerQuad)
         val texel = weightMaps[layer / 4].SampleGrad(
             weightSampler,
-            AtlasUv(sampleCoord),
+            TerrainAtlas.Uv(Atlas(), sampleCoord),
             footprint.across * duv,
             footprint.down * duv
         )
-        val channel = layer % 4
 
-        if (channel == 0) {
-            return texel.r
-        }
-
-        if (channel == 1) {
-            return texel.g
-        }
-
-        if (channel == 2) {
-            return texel.b
-        }
-
-        return texel.a
+        return TerrainAtlas.Channel(texel, layer % 4)
     }
 }
 
@@ -765,33 +694,25 @@ shader TerrainLit : TerrainBase {
         val viewSpace = Math.TransformPoint(view, world)
         val viewDepth = FrameClusters.DepthOf(viewSpace)
 
-        val sun = Lighting.Directional(lightDirection, lightColor)
-        val NdotL = saturate(dot(n, sun.l))
-
-        // Shadowed only where the surface faces the light — a fragment facing away is in shadow by
-        // geometry, and the cascade lookup is worth skipping.
-        var visibility = 1f
-
-        if (NdotL > 0f) {
-            visibility = FrameShadow.Term(
-                shadowMap,
-                shadowSampler,
-                cascades,
-                cascadeCount,
-                world,
-                n,
-                NdotL,
-                viewDepth,
-                shadowTexelSize,
-                shadowConstantBias,
-                shadowSlopeBias,
-                shadowFadeRange
-            )
-        }
+        val sun = GroundLight.Sun(
+            shadowMap,
+            shadowSampler,
+            cascades,
+            cascadeCount,
+            world,
+            n,
+            viewDepth,
+            lightDirection,
+            lightColor,
+            shadowTexelSize,
+            shadowConstantBias,
+            shadowSlopeBias,
+            shadowFadeRange
+        )
 
         // Lambert over the splat: the ground is diffuse until the surface textures teach it
         // otherwise, and `Const.InvPi` is what keeps its exposure on the scene pass's scale.
-        var colour = albedo * Const.InvPi * sun.radiance * NdotL * visibility
+        var colour = albedo * sun
 
         colour += Punctual(world, viewSpace, n, albedo)
 
@@ -801,18 +722,11 @@ shader TerrainLit : TerrainBase {
             // Diffuse ambient is the combine's job now — `ClusteredShading.AmbientSpecular`'s note.
             // The ground has no specular term to hold back, so what leaves here is direct light
             // alone, with the surface's facts on the split planes beside it.
-            targets.color = float4(colour, 1f)
-            targets.albedo = float4(albedo, 1f)
-            targets.normal = float4(n, 1f)
-
-            // Dielectric, and the ground has nothing else to be — the member's own note.
-            targets.specular = float4(0.04f, 0.04f, 0.04f, 0f)
+            targets = GroundLight.Split(colour, albedo, n)
         } else {
             // The sky's spherical harmonics, exactly as the unsplit scene pass adds them — so a
             // terrain in shadow is lit by the same sky as the wall beside it.
-            val irradiance = Ibl.IrradianceSh9(n, environmentSh)
-
-            colour += Ibl.Diffuse(irradiance, albedo, 1f) * ambientIntensity
+            colour += GroundLight.Sky(n, albedo, environmentSh, ambientIntensity)
 
             targets.color = float4(colour, 1f)
         }

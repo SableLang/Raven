@@ -4,6 +4,7 @@
 package Vixen.Shaders.Terrain
 
 import Vixen.Shaders.Core
+import Vixen.Shaders.Geometry
 
 // Grass, scattered on the device from the terrain's own weights and never persisted.
 //
@@ -85,20 +86,6 @@ struct GrassInstance {
     /// Declared rather than left to the compiler, so the record is forty-eight bytes on both sides.
     var padding0: float
     var padding1: float
-}
-
-/// One indexed draw, in the layout every API's indirect buffer expects.
-///
-/// ⚠ **Declared here as well as in `DrawArguments.rvn`, because these five numbers are the GPU's, not
-/// ours, and importing the pipeline's package for them would tie the two together.** The field order is the argument
-/// order of `vkCmdDrawIndexedIndirect`; twenty bytes, which is `ICommandList.DrawIndexedIndirect`'s
-/// default stride.
-struct GrassDrawCommand {
-    var indexCount: uint
-    var instanceCount: uint
-    var firstIndex: uint
-    var vertexOffset: uint
-    var firstInstance: uint
 }
 
 /// The arithmetic both halves of the scatter have to agree on, to the bit.
@@ -324,7 +311,7 @@ shader GrassScatter {
     /// division and for its reason: the index count and the first index are facts about the blade
     /// mesh, and teaching a scatter what a mesh is to re-derive them would be a shader that has to
     /// know about assets.
-    var commands: RWBuffer<GrassDrawCommand>
+    var commands: RWBuffer<DrawCommand>
 
     /// The composited heights, one texel per sample, normalised to 0…1. `Terrain.rvn`'s.
     var heightMap: Texture2D
@@ -557,78 +544,27 @@ shader GrassScatter {
         return GrassMath.NormalizeQuat(GrassMath.Concat(onto, upright))
     }
 
-    /// Where a local position lands in the atlas. `Terrain.rvn`'s `AtlasUv`, over metres.
-    ///
-    /// ⚠ **The atlas packs each tile as its own `tileSamples`-wide block with the boundary samples
-    /// duplicated**, so a flat `sample / heightMapSize` map is right only for a single-tile terrain:
-    /// every read past tile zero is shifted by `tileIndex × (tileSamples − tileQuads)` texels. A
-    /// sample exactly on a boundary belongs to the *upper* tile — `TerrainDescription.TileOf`'s
-    /// choice, not a second one.
-    func AtlasUv(local: float2): float2 {
-        val sample = local / metresPerQuad
-        val tile = clamp(floor(sample / tileQuads), float2(0f, 0f), atlasTiles - float2(1f, 1f))
-        val block = sample - tile * tileQuads
-
-        return (tile * tileSamples + block + float2(0.5f, 0.5f)) / heightMapSize
+    /// How the atlas is laid out, and what its numbers stand for.
+    func Atlas(): TerrainAtlas {
+        return TerrainAtlas(atlasTiles, tileQuads, tileSamples, heightMapSize, heightRange, metresPerQuad)
     }
 
     /// The ground under a local position, in metres — `TerrainPick.HeightAt`.
     func Height(local: float2): float {
-        val stored = heightMap.SampleLevel(heightSampler, AtlasUv(local), 0f).r
-
-        return heightRange.x + stored * (heightRange.y - heightRange.x)
+        return TerrainAtlas.Height(heightMap, heightSampler, Atlas(), local / metresPerQuad, 0f)
     }
 
     /// The surface normal, by central difference over one quad — `TerrainSurface.NormalAt`.
     func Normal(local: float2): float3 {
-        // As `Terrain.rvn` takes it: at the terrain's edge the two samples are nearer to each other.
-        val low = max(local - metresPerQuad, float2(0f))
-        val high = min(local + metresPerQuad, atlasTiles * tileQuads * metresPerQuad)
-        val run = max(high - low, float2(Const.Epsilon))
-
-        val left = Height(float2(low.x, local.y))
-        val right = Height(float2(high.x, local.y))
-        val down = Height(float2(local.x, low.y))
-        val up = Height(float2(local.x, high.y))
-
-        return Math.SafeNormalize(float3((left - right) / run.x, 1f, (down - up) / run.y))
+        return TerrainAtlas.Normal(heightMap, heightSampler, Atlas(), local / metresPerQuad, 1f, 0f)
     }
 
     /// Whether the terrain has no surface under a local position.
-    ///
-    /// ⚠ **The rule of `Terrain.rvn`**: a quad is missing when any of its four samples is a hole. Another
-    /// one means a fringe of grass around every cave mouth, standing on ground the draw has discarded.
-    func Hole(local: float2): bool {
-        val last = atlasTiles * tileQuads - 1f
-        val quad = clamp(floor(local / metresPerQuad), float2(0f), last)
-
-        for (i in 0 .. 3) {
-            val corner = quad + float2(float(i % 2), float(i / 2))
-
-            if (holeMap.SampleLevel(holeSampler, AtlasUv(corner * metresPerQuad), 0f).r > 0.5f) {
-                return true
-            }
-        }
-
-        return false
-    }
+    func Hole(local: float2): bool => TerrainAtlas.Hole(holeMap, holeSampler, Atlas(), local / metresPerQuad)
 
     /// How much of the bound layer is painted at a local position.
     func Weight(local: float2): float {
-        val texel = weightMap.SampleLevel(weightSampler, AtlasUv(local), 0f)
-
-        if (weightChannel == 0) {
-            return texel.r
-        }
-
-        if (weightChannel == 1) {
-            return texel.g
-        }
-
-        if (weightChannel == 2) {
-            return texel.b
-        }
-
-        return texel.a
+        val uv = TerrainAtlas.Uv(Atlas(), local / metresPerQuad)
+        return TerrainAtlas.Channel(weightMap.SampleLevel(weightSampler, uv, 0f), weightChannel)
     }
 }

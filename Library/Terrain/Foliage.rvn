@@ -56,7 +56,7 @@ shader FoliageBase {
     /// ⚠ **The cull's own buffer, indexed through `survivors` rather than copied.** A compacted
     /// transform buffer would be sixty-four bytes an instance where the indirection is four — and
     /// the indirection is unavoidable anyway, because `firstInstance` indexes *something*.
-    var instances: Buffer<FoliageCullInstance>
+    var instances: Buffer<InstanceTransform>
 
     /// The survivors' indices into `instances`, grouped by level within each batch's run.
     ///
@@ -106,21 +106,13 @@ shader FoliageBase {
         return viewProjection * float4(world, 1f)
     }
 
-    /// The stipple threshold at a pixel, 0…1 — the grass's interleaved gradient noise, verbatim.
-    ///
-    /// The same three constants deliberately: a tree's far LOD dissolving over grass that is fading
-    /// must dissolve against the same pattern, or the two dithers interfere as a visible weave.
-    func Stipple(pixel: float2): float {
-        return frac(52.9829189f * frac(dot(pixel, float2(0.06711056f, 0.00583715f))))
-    }
-
     /// Whether this fragment is not there — cut out of the card, or stippled out by the fade.
     ///
     /// ⚠ Every fragment stage in this file calls exactly this — `GrassBlade.Cutout`'s note, for the
     /// same reason: the colour pass and the velocity pass must reach the same answer for the same
     /// pixel, and one predicate is the only form of "the same" that survives an edit.
     func Cutout(alpha: float, pixel: float2): bool {
-        return alpha < alphaCutoff || (CrossFade && Stipple(pixel) >= fade)
+        return Dither.Cutout(alpha, alphaCutoff, pixel, CrossFade ? fade : 1f)
     }
 }
 
@@ -283,50 +275,35 @@ shader FoliageLit : FoliageBase {
         val world = positionWS
         val viewDepth = FrameClusters.DepthOf(Math.TransformPoint(view, world))
 
-        val sun = Lighting.Directional(lightDirection, lightColor)
-        val NdotL = saturate(dot(n, sun.l))
-
-        var visibility = 1f
-
-        if (NdotL > 0f) {
-            visibility = FrameShadow.Term(
-                shadowMap,
-                shadowSampler,
-                cascades,
-                cascadeCount,
-                world,
-                n,
-                NdotL,
-                viewDepth,
-                shadowTexelSize,
-                shadowConstantBias,
-                shadowSlopeBias,
-                shadowFadeRange
-            )
-        }
+        val sun = GroundLight.Sun(
+            shadowMap,
+            shadowSampler,
+            cascades,
+            cascadeCount,
+            world,
+            n,
+            viewDepth,
+            lightDirection,
+            lightColor,
+            shadowTexelSize,
+            shadowConstantBias,
+            shadowSlopeBias,
+            shadowFadeRange
+        )
 
         // The sun and the sky, and no clustered lamps — the grass's trade, made for a different
         // reason: a lamp against a tree wants the per-object list the forward pass has and this
         // stack deliberately does not, and the sun is what a forest is lit by. Owed with the
         // impostors, which need the same answer.
-        var colour = albedo * Const.InvPi * sun.radiance * NdotL * visibility
+        var colour = albedo * sun
 
         var targets: TerrainTargets
 
         // One rather than `sampled.a` in both branches — `Grass.Fragment`'s note.
         if (SplitOutputs) {
-            targets.color = float4(colour, 1f)
-            targets.albedo = float4(albedo, 1f)
-
-            // Raw and signed — `SceneNormals`' convention, where an encode misleads every reader.
-            targets.normal = float4(n, 1f)
-
-            // Dielectric — `TerrainTargets.specular`'s note; bark and leaves are not metals.
-            targets.specular = float4(0.04f, 0.04f, 0.04f, 0f)
+            targets = GroundLight.Split(colour, albedo, n)
         } else {
-            val irradiance = Ibl.IrradianceSh9(n, environmentSh)
-
-            colour += Ibl.Diffuse(irradiance, albedo, 1f) * ambientIntensity
+            colour += GroundLight.Sky(n, albedo, environmentSh, ambientIntensity)
 
             targets.color = float4(colour, 1f)
         }

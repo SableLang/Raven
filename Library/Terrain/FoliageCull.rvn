@@ -42,21 +42,6 @@ import Vixen.Shaders.Geometry
 // cull must be comparable to be testable". A seam test sorts each level's run before comparing, and
 // asserting through the order instead would be asserting something no GPU promises.
 
-/// One instance as `FoliageStore` stores it — thirty-two bytes, and the layout is that file's.
-///
-/// Position, uniform scale, rotation. The cull reads the first sixteen bytes and the draw reads all
-/// of it, which is why this is one buffer rather than a cull's copy and a draw's copy.
-struct FoliageCullInstance {
-    var position: float3
-
-    /// Uniform, for `FoliageInstance.Scale`'s reason: a non-uniform scale stops the transform being a
-    /// similarity, and a radius test against a sphere stops being exact.
-    var scale: float
-
-    /// `(x, y, z, w)`, in `Vixen.Core.Mathematics.Quaternion`'s order.
-    var rotation: float4
-}
-
 /// One cell of one type, and where its survivors go.
 ///
 /// Forty-eight bytes. Rewritten every frame rather than uploaded once, because `visible` and the cull
@@ -138,20 +123,6 @@ struct FoliageCullParameters {
 
     /// The distance fade, 0…1. 1 is fully present. Levels of detail change at once, not over it.
     var fade: float
-}
-
-/// One indexed draw, in the layout every API's indirect buffer expects.
-///
-/// ⚠ **Declared here as well as in `DrawArguments.rvn`, because these five numbers are the GPU's, not
-/// ours, and importing the pipeline's package for them would tie the two together.** The field order is the argument
-/// order of `vkCmdDrawIndexedIndirect`; twenty bytes, which is `ICommandList.DrawIndexedIndirect`'s
-/// default stride.
-struct FoliageDrawCommand {
-    var indexCount: uint
-    var instanceCount: uint
-    var firstIndex: uint
-    var vertexOffset: uint
-    var firstInstance: uint
 }
 
 /// The arithmetic both halves of the cull have to agree on, to the bit.
@@ -238,8 +209,10 @@ shader FoliageCull {
     /// a hole in it is a validation error on a device and nothing at all in a compilation.
     [Permutation] val Occlusion: bool = false
 
-    /// Every instance of every batch, concatenated. Uploaded when the volume changes, not per frame.
-    var instances: Buffer<FoliageCullInstance>
+    /// Every instance of every batch, concatenated, as `FoliageStore` stores it. Uploaded when the volume
+    /// changes, not per frame. The cull reads the position and the scale and the draw reads all of it, which
+    /// is why this is one buffer rather than a cull's copy and a draw's copy.
+    var instances: Buffer<InstanceTransform>
 
     /// Which batch each instance belongs to, at the same index.
     ///
@@ -286,7 +259,7 @@ shader FoliageCull {
     /// vertex offset are facts about a mesh's LOD level, and teaching a shader what a mesh is to
     /// re-derive them would be `DrawArguments.rvn`'s mistake to repeat. A level with no survivors
     /// keeps the host's zero instance count and is submitted as a draw that fetches nothing.
-    var commands: RWBuffer<FoliageDrawCommand>
+    var commands: RWBuffer<DrawCommand>
 
     /// One invocation per instance.
     ///
@@ -412,73 +385,10 @@ shader FoliageCull {
         return level
     }
 
-    /// Whether last frame's depth hid this instance entirely. `GpuCulling.Occluded`'s arithmetic.
-    ///
-    /// ⚠ **Conservative in one direction only: a false negative is a draw call and a false positive
-    /// is a tree that vanishes.** Anything the test cannot answer — an instance straddling the near
-    /// plane, a corner behind the camera — returns visible.
-    ///
-    /// ⚠ **Reverse-Z, and the comparison is strict.** The tile's furthest surface is its *smallest*
-    /// value and the instance's nearest point its largest, so an instance is hidden when its nearest
-    /// point is behind the furthest thing in front of it. Strictly less, so a surface at exactly the
-    /// instance's depth — the instance itself, last frame — does not occlude it.
+    /// Whether last frame's depth hid this instance entirely.
     func Occluded(center: float3, radius: float): bool {
         val view = views[0]
-
-        var minimum = float3(1f, 1f, 1f)
-        var maximum = float3(0f, 0f, 0f)
-        var started = false
-
-        for (corner in 0 .. 7) {
-            val bits = uint(corner)
-            val offset = float3(
-                (bits & 1u) == 0u ? -radius : radius,
-                (bits & 2u) == 0u ? -radius : radius,
-                (bits & 4u) == 0u ? -radius : radius
-            )
-
-            val clip = view.occluderProjection * float4(center + offset, 1f)
-
-            // Straddling the near plane: the projection says nothing usable, so it stays visible.
-            if (clip.w <= Const.Epsilon) {
-                return false
-            }
-
-            val ndc = clip.xyz / clip.w
-            val uv = Transform.NdcToUv(ndc)
-            val point = float3(uv.x, uv.y, ndc.z)
-
-            minimum = started ? min(minimum, point) : point
-            maximum = started ? max(maximum, point) : point
-            started = true
-        }
-
-        val lowest = saturate(float2(minimum.x, minimum.y))
-        val highest = saturate(float2(maximum.x, maximum.y))
-        val size = occluders.GetDimensions(0)
-
-        // The rectangle in level-0 texels, and the level at which two of them cover it.
-        val extent = (highest - lowest) * float2(float(size.x), float(size.y))
-        val span = max(max(extent.x, extent.y), 1f)
-        val level = clamp(int(ceil(log2(span))), 0, int(view.occluderLevels) - 1)
-
-        // ⚠ Shifted rather than queried, which `Culling.rvn` learned the hard way:
-        // `GetDimensions(level)` with a *variable* lod is answered differently by llvmpipe and
-        // MoltenVK, and the levels it reported put the taps in the wrong texels. A mip chain halves
-        // by flooring, and flooring repeatedly is a shift.
-        val levelSize = int2(max(1, size.x >> level), max(1, size.y >> level))
-
-        val x0 = clamp(int(lowest.x * float(levelSize.x)), 0, levelSize.x - 1)
-        val y0 = clamp(int(lowest.y * float(levelSize.y)), 0, levelSize.y - 1)
-        val x1 = clamp(int(highest.x * float(levelSize.x)), 0, levelSize.x - 1)
-        val y1 = clamp(int(highest.y * float(levelSize.y)), 0, levelSize.y - 1)
-
-        val a = occluders.Load(int3(x0, y0, level)).x
-        val b = occluders.Load(int3(x1, y0, level)).x
-        val c = occluders.Load(int3(x0, y1, level)).x
-        val d = occluders.Load(int3(x1, y1, level)).x
-
-        return maximum.z < min(min(a, b), min(c, d))
+        return DepthPyramid.Hides(occluders, view.occluderProjection, int(view.occluderLevels), center, radius, false)
     }
 
     /// A survivor's parameters. The fade is decided here, for the reason it is decided there.

@@ -130,15 +130,6 @@ shader GrassBlade {
         return saturate((fadeRange.y - distance) / band)
     }
 
-    /// The stipple threshold at a pixel, 0…1 — interleaved gradient noise.
-    ///
-    /// Screen space rather than object space, so two blades overlapping the same pixels dissolve
-    /// against different thresholds instead of vanishing together. Three constants and a fract, which
-    /// is what makes it affordable on a field of thousands.
-    func Stipple(pixel: float2): float {
-        return frac(52.9829189f * frac(dot(pixel, float2(0.06711056f, 0.00583715f))))
-    }
-
     /// Whether this fragment is not there — cut out of the card, or stippled out by the fade.
     ///
     /// ⚠ **Every fragment stage in this file calls exactly this, and that is the point.** The colour
@@ -147,7 +138,7 @@ shader GrassBlade {
     /// question — whether the blade covers the pixel — and because a caller that took them
     /// separately could take one and forget the other.
     func Cutout(alpha: float, pixel: float2): bool {
-        return alpha < alphaCutoff || (CrossFade && Stipple(pixel) >= fade)
+        return Dither.Cutout(alpha, alphaCutoff, pixel, CrossFade ? fade : 1f)
     }
 }
 
@@ -355,50 +346,35 @@ shader GrassLit : GrassBlade {
         val world = rootWS
         val viewDepth = FrameClusters.DepthOf(Math.TransformPoint(view, world))
 
-        val sun = Lighting.Directional(lightDirection, lightColor)
-        val NdotL = saturate(dot(n, sun.l))
-
-        var visibility = 1f
-
-        if (NdotL > 0f) {
-            visibility = FrameShadow.Term(
-                shadowMap,
-                shadowSampler,
-                cascades,
-                cascadeCount,
-                world,
-                n,
-                NdotL,
-                viewDepth,
-                shadowTexelSize,
-                shadowConstantBias,
-                shadowSlopeBias,
-                shadowFadeRange
-            )
-        }
+        val sun = GroundLight.Sun(
+            shadowMap,
+            shadowSampler,
+            cascades,
+            cascadeCount,
+            world,
+            n,
+            viewDepth,
+            lightDirection,
+            lightColor,
+            shadowTexelSize,
+            shadowConstantBias,
+            shadowSlopeBias,
+            shadowFadeRange
+        )
 
         // The sun and the sky, and no clustered lamps: a blade is centimetres across and fades out
         // within a hundred metres, so the lamps' contribution is the terrain's under it — which the
         // eye reads as correct because the ground shows through the field everywhere.
-        var colour = albedo * Const.InvPi * sun.radiance * NdotL * visibility
+        var colour = albedo * sun
 
         var targets: TerrainTargets
 
         // One rather than `sampled.a` in both branches — `Grass.Fragment`'s note: the cutout has
         // already decided coverage, and the terrain writing beside this writes one.
         if (SplitOutputs) {
-            targets.color = float4(colour, 1f)
-            targets.albedo = float4(albedo, 1f)
-
-            // Raw and signed, and the *ground's* — the stream's own note says why.
-            targets.normal = float4(n, 1f)
-
-            // Dielectric — `TerrainTargets.specular`'s note; a blade of grass is not a mirror.
-            targets.specular = float4(0.04f, 0.04f, 0.04f, 0f)
+            targets = GroundLight.Split(colour, albedo, n)
         } else {
-            val irradiance = Ibl.IrradianceSh9(n, environmentSh)
-
-            colour += Ibl.Diffuse(irradiance, albedo, 1f) * ambientIntensity
+            colour += GroundLight.Sky(n, albedo, environmentSh, ambientIntensity)
 
             targets.color = float4(colour, 1f)
         }

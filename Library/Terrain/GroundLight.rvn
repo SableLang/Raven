@@ -1,0 +1,76 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+package Vixen.Shaders.Terrain
+
+import Vixen.Shaders.Core
+import Vixen.Shaders.Geometry
+import Vixen.Shaders.Shading
+
+// The sun, the sky and the split outputs of what the terrain stack draws: the ground, the grass and the
+// foliage. All three are Lambertian and dielectric, and differ in where their light is taken and with which
+// normal.
+
+struct GroundLight {
+    /// What a white surface gives back of the sun, shadowed by its cascades: to be multiplied by the albedo.
+    ///
+    /// Only where the surface faces the light is the shadow looked up: one that faces away is in shadow by
+    /// itself.
+    static func Sun(
+        shadowMap: Texture2D,
+        shadowSampler: Sampler,
+        cascades: ShadowCascade[4],
+        cascadeCount: int,
+        world: float3,
+        n: float3,
+        viewDepth: float,
+        direction: float3,
+        color: float3,
+        texelSize: float2,
+        constantBias: float,
+        slopeBias: float,
+        fadeRange: float
+    ): float3 {
+        val sun = Lighting.Directional(direction, color)
+        val NdotL = saturate(dot(n, sun.l))
+
+        if (NdotL <= 0f) {
+            return float3(0f)
+        }
+
+        val visibility = FrameShadow.Term(
+            shadowMap,
+            shadowSampler,
+            cascades,
+            cascadeCount,
+            world,
+            n,
+            NdotL,
+            viewDepth,
+            texelSize,
+            constantBias,
+            slopeBias,
+            fadeRange
+        )
+
+        // `Const.InvPi` keeps the exposure of a diffuse surface on the scene pass's scale.
+        return Const.InvPi * sun.radiance * NdotL * visibility
+    }
+
+    /// The sky's spherical harmonics, exactly as the unsplit scene pass adds them.
+    static func Sky(n: float3, albedo: float3, environment: ShCoefficients, intensity: float): float3 {
+        return Ibl.Diffuse(Ibl.IrradianceSh9(n, environment), albedo, 1f) * intensity
+    }
+
+    /// The answers of a split pass: the direct light alone, with the surface's facts beside it.
+    ///
+    /// The normal is raw and signed, and all of the stack is dielectric: see `TerrainTargets`.
+    static func Split(colour: float3, albedo: float3, n: float3): TerrainTargets {
+        return TerrainTargets(
+            float4(colour, 1f),
+            float4(albedo, 1f),
+            float4(n, 1f),
+            float4(0.04f, 0.04f, 0.04f, 0f)
+        )
+    }
+}
