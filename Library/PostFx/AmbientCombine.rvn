@@ -513,9 +513,9 @@ shader AmbientCombine {
     /// two of the four and reading a third would upsample the direction's x and point-sample the
     /// occlusion, which is a plane test applied to whichever channels the reader happened to name.
     ///
-    /// Each texel's surface is re-read rather than carried: the AO pass point-sampled the
-    /// full-resolution depth at its own texel centre, so point-sampling the same buffer at the same
-    /// centre recovers exactly the depth its answer stands on. A texel across a depth edge fails
+    /// Each texel's surface is re-read rather than carried: the AO passes take the full-resolution depth
+    /// of `Fullscreen.TexelCentre` at their own texel centre, so asking the same of the same buffer
+    /// recovers exactly the depth their answer stands on. A texel across a depth edge fails
     /// the plane test and drops out, the weights renormalise over what is left, and a pixel every
     /// texel rejects takes the plain linear blend — a smeared answer over a hole, the fallback the
     /// probe upsample also takes. A full-resolution plane degenerates to its own texel at weight
@@ -524,6 +524,8 @@ shader AmbientCombine {
         val continuous = uv / texel - 0.5f
         val anchor = floor(continuous)
         val fraction = continuous - anchor
+        val size = depthBuffer.GetDimensions(0)
+        val depthTexel = 1f / float2(float(size.x), float(size.y))
 
         var kept = float4(0f, 0f, 0f, 0f)
         var keptWeight = 0f
@@ -537,12 +539,13 @@ shader AmbientCombine {
                 val tapUv = (anchor + float2(ox, oy) + 0.5f) * texel
 
                 if (Fullscreen.InBounds(tapUv)) {
-                    val tapDepth = depthBuffer.Sample(pointSampler, tapUv).r
+                    val depthUv = Fullscreen.TexelCentre(tapUv, depthTexel)
+                    val tapDepth = depthBuffer.Sample(pointSampler, depthUv).r
 
                     // ZERO is the sky, because depth is reversed — a texel that took no march has
                     // no surface to agree with.
                     if (tapDepth > 0f) {
-                        val theirs = Transform.UvDepthToWorld(inverseViewProjection, tapUv, tapDepth)
+                        val theirs = Transform.UvDepthToWorld(inverseViewProjection, depthUv, tapDepth)
 
                         if (abs(dot(world - theirs, n)) <= planeTolerance) {
                             kept += plane.Sample(pointSampler, tapUv) * coverage

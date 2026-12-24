@@ -325,6 +325,7 @@ fn anOpenPlaneIsUnoccluded() throws {
             ("    [FragmentShader]\n    [Semantic(\"SV_Target\")]\n    func Fragment(): float4 {", "    func Fragment(cell: int): float4 {\n        val uv = float2(0.52f + 0.05f * float(cell % 8), 0.62f + 0.04f * float(cell / 8))"),
             ("    func Arc(", "    func Ray(at: float2): float3 => \(ray)\n\n    func Depth(at: float2): float => -1.5f / dot(Ray((floor(at / float2(0.00052083f, 0.00092593f)) + 0.5f) * float2(0.00052083f, 0.00092593f)), \(normal))\n\n    func Arc("),
             ("depthBuffer.Sample(pointSampler, centreUv).r", "Depth(centreUv)"),
+            ("Fullscreen.TexelCentre(uv, texelSize)", "Fullscreen.TexelCentre(uv, float2(0.00052083f, 0.00092593f))"),
             ("depthBuffer.Sample(pointSampler, sampleUv).r", "Depth(sampleUv)"),
             ("Transform.UvDepthToView(inverseProjection, centreUv, centreDepth)", "Ray(centreUv) * centreDepth"),
             ("Transform.UvDepthToView(inverseProjection, sampleUv, sampleDepth)", "Ray(sampleUv) * sampleDepth"),
@@ -823,4 +824,16 @@ fn aMissingPlaneIsNotRead() throws {
 
     let found = try effect("AmbientCombine", "results[0] = Fragment().x", results: 1, uses: ["Shading"], stubs: stubs)
     assertEqual(found, [2])
+}
+
+/// #524: a texel of a half-size image stands for one and the same full-size
+/// texel however its centre was rounded, and one of a full-size image for
+/// itself.
+@test
+fn aReducedTexelStandsForOneFullOne() throws {
+    let found = try effect("Outline", "val half = (float(id.x) + 0.5f) / 540f\n        val texel = float2(1f / 1080f, 1f / 1080f)\n        val at = float2(half * 0.9999998f, half * 1.0000002f)\n        results[int(id.x)] = Fullscreen.TexelCentre(at, texel).x * 1080f\n        results[int(id.x) + 540] = Fullscreen.TexelCentre(at, texel).y * 1080f\n        results[int(id.x) + 1080] = Fullscreen.TexelCentre(float2((float(id.x) + 0.5f) / 1080f), texel).x * 1080f", results: 1620, threads: 540)
+    for i in 0..<540 {
+        let half = F32(i) * 2 + 1.5
+        expect((found[i] - half).abs() < 0.01 && (found[i + 540] - half).abs() < 0.01 && (found[i + 1080] - F32(i) - 0.5).abs() < 0.01, "\(i): \(found[i]) \(found[i + 540]) \(found[i + 1080])")
+    }
 }
