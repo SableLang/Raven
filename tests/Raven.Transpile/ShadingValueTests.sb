@@ -131,3 +131,40 @@ fn everyKindOfLightKeepsTheRoughness() throws {
     values.append(Value("T.Light(LightKind.Spot, 0f, float3(2f, 0f, 2f)).radiance.x", 0))
     try expectValues(["Core", "Shading"], values, helpers: helpers)
 }
+
+/// #79: white sheen over white cloth in a white furnace gives back about what
+/// it gets, and the cloth is not black from the front.
+@test
+fn sheenTakesWhatItGivesBack() throws {
+    let helpers = """
+            /// The sheen lobe over the hemisphere.
+            static func Lobe(NdotV: float, roughness: float): float {
+                val v = float3(sqrt(1f - NdotV * NdotV), 0f, NdotV)
+                var sum = 0f
+                for (i in 0 .. 63) {
+                    for (j in 0 .. 63) {
+                        val cosine = (float(i) + 0.5f) / 64f
+                        val l = Math.SphericalToCartesian((float(j) + 0.5f) / 64f * Const.TwoPi, cosine)
+                        val a = ShadingAngles.Of(float3(0f, 0f, 1f), v, l)
+                        sum += Sheen.Lobe(float3(1f), a, roughness).x * cosine
+                    }
+                }
+
+                return sum * Const.TwoPi / 4096f
+            }
+
+            static func Furnace(NdotV: float, roughness: float): float {
+                return Lobe(NdotV, roughness) + Sheen.Attenuation(float3(1f), NdotV, roughness)
+            }
+        """
+    var values: Value[] = []
+    for roughness in ["0.3f", "0.5f", "0.7f", "1f"] {
+        for angle in ["0.1f", "0.3f", "0.5f", "0.8f", "1f"] {
+            values.append(Value("T.Furnace(\(angle), \(roughness))", 1, within: 0.04))
+        }
+    }
+
+    values.append(Value("Sheen.Attenuation(float3(1f), 1f, 0.5f)", 0.953, within: 0.01))
+    values.append(Value("Sheen.Attenuation(float3(0f), 0.1f, 0.5f)", 1))
+    try expectValues(["Core", "Shading"], values, helpers: helpers)
+}
