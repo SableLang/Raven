@@ -12,8 +12,8 @@ import Vixen.Shaders.Core
 // tracer that agrees with arithmetic is the reference this one is compared against. Where the two
 // disagree, the C# is right and this is wrong — it is the one with tests that do not need a device.
 //
-// `struct DistanceField` takes ONE level's volume and knows nothing about clipmaps. `shader
-// GlobalDistanceField` below owns the array of them and picks the finest that contains a point.
+// `struct DistanceField` reads ONE level's volume and knows nothing about clipmaps. `shader
+// GlobalDistanceField` below owns the array of them, picks the finest that contains a point, and marches.
 //
 // The split is what makes the selection portable. A level index varies per fragment — one pixel is in
 // the near level and its neighbour is not — so it is NOT dynamically uniform, and indexing an array of
@@ -86,185 +86,6 @@ struct DistanceField {
     /// level's edge instead of wrapping to the far side of the world.
     static func Sample(volume: DistanceFieldVolume, field: Texture3D, s: Sampler, world: float3): float {
         return field.SampleLevel(s, Uvw(volume, world), 0f).r
-    }
-
-    /// Which way the distance grows fastest — the surface normal, near one.
-    ///
-    /// Central differences one cell wide. Narrower is not available: a difference inside one cell of a
-    /// trilinear field reads that cell's own constant gradient and carries nothing the sample did not.
-    static func Gradient(volume: DistanceFieldVolume, field: Texture3D, s: Sampler, world: float3): float3 {
-        val cell = 1f / volume.inverseCellSize
-        val ex = float3(cell, 0f, 0f)
-        val ey = float3(0f, cell, 0f)
-        val ez = float3(0f, 0f, cell)
-
-        val dx = Sample(volume, field, s, world + ex) - Sample(volume, field, s, world - ex)
-        val dy = Sample(volume, field, s, world + ey) - Sample(volume, field, s, world - ey)
-        val dz = Sample(volume, field, s, world + ez) - Sample(volume, field, s, world - ez)
-        return Math.SafeNormalize(float3(dx, dy, dz))
-    }
-
-    // --- Marching ----------------------------------------------------------
-
-    /// Marches a ray until it reaches a surface or runs out of road.
-    ///
-    /// `stepScale` below one is correctness rather than timidity. Sphere tracing is exact when the field
-    /// is exact — a step of `d` cannot cross a surface `d` away — and a trilinear field is not exact: it
-    /// over-reports near a convex corner, which is precisely a step that crosses the surface and a ray
-    /// that comes out the other side.
-    ///
-    /// A ray that begins inside geometry reports a hit at once, at its own origin. Marching out of the
-    /// solid it started in answers a question nobody asked, and indistinguishably.
-    static func Trace(
-        volume: DistanceFieldVolume,
-        field: Texture3D,
-        s: Sampler,
-        origin: float3,
-        direction: float3,
-        maxDistance: float,
-        maxSteps: int,
-        threshold: float,
-        stepScale: float
-    ): DistanceFieldHit {
-        val ray = Math.SafeNormalize(direction)
-        var travelled = 0f
-        var result = DistanceFieldHit(false, maxDistance, origin, 0)
-
-        for (step in 0 .. maxSteps - 1) {
-            val position = origin + ray * travelled
-            val distance = Sample(volume, field, s, position)
-            result.steps = step + 1
-
-            if (distance < threshold) {
-                result.hit = true
-                result.distance = travelled
-                result.position = position
-                break
-            }
-
-            travelled += max(distance * stepScale, MinStep)
-
-            if (travelled > maxDistance) {
-                result.distance = maxDistance
-                result.position = origin + ray * maxDistance
-                break
-            }
-        }
-
-        return result
-    }
-
-    /// How much of a light reaches a point, marching once for a whole penumbra.
-    ///
-    /// This is the trick that makes distance fields worth having for shadows. A shadow map or a ray cast
-    /// answers one binary question and needs many samples to soften it; here the field already knows how
-    /// close the ray passed to something. At distance `t` with clearance `d` the occluder subtends about
-    /// `d / t`, and the smallest such ratio over the whole march IS the penumbra — one march, a soft
-    /// shadow, and softness that grows with distance from the occluder for free.
-    ///
-    /// `bias` starts the march off the surface, for the same reason and with the same failure mode a
-    /// shadow map's depth bias has: without it every lit surface shadows itself.
-    ///
-    /// `softness` is the reciprocal of the light's angular radius. Larger is sharper.
-    static func Shadow(
-        volume: DistanceFieldVolume,
-        field: Texture3D,
-        s: Sampler,
-        origin: float3,
-        toLight: float3,
-        lightDistance: float,
-        softness: float,
-        bias: float,
-        maxSteps: int,
-        threshold: float,
-        stepScale: float
-    ): float {
-        val ray = Math.SafeNormalize(toLight)
-        var travelled = max(bias, MinStep)
-        var light = 1f
-
-        for (step in 0 .. maxSteps - 1) {
-            if (travelled >= lightDistance) {
-                break
-            }
-
-            val distance = Sample(volume, field, s, origin + ray * travelled)
-
-            // Nothing further along can make a fully blocked ray less blocked.
-            if (distance < threshold) {
-                light = 0f
-                break
-            }
-
-            light = min(light, softness * distance / travelled)
-            travelled += max(distance * stepScale, MinStep)
-        }
-
-        return clamp(light, 0f, 1f)
-    }
-
-    /// How enclosed a point is, from a few samples up its own normal.
-    ///
-    /// Over open ground the field a metre up reads a metre and the difference is nothing. In a corner it
-    /// reads less — something is nearer than the floor — and that shortfall IS the occlusion. No
-    /// hemisphere, no rays, no noise to denoise, and one sample per step.
-    ///
-    /// Each step counts for less than the one before it, because a surface far up the normal occludes a
-    /// smaller part of the hemisphere than one against the point. Without that falloff a distant wall
-    /// darkens a floor as much as a near one.
-    ///
-    /// This is large-scale occlusion and not a replacement for the screen-space kind: it sees geometry at
-    /// the field's own resolution and nothing finer. A renderer wants both.
-    static func Occlusion(
-        volume: DistanceFieldVolume,
-        field: Texture3D,
-        s: Sampler,
-        position: float3,
-        normal: float3,
-        radius: float,
-        samples: int,
-        strength: float
-    ): float {
-        val up = Math.SafeNormalize(normal)
-
-        // The first shell stands one cell out, because a cell is the finest thing the field can
-        // resolve. `radius / samples` put it wherever the knobs happened to: inside the cell for a
-        // modest radius, where a trilinear read is the surface's own interpolation and the sample
-        // measures nothing — or several cells out for a large one, where everything nearer than the
-        // first shell, the corner a pixel actually touches, went unmeasured. The remaining shells
-        // spread evenly from there to the radius. Self-occlusion needs no bias here: over open
-        // ground the field one cell up reads one cell, and the shortfall is zero by construction.
-        val first = min(1f / max(volume.inverseCellSize, Const.Epsilon), radius)
-        var occlusion = 0f
-        var weight = 1f
-        var total = 0f
-
-        for (i in 1 .. samples) {
-            val height = first + (radius - first) * float(i - 1) / float(max(samples - 1, 1))
-            val clearance = Sample(volume, field, s, position + up * height)
-
-            // Normalised per shell rather than in metres, so every shell answers the same question —
-            // "what fraction of this distance is blocked" — on 0..1. `height - clearance` in metres
-            // makes a shell's contribution proportional to its own radius, which is what let the
-            // nearest shell decide the answer.
-            occlusion += saturate(1f - clearance / max(height, Const.Epsilon)) * weight
-            total += weight
-
-            // ⚠ **Not `weight *= 0.5f`, and that halving is the artefact.** Geometric weights put
-            // half the answer in the first shell and 97 % in the first five, so the whole integral
-            // collapsed onto one sample at `radius / samples` — which is a hard band of exactly that
-            // width hugging every concave edge, fully dark inside it and abruptly clear outside. At a
-            // crease radius nobody noticed; at a room radius it is a black line drawn along every
-            // join in the level. Falling off with distance keeps the far shells — the ones that know
-            // there is a ceiling — in the answer.
-            weight = 1f / (1f + height)
-        }
-
-        if (total <= Const.Epsilon) {
-            return 1f
-        }
-
-        return clamp(1f - strength * occlusion / total, 0f, 1f)
     }
 }
 
@@ -380,10 +201,18 @@ shader GlobalDistanceField : IDistanceFieldSource {
         return Math.SafeNormalize(float3(dx, dy, dz))
     }
 
-    /// Marches a ray through the whole clipmap.
+    /// Marches a ray through the whole clipmap until it reaches a surface or runs out of road.
     ///
-    /// Identical to `DistanceField.Trace` but reading across levels, so a ray leaving the near volume
-    /// keeps going in a coarser one instead of stopping at a boundary the world does not have.
+    /// It reads across levels, so a ray leaving the near volume keeps going in a coarser one instead
+    /// of stopping at a boundary the world does not have.
+    ///
+    /// `stepScale` below one is correctness rather than timidity. Sphere tracing is exact when the field
+    /// is exact — a step of `d` cannot cross a surface `d` away — and a trilinear field is not exact: it
+    /// over-reports near a convex corner, which is precisely a step that crosses the surface and a ray
+    /// that comes out the other side.
+    ///
+    /// A ray that begins inside geometry reports a hit at once, at its own origin. Marching out of the
+    /// solid it started in answers a question nobody asked, and indistinguishably.
     func TraceField(
         origin: float3,
         direction: float3,
@@ -395,41 +224,46 @@ shader GlobalDistanceField : IDistanceFieldSource {
         val ray = Math.SafeNormalize(direction)
         var travelled = 0f
         var result = DistanceFieldHit(false, maxDistance, origin, 0)
-        var done = false
 
         for (step in 0 .. maxSteps - 1) {
-            if (!done) {
-                val position = origin + ray * travelled
-                val distance = SampleField(position)
-                result.steps = step + 1
+            val position = origin + ray * travelled
+            val distance = SampleField(position)
+            result.steps = step + 1
 
-                if (distance < threshold) {
-                    result.hit = true
-                    result.distance = travelled
-                    result.position = position
-                    done = true
-                }
+            if (distance < threshold) {
+                result.hit = true
+                result.distance = travelled
+                result.position = position
+                break
+            }
 
-                if (!done) {
-                    travelled += max(distance * stepScale, DistanceField.MinStep)
+            travelled += max(distance * stepScale, DistanceField.MinStep)
 
-                    if (travelled > maxDistance) {
-                        result.distance = maxDistance
-                        result.position = origin + ray * maxDistance
-                        done = true
-                    }
-                }
+            if (travelled > maxDistance) {
+                result.distance = maxDistance
+                result.position = origin + ray * maxDistance
+                break
             }
         }
 
         return result
     }
 
-    /// How much of a light reaches a point, across the whole clipmap.
+    /// How much of a light reaches a point, marching the clipmap once for a whole penumbra.
     ///
-    /// The penumbra is the smallest ratio of clearance to distance over the march — see
-    /// `DistanceField.Shadow`. Reading across levels is what lets a shadow be cast by something far
-    /// enough away to have left the near volume, which is most of what a sun shadow is.
+    /// This is the trick that makes distance fields worth having for shadows. A shadow map or a ray cast
+    /// answers one binary question and needs many samples to soften it; here the field already knows how
+    /// close the ray passed to something. At distance `t` with clearance `d` the occluder subtends about
+    /// `d / t`, and the smallest such ratio over the whole march IS the penumbra — one march, a soft
+    /// shadow, and softness that grows with distance from the occluder for free.
+    ///
+    /// Reading across levels is what lets a shadow be cast by something far enough away to have left the
+    /// near volume, which is most of what a sun shadow is.
+    ///
+    /// `bias` starts the march off the surface, for the same reason and with the same failure mode a
+    /// shadow map's depth bias has: without it every lit surface shadows itself.
+    ///
+    /// `softness` is the reciprocal of the light's angular radius. Larger is sharper.
     func ShadowField(
         origin: float3,
         toLight: float3,
@@ -443,38 +277,50 @@ shader GlobalDistanceField : IDistanceFieldSource {
         val ray = Math.SafeNormalize(toLight)
         var travelled = max(bias, DistanceField.MinStep)
         var light = 1f
-        var done = false
 
         for (step in 0 .. maxSteps - 1) {
-            if (!done && travelled >= lightDistance) {
-                done = true
+            if (travelled >= lightDistance) {
+                break
             }
 
-            if (!done) {
-                val distance = SampleField(origin + ray * travelled)
+            val distance = SampleField(origin + ray * travelled)
 
-                if (distance < threshold) {
-                    light = 0f
-                    done = true
-                }
-
-                if (!done) {
-                    light = min(light, softness * distance / travelled)
-                    travelled += max(distance * stepScale, DistanceField.MinStep)
-                }
+            // Nothing further along can make a fully blocked ray less blocked.
+            if (distance < threshold) {
+                light = 0f
+                break
             }
+
+            light = min(light, softness * distance / travelled)
+            travelled += max(distance * stepScale, DistanceField.MinStep)
         }
 
         return clamp(light, 0f, 1f)
     }
 
     /// How enclosed a point is, from a few samples up its own normal, across the whole clipmap.
+    ///
+    /// Over open ground the field a metre up reads a metre and the difference is nothing. In a corner it
+    /// reads less — something is nearer than the floor — and that shortfall IS the occlusion. No
+    /// hemisphere, no rays, no noise to denoise, and one sample per step.
+    ///
+    /// Each step counts for less than the one before it, because a surface far up the normal occludes a
+    /// smaller part of the hemisphere than one against the point. Without that falloff a distant wall
+    /// darkens a floor as much as a near one.
+    ///
+    /// This is large-scale occlusion and not a replacement for the screen-space kind: it sees geometry at
+    /// the field's own resolution and nothing finer. A renderer wants both.
     func OcclusionField(position: float3, normal: float3, radius: float, samples: int, strength: float): float {
         val up = Math.SafeNormalize(normal)
 
-        // The first shell stands one cell out — the cell of whichever level covers the point,
-        // because that is the finest thing the field resolves there. See `DistanceField.Occlusion`
-        // for the single-volume statement of the rule and for why no bias rides along.
+        // The first shell stands one cell out — the cell of whichever level covers the point —
+        // because a cell is the finest thing the field can resolve. `radius / samples` put it wherever
+        // the knobs happened to: inside the cell for a modest radius, where a trilinear read is the
+        // surface's own interpolation and the sample measures nothing — or several cells out for a
+        // large one, where everything nearer than the first shell, the corner a pixel actually touches,
+        // went unmeasured. The remaining shells spread evenly from there to the radius. Self-occlusion
+        // needs no bias here: over open ground the field one cell up reads one cell, and the shortfall
+        // is zero by construction.
         var cell = 1f / distanceFieldVolumes[LevelCount - 1].inverseCellSize
         var found = false
 
@@ -494,10 +340,20 @@ shader GlobalDistanceField : IDistanceFieldSource {
             val height = first + (radius - first) * float(i - 1) / float(max(samples - 1, 1))
             val clearance = SampleField(position + up * height)
 
-            // The same integral as `DistanceField.Occlusion`, and the same correction: normalised per
-            // shell, and weighted by distance rather than halved. See there for what the halving did.
+            // Normalised per shell rather than in metres, so every shell answers the same question —
+            // "what fraction of this distance is blocked" — on 0..1. `height - clearance` in metres
+            // makes a shell's contribution proportional to its own radius, which is what let the
+            // nearest shell decide the answer.
             occlusion += saturate(1f - clearance / max(height, Const.Epsilon)) * weight
             total += weight
+
+            // ⚠ **Not `weight *= 0.5f`, and that halving is the artefact.** Geometric weights put
+            // half the answer in the first shell and 97 % in the first five, so the whole integral
+            // collapsed onto one sample at `radius / samples` — which is a hard band of exactly that
+            // width hugging every concave edge, fully dark inside it and abruptly clear outside. At a
+            // crease radius nobody noticed; at a room radius it is a black line drawn along every
+            // join in the level. Falling off with distance keeps the far shells — the ones that know
+            // there is a ceiling — in the answer.
             weight = 1f / (1f + height)
         }
 
