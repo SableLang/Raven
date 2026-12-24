@@ -23,6 +23,7 @@ shader Fxaa {
     /// Whether to include the subpixel-aliasing term, which softens single-pixel features.
     [Permutation] val Subpixel: bool = true
 
+    /// The tonemapped picture, whose samples are linear, as those of an sRGB format are.
     var source: Texture2D
     var sourceSampler: Sampler
     var texelSize: float2 = float2(0.001f, 0.001f)
@@ -30,7 +31,7 @@ shader Fxaa {
     /// Minimum local contrast to treat as an edge. Below it, the pixel is left alone.
     var edgeThreshold: float = 0.125f
 
-    /// Absolute luminance floor, which stops FXAA chewing on dark noise.
+    /// Absolute floor, in encoded luma, which stops FXAA chewing on dark noise.
     var edgeThresholdMin: float = 0.0312f
 
     /// How much subpixel softening to apply, 0..1.
@@ -48,13 +49,18 @@ shader Fxaa {
     [FragmentShader]
     [Semantic("SV_Target")]
     func Fragment(): float4 {
-        val centre = source.Sample(sourceSampler, uv).rgb
-        val lumaCentre = Fullscreen.Luminance(centre)
+        return Smoothed(uv)
+    }
 
-        val lumaUp = Luma(0f, -texelSize.y)
-        val lumaDown = Luma(0f, texelSize.y)
-        val lumaLeft = Luma(-texelSize.x, 0f)
-        val lumaRight = Luma(texelSize.x, 0f)
+    /// The picture at a pixel, blended over the edge it is at, if any.
+    func Smoothed(at: float2): float4 {
+        val centre = source.Sample(sourceSampler, at).rgb
+        val lumaCentre = Perceived(centre)
+
+        val lumaUp = Luma(at, 0f, -texelSize.y)
+        val lumaDown = Luma(at, 0f, texelSize.y)
+        val lumaLeft = Luma(at, -texelSize.x, 0f)
+        val lumaRight = Luma(at, texelSize.x, 0f)
 
         val lumaMin = min(lumaCentre, min(min(lumaUp, lumaDown), min(lumaLeft, lumaRight)))
         val lumaMax = max(lumaCentre, max(max(lumaUp, lumaDown), max(lumaLeft, lumaRight)))
@@ -91,11 +97,15 @@ shader Fxaa {
         }
 
         val offset = isHorizontal ? float2(step, 0f) : float2(0f, step)
-        val blended = source.Sample(sourceSampler, uv + offset * blend).rgb
+        val blended = source.Sample(sourceSampler, at + offset * blend).rgb
         return float4(blended, 1f)
     }
 
-    func Luma(offsetX: float, offsetY: float): float {
-        return Fullscreen.Luminance(source.Sample(sourceSampler, uv + float2(offsetX, offsetY)).rgb)
+    func Luma(at: float2, offsetX: float, offsetY: float): float {
+        return Perceived(source.Sample(sourceSampler, at + float2(offsetX, offsetY)).rgb)
     }
+
+    /// Luma about as the eye sees it, which is what the thresholds are for: a step of the same size looks
+    /// alike in the dark and in the light. The square root is near enough to the curve of sRGB.
+    func Perceived(color: float3): float => sqrt(max(Fullscreen.Luminance(color), 0f))
 }

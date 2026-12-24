@@ -468,3 +468,28 @@ fn openGroundIsLitUnderALowSun() throws {
         expect(degrees < 80 || found[1] == 0, "\(degrees): \(found)")
     }
 }
+
+/// The picture that Fxaa reads, a grey level for each texel of `x` and `y`,
+/// with a texel one unit wide.
+fn picture(_ level: String) -> (String, String)[] {
+    return [
+        ("texelSize.x", "1f"),
+        ("texelSize.y", "1f"),
+        ("source.Sample(sourceSampler, ", "Picture("),
+        ("    func Perceived(", "    func Level(x: float, y: float): float => \(level)\n\n    func Picture(at: float2): float4 {\n        val low = floor(at - 0.5f)\n        val part = at - 0.5f - low\n        val top = lerp(Level(low.x, low.y), Level(low.x + 1f, low.y), part.x)\n        val bottom = lerp(Level(low.x, low.y + 1f), Level(low.x + 1f, low.y + 1f), part.x)\n        return float4(lerp(top, bottom, part.y))\n    }\n\n    func Perceived("),
+        ("    var edgeThreshold:", "    const val edgeThreshold:"),
+        ("    var edgeThresholdMin:", "    const val edgeThresholdMin:"),
+    ]
+}
+
+/// #462: an edge between two dark levels is smoothed, and a faint one between
+/// two bright levels is not. The levels are 10 and 50, and 200 and 214, of 255.
+@test
+fn anEdgeIsJudgedAsTheEyeSeesIt() throws {
+    for (low, high, smoothed) in [("0.003035f", "0.031896f", true), ("0.577580f", "0.672443f", false)] {
+        var stubs = picture("(y < (x < 8f ? 4f : 5f) ? \(low) : \(high))")
+        stubs.append(("    var subpixelQuality:", "    const val subpixelQuality:"))
+        let found = try effect("Fxaa", "results[0] = abs(Smoothed(float2(7.5f, 4.5f)).x - \(high))", results: 1, stubs: stubs)
+        expect((found[0] > 0.0001) == smoothed, "\(low) and \(high): \(found)")
+    }
+}
