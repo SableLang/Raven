@@ -295,19 +295,16 @@ shader Vignette {
     /// the wrong size on any pixel that is not grey, which is the same reason the noise itself is
     /// three hashes and not one.
     func DitherStep(value: float): float {
-        val code = ditherIntensity / max(ditherLevels, Const.Epsilon)
+        return ditherIntensity / max(ditherLevels, Const.Epsilon) * StoredStep(value)
+    }
 
-        if (SrgbTarget) {
-            val linear = max(value, 0f)
-
-            if (linear <= 0.0031308f) {
-                return code / 12.92f
-            }
-
-            return code * 2.4f * pow(linear, 1f - 1f / 2.4f) / 1.055f
+    /// How much of this shader's value a small step of the stored one is, at a value: `dL/dE`.
+    func StoredStep(value: float): float {
+        if (!SrgbTarget) {
+            return 1f
         }
 
-        return code
+        return value <= 0.0031308f ? 1f / 12.92f : 2.4f * pow(value, 1f - 1f / 2.4f) / 1.055f
     }
 
     /// Adds grain, optionally weighted so shadows are grainier than highlights.
@@ -324,6 +321,12 @@ shader Vignette {
             weight = weight * (1f - Fullscreen.Luminance(color) * 0.7f)
         }
 
-        return max(color + float3(noise * weight), float3(0f))
+        return color + noise * float3(GrainStep(color.x, weight), GrainStep(color.y, weight), GrainStep(color.z, weight))
     }
+
+    /// How far a grain of `weight`, which is of the stored value, moves this shader's.
+    ///
+    /// ⚠ No farther than the value itself. Below nought there is nothing, so a larger grain would lose its
+    /// dark half and leave the light one, and black would be grey on average.
+    func GrainStep(value: float, weight: float): float => min(weight * StoredStep(value), max(value, 0f))
 }
