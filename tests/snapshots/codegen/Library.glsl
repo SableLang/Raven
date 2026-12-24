@@ -774,58 +774,65 @@ float Sample(DistanceFieldVolume volume, texture3D field, sampler s, vec3 world)
 }
 
 float SampleField(vec3 world) {
-    float result;
-    bool found;
     int level;
     int level_limit;
-    bool and_;
+    DistanceFieldVolume coarsest;
+    vec3 border;
+    float known;
 
-    int _2 = (4 - 1);
-    float _3 = distanceFieldVolumes[_2].maxDistance;
-    result = _3;
-    found = false;
     level = 0;
-    int _8 = (4 - 1);
-    level_limit = _8;
+    int _3 = (4 - 1);
+    level_limit = _3;
     bool _loop0_first = true;
     while (true) {
         if (_loop0_first) {
             _loop0_first = false;
         } else {
-            int _28 = level;
-            int _30 = (_28 + 1);
-            level = _30;
+            int _18 = level;
+            int _20 = (_18 + 1);
+            level = _20;
         }
-        int _9 = level;
-        int _10 = level_limit;
-        bool _11 = (_9 <= _10);
-        if (!(_11)) {
+        int _4 = level;
+        int _5 = level_limit;
+        bool _6 = (_4 <= _5);
+        if (!(_6)) {
             break;
         }
-        bool _12 = found;
-        bool _13 = !_12;
-        and_ = _13;
-        bool _14 = and_;
-        if (_14) {
-            int _15 = level;
-            DistanceFieldVolume _16 = distanceFieldVolumes[_15];
-            vec3 _17 = world;
-            bool _18 = Contains(_16, _17);
-            and_ = _18;
-        }
-        bool _19 = and_;
-        if (_19) {
-            int _20 = level;
-            DistanceFieldVolume _21 = distanceFieldVolumes[_20];
-            int _22 = level;
-            vec3 _25 = world;
-            float _26 = Sample(_21, distanceFieldLevels[_22], distanceFieldSampler, _25);
-            result = _26;
-            found = true;
+        int _7 = level;
+        DistanceFieldVolume _8 = distanceFieldVolumes[_7];
+        vec3 _9 = world;
+        bool _10 = Contains(_8, _9);
+        if (_10) {
+            int _11 = level;
+            DistanceFieldVolume _12 = distanceFieldVolumes[_11];
+            int _13 = level;
+            vec3 _16 = world;
+            float _17 = Sample(_12, distanceFieldLevels[_13], distanceFieldSampler, _16);
+            return _17;
         }
     }
-    float _31 = result;
-    return _31;
+    int _23 = (4 - 1);
+    DistanceFieldVolume _24 = distanceFieldVolumes[_23];
+    coarsest = _24;
+    vec3 _25 = world;
+    vec3 _26 = coarsest.minimum;
+    vec3 _27 = coarsest.maximum;
+    vec3 _28 = clamp(_25, _26, _27);
+    border = _28;
+    DistanceFieldVolume _29 = coarsest;
+    int _32 = (4 - 1);
+    vec3 _35 = border;
+    float _36 = Sample(_29, distanceFieldLevels[_32], distanceFieldSampler, _35);
+    known = _36;
+    vec3 _37 = world;
+    vec3 _38 = border;
+    vec3 _39 = (_37 - _38);
+    float _40 = length(_39);
+    float _41 = known;
+    float _43 = max(_41, 0.0);
+    vec2 _44 = vec2(_40, _43);
+    float _45 = length(_44);
+    return _45;
 }
 
 DistanceFieldHit TraceField(vec3 origin, vec3 direction, float maxDistance1, int maxSteps1, float threshold, float stepScale1) {
@@ -38842,58 +38849,65 @@ vec3 UvDepthToWorld(mat4 inverseViewProjection1, vec2 uv, float deviceDepth) {
 }
 
 float SampleField(vec3 world) {
-    float result;
-    bool found;
     int level;
     int level_limit;
-    bool and_;
+    DistanceFieldVolume coarsest;
+    vec3 border;
+    float known;
 
-    int _2 = (4 - 1);
-    float _3 = distanceFieldVolumes[_2].maxDistance;
-    result = _3;
-    found = false;
     level = 0;
-    int _8 = (4 - 1);
-    level_limit = _8;
+    int _3 = (4 - 1);
+    level_limit = _3;
     bool _loop0_first = true;
     while (true) {
         if (_loop0_first) {
             _loop0_first = false;
         } else {
-            int _28 = level;
-            int _30 = (_28 + 1);
-            level = _30;
+            int _18 = level;
+            int _20 = (_18 + 1);
+            level = _20;
         }
-        int _9 = level;
-        int _10 = level_limit;
-        bool _11 = (_9 <= _10);
-        if (!(_11)) {
+        int _4 = level;
+        int _5 = level_limit;
+        bool _6 = (_4 <= _5);
+        if (!(_6)) {
             break;
         }
-        bool _12 = found;
-        bool _13 = !_12;
-        and_ = _13;
-        bool _14 = and_;
-        if (_14) {
-            int _15 = level;
-            DistanceFieldVolume _16 = distanceFieldVolumes[_15];
-            vec3 _17 = world;
-            bool _18 = Contains(_16, _17);
-            and_ = _18;
-        }
-        bool _19 = and_;
-        if (_19) {
-            int _20 = level;
-            DistanceFieldVolume _21 = distanceFieldVolumes[_20];
-            int _22 = level;
-            vec3 _25 = world;
-            float _26 = Sample(_21, distanceFieldLevels[_22], distanceFieldSampler, _25);
-            result = _26;
-            found = true;
+        int _7 = level;
+        DistanceFieldVolume _8 = distanceFieldVolumes[_7];
+        vec3 _9 = world;
+        bool _10 = Contains(_8, _9);
+        if (_10) {
+            int _11 = level;
+            DistanceFieldVolume _12 = distanceFieldVolumes[_11];
+            int _13 = level;
+            vec3 _16 = world;
+            float _17 = Sample(_12, distanceFieldLevels[_13], distanceFieldSampler, _16);
+            return _17;
         }
     }
-    float _31 = result;
-    return _31;
+    int _23 = (4 - 1);
+    DistanceFieldVolume _24 = distanceFieldVolumes[_23];
+    coarsest = _24;
+    vec3 _25 = world;
+    vec3 _26 = coarsest.minimum;
+    vec3 _27 = coarsest.maximum;
+    vec3 _28 = clamp(_25, _26, _27);
+    border = _28;
+    DistanceFieldVolume _29 = coarsest;
+    int _32 = (4 - 1);
+    vec3 _35 = border;
+    float _36 = Sample(_29, distanceFieldLevels[_32], distanceFieldSampler, _35);
+    known = _36;
+    vec3 _37 = world;
+    vec3 _38 = border;
+    vec3 _39 = (_37 - _38);
+    float _40 = length(_39);
+    float _41 = known;
+    float _43 = max(_41, 0.0);
+    vec2 _44 = vec2(_40, _43);
+    float _45 = length(_44);
+    return _45;
 }
 
 float ShadowField(vec3 origin, vec3 toLight, float lightDistance, float softness, float bias, int maxSteps, float threshold, float stepScale1) {
@@ -70734,58 +70748,65 @@ SurfaceCardProjection Project(SurfaceCacheCard card, vec3 world) {
 }
 
 float SampleField(vec3 world) {
-    float result;
-    bool found;
     int level;
     int level_limit;
-    bool and_;
+    DistanceFieldVolume coarsest;
+    vec3 border;
+    float known;
 
-    int _2 = (4 - 1);
-    float _3 = distanceFieldVolumes[_2].maxDistance;
-    result = _3;
-    found = false;
     level = 0;
-    int _8 = (4 - 1);
-    level_limit = _8;
+    int _3 = (4 - 1);
+    level_limit = _3;
     bool _loop0_first = true;
     while (true) {
         if (_loop0_first) {
             _loop0_first = false;
         } else {
-            int _28 = level;
-            int _30 = (_28 + 1);
-            level = _30;
+            int _18 = level;
+            int _20 = (_18 + 1);
+            level = _20;
         }
-        int _9 = level;
-        int _10 = level_limit;
-        bool _11 = (_9 <= _10);
-        if (!(_11)) {
+        int _4 = level;
+        int _5 = level_limit;
+        bool _6 = (_4 <= _5);
+        if (!(_6)) {
             break;
         }
-        bool _12 = found;
-        bool _13 = !_12;
-        and_ = _13;
-        bool _14 = and_;
-        if (_14) {
-            int _15 = level;
-            DistanceFieldVolume _16 = distanceFieldVolumes[_15];
-            vec3 _17 = world;
-            bool _18 = Contains(_16, _17);
-            and_ = _18;
-        }
-        bool _19 = and_;
-        if (_19) {
-            int _20 = level;
-            DistanceFieldVolume _21 = distanceFieldVolumes[_20];
-            int _22 = level;
-            vec3 _25 = world;
-            float _26 = Sample(_21, distanceFieldLevels[_22], distanceFieldSampler, _25);
-            result = _26;
-            found = true;
+        int _7 = level;
+        DistanceFieldVolume _8 = distanceFieldVolumes[_7];
+        vec3 _9 = world;
+        bool _10 = Contains(_8, _9);
+        if (_10) {
+            int _11 = level;
+            DistanceFieldVolume _12 = distanceFieldVolumes[_11];
+            int _13 = level;
+            vec3 _16 = world;
+            float _17 = Sample(_12, distanceFieldLevels[_13], distanceFieldSampler, _16);
+            return _17;
         }
     }
-    float _31 = result;
-    return _31;
+    int _23 = (4 - 1);
+    DistanceFieldVolume _24 = distanceFieldVolumes[_23];
+    coarsest = _24;
+    vec3 _25 = world;
+    vec3 _26 = coarsest.minimum;
+    vec3 _27 = coarsest.maximum;
+    vec3 _28 = clamp(_25, _26, _27);
+    border = _28;
+    DistanceFieldVolume _29 = coarsest;
+    int _32 = (4 - 1);
+    vec3 _35 = border;
+    float _36 = Sample(_29, distanceFieldLevels[_32], distanceFieldSampler, _35);
+    known = _36;
+    vec3 _37 = world;
+    vec3 _38 = border;
+    vec3 _39 = (_37 - _38);
+    float _40 = length(_39);
+    float _41 = known;
+    float _43 = max(_41, 0.0);
+    vec2 _44 = vec2(_40, _43);
+    float _45 = length(_44);
+    return _45;
 }
 
 vec3 GradientField(vec3 world) {
@@ -76617,58 +76638,65 @@ SurfaceCardProjection Project(SurfaceCacheCard card, vec3 world) {
 }
 
 float SampleField(vec3 world) {
-    float result;
-    bool found;
     int level;
     int level_limit;
-    bool and_;
+    DistanceFieldVolume coarsest;
+    vec3 border;
+    float known;
 
-    int _2 = (4 - 1);
-    float _3 = distanceFieldVolumes[_2].maxDistance;
-    result = _3;
-    found = false;
     level = 0;
-    int _8 = (4 - 1);
-    level_limit = _8;
+    int _3 = (4 - 1);
+    level_limit = _3;
     bool _loop0_first = true;
     while (true) {
         if (_loop0_first) {
             _loop0_first = false;
         } else {
-            int _28 = level;
-            int _30 = (_28 + 1);
-            level = _30;
+            int _18 = level;
+            int _20 = (_18 + 1);
+            level = _20;
         }
-        int _9 = level;
-        int _10 = level_limit;
-        bool _11 = (_9 <= _10);
-        if (!(_11)) {
+        int _4 = level;
+        int _5 = level_limit;
+        bool _6 = (_4 <= _5);
+        if (!(_6)) {
             break;
         }
-        bool _12 = found;
-        bool _13 = !_12;
-        and_ = _13;
-        bool _14 = and_;
-        if (_14) {
-            int _15 = level;
-            DistanceFieldVolume _16 = distanceFieldVolumes[_15];
-            vec3 _17 = world;
-            bool _18 = Contains(_16, _17);
-            and_ = _18;
-        }
-        bool _19 = and_;
-        if (_19) {
-            int _20 = level;
-            DistanceFieldVolume _21 = distanceFieldVolumes[_20];
-            int _22 = level;
-            vec3 _25 = world;
-            float _26 = Sample(_21, distanceFieldLevels[_22], distanceFieldSampler, _25);
-            result = _26;
-            found = true;
+        int _7 = level;
+        DistanceFieldVolume _8 = distanceFieldVolumes[_7];
+        vec3 _9 = world;
+        bool _10 = Contains(_8, _9);
+        if (_10) {
+            int _11 = level;
+            DistanceFieldVolume _12 = distanceFieldVolumes[_11];
+            int _13 = level;
+            vec3 _16 = world;
+            float _17 = Sample(_12, distanceFieldLevels[_13], distanceFieldSampler, _16);
+            return _17;
         }
     }
-    float _31 = result;
-    return _31;
+    int _23 = (4 - 1);
+    DistanceFieldVolume _24 = distanceFieldVolumes[_23];
+    coarsest = _24;
+    vec3 _25 = world;
+    vec3 _26 = coarsest.minimum;
+    vec3 _27 = coarsest.maximum;
+    vec3 _28 = clamp(_25, _26, _27);
+    border = _28;
+    DistanceFieldVolume _29 = coarsest;
+    int _32 = (4 - 1);
+    vec3 _35 = border;
+    float _36 = Sample(_29, distanceFieldLevels[_32], distanceFieldSampler, _35);
+    known = _36;
+    vec3 _37 = world;
+    vec3 _38 = border;
+    vec3 _39 = (_37 - _38);
+    float _40 = length(_39);
+    float _41 = known;
+    float _43 = max(_41, 0.0);
+    vec2 _44 = vec2(_40, _43);
+    float _45 = length(_44);
+    return _45;
 }
 
 vec3 GradientField(vec3 world) {
@@ -79394,58 +79422,65 @@ float RadicalInverse(int index) {
 }
 
 float SampleField(vec3 world) {
-    float result;
-    bool found;
     int level;
     int level_limit;
-    bool and_;
+    DistanceFieldVolume coarsest;
+    vec3 border;
+    float known;
 
-    int _2 = (4 - 1);
-    float _3 = distanceFieldVolumes[_2].maxDistance;
-    result = _3;
-    found = false;
     level = 0;
-    int _8 = (4 - 1);
-    level_limit = _8;
+    int _3 = (4 - 1);
+    level_limit = _3;
     bool _loop1_first = true;
     while (true) {
         if (_loop1_first) {
             _loop1_first = false;
         } else {
-            int _28 = level;
-            int _30 = (_28 + 1);
-            level = _30;
+            int _18 = level;
+            int _20 = (_18 + 1);
+            level = _20;
         }
-        int _9 = level;
-        int _10 = level_limit;
-        bool _11 = (_9 <= _10);
-        if (!(_11)) {
+        int _4 = level;
+        int _5 = level_limit;
+        bool _6 = (_4 <= _5);
+        if (!(_6)) {
             break;
         }
-        bool _12 = found;
-        bool _13 = !_12;
-        and_ = _13;
-        bool _14 = and_;
-        if (_14) {
-            int _15 = level;
-            DistanceFieldVolume _16 = distanceFieldVolumes[_15];
-            vec3 _17 = world;
-            bool _18 = Contains(_16, _17);
-            and_ = _18;
-        }
-        bool _19 = and_;
-        if (_19) {
-            int _20 = level;
-            DistanceFieldVolume _21 = distanceFieldVolumes[_20];
-            int _22 = level;
-            vec3 _25 = world;
-            float _26 = Sample(_21, distanceFieldLevels[_22], distanceFieldSampler, _25);
-            result = _26;
-            found = true;
+        int _7 = level;
+        DistanceFieldVolume _8 = distanceFieldVolumes[_7];
+        vec3 _9 = world;
+        bool _10 = Contains(_8, _9);
+        if (_10) {
+            int _11 = level;
+            DistanceFieldVolume _12 = distanceFieldVolumes[_11];
+            int _13 = level;
+            vec3 _16 = world;
+            float _17 = Sample(_12, distanceFieldLevels[_13], distanceFieldSampler, _16);
+            return _17;
         }
     }
-    float _31 = result;
-    return _31;
+    int _23 = (4 - 1);
+    DistanceFieldVolume _24 = distanceFieldVolumes[_23];
+    coarsest = _24;
+    vec3 _25 = world;
+    vec3 _26 = coarsest.minimum;
+    vec3 _27 = coarsest.maximum;
+    vec3 _28 = clamp(_25, _26, _27);
+    border = _28;
+    DistanceFieldVolume _29 = coarsest;
+    int _32 = (4 - 1);
+    vec3 _35 = border;
+    float _36 = Sample(_29, distanceFieldLevels[_32], distanceFieldSampler, _35);
+    known = _36;
+    vec3 _37 = world;
+    vec3 _38 = border;
+    vec3 _39 = (_37 - _38);
+    float _40 = length(_39);
+    float _41 = known;
+    float _43 = max(_41, 0.0);
+    vec2 _44 = vec2(_40, _43);
+    float _45 = length(_44);
+    return _45;
 }
 
 vec3 GradientField(vec3 world) {
@@ -81019,58 +81054,65 @@ vec3 TexelOrigin(SurfaceCacheCard card, ivec2 texel) {
 }
 
 float SampleField(vec3 world) {
-    float result;
-    bool found;
     int level;
     int level_limit;
-    bool and_;
+    DistanceFieldVolume coarsest;
+    vec3 border;
+    float known;
 
-    int _2 = (4 - 1);
-    float _3 = distanceFieldVolumes[_2].maxDistance;
-    result = _3;
-    found = false;
     level = 0;
-    int _8 = (4 - 1);
-    level_limit = _8;
+    int _3 = (4 - 1);
+    level_limit = _3;
     bool _loop0_first = true;
     while (true) {
         if (_loop0_first) {
             _loop0_first = false;
         } else {
-            int _28 = level;
-            int _30 = (_28 + 1);
-            level = _30;
+            int _18 = level;
+            int _20 = (_18 + 1);
+            level = _20;
         }
-        int _9 = level;
-        int _10 = level_limit;
-        bool _11 = (_9 <= _10);
-        if (!(_11)) {
+        int _4 = level;
+        int _5 = level_limit;
+        bool _6 = (_4 <= _5);
+        if (!(_6)) {
             break;
         }
-        bool _12 = found;
-        bool _13 = !_12;
-        and_ = _13;
-        bool _14 = and_;
-        if (_14) {
-            int _15 = level;
-            DistanceFieldVolume _16 = distanceFieldVolumes[_15];
-            vec3 _17 = world;
-            bool _18 = Contains(_16, _17);
-            and_ = _18;
-        }
-        bool _19 = and_;
-        if (_19) {
-            int _20 = level;
-            DistanceFieldVolume _21 = distanceFieldVolumes[_20];
-            int _22 = level;
-            vec3 _25 = world;
-            float _26 = Sample(_21, distanceFieldLevels[_22], distanceFieldSampler, _25);
-            result = _26;
-            found = true;
+        int _7 = level;
+        DistanceFieldVolume _8 = distanceFieldVolumes[_7];
+        vec3 _9 = world;
+        bool _10 = Contains(_8, _9);
+        if (_10) {
+            int _11 = level;
+            DistanceFieldVolume _12 = distanceFieldVolumes[_11];
+            int _13 = level;
+            vec3 _16 = world;
+            float _17 = Sample(_12, distanceFieldLevels[_13], distanceFieldSampler, _16);
+            return _17;
         }
     }
-    float _31 = result;
-    return _31;
+    int _23 = (4 - 1);
+    DistanceFieldVolume _24 = distanceFieldVolumes[_23];
+    coarsest = _24;
+    vec3 _25 = world;
+    vec3 _26 = coarsest.minimum;
+    vec3 _27 = coarsest.maximum;
+    vec3 _28 = clamp(_25, _26, _27);
+    border = _28;
+    DistanceFieldVolume _29 = coarsest;
+    int _32 = (4 - 1);
+    vec3 _35 = border;
+    float _36 = Sample(_29, distanceFieldLevels[_32], distanceFieldSampler, _35);
+    known = _36;
+    vec3 _37 = world;
+    vec3 _38 = border;
+    vec3 _39 = (_37 - _38);
+    float _40 = length(_39);
+    float _41 = known;
+    float _43 = max(_41, 0.0);
+    vec2 _44 = vec2(_40, _43);
+    float _45 = length(_44);
+    return _45;
 }
 
 DistanceFieldHit TraceField(vec3 origin, vec3 direction, float maxDistance1, int maxSteps1, float threshold, float stepScale1) {

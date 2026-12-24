@@ -158,25 +158,27 @@ shader GlobalDistanceField : IDistanceFieldSource {
 
     /// The signed distance at a world position, off the finest level that covers it.
     ///
-    /// A point outside every level gets the coarsest level's own clamp — "at least this far", which is
-    /// all anything knows about somewhere nobody sampled, and a step a tracer may safely take.
+    /// A point outside every level gets what the nearest point of the coarsest one lets it know. That
+    /// point has `known` metres of free space around it and is `away` metres from here, and everything
+    /// in the box lies on its far side: so nothing in the box is nearer than the longest side of the
+    /// right-angled triangle of the two. A ray from outside meets what stands just inside the border,
+    /// and one that leaves takes longer steps the farther it is.
     func SampleField(world: float3): float {
-        var result = distanceFieldVolumes[LevelCount - 1].maxDistance
-        var found = false
-
         for (level in 0 .. LevelCount - 1) {
-            if (!found && DistanceField.Contains(distanceFieldVolumes[level], world)) {
-                result = DistanceField.Sample(
+            if (DistanceField.Contains(distanceFieldVolumes[level], world)) {
+                return DistanceField.Sample(
                     distanceFieldVolumes[level],
                     distanceFieldLevels[level],
                     distanceFieldSampler,
                     world
                 )
-                found = true
             }
         }
 
-        return result
+        val coarsest = distanceFieldVolumes[LevelCount - 1]
+        val border = clamp(world, coarsest.minimum, coarsest.maximum)
+        val known = DistanceField.Sample(coarsest, distanceFieldLevels[LevelCount - 1], distanceFieldSampler, border)
+        return length(float2(length(world - border), max(known, 0f)))
     }
 
     /// Which way the distance grows fastest, differenced over the cell of whichever level answers.
