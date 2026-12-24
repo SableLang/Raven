@@ -66,7 +66,8 @@ struct Brdf {
     /// A perfectly smooth surface makes D a Dirac delta, which in floating point is an infinity that
     /// becomes a NaN at the first multiply. Clamping alpha rather than clamping D: it bounds the
     /// highlight's size instead of its height, which is the difference between "very shiny" and "one
-    /// blown-out pixel that flickers".
+    /// blown-out pixel that flickers". It also keeps every denominator below away from zero, so none of
+    /// them has a floor of its own, which would cut the peak of a smooth surface's highlight.
     const val MinAlpha = 0.002f
 
     static func ClampAlpha(alpha: float): float => max(alpha, MinAlpha)
@@ -80,8 +81,11 @@ struct Brdf {
     static func DistributionGgx(NdotH: float, alpha: float): float {
         val a = ClampAlpha(alpha)
         val a2 = a * a
-        val d = NdotH * NdotH * (a2 - 1f) + 1f
-        return a2 / max(Const.Pi * d * d, Const.Epsilon)
+
+        // The textbook's `c2 * (a2 - 1) + 1`, in the order that keeps the digits of a small `a2`.
+        val c2 = NdotH * NdotH
+        val d = (1f - c2) + a2 * c2
+        return a2 / (Const.Pi * d * d)
     }
 
     /// Anisotropic GGX, for brushed metal and hair.
@@ -94,7 +98,7 @@ struct Brdf {
         val ab = ClampAlpha(alphaB)
         val v = float3(halfTangent.x / at, halfTangent.y / ab, halfTangent.z)
         val w = dot(v, v)
-        return 1f / max(Const.Pi * at * ab * w * w, Const.Epsilon)
+        return 1f / (Const.Pi * at * ab * w * w)
     }
 
     // --- V: geometric visibility -----------------------------------------

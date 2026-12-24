@@ -1,0 +1,99 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module LibraryValues
+
+// What a function of `Library/` works out, read back from the GPU: a compute
+// shader with one element of a buffer for each expression, compiled with the
+// packages it needs and run by MetalOracle. Skipped where that is.
+
+import CrossCompilerRequirement
+import IrSnapshotTests
+import MetalOracle
+import Raven.Binding
+import Raven.Lowering
+import Raven.Parsing
+import Raven.Transpile
+import RavenTestSupport
+import Sable.Syntax
+import Sable.Testing
+
+/// A `float` of Raven, and what it should be to within `within`.
+public struct Value {
+    public let expression: String
+    public let expected: F64
+    public let within: F64
+
+    public init(_ expression: String, _ expected: F64, within: F64 = 0.0001) {
+        self.expression = expression
+        self.expected = expected
+        self.within = within
+    }
+}
+
+/// Holds each value to what it should be. `packages` are directories of
+/// `Library/`; `helpers` are static functions, called as `T.Name(…)`.
+public fn expectValues(_ packages: String[], _ values: Value[], helpers: String = "") throws {
+    let found = try evaluated(packages, values.map({ $0.expression }), helpers: helpers)
+    for (index, value) in values.enumerated() {
+        let actual = F64(found[index])
+        expect((actual - value.expected).abs() <= value.within, "\(value.expression) is \(actual), not \(value.expected) to within \(value.within)")
+    }
+}
+
+/// What each expression is. Each is a thread of its own, as a GPU that draws
+/// the screen too stops a long one.
+public fn evaluated(_ packages: String[], _ expressions: String[], helpers: String = "") throws -> F32[] {
+    var source = "struct T {\n\(helpers)\n}\n\nshader S {\n    var results: RWBuffer<float>\n\n    [ComputeShader(1)]\n    func Main([Semantic(\"SV_DispatchThreadID\")] id: uint3) {\n"
+    for (index, expression) in expressions.enumerated() {
+        source += "        if (id.x == \(index)u) {\n            results[\(index)] = \(expression)\n        }\n\n"
+    }
+
+    return try ran(packages, source + "    }\n}\n", results: expressions.count, threads: expressions.count)
+}
+
+/// What a compute shader `S` leaves in its buffer of results, which is the
+/// first of set 2 after its uniform values, where it has any. `stubs` replace
+/// text of the library, for what a buffer cannot give, such as a texture.
+public fn ran(_ packages: String[], _ shader: String, results count: Int, threads: Int = 1, uniforms: F32[] = [], permutations: String[] = [], stubs: (String, String)[] = []) throws -> F32[] {
+    try requireSpirvCross()
+    let device = try MetalDevice.required()
+    var source = "package Test\n\n"
+    var trees: RavenSyntaxTree[] = []
+    var stubbed = 0
+    for package in packages {
+        source += "import Vixen.Shaders.\(package)\n"
+        for path in sources(under: "Library/\(package)") {
+            var text = readFile(path)
+            for (from, to) in stubs where text.contains(from) {
+                text = text.replacing(from, with: to)
+                stubbed += 1
+            }
+
+            trees.append(.parse(text, path: path.split(separator: '/').last!))
+        }
+    }
+
+    require(stubbed >= stubs.count, "a stub replaces nothing")
+    trees.append(.parse("\(source)\n\(shader)", path: "Test.rvn"))
+    let compilation = Compilation.create("Test", .parse(permutations), packages.contains("Material") ? composition("minimal") : .empty, trees)
+    require(compilation.getDiagnostics().isEmpty, "\(compilation.getDiagnostics())")
+    let bag = DiagnosticBag()
+    let irModule = Lowerer.lower(compilation, bag)
+    let units = MetalBackend().generate(irModule, bag)
+    require(!bag.hasErrors, "\(bag.toArray())")
+    guard let unit = units.first(where: { $0.name == "S.comp" }) else {
+        require(false, "no unit 'S.comp'")
+        return []
+    }
+
+    let one = MetalSize(width: 1, height: 1, depth: 1)
+    var buffers: (set: Int, id: Int, words: U32[])[] = []
+    if !uniforms.isEmpty {
+        buffers.append((set: 2, id: 0, words: uniforms.map({ $0.bits })))
+    }
+
+    buffers.append((set: 2, id: buffers.count, words: U32[](repeating: 0x7FC0_0000, count: count)))
+    let words = device.run(unit.code, workgroup: one, groups: MetalSize(width: U64(threads), height: 1, depth: 1), buffers: buffers)
+    return words.last!.map({ F32.fromBits($0) })
+}

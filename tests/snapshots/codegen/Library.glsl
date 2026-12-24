@@ -10283,6 +10283,7 @@ float ClampAlpha(float alpha) {
 float DistributionGgx(float NdotH, float alpha) {
     float a;
     float a2;
+    float c2;
     float d;
 
     float _0 = alpha;
@@ -10295,19 +10296,21 @@ float DistributionGgx(float NdotH, float alpha) {
     float _5 = NdotH;
     float _6 = NdotH;
     float _7 = (_5 * _6);
-    float _8 = a2;
-    float _10 = (_8 - 1.0);
-    float _11 = (_7 * _10);
-    float _13 = (_11 + 1.0);
-    d = _13;
-    float _14 = a2;
-    float _16 = d;
-    float _17 = (3.1415927 * _16);
-    float _18 = d;
-    float _19 = (_17 * _18);
-    float _21 = max(_19, 0.0001);
-    float _22 = (_14 / _21);
-    return _22;
+    c2 = _7;
+    float _9 = c2;
+    float _10 = (1.0 - _9);
+    float _11 = a2;
+    float _12 = c2;
+    float _13 = (_11 * _12);
+    float _14 = (_10 + _13);
+    d = _14;
+    float _15 = a2;
+    float _17 = d;
+    float _18 = (3.1415927 * _17);
+    float _19 = d;
+    float _20 = (_18 * _19);
+    float _21 = (_15 / _20);
+    return _21;
 }
 
 float VisibilitySmithGgx(float NdotL, float NdotV, float alpha) {
@@ -15010,6 +15013,7 @@ float ClampAlpha(float alpha) {
 float DistributionGgx(float NdotH, float alpha) {
     float a;
     float a2;
+    float c2;
     float d;
 
     float _0 = alpha;
@@ -15022,19 +15026,21 @@ float DistributionGgx(float NdotH, float alpha) {
     float _5 = NdotH;
     float _6 = NdotH;
     float _7 = (_5 * _6);
-    float _8 = a2;
-    float _10 = (_8 - 1.0);
-    float _11 = (_7 * _10);
-    float _13 = (_11 + 1.0);
-    d = _13;
-    float _14 = a2;
-    float _16 = d;
-    float _17 = (3.1415927 * _16);
-    float _18 = d;
-    float _19 = (_17 * _18);
-    float _21 = max(_19, 0.0001);
-    float _22 = (_14 / _21);
-    return _22;
+    c2 = _7;
+    float _9 = c2;
+    float _10 = (1.0 - _9);
+    float _11 = a2;
+    float _12 = c2;
+    float _13 = (_11 * _12);
+    float _14 = (_10 + _13);
+    d = _14;
+    float _15 = a2;
+    float _17 = d;
+    float _18 = (3.1415927 * _17);
+    float _19 = d;
+    float _20 = (_18 * _19);
+    float _21 = (_15 / _20);
+    return _21;
 }
 
 float VisibilitySmithGgx(float NdotL, float NdotV, float alpha) {
@@ -27919,6 +27925,7 @@ float ClampAlpha(float alpha) {
 float DistributionGgx(float NdotH, float alpha) {
     float a;
     float a2;
+    float c2;
     float d;
 
     float _0 = alpha;
@@ -27931,19 +27938,21 @@ float DistributionGgx(float NdotH, float alpha) {
     float _5 = NdotH;
     float _6 = NdotH;
     float _7 = (_5 * _6);
-    float _8 = a2;
-    float _10 = (_8 - 1.0);
-    float _11 = (_7 * _10);
-    float _13 = (_11 + 1.0);
-    d = _13;
-    float _14 = a2;
-    float _16 = d;
-    float _17 = (3.1415927 * _16);
-    float _18 = d;
-    float _19 = (_17 * _18);
-    float _21 = max(_19, 0.0001);
-    float _22 = (_14 / _21);
-    return _22;
+    c2 = _7;
+    float _9 = c2;
+    float _10 = (1.0 - _9);
+    float _11 = a2;
+    float _12 = c2;
+    float _13 = (_11 * _12);
+    float _14 = (_10 + _13);
+    d = _14;
+    float _15 = a2;
+    float _17 = d;
+    float _18 = (3.1415927 * _17);
+    float _19 = d;
+    float _20 = (_18 * _19);
+    float _21 = (_15 / _20);
+    return _21;
 }
 
 float VisibilitySmithGgx(float NdotL, float NdotV, float alpha) {

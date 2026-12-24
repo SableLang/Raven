@@ -1,0 +1,55 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module CoreValueTests
+
+// What the functions of Library/Core work out (issue 91).
+
+import LibraryValues
+import Sable.Testing
+
+@test
+fn theSequencesAndTheirDirections() throws {
+    let helpers = """
+            static func Mean(kind: int): float {
+                var sum = 0f
+                for (i in 0 .. 4095) {
+                    val u = Sampling.Hammersley(uint(i), 4096u)
+                    if (kind == 0) {
+                        sum += Sampling.CosineHemisphere(u).z
+                    } else if (kind == 1) {
+                        sum += Sampling.ImportanceSampleGgx(u, 0.25f).z
+                    } else if (kind == 2) {
+                        // The densities integrate to 1 over the hemisphere, by its cosine.
+                        sum += Sampling.CosineHemispherePdf(u.x) * Const.TwoPi
+                    } else {
+                        sum += Sampling.ImportanceSampleGgxPdf(u.x, 0.25f) * Const.TwoPi
+                    }
+                }
+
+                return sum / 4096f
+            }
+        """
+    try expectValues(["Core"], [
+        Value("Sampling.RadicalInverseBase2(1u)", 0.5),
+        Value("Sampling.RadicalInverseBase2(6u)", 0.375),
+        Value("Sampling.Hammersley(3u, 8u).x", 0.375),
+        Value("Sampling.Hammersley(3u, 8u).y", 0.75),
+        Value("Sampling.Halton(5u, 3u)", 7.0 / 9.0),
+        Value("Sampling.Halton23(5u).x", 0.625),
+        Value("Sampling.Halton23(5u).y", 7.0 / 9.0),
+        Value("length(Sampling.ConcentricDisk(float2(1f, 0.7f)))", 1),
+        Value("length(Sampling.ConcentricDisk(float2(0.5f)))", 0),
+        Value("T.Mean(0)", 2.0 / 3.0, within: 0.002),
+        // The mean cosine of GGX's half vectors, weighted by their cosine.
+        Value("T.Mean(1)", 0.9246, within: 0.003),
+        Value("T.Mean(2)", 1, within: 0.002),
+        Value("T.Mean(3)", 1, within: 0.01),
+        // #69: the peak of a smooth surface's density, 1 / (pi * alpha^2).
+        Value("Sampling.ImportanceSampleGgxPdf(1f, 0.0025f) / 50929.58f", 1, within: 0.001),
+        Value("Sampling.ImportanceSampleGgxPdf(1f, 0.01f) / 3183.0989f", 1, within: 0.001),
+        Value("Sampling.TangentToWorld(float3(0f, 0f, 1f), normalize(float3(1f, 2f, -3f))).z", -0.80178),
+        Value("dot(Sampling.TangentToWorld(float3(1f, 0f, 0f), normalize(float3(1f, 2f, -3f))), normalize(float3(1f, 2f, -3f)))", 0),
+        Value("length(Sampling.TangentToWorld(normalize(float3(1f, 1f, 1f)), float3(0f, 0f, -1f)))", 1),
+    ], helpers: helpers)
+}
