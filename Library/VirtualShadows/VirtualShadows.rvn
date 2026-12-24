@@ -354,12 +354,7 @@ shader VirtualShadowLookup : IDirectionalShadowSource {
         val texel = Vsm.WorldTexelSize(viewDistance, shadowScreenHeightScale, shadowScreenHeight)
         val level = Vsm.LevelFor(texel, shadowFirstTexel, shadowClipmapLevels)
 
-        // Offset along the normal before projecting, exactly as the cascade path does: a bias applied
-        // to the depth alone cannot fix a surface at a grazing angle, where one shadow texel spans
-        // metres of it.
-        val offset = Lighting.NormalOffset(positionWS, n, NdotL, texel * 2f)
-
-        val fromLevel = Look(level, offset, NdotL)
+        val fromLevel = Look(level, positionWS, n, NdotL)
 
         if (fromLevel.found > 0f) {
             return fromLevel
@@ -394,11 +389,11 @@ shader VirtualShadowLookup : IDirectionalShadowSource {
         //
         // Missing here is not a hole: `ClusteredShading.Shadow` falls through to the cascades, so what
         // this line changes is a cascade's answer into a clipmap page one level coarse than ideal.
-        return Look(level + 1, offset, NdotL)
+        return Look(level + 1, positionWS, n, NdotL)
     }
 
     /// One level's answer, or "nothing here".
-    func Look(level: int, offset: float3, NdotL: float): DirectionalShadowSample {
+    func Look(level: int, positionWS: float3, n: float3, NdotL: float): DirectionalShadowSample {
         var result: DirectionalShadowSample
         result.visibility = 1f
         result.found = 0f
@@ -408,6 +403,11 @@ shader VirtualShadowLookup : IDirectionalShadowSource {
         }
 
         val record = shadowLevels[level]
+
+        // Offset along the normal before projecting, exactly as the cascade path does: a bias applied
+        // to the depth alone cannot fix a surface at a grazing angle, where one shadow texel spans
+        // metres of it. ⚠ By this level's texel and not by the pixel's size, which is smaller.
+        val offset = positionWS + n * Lighting.FilterOffset(NdotL, record.texelWorldSize)
         val uv = Vsm.MapUv(record.viewProjection, offset)
 
         if (uv.z == 0f) {
