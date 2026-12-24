@@ -1,0 +1,79 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module CullingValueTests
+
+// What the cullers of Library/Pipeline answer, run on the GPU over buffers as
+// a host fills them. The number is the issue's (github.com/SableLang/Raven).
+
+import LibraryValues
+import Sable.Testing
+
+let culling = ["Core", "Geometry", "Pipeline/Culling.rvn"]
+
+/// A cluster at `x` of radius 1, which a group of the clusters `children` made
+/// with a deviation of `error`. `lead` is the first cluster made with it, and
+/// `group` the middle and the radius of them all.
+struct Cluster {
+    var x: F32
+    var children: Range<Int> = 0..<0
+    var error: F32 = 0
+    var lead: Int = 0
+    var group: (F32, F32) = (0, 0)
+    var cone: (F32, F32) = (0, -1)
+}
+
+/// An instance of a DAG, whose children stand in order, and what of it is
+/// drawn. A `plane` keeps the points where it is positive.
+fn traversed(_ clusters: Cluster[], roots: U32[], planes: (F32, F32)[] = [(0, 1)], motion: F32 = 0, permutations: String[] = []) throws -> U32[] {
+    var records: U32[] = []
+    var children: U32[] = []
+    for cluster in clusters {
+        let first = U32(children.count)
+        children.append(contentsOf: cluster.children.map({ U32($0) }))
+        records.append(contentsOf: [cluster.x, 0, 0, 1, cluster.cone.0, 0, 0, cluster.cone.1, cluster.group.0, 0, 0, cluster.group.1, cluster.error, 1e30].map({ $0.bits }))
+        records.append(contentsOf: [first, U32(cluster.children.count), 0, 0, U32(cluster.lead), 0])
+    }
+
+    var instance = [U32(0), U32(clusters.count), 0, U32(roots.count)]
+    instance.append(contentsOf: [F32(0), 0, 0, 1].map({ $0.bits }))
+    instance.append(contentsOf: [1, 0, 1, 0, 0, motion.bits, 0, 0])
+
+    // Each looks along x from 100 away. An error above 0.1 is refined.
+    var views: U32[] = []
+    for plane in planes {
+        var view = [plane.0, 0, 0, plane.1]
+        for _ in 0..<5 {
+            view.append(contentsOf: [0, 0, 0, 1])
+        }
+
+        view.append(contentsOf: [100, 0, 0, 0])
+        views.append(contentsOf: view.map({ $0.bits }))
+        views.append(contentsOf: [1, 0, 0, 0])
+        views.append(contentsOf: U32[](repeating: 0, count: 16))
+        views.append(contentsOf: [1, 0, F32(100).bits, F32(0.1).bits, 0, 0, 0, 0])
+    }
+
+    var keys = permutations
+    keys.append("Clusters=true")
+    let empty = U32[](repeating: 0, count: 4)
+    let list = U32[](repeating: 0, count: 8192)
+    let left = try dispatched(culling, "", entry: "Culling.comp", buffers: [empty, views, empty, records, instance, children.isEmpty ? empty : children, roots, list, list, empty], from: 1, workgroup: 64, groups: (1, planes.count), permutations: keys)
+    let visible = left[7]
+    return visible[3..<(3 + Int(visible[0]))].map({ $0 & 0xFFFF }).sorted()
+}
+
+/// #373: a light past the 1024th is found, and one past the count is not.
+@test
+fn everyLightIsCulled() throws {
+    // tanHalfFov, nearPlane, farPlane, view, lightCount and lightBase.
+    var uniforms = [F32(1), 1, 0.1, 100, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1].map({ $0.bits })
+    uniforms.append(contentsOf: [3000, 0, 0, 0])
+    let lights = U32[](repeating: 0, count: 4096)
+    let lists = U32[](repeating: 0, count: 65536 * 4)
+    let left = try dispatched(["Core", "Shading", "Pipeline/ClusterCulling.rvn"], "", entry: "ClusterCulling.comp", buffers: [uniforms, lights, lists], workgroup: 4, stubs: [
+        ("Touches(lights[entry], bounds)", "entry >= 2998"),
+        ("entry >= lights.Length", "entry >= 5000"),
+    ])
+    assertEqual(left[2][0..<3], [2, 2998, 2999])
+}

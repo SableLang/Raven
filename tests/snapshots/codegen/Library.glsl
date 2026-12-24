@@ -3359,60 +3359,58 @@ void Main(uvec3 id) {
     bounds = _20;
     list.count = 0u;
     i = 0;
-    i_limit = 1023;
+    int _23 = lightCount;
+    int _25 = (_23 - 1);
+    i_limit = _25;
     bool _loop0_first = true;
     while (true) {
         if (_loop0_first) {
             _loop0_first = false;
         } else {
-            int _52 = i;
-            int _54 = (_52 + 1);
-            i = _54;
+            int _50 = i;
+            int _52 = (_50 + 1);
+            i = _52;
         }
-        int _24 = i;
-        int _25 = i_limit;
-        bool _26 = (_24 <= _25);
-        if (!(_26)) {
+        int _26 = i;
+        int _27 = i_limit;
+        bool _28 = (_26 <= _27);
+        if (!(_28)) {
             break;
         }
-        int _27 = lightBase;
-        int _28 = i;
-        int _29 = (_27 + _28);
-        entry = _29;
+        int _29 = lightBase;
         int _30 = i;
-        int _31 = lightCount;
-        bool _32 = (_30 >= _31);
-        int _33 = entry;
-        int _34 = lights.length();
-        bool _35 = (_33 >= _34);
-        bool _36 = (_32 || _35);
-        uint _37 = list.count;
-        bool _39 = (_37 >= 32u);
-        bool _40 = (_36 || _39);
-        if (_40) {
+        int _31 = (_29 + _30);
+        entry = _31;
+        int _32 = entry;
+        int _33 = lights.length();
+        bool _34 = (_32 >= _33);
+        uint _35 = list.count;
+        bool _37 = (_35 >= 32u);
+        bool _38 = (_34 || _37);
+        if (_38) {
             break;
         }
-        int _41 = entry;
-        PunctualLight _42 = lights[_41];
-        ClusterBounds _43 = bounds;
-        bool _44 = Touches(_42, _43);
-        if (_44) {
-            uint _45 = list.count;
-            int _46 = int(_45);
-            int _47 = entry;
-            uint _48 = uint(_47);
-            list.indices[_46] = _48;
-            uint _49 = list.count;
-            uint _51 = (_49 + 1u);
-            list.count = _51;
+        int _39 = entry;
+        PunctualLight _40 = lights[_39];
+        ClusterBounds _41 = bounds;
+        bool _42 = Touches(_40, _41);
+        if (_42) {
+            uint _43 = list.count;
+            int _44 = int(_43);
+            int _45 = entry;
+            uint _46 = uint(_45);
+            list.indices[_44] = _46;
+            uint _47 = list.count;
+            uint _49 = (_47 + 1u);
+            list.count = _49;
         }
     }
-    int _55 = x;
-    int _56 = y;
-    int _57 = slice;
-    int _58 = Index(_55, _56, _57);
-    ClusterLights _59 = list;
-    clusters[_58] = _59;
+    int _53 = x;
+    int _54 = y;
+    int _55 = slice;
+    int _56 = Index(_53, _54, _55);
+    ClusterLights _57 = list;
+    clusters[_56] = _57;
 }
 
 ClusterBounds Bounds(int x, int y, int slice) {

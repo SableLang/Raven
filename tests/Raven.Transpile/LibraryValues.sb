@@ -58,8 +58,35 @@ public fn evaluated(_ packages: String[], _ expressions: String[], helpers: Stri
 /// first of set 2 after its uniform values, where it has any. `stubs` replace
 /// text of the library, for what a buffer cannot give, such as a texture.
 public fn ran(_ packages: String[], _ shader: String, results count: Int, threads: Int = 1, uniforms: F32[] = [], permutations: String[] = [], stubs: (String, String)[] = []) throws -> F32[] {
-    try requireSpirvCross()
     let device = try MetalDevice.required()
+    let code = try generated(packages, shader, entry: "S.comp", permutations: permutations, stubs: stubs)
+    var buffers = [(set: 2, id: try place(of: "results", in: code), words: U32[](repeating: 0x7FC0_0000, count: count))]
+    if !uniforms.isEmpty {
+        buffers.append((set: 2, id: 0, words: uniforms.map({ $0.bits })))
+    }
+
+    let one = MetalSize(width: 1, height: 1, depth: 1)
+    return device.run(code, workgroup: one, groups: MetalSize(width: U64(threads), height: 1, depth: 1), buffers: buffers)[0].map({ F32.fromBits($0) })
+}
+
+/// What a compute shader leaves in its buffers, which are those of set 2
+/// in the order it declares them, its uniform values and textures before all
+/// others: `first` is how many textures there are.
+public fn dispatched(_ packages: String[], _ shader: String, entry: String = "S.comp", buffers: U32[][], from first: Int = 0, workgroup: Int = 1, groups: (Int, Int) = (1, 1), permutations: String[] = [], stubs: (String, String)[] = []) throws -> U32[][] {
+    let device = try MetalDevice.required()
+    let code = try generated(packages, shader, entry: entry, permutations: permutations, stubs: stubs)
+    var bound: (set: Int, id: Int, words: U32[])[] = []
+    for (id, words) in buffers.enumerated() {
+        bound.append((set: 2, id: first + id, words: words))
+    }
+
+    return device.run(code, workgroup: MetalSize(width: U64(workgroup), height: 1, depth: 1), groups: MetalSize(width: U64(groups.0), height: U64(groups.1), depth: 1), buffers: bound)
+}
+
+/// The MSL of an entry point of `packages` or of the source `shader`, where
+/// the first of each of `stubs` is replaced by the second.
+public fn generated(_ packages: String[], _ shader: String, entry: String, permutations: String[] = [], stubs: (String, String)[] = []) throws -> String {
+    try requireSpirvCross()
     var source = "package Test\n\n"
     var trees: RavenSyntaxTree[] = []
     var stubbed = 0
@@ -84,19 +111,19 @@ public fn ran(_ packages: String[], _ shader: String, results count: Int, thread
     let bag = DiagnosticBag()
     let irModule = Lowerer.lower(compilation, bag)
     let units = MetalBackend().generate(irModule, bag)
-    require(!bag.hasErrors, "\(bag.toArray())")
-    guard let unit = units.first(where: { $0.name == "S.comp" }) else {
-        require(false, "no unit 'S.comp'")
-        return []
+
+    // What else a package has may be beyond this target.
+    guard let unit = units.first(where: { $0.name == entry }) else {
+        require(false, "no unit '\(entry)': \(bag.toArray())")
+        return ""
     }
 
-    let one = MetalSize(width: 1, height: 1, depth: 1)
-    var buffers: (set: Int, id: Int, words: U32[])[] = []
-    if !uniforms.isEmpty {
-        buffers.append((set: 2, id: 0, words: uniforms.map({ $0.bits })))
-    }
+    return unit.code
+}
 
-    buffers.append((set: 2, id: buffers.count, words: U32[](repeating: 0x7FC0_0000, count: count)))
-    let words = device.run(unit.code, workgroup: one, groups: MetalSize(width: U64(threads), height: 1, depth: 1), buffers: buffers)
-    return words.last!.map({ F32.fromBits($0) })
+/// Which binding of its set a buffer is, by the MSL: ` name [[id(3)]]`.
+fn place(of name: String, in code: String) throws -> Int {
+    let after = code.split(" \(name) [[id(")
+    require(after.count > 1, "no buffer '\(name)'")
+    return try Int.parse(after[1].split(separator: ')')[0])
 }
