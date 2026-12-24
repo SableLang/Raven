@@ -63258,6 +63258,9 @@ layout(location = 0) out vec4 out_result;  // SV_Target
 vec3 RgbToYCoCg(vec3 rgb);
 vec3 YCoCgToRgb(vec3 ycocg);
 bool InBounds(vec2 uv);
+vec3 Finite(vec3 color);
+bool IsFinite(vec3 color);
+float Held(float channel);
 vec4 Fragment();
 vec2 Nearest();
 vec3 Constrain(vec3 historyColor, vec3 currentColor);
@@ -63322,57 +63325,99 @@ bool InBounds(vec2 uv) {
     return _10;
 }
 
+vec3 Finite(vec3 color) {
+    float _0 = color.x;
+    float _1 = Held(_0);
+    float _2 = color.y;
+    float _3 = Held(_2);
+    float _4 = color.z;
+    float _5 = Held(_4);
+    vec3 _6 = vec3(_1, _3, _5);
+    return _6;
+}
+
+bool IsFinite(vec3 color) {
+    vec3 _0 = color;
+    vec3 _1 = abs(_0);
+    vec3 _3 = vec3(65504.0);
+    bvec3 _4 = lessThanEqual(_1, _3);
+    bool _5 = all(_4);
+    return _5;
+}
+
+float Held(float channel) {
+    float _0 = channel;
+    bool _2 = (_0 > 0.0);
+    float _3 = channel;
+    float _5 = min(_3, 65504.0);
+    float _7 = _2 ? _5 : 0.0;
+    return _7;
+}
+
 vec4 Fragment() {
     vec3 currentColor;
     vec2 motion;
     vec2 historyUv;
+    vec3 previous;
     vec3 historyColor;
     vec3 blended;
 
     vec2 _3 = in_uv;
     vec4 _4 = texture(sampler2D(current, linearSampler), _3);
     vec3 _0 = _4.xyz;
-    vec3 _5 = RgbToYCoCg(_0);
-    currentColor = _5;
-    vec2 _9 = in_uv;
-    vec2 _10 = Nearest();
-    vec2 _11 = (_9 + _10);
-    vec4 _12 = texture(sampler2D(motionVectors, pointSampler), _11);
-    vec2 _6 = _12.xy;
-    motion = _6;
-    vec2 _13 = in_uv;
-    vec2 _14 = motion;
-    vec2 _15 = (_13 + _14);
-    historyUv = _15;
-    vec2 _16 = historyUv;
-    bool _17 = InBounds(_16);
-    bool _18 = !_17;
-    if (_18) {
-        vec3 _19 = currentColor;
-        vec3 _20 = YCoCgToRgb(_19);
-        vec4 _22 = vec4(_20, 1.0);
-        return _22;
+    vec3 _5 = Finite(_0);
+    vec3 _6 = RgbToYCoCg(_5);
+    currentColor = _6;
+    vec2 _10 = in_uv;
+    vec2 _11 = Nearest();
+    vec2 _12 = (_10 + _11);
+    vec4 _13 = texture(sampler2D(motionVectors, pointSampler), _12);
+    vec2 _7 = _13.xy;
+    motion = _7;
+    vec2 _14 = in_uv;
+    vec2 _15 = motion;
+    vec2 _16 = (_14 + _15);
+    historyUv = _16;
+    vec2 _17 = historyUv;
+    bool _18 = InBounds(_17);
+    bool _19 = !_18;
+    if (_19) {
+        vec3 _20 = currentColor;
+        vec3 _21 = YCoCgToRgb(_20);
+        vec4 _23 = vec4(_21, 1.0);
+        return _23;
     }
-    vec2 _26 = historyUv;
-    vec4 _27 = texture(sampler2D(history, linearSampler), _26);
-    vec3 _23 = _27.xyz;
-    vec3 _28 = RgbToYCoCg(_23);
-    historyColor = _28;
-    vec3 _29 = historyColor;
-    vec3 _30 = currentColor;
-    vec3 _31 = Constrain(_29, _30);
-    historyColor = _31;
-    vec3 _32 = currentColor;
-    vec3 _33 = historyColor;
-    float _34 = feedback;
-    float _35 = clamp(_34, float(0.0), float(1.0));
-    vec3 _36 = vec3(_35);
-    vec3 _37 = mix(_32, _33, _36);
-    blended = _37;
-    vec3 _38 = blended;
-    vec3 _39 = YCoCgToRgb(_38);
-    vec4 _41 = vec4(_39, 1.0);
-    return _41;
+    vec2 _27 = historyUv;
+    vec4 _28 = texture(sampler2D(history, linearSampler), _27);
+    vec3 _24 = _28.xyz;
+    previous = _24;
+    vec3 _29 = previous;
+    bool _30 = IsFinite(_29);
+    bool _31 = !_30;
+    if (_31) {
+        vec3 _32 = currentColor;
+        vec3 _33 = YCoCgToRgb(_32);
+        vec4 _35 = vec4(_33, 1.0);
+        return _35;
+    }
+    vec3 _36 = previous;
+    vec3 _37 = RgbToYCoCg(_36);
+    historyColor = _37;
+    vec3 _38 = historyColor;
+    vec3 _39 = currentColor;
+    vec3 _40 = Constrain(_38, _39);
+    historyColor = _40;
+    vec3 _41 = currentColor;
+    vec3 _42 = historyColor;
+    float _43 = feedback;
+    float _44 = clamp(_43, float(0.0), float(1.0));
+    vec3 _45 = vec3(_44);
+    vec3 _46 = mix(_41, _42, _45);
+    blended = _46;
+    vec3 _47 = blended;
+    vec3 _48 = YCoCgToRgb(_47);
+    vec4 _50 = vec4(_48, 1.0);
+    return _50;
 }
 
 vec2 Nearest() {
@@ -63488,9 +63533,9 @@ vec3 Constrain(vec3 historyColor, vec3 currentColor) {
         if (_loop2_first) {
             _loop2_first = false;
         } else {
-            int _53 = y;
-            int _55 = (_53 + 1);
-            y = _55;
+            int _54 = y;
+            int _56 = (_54 + 1);
+            y = _56;
         }
         int _12 = y;
         int _13 = y_limit;
@@ -63506,9 +63551,9 @@ vec3 Constrain(vec3 historyColor, vec3 currentColor) {
             if (_loop3_first) {
                 _loop3_first = false;
             } else {
-                int _50 = x;
-                int _52 = (_50 + 1);
-                x = _52;
+                int _51 = x;
+                int _53 = (_51 + 1);
+                x = _53;
             }
             int _18 = x;
             int _19 = x_limit;
@@ -63529,65 +63574,66 @@ vec3 Constrain(vec3 historyColor, vec3 currentColor) {
             vec2 _33 = (_31 + _32);
             vec4 _34 = texture(sampler2D(current, pointSampler), _33);
             vec3 _28 = _34.xyz;
-            vec3 _35 = RgbToYCoCg(_28);
-            tap = _35;
-            vec3 _36 = moment1;
-            vec3 _37 = tap;
-            vec3 _38 = (_36 + _37);
-            moment1 = _38;
-            vec3 _39 = moment2;
-            vec3 _40 = tap;
+            vec3 _35 = Finite(_28);
+            vec3 _36 = RgbToYCoCg(_35);
+            tap = _36;
+            vec3 _37 = moment1;
+            vec3 _38 = tap;
+            vec3 _39 = (_37 + _38);
+            moment1 = _39;
+            vec3 _40 = moment2;
             vec3 _41 = tap;
-            vec3 _42 = (_40 * _41);
-            vec3 _43 = (_39 + _42);
-            moment2 = _43;
-            vec3 _44 = minimum;
-            vec3 _45 = tap;
-            vec3 _46 = min(_44, _45);
-            minimum = _46;
-            vec3 _47 = maximum;
-            vec3 _48 = tap;
-            vec3 _49 = max(_47, _48);
-            maximum = _49;
+            vec3 _42 = tap;
+            vec3 _43 = (_41 * _42);
+            vec3 _44 = (_40 + _43);
+            moment2 = _44;
+            vec3 _45 = minimum;
+            vec3 _46 = tap;
+            vec3 _47 = min(_45, _46);
+            minimum = _47;
+            vec3 _48 = maximum;
+            vec3 _49 = tap;
+            vec3 _50 = max(_48, _49);
+            maximum = _50;
         }
     }
-    bool _57 = !true;
-    if (_57) {
-        vec3 _58 = historyColor;
-        vec3 _59 = minimum;
-        vec3 _60 = maximum;
-        vec3 _61 = clamp(_58, _59, _60);
-        return _61;
+    bool _58 = !true;
+    if (_58) {
+        vec3 _59 = historyColor;
+        vec3 _60 = minimum;
+        vec3 _61 = maximum;
+        vec3 _62 = clamp(_59, _60, _61);
+        return _62;
     }
-    vec3 _62 = moment1;
-    vec3 _64 = vec3(9.0);
-    vec3 _65 = (_62 / _64);
-    mean = _65;
-    vec3 _66 = moment2;
-    vec3 _68 = vec3(9.0);
-    vec3 _69 = (_66 / _68);
-    vec3 _70 = mean;
+    vec3 _63 = moment1;
+    vec3 _65 = vec3(9.0);
+    vec3 _66 = (_63 / _65);
+    mean = _66;
+    vec3 _67 = moment2;
+    vec3 _69 = vec3(9.0);
+    vec3 _70 = (_67 / _69);
     vec3 _71 = mean;
-    vec3 _72 = (_70 * _71);
-    vec3 _73 = (_69 - _72);
-    vec3 _75 = vec3(0.0);
-    vec3 _76 = max(_73, _75);
-    variance = _76;
-    vec3 _77 = variance;
-    vec3 _78 = sqrt(_77);
-    float _79 = varianceGamma;
-    vec3 _80 = vec3(_79);
-    vec3 _81 = (_78 * _80);
-    deviation = _81;
-    vec3 _82 = historyColor;
-    vec3 _83 = mean;
-    vec3 _84 = deviation;
-    vec3 _85 = (_83 - _84);
-    vec3 _86 = mean;
-    vec3 _87 = deviation;
-    vec3 _88 = (_86 + _87);
-    vec3 _89 = clamp(_82, _85, _88);
-    return _89;
+    vec3 _72 = mean;
+    vec3 _73 = (_71 * _72);
+    vec3 _74 = (_70 - _73);
+    vec3 _76 = vec3(0.0);
+    vec3 _77 = max(_74, _76);
+    variance = _77;
+    vec3 _78 = variance;
+    vec3 _79 = sqrt(_78);
+    float _80 = varianceGamma;
+    vec3 _81 = vec3(_80);
+    vec3 _82 = (_79 * _81);
+    deviation = _82;
+    vec3 _83 = historyColor;
+    vec3 _84 = mean;
+    vec3 _85 = deviation;
+    vec3 _86 = (_84 - _85);
+    vec3 _87 = mean;
+    vec3 _88 = deviation;
+    vec3 _89 = (_87 + _88);
+    vec3 _90 = clamp(_83, _86, _89);
+    return _90;
 }
 
 void main() {

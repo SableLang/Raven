@@ -280,3 +280,24 @@ fn motionIsThatOfTheNearestSurface() throws {
         assertEqual(found, at)
     }
 }
+
+/// #417: neither an infinite texel beside the pixel nor a history that is no
+/// number reaches the result.
+@test
+fn whatIsNotFiniteStaysOutOfTheHistory() throws {
+    for (tap, history) in [("(offset.x > 0f && offset.y > 0f ? float3(asfloat(0x7F800000u)) : float3(1f))", "float3(1f)"), ("float3(1f)", "float3(asfloat(0x7FC00000u))")] {
+        let found = try effect("Taa", "val color = Fragment()\n        results[0] = color.x\n        results[1] = color.y\n        results[2] = color.z", results: 3, stubs: [
+            ("func Fragment(): float4 {", "func Fragment(): float4 {\n        val uv = float2(0.5f, 0.5f)"),
+            ("current.Sample(linearSampler, uv).rgb", "float3(1f)"),
+            ("current.Sample(pointSampler, uv + offset).rgb", tap),
+            ("history.Sample(linearSampler, historyUv).rgb", history),
+            ("motionVectors.Sample(pointSampler, uv + Nearest()).xy", "float2(0f, 0f)"),
+            ("float2(float(x), float(y)) * texelSize", "float2(float(x), float(y))"),
+            ("    var feedback", "    const val feedback"),
+            ("    var varianceGamma", "    const val varianceGamma"),
+        ])
+        for channel in found {
+            expect(channel > 0.99 && channel < 1.01, "\(found)")
+        }
+    }
+}
