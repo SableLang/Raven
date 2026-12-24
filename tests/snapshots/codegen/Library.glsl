@@ -61351,6 +61351,7 @@ vec3 UvDepthToView(mat4 inverseProjection1, vec2 uv, float deviceDepth);
 bool InBounds(vec2 uv);
 vec4 Fragment();
 vec2 TexelCentre(vec2 at);
+float StepAt(int s, int stepCount, float first);
 float Arc(float h, float gamma);
 float SearchHorizon(vec2 centreUv, vec3 centre, vec3 toCamera, vec3 n, vec2 direction, vec2 screenRadius);
 
@@ -61784,6 +61785,33 @@ vec2 TexelCentre(vec2 at) {
     return _8;
 }
 
+float StepAt(int s, int stepCount, float first) {
+    float last;
+
+    int _0 = stepCount;
+    float _1 = float(_0);
+    float _3 = (_1 - 0.5);
+    int _4 = stepCount;
+    float _5 = float(_4);
+    float _6 = (_3 / _5);
+    last = _6;
+    float _7 = first;
+    float _8 = last;
+    float _9 = first;
+    float _10 = (_8 - _9);
+    int _11 = s;
+    int _13 = (_11 - 1);
+    float _14 = float(_13);
+    float _15 = (_10 * _14);
+    int _16 = stepCount;
+    int _18 = (_16 - 1);
+    int _20 = max(_18, 1);
+    float _21 = float(_20);
+    float _22 = (_15 / _21);
+    float _23 = (_7 + _22);
+    return _23;
+}
+
 float Arc(float h, float gamma) {
     float _2 = h;
     float _3 = (2.0 * _2);
@@ -61833,7 +61861,7 @@ float SearchHorizon(vec2 centreUv, vec3 centre, vec3 toCamera, vec3 n, vec2 dire
     stride = _9;
     int _11 = stepCount;
     float _12 = float(_11);
-    float _13 = (1.0 / _12);
+    float _13 = (0.5 / _12);
     vec2 _15 = stride;
     float _16 = length(_15);
     float _18 = max(_16, 1.0);
@@ -61848,9 +61876,9 @@ float SearchHorizon(vec2 centreUv, vec3 centre, vec3 toCamera, vec3 n, vec2 dire
         if (_loop1_first) {
             _loop1_first = false;
         } else {
-            int _103 = s;
-            int _105 = (_103 + 1);
-            s = _105;
+            int _90 = s;
+            int _92 = (_90 + 1);
+            s = _92;
         }
         int _23 = s;
         int _24 = s_limit;
@@ -61858,98 +61886,89 @@ float SearchHorizon(vec2 centreUv, vec3 centre, vec3 toCamera, vec3 n, vec2 dire
         if (!(_25)) {
             break;
         }
-        float _26 = first;
+        int _26 = s;
+        int _27 = stepCount;
         float _28 = first;
-        float _29 = (1.0 - _28);
-        int _30 = s;
-        int _32 = (_30 - 1);
-        float _33 = float(_32);
-        float _34 = (_29 * _33);
-        int _35 = stepCount;
-        int _37 = (_35 - 1);
-        int _39 = max(_37, 1);
-        float _40 = float(_39);
-        float _41 = (_34 / _40);
-        float _42 = (_26 + _41);
-        t = _42;
-        vec2 _43 = centreUv;
-        vec2 _44 = direction;
-        vec2 _45 = screenRadius;
-        vec2 _46 = (_44 * _45);
-        float _47 = t;
-        vec2 _48 = vec2(_47);
-        vec2 _49 = (_46 * _48);
-        vec2 _50 = (_43 + _49);
-        vec2 _51 = TexelCentre(_50);
-        sampleUv = _51;
-        vec2 _52 = sampleUv;
-        bool _53 = InBounds(_52);
-        bool _54 = !_53;
-        if (_54) {
+        float _29 = StepAt(_26, _27, _28);
+        t = _29;
+        vec2 _30 = centreUv;
+        vec2 _31 = direction;
+        vec2 _32 = screenRadius;
+        vec2 _33 = (_31 * _32);
+        float _34 = t;
+        vec2 _35 = vec2(_34);
+        vec2 _36 = (_33 * _35);
+        vec2 _37 = (_30 + _36);
+        vec2 _38 = TexelCentre(_37);
+        sampleUv = _38;
+        vec2 _39 = sampleUv;
+        bool _40 = InBounds(_39);
+        bool _41 = !_40;
+        if (_41) {
             break;
         }
-        vec2 _58 = sampleUv;
-        vec4 _59 = texture(sampler2D(depthBuffer, pointSampler), _58);
-        float _55 = _59.x;
-        sampleDepth = _55;
-        mat4 _60 = inverseProjection;
-        vec2 _61 = sampleUv;
-        float _62 = sampleDepth;
-        vec3 _63 = UvDepthToView(_60, _61, _62);
-        samplePosition = _63;
-        vec3 _64 = samplePosition;
-        vec3 _65 = centre;
-        vec3 _66 = (_64 - _65);
-        toSample = _66;
-        vec3 _67 = toSample;
-        float _68 = length(_67);
-        distance_ = _68;
-        vec3 _69 = toSample;
-        vec3 _70 = SafeNormalize(_69);
-        towards = _70;
-        float _72 = distance_;
-        float _73 = radius;
-        float _74 = falloff;
-        float _75 = (_73 * _74);
-        float _77 = max(_75, 0.0001);
-        float _78 = (_72 / _77);
-        float _79 = (1.0 - _78);
-        float _80 = clamp(_79, float(0.0), float(1.0));
-        attenuation = _80;
-        float _82 = -1.0;
-        cosine = _82;
-        vec3 _83 = towards;
-        vec3 _84 = n;
-        float _85 = dot(_83, _84);
-        float _86 = bias;
-        bool _87 = (_85 > _86);
-        if (_87) {
-            float _89 = -1.0;
-            vec3 _90 = towards;
-            vec3 _91 = toCamera;
-            float _92 = dot(_90, _91);
-            float _93 = attenuation;
-            float _94 = mix(_89, _92, _93);
-            cosine = _94;
+        vec2 _45 = sampleUv;
+        vec4 _46 = texture(sampler2D(depthBuffer, pointSampler), _45);
+        float _42 = _46.x;
+        sampleDepth = _42;
+        mat4 _47 = inverseProjection;
+        vec2 _48 = sampleUv;
+        float _49 = sampleDepth;
+        vec3 _50 = UvDepthToView(_47, _48, _49);
+        samplePosition = _50;
+        vec3 _51 = samplePosition;
+        vec3 _52 = centre;
+        vec3 _53 = (_51 - _52);
+        toSample = _53;
+        vec3 _54 = toSample;
+        float _55 = length(_54);
+        distance_ = _55;
+        vec3 _56 = toSample;
+        vec3 _57 = SafeNormalize(_56);
+        towards = _57;
+        float _59 = distance_;
+        float _60 = radius;
+        float _61 = falloff;
+        float _62 = (_60 * _61);
+        float _64 = max(_62, 0.0001);
+        float _65 = (_59 / _64);
+        float _66 = (1.0 - _65);
+        float _67 = clamp(_66, float(0.0), float(1.0));
+        attenuation = _67;
+        float _69 = -1.0;
+        cosine = _69;
+        vec3 _70 = towards;
+        vec3 _71 = n;
+        float _72 = dot(_70, _71);
+        float _73 = bias;
+        bool _74 = (_72 > _73);
+        if (_74) {
+            float _76 = -1.0;
+            vec3 _77 = towards;
+            vec3 _78 = toCamera;
+            float _79 = dot(_77, _78);
+            float _80 = attenuation;
+            float _81 = mix(_76, _79, _80);
+            cosine = _81;
         }
-        float _95 = cosine;
-        float _96 = maxCosine;
-        bool _97 = (_95 > _96);
-        if (_97) {
-            float _98 = cosine;
-            maxCosine = _98;
+        float _82 = cosine;
+        float _83 = maxCosine;
+        bool _84 = (_82 > _83);
+        if (_84) {
+            float _85 = cosine;
+            maxCosine = _85;
         } else {
-            float _99 = maxCosine;
-            float _100 = cosine;
-            float _101 = thickness;
-            float _102 = mix(_99, _100, _101);
-            maxCosine = _102;
+            float _86 = maxCosine;
+            float _87 = cosine;
+            float _88 = thickness;
+            float _89 = mix(_86, _87, _88);
+            maxCosine = _89;
         }
     }
-    float _106 = maxCosine;
-    float _108 = -1.0;
-    float _110 = clamp(_106, _108, 1.0);
-    return _110;
+    float _93 = maxCosine;
+    float _95 = -1.0;
+    float _97 = clamp(_93, _95, 1.0);
+    return _97;
 }
 
 void main() {

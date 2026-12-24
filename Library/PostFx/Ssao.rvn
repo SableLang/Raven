@@ -83,7 +83,8 @@ shader Ssao {
     /// Raised to this power, which is how artists dial occlusion strength.
     var intensity: float = 1f
 
-    /// Distance over which occlusion fades out, so distant geometry does not occlude.
+    /// How far occlusion reaches before it has faded out, as a factor of `radius`, so distant geometry does
+    /// not occlude.
     var falloff: float = 1f
 
     /// The elevation below which a horizon does not count, as a sine — the self-occlusion guard.
@@ -286,6 +287,14 @@ shader Ssao {
     /// The centre of the depth texel that a coordinate falls into.
     func TexelCentre(at: float2): float2 => (floor(at / texelSize) + 0.5f) * texelSize
 
+    /// How far out a step of the search is, as a part of the radius.
+    ///
+    /// The last is half a step short of the radius: at the radius itself a sample has no weight left.
+    func StepAt(s: int, stepCount: int, first: float): float {
+        val last = (float(stepCount) - 0.5f) / float(stepCount)
+        return first + (last - first) * float(s - 1) / float(max(stepCount - 1, 1))
+    }
+
     /// One side of a slice's visible arc, integrated against the cosine lobe.
     ///
     /// Jimenez et al. 2016 § 3.2. The closed form of `∫ cos(θ - γ)·|sin θ| dθ` from the view vector out
@@ -333,13 +342,13 @@ shader Ssao {
         // pixel has is the wall it touches. Up close the shell is dozens of texels wide, and the
         // hole reads as an unoccluded strip hugging every corner, exactly one shell thick. So the
         // first sample stands at one *depth texel* instead — the closest thing the buffer resolves
-        // — whenever the shell would be farther than that, and the rest spread evenly out to the
-        // radius. What the near sample costs is precision noise, which is `bias`'s job above.
+        // — whenever the shell would be farther than that, and the rest spread evenly out from
+        // there. What the near sample costs is precision noise, which is `bias`'s job above.
         val stride = direction * screenRadius / texelSize
-        val first = min(1f / float(stepCount), 1f / max(length(stride), 1f))
+        val first = min(0.5f / float(stepCount), 1f / max(length(stride), 1f))
 
         for (s in 1 .. stepCount) {
-            val t = first + (1f - first) * float(s - 1) / float(max(stepCount - 1, 1))
+            val t = StepAt(s, stepCount, first)
             // At the centre of the texel whose depth it is. Beside it, the depth and the coordinate are of two
             // points, and on a slanted surface the position made of both stands off the surface.
             val sampleUv = TexelCentre(centreUv + direction * screenRadius * t)
