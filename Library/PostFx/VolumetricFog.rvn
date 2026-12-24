@@ -341,8 +341,9 @@ shader VolumetricFog {
         val extinction = medium.a
 
         // ⚠ Derived once and handed on. `FroxelGrid.Centre`'s own note is about the injection and
-        // this pass agreeing; the same argument holds *within* this pass, where the cascade lookup,
-        // the cluster lookup and the reprojection must ask about one point rather than three.
+        // this pass agreeing; the same argument holds *within* this pass, where the cascade lookup
+        // and the cluster lookup must ask about one point rather than two. The history is another matter:
+        // it is stored by froxel, so it is asked for the centre.
         val positionVS = FroxelGrid.Centre(x, y, z, GridX, GridY, GridZ, fogNear, fogFar, tanHalfFov, jitter)
         val world = Math.TransformPoint(inverseView, positionVS)
 
@@ -361,7 +362,16 @@ shader VolumetricFog {
         // and the injection wrote it for this froxel this frame from a closed form — averaging it with
         // where the medium was last frame would smear a cellar's cleared air out into the valley over
         // several frames, which is a volume boundary that lags behind the geometry making it.
-        target.Store(int3(x, y, z), float4(Reprojected(world, inscatter), extinction))
+        target.Store(int3(x, y, z), float4(Reprojected(CentreOf(x, y, z), inscatter), extinction))
+    }
+
+    /// The world position of a froxel's centre, without the jitter.
+    ///
+    /// ⚠ Where the history is looked up. With a still camera that lands on the froxel's own texel; at the
+    /// jittered point it would be a mix of eight, with another shift each frame.
+    func CentreOf(x: int, y: int, z: int): float3 {
+        val centre = FroxelGrid.Centre(x, y, z, GridX, GridY, GridZ, fogNear, fogFar, tanHalfFov, float3(0f, 0f, 0f))
+        return Math.TransformPoint(inverseView, centre)
     }
 
     /// The way from a froxel to the camera, in world space.
@@ -392,18 +402,32 @@ shader VolumetricFog {
             return inscatter
         }
 
+        val at = HistoryAt(world)
+
+        if (at.w <= 0f) {
+            return inscatter
+        }
+
+        val previous = history.SampleLevel(volumeSampler, at.xyz, 0f)
+
+        return lerp(inscatter, previous.rgb, historyBlend)
+    }
+
+    /// Where a world point is in the last frame's grid, with 1 in `w`, or 0 in `w` where it is not in it.
+    func HistoryAt(world: float3): float4 {
+        val nowhere = float4(0f, 0f, 0f, 0f)
         val clip = previousViewProjection * float4(world, 1f)
 
         // `w` is the previous view depth. Behind the camera it is not positive, and the divide below
         // would then wrap the point round to the other side of the frame.
         if (clip.w <= 0f) {
-            return inscatter
+            return nowhere
         }
 
         val depth = clip.w
 
         if (depth < fogNear || depth > fogFar) {
-            return inscatter
+            return nowhere
         }
 
         // ⚠ No y flip, for `FroxelGrid.Uv`'s reason: this is the grid's own coordinate, and the ray
@@ -411,16 +435,14 @@ shader VolumetricFog {
         val uv = (clip.xy / depth) * 0.5f + 0.5f
 
         if (uv.x < 0f || uv.x > 1f || uv.y < 0f || uv.y > 1f) {
-            return inscatter
+            return nowhere
         }
 
         // `SliceOf` counts slices and the texel centres are at `(z + 0.5) / GridZ`, which is where
         // `CentreDepth` put them — so the ratio *is* the w coordinate, with no half-texel correction.
-        // `Fog.rvn`'s composite reads the marched volume the same way.
-        val w = FroxelGrid.SliceOf(depth, GridZ, fogNear, fogFar) / float(GridZ)
-        val previous = history.SampleLevel(volumeSampler, float3(uv.x, uv.y, w), 0f)
-
-        return lerp(inscatter, previous.rgb, historyBlend)
+        // `Fog.rvn` reads the marched volume half a slice earlier, as a texel there is a sum up to the far
+        // end of its slice.
+        return float4(uv.x, uv.y, FroxelGrid.SliceOf(depth, GridZ, fogNear, fogFar) / float(GridZ), 1f)
     }
 
     /// Every clustered lamp that reaches a froxel, phase-weighted and unshadowed.

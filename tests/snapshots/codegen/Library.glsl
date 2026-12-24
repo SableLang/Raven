@@ -69262,9 +69262,11 @@ vec2 GridUv(int x, int y);
 vec2 CentreUv(int x, int y);
 vec3 VolumeUvw(int x, int y, int z);
 void Scatter(int x, int y, int z);
+vec3 CentreOf(int x, int y, int z);
 vec3 ToCamera(vec2 at);
 float Scattered(vec3 toCamera, vec3 toLight);
 vec3 Reprojected(vec3 world, vec3 inscatter);
+vec4 HistoryAt(vec3 world);
 vec3 Punctual(vec3 world, vec3 positionVS, vec3 toCamera);
 float SunVisibility(vec3 world, vec3 positionVS);
 void Integrate(int x, int y);
@@ -70607,12 +70609,33 @@ void Scatter(int x, int y, int z) {
     int _54 = y;
     int _55 = z;
     ivec3 _56 = ivec3(_53, _54, _55);
-    vec3 _57 = world;
-    vec3 _58 = inscatter;
-    vec3 _59 = Reprojected(_57, _58);
-    float _60 = extinction;
-    vec4 _61 = vec4(_59, _60);
-    imageStore(target, _56, _61);
+    int _57 = x;
+    int _58 = y;
+    int _59 = z;
+    vec3 _60 = CentreOf(_57, _58, _59);
+    vec3 _61 = inscatter;
+    vec3 _62 = Reprojected(_60, _61);
+    float _63 = extinction;
+    vec4 _64 = vec4(_62, _63);
+    imageStore(target, _56, _64);
+}
+
+vec3 CentreOf(int x, int y, int z) {
+    vec3 centre;
+
+    int _0 = x;
+    int _1 = y;
+    int _2 = z;
+    float _6 = fogNear;
+    float _7 = fogFar;
+    vec2 _8 = tanHalfFov;
+    vec3 _12 = vec3(0.0, 0.0, 0.0);
+    vec3 _13 = Centre(_0, _1, _2, 160, 90, 64, _6, _7, _8, _12);
+    centre = _13;
+    mat4 _14 = inverseView;
+    vec3 _15 = centre;
+    vec3 _16 = TransformPoint(_14, _15);
+    return _16;
 }
 
 vec3 ToCamera(vec2 at) {
@@ -70637,10 +70660,7 @@ float Scattered(vec3 toCamera, vec3 toLight) {
 }
 
 vec3 Reprojected(vec3 world, vec3 inscatter) {
-    vec4 clip;
-    float depth;
-    vec2 uv;
-    float w;
+    vec4 at;
     vec4 previous;
 
     bool _1 = !false;
@@ -70651,72 +70671,91 @@ vec3 Reprojected(vec3 world, vec3 inscatter) {
         vec3 _6 = inscatter;
         return _6;
     }
-    mat4 _7 = previousViewProjection;
-    vec3 _8 = world;
-    vec4 _10 = vec4(_8, 1.0);
-    vec4 _11 = (_7 * _10);
-    clip = _11;
-    float _12 = clip.w;
-    bool _14 = (_12 <= 0.0);
-    if (_14) {
-        vec3 _15 = inscatter;
-        return _15;
+    vec3 _7 = world;
+    vec4 _8 = HistoryAt(_7);
+    at = _8;
+    float _9 = at.w;
+    bool _11 = (_9 <= 0.0);
+    if (_11) {
+        vec3 _12 = inscatter;
+        return _12;
     }
-    float _16 = clip.w;
-    depth = _16;
-    float _17 = depth;
-    float _18 = fogNear;
-    bool _19 = (_17 < _18);
-    float _20 = depth;
-    float _21 = fogFar;
-    bool _22 = (_20 > _21);
-    bool _23 = (_19 || _22);
-    if (_23) {
-        vec3 _24 = inscatter;
-        return _24;
+    vec3 _15 = at.xyz;
+    vec4 _17 = textureLod(sampler3D(history, volumeSampler), _15, 0.0);
+    previous = _17;
+    vec3 _18 = inscatter;
+    vec3 _19 = previous.xyz;
+    float _20 = historyBlend;
+    vec3 _21 = vec3(_20);
+    vec3 _22 = mix(_18, _19, _21);
+    return _22;
+}
+
+vec4 HistoryAt(vec3 world) {
+    vec4 nowhere;
+    vec4 clip;
+    float depth;
+    vec2 uv;
+
+    vec4 _4 = vec4(0.0, 0.0, 0.0, 0.0);
+    nowhere = _4;
+    mat4 _5 = previousViewProjection;
+    vec3 _6 = world;
+    vec4 _8 = vec4(_6, 1.0);
+    vec4 _9 = (_5 * _8);
+    clip = _9;
+    float _10 = clip.w;
+    bool _12 = (_10 <= 0.0);
+    if (_12) {
+        vec4 _13 = nowhere;
+        return _13;
     }
-    vec2 _25 = clip.xy;
-    float _26 = depth;
-    vec2 _27 = vec2(_26);
-    vec2 _28 = (_25 / _27);
-    vec2 _30 = vec2(0.5);
-    vec2 _31 = (_28 * _30);
-    vec2 _33 = vec2(0.5);
-    vec2 _34 = (_31 + _33);
-    uv = _34;
-    float _35 = uv.x;
-    bool _37 = (_35 < 0.0);
-    float _38 = uv.x;
-    bool _40 = (_38 > 1.0);
-    bool _41 = (_37 || _40);
-    float _42 = uv.y;
-    bool _44 = (_42 < 0.0);
-    bool _45 = (_41 || _44);
-    float _46 = uv.y;
-    bool _48 = (_46 > 1.0);
-    bool _49 = (_45 || _48);
-    if (_49) {
-        vec3 _50 = inscatter;
-        return _50;
+    float _14 = clip.w;
+    depth = _14;
+    float _15 = depth;
+    float _16 = fogNear;
+    bool _17 = (_15 < _16);
+    float _18 = depth;
+    float _19 = fogFar;
+    bool _20 = (_18 > _19);
+    bool _21 = (_17 || _20);
+    if (_21) {
+        vec4 _22 = nowhere;
+        return _22;
     }
+    vec2 _23 = clip.xy;
+    float _24 = depth;
+    vec2 _25 = vec2(_24);
+    vec2 _26 = (_23 / _25);
+    vec2 _28 = vec2(0.5);
+    vec2 _29 = (_26 * _28);
+    vec2 _31 = vec2(0.5);
+    vec2 _32 = (_29 + _31);
+    uv = _32;
+    float _33 = uv.x;
+    bool _35 = (_33 < 0.0);
+    float _36 = uv.x;
+    bool _38 = (_36 > 1.0);
+    bool _39 = (_35 || _38);
+    float _40 = uv.y;
+    bool _42 = (_40 < 0.0);
+    bool _43 = (_39 || _42);
+    float _44 = uv.y;
+    bool _46 = (_44 > 1.0);
+    bool _47 = (_43 || _46);
+    if (_47) {
+        vec4 _48 = nowhere;
+        return _48;
+    }
+    float _49 = uv.x;
+    float _50 = uv.y;
     float _51 = depth;
     float _53 = fogNear;
     float _54 = fogFar;
     float _55 = SliceOf(_51, 64, _53, _54);
     float _57 = (_55 / 64.0);
-    w = _57;
-    float _60 = uv.x;
-    float _61 = uv.y;
-    float _62 = w;
-    vec3 _63 = vec3(_60, _61, _62);
-    vec4 _65 = textureLod(sampler3D(history, volumeSampler), _63, 0.0);
-    previous = _65;
-    vec3 _66 = inscatter;
-    vec3 _67 = previous.xyz;
-    float _68 = historyBlend;
-    vec3 _69 = vec3(_68);
-    vec3 _70 = mix(_66, _67, _69);
-    return _70;
+    vec4 _59 = vec4(_49, _50, _57, 1.0);
+    return _59;
 }
 
 vec3 Punctual(vec3 world, vec3 positionVS, vec3 toCamera) {

@@ -32403,12 +32403,38 @@ shader VolumetricFog
     %54 = load $y : i32
     %55 = load $z : i32
     %56 = construct %53, %54, %55 : vec<i32,3>
-    %57 = load !world : vec<f32,3>
-    %58 = load !inscatter : vec<f32,3>
-    %59 = call Reprojected(%57, %58) : vec<f32,3>
-    %60 = load !extinction : f32
-    %61 = construct %59, %60 : vec<f32,4>
-    intrinsic.storeImage %52, %56, %61
+    %57 = load $x : i32
+    %58 = load $y : i32
+    %59 = load $z : i32
+    %60 = call CentreOf(%57, %58, %59) : vec<f32,3>
+    %61 = load !inscatter : vec<f32,3>
+    %62 = call Reprojected(%60, %61) : vec<f32,3>
+    %63 = load !extinction : f32
+    %64 = construct %62, %63 : vec<f32,4>
+    intrinsic.storeImage %52, %56, %64
+  end
+
+  func CentreOf($x : i32, $y : i32, $z : i32) : vec<f32,3>
+    local !centre : vec<f32,3>
+    %0 = load $x : i32
+    %1 = load $y : i32
+    %2 = load $z : i32
+    %3 = const 160 : i32
+    %4 = const 90 : i32
+    %5 = const 64 : i32
+    %6 = load @fogNear : f32
+    %7 = load @fogFar : f32
+    %8 = load @tanHalfFov : vec<f32,2>
+    %9 = const 0f : f32
+    %10 = const 0f : f32
+    %11 = const 0f : f32
+    %12 = construct %9, %10, %11 : vec<f32,3>
+    %13 = call Centre(%0, %1, %2, %3, %4, %5, %6, %7, %8, %12) : vec<f32,3>
+    store !centre, %13
+    %14 = load @inverseView : mat<f32,4,4>
+    %15 = load !centre : vec<f32,3>
+    %16 = call TransformPoint(%14, %15) : vec<f32,3>
+    return %16
   end
 
   func ToCamera($at : vec<f32,2>) : vec<f32,3>
@@ -32433,10 +32459,7 @@ shader VolumetricFog
   end
 
   func Reprojected($world : vec<f32,3>, $inscatter : vec<f32,3>) : vec<f32,3>
-    local !clip : vec<f32,4>
-    local !depth : f32
-    local !uv : vec<f32,2>
-    local !w : f32
+    local !at : vec<f32,4>
     local !previous : vec<f32,4>
     %0 = const false : bool
     %1 = not %0 : bool
@@ -32448,62 +32471,99 @@ shader VolumetricFog
       %6 = load $inscatter : vec<f32,3>
       return %6
     end
-    %7 = load @previousViewProjection : mat<f32,4,4>
-    %8 = load $world : vec<f32,3>
-    %9 = const 1f : f32
-    %10 = construct %8, %9 : vec<f32,4>
-    %11 = matrixMultiply %7, %10 : vec<f32,4>
-    store !clip, %11
-    %12 = load !clip.w : f32
-    %13 = const 0f : f32
-    %14 = lessThanOrEqual %12, %13 : bool
-    if %14
-      %15 = load $inscatter : vec<f32,3>
-      return %15
+    %7 = load $world : vec<f32,3>
+    %8 = call HistoryAt(%7) : vec<f32,4>
+    store !at, %8
+    %9 = load !at.w : f32
+    %10 = const 0f : f32
+    %11 = lessThanOrEqual %9, %10 : bool
+    if %11
+      %12 = load $inscatter : vec<f32,3>
+      return %12
     end
-    %16 = load !clip.w : f32
-    store !depth, %16
-    %17 = load !depth : f32
-    %18 = load @fogNear : f32
-    %19 = lessThan %17, %18 : bool
-    %20 = load !depth : f32
-    %21 = load @fogFar : f32
-    %22 = greaterThan %20, %21 : bool
-    %23 = logicalOr %19, %22 : bool
-    if %23
-      %24 = load $inscatter : vec<f32,3>
-      return %24
+    %13 = load @history : texture3d
+    %14 = load @volumeSampler : sampler
+    %15 = load !at.xyz : vec<f32,3>
+    %16 = const 0f : f32
+    %17 = intrinsic.sampleTextureLevel %13, %14, %15, %16 : vec<f32,4>
+    store !previous, %17
+    %18 = load $inscatter : vec<f32,3>
+    %19 = load !previous.xyz : vec<f32,3>
+    %20 = load @historyBlend : f32
+    %21 = convert.splat %20 : vec<f32,3>
+    %22 = intrinsic.lerp %18, %19, %21 : vec<f32,3>
+    return %22
+  end
+
+  func HistoryAt($world : vec<f32,3>) : vec<f32,4>
+    local !nowhere : vec<f32,4>
+    local !clip : vec<f32,4>
+    local !depth : f32
+    local !uv : vec<f32,2>
+    %0 = const 0f : f32
+    %1 = const 0f : f32
+    %2 = const 0f : f32
+    %3 = const 0f : f32
+    %4 = construct %0, %1, %2, %3 : vec<f32,4>
+    store !nowhere, %4
+    %5 = load @previousViewProjection : mat<f32,4,4>
+    %6 = load $world : vec<f32,3>
+    %7 = const 1f : f32
+    %8 = construct %6, %7 : vec<f32,4>
+    %9 = matrixMultiply %5, %8 : vec<f32,4>
+    store !clip, %9
+    %10 = load !clip.w : f32
+    %11 = const 0f : f32
+    %12 = lessThanOrEqual %10, %11 : bool
+    if %12
+      %13 = load !nowhere : vec<f32,4>
+      return %13
     end
-    %25 = load !clip.xy : vec<f32,2>
-    %26 = load !depth : f32
-    %27 = convert.splat %26 : vec<f32,2>
-    %28 = divide %25, %27 : vec<f32,2>
-    %29 = const 0.5f : f32
-    %30 = convert.splat %29 : vec<f32,2>
-    %31 = multiply %28, %30 : vec<f32,2>
-    %32 = const 0.5f : f32
-    %33 = convert.splat %32 : vec<f32,2>
-    %34 = add %31, %33 : vec<f32,2>
-    store !uv, %34
-    %35 = load !uv.x : f32
-    %36 = const 0f : f32
-    %37 = lessThan %35, %36 : bool
-    %38 = load !uv.x : f32
-    %39 = const 1f : f32
-    %40 = greaterThan %38, %39 : bool
-    %41 = logicalOr %37, %40 : bool
-    %42 = load !uv.y : f32
-    %43 = const 0f : f32
-    %44 = lessThan %42, %43 : bool
-    %45 = logicalOr %41, %44 : bool
-    %46 = load !uv.y : f32
-    %47 = const 1f : f32
-    %48 = greaterThan %46, %47 : bool
-    %49 = logicalOr %45, %48 : bool
-    if %49
-      %50 = load $inscatter : vec<f32,3>
-      return %50
+    %14 = load !clip.w : f32
+    store !depth, %14
+    %15 = load !depth : f32
+    %16 = load @fogNear : f32
+    %17 = lessThan %15, %16 : bool
+    %18 = load !depth : f32
+    %19 = load @fogFar : f32
+    %20 = greaterThan %18, %19 : bool
+    %21 = logicalOr %17, %20 : bool
+    if %21
+      %22 = load !nowhere : vec<f32,4>
+      return %22
     end
+    %23 = load !clip.xy : vec<f32,2>
+    %24 = load !depth : f32
+    %25 = convert.splat %24 : vec<f32,2>
+    %26 = divide %23, %25 : vec<f32,2>
+    %27 = const 0.5f : f32
+    %28 = convert.splat %27 : vec<f32,2>
+    %29 = multiply %26, %28 : vec<f32,2>
+    %30 = const 0.5f : f32
+    %31 = convert.splat %30 : vec<f32,2>
+    %32 = add %29, %31 : vec<f32,2>
+    store !uv, %32
+    %33 = load !uv.x : f32
+    %34 = const 0f : f32
+    %35 = lessThan %33, %34 : bool
+    %36 = load !uv.x : f32
+    %37 = const 1f : f32
+    %38 = greaterThan %36, %37 : bool
+    %39 = logicalOr %35, %38 : bool
+    %40 = load !uv.y : f32
+    %41 = const 0f : f32
+    %42 = lessThan %40, %41 : bool
+    %43 = logicalOr %39, %42 : bool
+    %44 = load !uv.y : f32
+    %45 = const 1f : f32
+    %46 = greaterThan %44, %45 : bool
+    %47 = logicalOr %43, %46 : bool
+    if %47
+      %48 = load !nowhere : vec<f32,4>
+      return %48
+    end
+    %49 = load !uv.x : f32
+    %50 = load !uv.y : f32
     %51 = load !depth : f32
     %52 = const 64 : i32
     %53 = load @fogNear : f32
@@ -32511,22 +32571,9 @@ shader VolumetricFog
     %55 = call SliceOf(%51, %52, %53, %54) : f32
     %56 = const 64f : f32
     %57 = divide %55, %56 : f32
-    store !w, %57
-    %58 = load @history : texture3d
-    %59 = load @volumeSampler : sampler
-    %60 = load !uv.x : f32
-    %61 = load !uv.y : f32
-    %62 = load !w : f32
-    %63 = construct %60, %61, %62 : vec<f32,3>
-    %64 = const 0f : f32
-    %65 = intrinsic.sampleTextureLevel %58, %59, %63, %64 : vec<f32,4>
-    store !previous, %65
-    %66 = load $inscatter : vec<f32,3>
-    %67 = load !previous.xyz : vec<f32,3>
-    %68 = load @historyBlend : f32
-    %69 = convert.splat %68 : vec<f32,3>
-    %70 = intrinsic.lerp %66, %67, %69 : vec<f32,3>
-    return %70
+    %58 = const 1f : f32
+    %59 = construct %49, %50, %57, %58 : vec<f32,4>
+    return %59
   end
 
   func Punctual($world : vec<f32,3>, $positionVS : vec<f32,3>, $toCamera : vec<f32,3>) : vec<f32,3>
