@@ -30912,6 +30912,7 @@ layout(std140, set = 2, binding = 0) uniform VisibilityTilesPerMaterialUniforms 
     ivec2 tileCount;
     int materialCount;
     uint tileCapacity;
+    uint instanceBase;
 };
 
 layout(set = 2, binding = 1) uniform utexture2D identities;
@@ -31130,18 +31131,20 @@ uint MaterialOf(uint identity) {
     int _10 = int(_9);
     uint _11 = visible[_10];
     packed = _11;
-    uint _12 = packed;
-    uint _13 = VisibleInstance(_12);
-    int _14 = int(_13);
-    CullInstance _15 = instances[_14];
-    instance = _15;
-    uint _16 = instance.firstCluster;
-    uint _17 = packed;
-    uint _18 = VisibleCluster(_17);
-    uint _19 = (_16 + _18);
-    int _20 = int(_19);
-    uint _21 = clusterMaterials[_20];
-    return _21;
+    uint _12 = instanceBase;
+    uint _13 = packed;
+    uint _14 = VisibleInstance(_13);
+    uint _15 = (_12 + _14);
+    int _16 = int(_15);
+    CullInstance _17 = instances[_16];
+    instance = _17;
+    uint _18 = instance.firstCluster;
+    uint _19 = packed;
+    uint _20 = VisibleCluster(_19);
+    uint _21 = (_18 + _20);
+    int _22 = int(_21);
+    uint _23 = clusterMaterials[_22];
+    return _23;
 }
 
 void Append(uint material, uint tile) {
