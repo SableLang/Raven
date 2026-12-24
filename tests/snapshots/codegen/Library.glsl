@@ -645,7 +645,7 @@ layout(std140, set = 2, binding = 0) uniform IrradianceFillPerMaterialUniforms {
     float surfaceThreshold;
     float stepScale;
     vec3 skyColor;
-    vec3 sunDirection;
+    vec3 toSun;
     float sunSoftness;
     float shadowBias;
     float hysteresis;
@@ -1101,7 +1101,7 @@ void Main(uvec3 group, uvec3 thread) {
     DistanceFieldHit hit;
     vec3 arriving;
     vec3 weighted;
-    vec3 toSun;
+    vec3 sunward;
     float sun;
     vec4 previous;
     vec4 red;
@@ -1237,11 +1237,11 @@ void Main(uvec3 group, uvec3 thread) {
         vec3 _125 = (_118 + _124);
         l11 = _125;
     }
-    vec3 _129 = sunDirection;
+    vec3 _129 = toSun;
     vec3 _130 = SafeNormalize(_129);
-    toSun = _130;
+    sunward = _130;
     vec3 _131 = position;
-    vec3 _132 = toSun;
+    vec3 _132 = sunward;
     float _133 = maxDistance;
     float _134 = sunSoftness;
     float _135 = shadowBias;
@@ -38619,7 +38619,7 @@ layout(std140, set = 2, binding = 0) uniform DistanceFieldAoPerMaterialUniforms 
     float occlusionRadius;
     int occlusionSamples;
     float occlusionStrength;
-    vec3 sunDirection;
+    vec3 toSun;
     float sunDistance;
     float sunSoftness;
     float shadowBias;
@@ -39343,7 +39343,7 @@ layout(std140, set = 2, binding = 0) uniform DistanceFieldAoPerMaterialUniforms 
     float occlusionRadius;
     int occlusionSamples;
     float occlusionStrength;
-    vec3 sunDirection;
+    vec3 toSun;
     float sunDistance;
     float sunSoftness;
     float shadowBias;
@@ -39846,7 +39846,7 @@ vec4 Fragment() {
     vec3 normal;
     float occlusion;
     float sun;
-    vec3 toSun;
+    vec3 sunward;
 
     vec2 _3 = in_uv;
     vec4 _4 = texture(sampler2D(depthBuffer, pointSampler), _3);
@@ -39876,11 +39876,11 @@ vec4 Fragment() {
     float _28 = OcclusionField(_23, _24, _25, _26, _27);
     occlusion = _28;
     sun = 1.0;
-    vec3 _30 = sunDirection;
+    vec3 _30 = toSun;
     vec3 _31 = SafeNormalize(_30);
-    toSun = _31;
+    sunward = _31;
     vec3 _32 = world;
-    vec3 _33 = toSun;
+    vec3 _33 = sunward;
     float _34 = sunDistance;
     float _35 = sunSoftness;
     float _36 = shadowBias;
