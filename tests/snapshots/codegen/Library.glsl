@@ -34037,6 +34037,7 @@ void Accumulate(ivec2 coord);
 int BinOf(float luminance);
 float Weight(vec2 uv);
 void Resolve();
+float Metered(float total);
 float BinLuminance(int bin);
 void Reduce(ivec2 coord);
 float LogLuminance(vec3 color);
@@ -34266,16 +34267,6 @@ void Resolve() {
     float total;
     int i;
     int i_limit;
-    float low;
-    float high;
-    float seen;
-    float weighted;
-    float counted;
-    int i_1;
-    int i_1_limit;
-    float bin;
-    float start;
-    float inside;
 
     int _0 = exposure.length();
     bool _2 = (_0 < 1);
@@ -34323,82 +34314,107 @@ void Resolve() {
         return;
     }
     float _26 = total;
-    float _27 = lowPercentile;
-    float _28 = clamp(_27, float(0.0), float(1.0));
-    float _29 = (_26 * _28);
-    low = _29;
-    float _30 = total;
-    float _31 = highPercentile;
-    float _32 = lowPercentile;
-    float _33 = max(_31, _32);
-    float _34 = clamp(_33, float(0.0), float(1.0));
-    float _35 = (_30 * _34);
-    high = _35;
+    float _27 = Metered(_26);
+    float _28 = exp2(_27);
+    Ease(_28);
+}
+
+float Metered(float total) {
+    float least;
+    float low;
+    float high;
+    float seen;
+    float weighted;
+    float counted;
+    int i;
+    int i_limit;
+    float bin;
+    float start;
+    float inside;
+
+    float _0 = total;
+    float _2 = (_0 * 0.0001);
+    least = _2;
+    float _3 = total;
+    float _4 = lowPercentile;
+    float _5 = clamp(_4, float(0.0), float(1.0));
+    float _6 = (_3 * _5);
+    float _7 = total;
+    float _8 = least;
+    float _9 = (_7 - _8);
+    float _10 = min(_6, _9);
+    low = _10;
+    float _11 = total;
+    float _12 = highPercentile;
+    float _13 = clamp(_12, float(0.0), float(1.0));
+    float _14 = (_11 * _13);
+    float _15 = low;
+    float _16 = least;
+    float _17 = (_15 + _16);
+    float _18 = max(_14, _17);
+    high = _18;
     seen = 0.0;
     weighted = 0.0;
     counted = 0.0;
-    i_1 = 1;
-    i_1_limit = 63;
+    i = 1;
+    i_limit = 63;
     bool _loop1_first = true;
     while (true) {
         if (_loop1_first) {
             _loop1_first = false;
         } else {
-            int _72 = i_1;
-            int _74 = (_72 + 1);
-            i_1 = _74;
+            int _55 = i;
+            int _57 = (_55 + 1);
+            i = _57;
         }
-        int _41 = i_1;
-        int _42 = i_1_limit;
-        bool _43 = (_41 <= _42);
-        if (!(_43)) {
+        int _24 = i;
+        int _25 = i_limit;
+        bool _26 = (_24 <= _25);
+        if (!(_26)) {
             break;
         }
-        int _44 = i_1;
-        uint _45 = histogram[_44];
-        float _46 = float(_45);
-        bin = _46;
-        float _47 = seen;
-        start = _47;
-        float _48 = seen;
-        float _49 = bin;
-        float _50 = (_48 + _49);
-        seen = _50;
-        float _51 = seen;
-        float _52 = high;
-        float _53 = min(_51, _52);
-        float _54 = start;
-        float _55 = low;
-        float _56 = max(_54, _55);
-        float _57 = (_53 - _56);
-        float _59 = max(_57, 0.0);
-        inside = _59;
-        float _60 = inside;
-        bool _62 = (_60 > 0.0);
-        if (_62) {
-            float _63 = weighted;
-            float _64 = inside;
-            int _65 = i_1;
-            float _66 = BinLuminance(_65);
-            float _67 = (_64 * _66);
-            float _68 = (_63 + _67);
-            weighted = _68;
-            float _69 = counted;
-            float _70 = inside;
-            float _71 = (_69 + _70);
-            counted = _71;
+        int _27 = i;
+        uint _28 = histogram[_27];
+        float _29 = float(_28);
+        bin = _29;
+        float _30 = seen;
+        start = _30;
+        float _31 = seen;
+        float _32 = bin;
+        float _33 = (_31 + _32);
+        seen = _33;
+        float _34 = seen;
+        float _35 = high;
+        float _36 = min(_34, _35);
+        float _37 = start;
+        float _38 = low;
+        float _39 = max(_37, _38);
+        float _40 = (_36 - _39);
+        float _42 = max(_40, 0.0);
+        inside = _42;
+        float _43 = inside;
+        bool _45 = (_43 > 0.0);
+        if (_45) {
+            float _46 = weighted;
+            float _47 = inside;
+            int _48 = i;
+            float _49 = BinLuminance(_48);
+            float _50 = (_47 * _49);
+            float _51 = (_46 + _50);
+            weighted = _51;
+            float _52 = counted;
+            float _53 = inside;
+            float _54 = (_52 + _53);
+            counted = _54;
         }
     }
-    float _75 = counted;
-    bool _77 = (_75 <= 0.0);
-    if (_77) {
-        return;
-    }
-    float _78 = weighted;
-    float _79 = counted;
-    float _80 = (_78 / _79);
-    float _81 = exp2(_80);
-    Ease(_81);
+    float _58 = weighted;
+    float _59 = counted;
+    float _60 = least;
+    float _62 = (_60 * 0.5);
+    float _63 = max(_59, _62);
+    float _64 = (_58 / _63);
+    return _64;
 }
 
 float BinLuminance(int bin) {
