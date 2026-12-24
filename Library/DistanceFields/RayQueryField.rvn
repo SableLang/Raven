@@ -78,20 +78,27 @@ shader RayQueryField : IDistanceFieldSource {
     /// no scale, so they are accepted and unread — the price of one protocol serving two tracers,
     /// paid here rather than as a branch in every pass.
     func TraceField(origin: float3, direction: float3, maxDistance: float, maxSteps: int, threshold: float, stepScale: float): DistanceFieldHit {
-        val answer = sceneStructure.Trace(origin, 0f, direction, maxDistance)
+        // The query measures in lengths of what it is given, and the protocol in the world's units.
+        val ray = Math.SafeNormalize(direction)
+        val answer = sceneStructure.Trace(origin, 0f, ray, maxDistance)
 
         if (answer.w > 0f) {
-            return DistanceFieldHit(true, answer.x, origin + direction * answer.x, 1)
+            return DistanceFieldHit(true, answer.x, origin + ray * answer.x, 1)
         }
 
-        return DistanceFieldHit(false, maxDistance, origin + direction * maxDistance, 1)
+        return DistanceFieldHit(false, maxDistance, origin + ray * maxDistance, 1)
     }
 
     /// Hard, deliberately: a query answers *whether*, and the penumbra the field derives from how
     /// near a march grazed is exactly what a hierarchy of triangles does not carry. The bias is
     /// the query's own minimum distance, where the field form steps off the surface instead.
     func ShadowField(origin: float3, toLight: float3, lightDistance: float, softness: float, bias: float, maxSteps: int, threshold: float, stepScale: float): float {
-        val answer = sceneStructure.Trace(origin, bias, toLight, lightDistance)
+        // There is nothing between, and a query may not end before it starts.
+        if (lightDistance <= bias) {
+            return 1f
+        }
+
+        val answer = sceneStructure.Trace(origin, bias, Math.SafeNormalize(toLight), lightDistance)
 
         if (answer.w > 0f) {
             return 0f

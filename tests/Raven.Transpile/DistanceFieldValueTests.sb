@@ -153,3 +153,28 @@ fn theClipmapIsNotForWebGl2() throws {
         expect(refused ? codes.contains("RVN4001") : codes.isEmpty, "\(field): \(bag.toArray())")
     }
 }
+
+/// #106: a ray query takes a direction of any length, as the marches do, and
+/// is asked nothing for a light nearer than the bias. Told from a query that
+/// answers with what it was asked, as this has no scene to trace.
+@test
+fn aRayQueryTakesAnyDirection() throws {
+    let found = try ran(["Core", "DistanceFields"], """
+        shader S : RayQueryField {
+            var results: RWBuffer<float>
+
+            [ComputeShader(1)]
+            func Main() {
+                val hit = TraceField(float3(1f, 0f, 0f), float3(4f, 0f, 0f), 10f, 1, 0f, 1f)
+                results[0] = hit.distance
+                results[1] = hit.position.x
+                results[2] = ShadowField(float3(0f), float3(0f, 4f, 0f), 10f, 1f, 0.5f, 1, 0f, 1f)
+                results[3] = ShadowField(float3(0f), float3(0f, 1f, 0f), 0.25f, 1f, 0.5f, 1, 0f, 1f)
+            }
+        }
+        """, results: 4, stubs: [
+        ("[PerFrame] var sceneStructure: AccelerationStructure", "func Asked(origin: float3, from: float, direction: float3, to: float): float4 => float4(5f / length(direction), 0f, 0f, to > from ? 1f : -1f)"),
+        ("sceneStructure.Trace(", "Asked("),
+    ])
+    assertEqual(found, [5, 6, 0, 1])
+}
