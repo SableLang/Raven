@@ -151,9 +151,6 @@ extension RavenParser {
             return PrefixUnaryExpressionSyntax.make(prefixKind, operatorToken: op, operand: operand)
         }
 
-        // The cast comes before everything a parenthesised primary could
-        // start, so '(name) + x' is a cast of '+x': the ANTLR front end's
-        // reading, kept.
         if stream.at(.OpenParen) && scanCast() {
             let opener = take(.OpenParenToken)
             let type = parseType()
@@ -166,8 +163,39 @@ extension RavenParser {
         return parsePostfix()
     }
 
+    // Whether a token that can start an expression can go on with one too.
+    static fn continuesOperand(_ kind: RavenTokenKind) -> Bool {
+        return match kind {
+            case .Plus, .Minus, .PlusPlus, .MinusMinus, .OpenBracket => true
+            default                                                  => false
+        }
+    }
+
+    // Goes over names with dots between them, and says whether there was one.
+    fn scanPlainName() -> Bool {
+        while stream.at(.Identifier) {
+            _ = stream.advance()
+            if !stream.at(.Dot) {
+                return true
+            }
+
+            _ = stream.advance()
+        }
+
+        return false
+    }
+
     fn scanCast() -> Bool {
         let mark = stream.index
+        _ = stream.advance()
+        // A plain name may be a variable: '(a) - b' is a difference, and
+        // '(a)[0]' an element. '(int) -b' has no other reading.
+        if scanPlainName() && stream.at(.CloseParen) && RavenParser.continuesOperand(stream.peekKind(1)) {
+            stream.reset(to: mark)
+            return false
+        }
+
+        stream.reset(to: mark)
         _ = stream.advance()
         // No sizes: this scan is the one place a type is told from an
         // expression, and reading a size here would make '(a[4]) - 1' a cast

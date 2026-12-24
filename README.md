@@ -273,6 +273,9 @@ operand in a `val`, or use `+=`.
 operand follows it: `f(a < b, c > d)` is two comparisons. A `(` after the `>` makes a generic call, so
 `a < b, c > (d)` calls `a<b, c>`; write `(c > (d))` for the comparison.
 
+`(a) - b` with a plain name in the parentheses is a difference, and `(int) -b` is a cast: only a
+predefined type is known to be one there. For a type of your own, write `(T)(-b)`.
+
 ### Compute
 
 A compute entry point declares its workgroup size on the stage attribute, so the size cannot be
