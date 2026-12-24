@@ -171,3 +171,32 @@ fn theAnalyticFogBeginsWhereTheVolumeEnds() throws {
         """, results: 2, uses: ["Shading", "PostFx/FroxelGrid.rvn"], stubs: [("    var volumeFar: float", "    const val volumeFar: float")])
     assertEqual(found, [0, 100])
 }
+
+/// #408: height fog is what lies along the ray: up a hill, down from a tower,
+/// level, and from below the height where it begins to thin.
+@test
+fn heightFogIsAlongTheRay() throws {
+    let rows = [(F32(2), F32(50), F32(1000)), (2, 100, 1000), (2, 200, 1000), (200, 0, 200), (30, 30, 100), (30, 30.04, 100), (-20, 10, 40)]
+    let found = try effect("Fog", """
+                val at = int(id.x)
+                val from = at < 3 ? 2f : at == 3 ? 200f : at < 6 ? 30f : -20f
+                val to = at == 0 ? 50f : at == 1 ? 100f : at == 2 ? 200f : at == 3 ? 0f : at == 4 ? 30f : at == 5 ? 30.04f : 10f
+                val distance = at < 3 ? 1000f : at == 3 ? 200f : at < 6 ? 100f : 40f
+                results[at] = Between(from, to, distance)
+        """, results: 7, threads: 7, uses: ["Shading", "PostFx/FroxelGrid.rvn"], stubs: [
+        ("    var density: float", "    const val density: float"),
+        ("    var fogHeight: float", "    const val fogHeight: float"),
+        ("    var heightFalloffRate: float", "    const val heightFalloffRate: float"),
+    ])
+    for (at, (from, to, distance)) in rows.enumerated() {
+        var density = F32(0)
+        for step in 0..<1000 {
+            let height = from + (to - from) * (F32(step) + 0.5) / 1000
+            density += F32.exp(-0.05 * height.max(0)) / 1000
+        }
+
+        let depth = density * distance * 0.02
+        let exact = 1 - F32.exp(-depth * depth)
+        expect((found[at] - exact).abs() < 0.002, "from \(from) to \(to): \(found[at]), not \(exact)")
+    }
+}

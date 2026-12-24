@@ -143,14 +143,11 @@ shader Fog {
         return float4(Analytic(color, world, distance), 1f)
     }
 
-    /// The analytic fog that `distance` metres of the way to a surface put over a colour.
+    /// The analytic fog that the last `distance` metres of the way to a surface put over a colour.
     func Analytic(color: float3, world: float3, distance: float): float3 {
-        var amount = Amount(distance)
-
-        if (HeightFalloff) {
-            amount = amount * HeightDensity(world.y)
-        }
-
+        // From the height at which these metres begin.
+        val way = max(length(world - cameraPosition), Const.Epsilon)
+        val amount = Between(lerp(world.y, cameraPosition.y, distance / way), world.y, distance)
         var tint = fogColor
 
         if (SunScattering) {
@@ -229,6 +226,12 @@ shader Fog {
     /// with y up. This is the one place where the two meet, and so where y is turned.
     func GridUv(uv: float2): float2 => float2(uv.x, 1f - uv.y)
 
+    /// The fog on a way of `distance` metres that leads from one height to another.
+    func Between(from: float, to: float, distance: float): float {
+        return Amount(HeightFalloff ? distance * MeanDensity(from, to) : distance)
+    }
+
+    /// The fog on a way through `distance` metres of the density at `fogHeight`.
     func Amount(distance: float): float {
         if (Mode == 0) {
             return saturate(Math.InverseLerp(fogStart, fogEnd, distance))
@@ -241,6 +244,33 @@ shader Fog {
         }
 
         return 1f - exp(-d * d)
+    }
+
+    /// The mean density on a way from one height to another, relative to that at `fogHeight`.
+    ///
+    /// **Along the way and not at its end**: a hill top may stand in clear air with all the ground fog of
+    /// a valley before it. The density is one up to `fogHeight` and thins exponentially above, as
+    /// `VolumetricFogInject` has it, and the integral of that has a closed form.
+    func MeanDensity(from: float, to: float): float {
+        val climb = to - from
+
+        // Nearly level. The integrals below would be nearly the same number, and their difference noise.
+        if (abs(climb) < 0.05f) {
+            return HeightDensity(0.5f * (from + to))
+        }
+
+        return saturate((DensityBelow(to) - DensityBelow(from)) / climb)
+    }
+
+    /// The integral of `HeightDensity` from `fogHeight` up to a height, negative below.
+    func DensityBelow(height: float): float {
+        val above = height - fogHeight
+
+        if (above <= 0f || heightFalloffRate <= 1e-6f) {
+            return above
+        }
+
+        return (1f - exp(-above * heightFalloffRate)) / heightFalloffRate
     }
 
     /// Density relative to the fog plane, thinning exponentially with height.

@@ -25947,42 +25947,52 @@ shader Fog
   end
 
   func Analytic($color : vec<f32,3>, $world : vec<f32,3>, $distance : f32) : vec<f32,3>
+    local !way : f32
     local !amount : f32
     local !tint : vec<f32,3>
     local !cosine : f32
-    %0 = load $distance : f32
-    %1 = call Amount(%0) : f32
-    store !amount, %1
-    %2 = load !amount : f32
-    %3 = load $world.y : f32
-    %4 = call HeightDensity(%3) : f32
-    %5 = multiply %2, %4 : f32
-    store !amount, %5
-    %6 = load @fogColor : vec<f32,3>
-    store !tint, %6
-    %7 = load $world : vec<f32,3>
-    %8 = load @cameraPosition : vec<f32,3>
-    %9 = subtract %7, %8 : vec<f32,3>
-    %10 = call SafeNormalize(%9) : vec<f32,3>
-    %11 = load @sunDirection : vec<f32,3>
-    %12 = negate %11 : vec<f32,3>
-    %13 = call SafeNormalize(%12) : vec<f32,3>
-    %14 = intrinsic.dot %10, %13 : f32
-    store !cosine, %14
+    %0 = load $world : vec<f32,3>
+    %1 = load @cameraPosition : vec<f32,3>
+    %2 = subtract %0, %1 : vec<f32,3>
+    %3 = intrinsic.length %2 : f32
+    %4 = const 0.0001f : f32
+    %5 = intrinsic.max %3, %4 : f32
+    store !way, %5
+    %6 = load $world.y : f32
+    %7 = load @cameraPosition.y : f32
+    %8 = load $distance : f32
+    %9 = load !way : f32
+    %10 = divide %8, %9 : f32
+    %11 = intrinsic.lerp %6, %7, %10 : f32
+    %12 = load $world.y : f32
+    %13 = load $distance : f32
+    %14 = call Between(%11, %12, %13) : f32
+    store !amount, %14
     %15 = load @fogColor : vec<f32,3>
-    %16 = load @sunColor : vec<f32,3>
-    %17 = load !cosine : f32
-    %18 = call Glow(%17) : f32
-    %19 = convert.splat %18 : vec<f32,3>
-    %20 = intrinsic.lerp %15, %16, %19 : vec<f32,3>
-    store !tint, %20
-    %21 = load $color : vec<f32,3>
-    %22 = load !tint : vec<f32,3>
-    %23 = load !amount : f32
-    %24 = intrinsic.saturate %23 : f32
-    %25 = convert.splat %24 : vec<f32,3>
-    %26 = intrinsic.lerp %21, %22, %25 : vec<f32,3>
-    return %26
+    store !tint, %15
+    %16 = load $world : vec<f32,3>
+    %17 = load @cameraPosition : vec<f32,3>
+    %18 = subtract %16, %17 : vec<f32,3>
+    %19 = call SafeNormalize(%18) : vec<f32,3>
+    %20 = load @sunDirection : vec<f32,3>
+    %21 = negate %20 : vec<f32,3>
+    %22 = call SafeNormalize(%21) : vec<f32,3>
+    %23 = intrinsic.dot %19, %22 : f32
+    store !cosine, %23
+    %24 = load @fogColor : vec<f32,3>
+    %25 = load @sunColor : vec<f32,3>
+    %26 = load !cosine : f32
+    %27 = call Glow(%26) : f32
+    %28 = convert.splat %27 : vec<f32,3>
+    %29 = intrinsic.lerp %24, %25, %28 : vec<f32,3>
+    store !tint, %29
+    %30 = load $color : vec<f32,3>
+    %31 = load !tint : vec<f32,3>
+    %32 = load !amount : f32
+    %33 = intrinsic.saturate %32 : f32
+    %34 = convert.splat %33 : vec<f32,3>
+    %35 = intrinsic.lerp %30, %31, %34 : vec<f32,3>
+    return %35
   end
 
   func Composite($color : vec<f32,3>, $uv : vec<f32,2>, $deviceDepth : f32, $world : vec<f32,3>, $distance : f32) : vec<f32,3>
@@ -26094,6 +26104,25 @@ shader Fog
     return %4
   end
 
+  func Between($from : f32, $to : f32, $distance : f32) : f32
+    local !cond : f32
+    %0 = const true : bool
+    if %0
+      %1 = load $distance : f32
+      %2 = load $from : f32
+      %3 = load $to : f32
+      %4 = call MeanDensity(%2, %3) : f32
+      %5 = multiply %1, %4 : f32
+      store !cond, %5
+    else
+      %6 = load $distance : f32
+      store !cond, %6
+    end
+    %7 = load !cond : f32
+    %8 = call Amount(%7) : f32
+    return %8
+  end
+
   func Amount($distance : f32) : f32
     local !d : f32
     %0 = const 2 : i32
@@ -26130,6 +26159,65 @@ shader Fog
     %24 = intrinsic.exp %23 : f32
     %25 = subtract %19, %24 : f32
     return %25
+  end
+
+  func MeanDensity($from : f32, $to : f32) : f32
+    local !climb : f32
+    %0 = load $to : f32
+    %1 = load $from : f32
+    %2 = subtract %0, %1 : f32
+    store !climb, %2
+    %3 = load !climb : f32
+    %4 = intrinsic.abs %3 : f32
+    %5 = const 0.05f : f32
+    %6 = lessThan %4, %5 : bool
+    if %6
+      %7 = const 0.5f : f32
+      %8 = load $from : f32
+      %9 = load $to : f32
+      %10 = add %8, %9 : f32
+      %11 = multiply %7, %10 : f32
+      %12 = call HeightDensity(%11) : f32
+      return %12
+    end
+    %13 = load $to : f32
+    %14 = call DensityBelow(%13) : f32
+    %15 = load $from : f32
+    %16 = call DensityBelow(%15) : f32
+    %17 = subtract %14, %16 : f32
+    %18 = load !climb : f32
+    %19 = divide %17, %18 : f32
+    %20 = intrinsic.saturate %19 : f32
+    return %20
+  end
+
+  func DensityBelow($height : f32) : f32
+    local !above : f32
+    %0 = load $height : f32
+    %1 = load @fogHeight : f32
+    %2 = subtract %0, %1 : f32
+    store !above, %2
+    %3 = load !above : f32
+    %4 = const 0f : f32
+    %5 = lessThanOrEqual %3, %4 : bool
+    %6 = load @heightFalloffRate : f32
+    %7 = const 1E-06f : f32
+    %8 = lessThanOrEqual %6, %7 : bool
+    %9 = logicalOr %5, %8 : bool
+    if %9
+      %10 = load !above : f32
+      return %10
+    end
+    %11 = const 1f : f32
+    %12 = load !above : f32
+    %13 = negate %12 : f32
+    %14 = load @heightFalloffRate : f32
+    %15 = multiply %13, %14 : f32
+    %16 = intrinsic.exp %15 : f32
+    %17 = subtract %11, %16 : f32
+    %18 = load @heightFalloffRate : f32
+    %19 = divide %17, %18 : f32
+    return %19
   end
 
   func HeightDensity($height : f32) : f32

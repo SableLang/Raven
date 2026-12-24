@@ -41291,7 +41291,10 @@ vec3 UvDepthToWorld(mat4 inverseViewProjection1, vec2 uv, float deviceDepth);
 float Phase(float cosTheta, float g);
 vec4 Fragment();
 vec3 Analytic(vec3 color, vec3 world, float distance_);
+float Between(float from, float to, float distance_);
 float Amount(float distance_);
+float MeanDensity(float from, float to);
+float DensityBelow(float height);
 float HeightDensity(float height);
 float Glow(float cosine);
 
@@ -41449,43 +41452,71 @@ vec4 Fragment() {
 }
 
 vec3 Analytic(vec3 color, vec3 world, float distance_) {
+    float way;
     float amount;
     vec3 tint;
     float cosine;
 
-    float _0 = distance_;
-    float _1 = Amount(_0);
-    amount = _1;
-    float _2 = amount;
-    float _3 = world.y;
-    float _4 = HeightDensity(_3);
-    float _5 = (_2 * _4);
-    amount = _5;
-    vec3 _6 = fogColor;
-    tint = _6;
-    vec3 _7 = world;
-    vec3 _8 = cameraPosition;
-    vec3 _9 = (_7 - _8);
-    vec3 _10 = SafeNormalize(_9);
-    vec3 _11 = sunDirection;
-    vec3 _12 = -_11;
-    vec3 _13 = SafeNormalize(_12);
-    float _14 = dot(_10, _13);
-    cosine = _14;
+    vec3 _0 = world;
+    vec3 _1 = cameraPosition;
+    vec3 _2 = (_0 - _1);
+    float _3 = length(_2);
+    float _5 = max(_3, 0.0001);
+    way = _5;
+    float _6 = world.y;
+    float _7 = cameraPosition.y;
+    float _8 = distance_;
+    float _9 = way;
+    float _10 = (_8 / _9);
+    float _11 = mix(_6, _7, _10);
+    float _12 = world.y;
+    float _13 = distance_;
+    float _14 = Between(_11, _12, _13);
+    amount = _14;
     vec3 _15 = fogColor;
-    vec3 _16 = sunColor;
-    float _17 = cosine;
-    float _18 = Glow(_17);
-    vec3 _19 = vec3(_18);
-    vec3 _20 = mix(_15, _16, _19);
-    tint = _20;
-    vec3 _21 = color;
-    vec3 _22 = tint;
-    float _23 = amount;
-    float _24 = clamp(_23, float(0.0), float(1.0));
-    vec3 _25 = vec3(_24);
-    vec3 _26 = mix(_21, _22, _25);
-    return _26;
+    tint = _15;
+    vec3 _16 = world;
+    vec3 _17 = cameraPosition;
+    vec3 _18 = (_16 - _17);
+    vec3 _19 = SafeNormalize(_18);
+    vec3 _20 = sunDirection;
+    vec3 _21 = -_20;
+    vec3 _22 = SafeNormalize(_21);
+    float _23 = dot(_19, _22);
+    cosine = _23;
+    vec3 _24 = fogColor;
+    vec3 _25 = sunColor;
+    float _26 = cosine;
+    float _27 = Glow(_26);
+    vec3 _28 = vec3(_27);
+    vec3 _29 = mix(_24, _25, _28);
+    tint = _29;
+    vec3 _30 = color;
+    vec3 _31 = tint;
+    float _32 = amount;
+    float _33 = clamp(_32, float(0.0), float(1.0));
+    vec3 _34 = vec3(_33);
+    vec3 _35 = mix(_30, _31, _34);
+    return _35;
+}
+
+float Between(float from, float to, float distance_) {
+    float cond;
+
+    if (true) {
+        float _1 = distance_;
+        float _2 = from;
+        float _3 = to;
+        float _4 = MeanDensity(_2, _3);
+        float _5 = (_1 * _4);
+        cond = _5;
+    } else {
+        float _6 = distance_;
+        cond = _6;
+    }
+    float _7 = cond;
+    float _8 = Amount(_7);
+    return _8;
 }
 
 float Amount(float distance_) {
@@ -41519,6 +41550,62 @@ float Amount(float distance_) {
     float _24 = exp(_23);
     float _25 = (1.0 - _24);
     return _25;
+}
+
+float MeanDensity(float from, float to) {
+    float climb;
+
+    float _0 = to;
+    float _1 = from;
+    float _2 = (_0 - _1);
+    climb = _2;
+    float _3 = climb;
+    float _4 = abs(_3);
+    bool _6 = (_4 < 0.05);
+    if (_6) {
+        float _8 = from;
+        float _9 = to;
+        float _10 = (_8 + _9);
+        float _11 = (0.5 * _10);
+        float _12 = HeightDensity(_11);
+        return _12;
+    }
+    float _13 = to;
+    float _14 = DensityBelow(_13);
+    float _15 = from;
+    float _16 = DensityBelow(_15);
+    float _17 = (_14 - _16);
+    float _18 = climb;
+    float _19 = (_17 / _18);
+    float _20 = clamp(_19, float(0.0), float(1.0));
+    return _20;
+}
+
+float DensityBelow(float height) {
+    float above;
+
+    float _0 = height;
+    float _1 = fogHeight;
+    float _2 = (_0 - _1);
+    above = _2;
+    float _3 = above;
+    bool _5 = (_3 <= 0.0);
+    float _6 = heightFalloffRate;
+    bool _8 = (_6 <= 1E-06);
+    bool _9 = (_5 || _8);
+    if (_9) {
+        float _10 = above;
+        return _10;
+    }
+    float _12 = above;
+    float _13 = -_12;
+    float _14 = heightFalloffRate;
+    float _15 = (_13 * _14);
+    float _16 = exp(_15);
+    float _17 = (1.0 - _16);
+    float _18 = heightFalloffRate;
+    float _19 = (_17 / _18);
+    return _19;
 }
 
 float HeightDensity(float height) {
