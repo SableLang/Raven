@@ -33,3 +33,34 @@ fn aFlatFieldIsMetAtItsDepth(_ height: F64, _ depth: F64) throws {
     expect((F64(found[0]) - (0.5 - 0.075 * depth)).abs() < 0.0001, "u is \(found[0])")
     assertEqual(found[1], 0.5)
 }
+
+/// #83: Burley's f90 is 0.5 + 2 * 0.3, by the perceptual roughness, whatever
+/// `alpha` the light widened the specular lobe to.
+@test
+fn burleyIsByThePerceptualRoughness() throws {
+    let shader = """
+        shader S : BurleyShading {
+            var results: RWBuffer<float>
+
+            [ComputeShader(1)]
+            func Main() {
+                var d: MaterialData
+                d.diffuseColor = float3(1f)
+                d.f0 = float3(0f)
+                d.perceptualRoughness = 0.3f
+
+                var s: ShadingVectors
+                s.n = float3(0f, 0f, 1f)
+                s.v = float3(0f, 0f, 1f)
+                s.l = normalize(float3(1f, 0f, 0.1f))
+                val a = ShadingAngles.Of(s.n, s.v, s.l)
+                val shaded = Shade(d, a, s, 0.5f) / a.NdotL - SpecularModels.Ggx(d.f0, a, 0.5f)
+                results[0] = shaded.x / DiffuseModels.Burley(d.diffuseColor, a.NdotL, a.NdotV, a.VdotH, 0.3f).x
+                results[1] = DiffuseModels.Burley(float3(1f), 0f, 1f, 1f, 0.3f).x * Const.Pi
+            }
+        }
+        """
+    let found = try ran(["Core", "Shading", "Geometry", "Material"], shader, results: 2)
+    expect((found[0] - 1).abs() < 0.001, "the diffuse is \(found[0]) of the model's")
+    expect((found[1] - 1.1).abs() < 0.001, "f90 is \(found[1])")
+}
