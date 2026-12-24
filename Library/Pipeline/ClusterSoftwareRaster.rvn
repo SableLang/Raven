@@ -39,15 +39,6 @@ import Vixen.Shaders.Geometry
 
 /// The packing, the quantization and the bounds the raster, the merge and the host agree on.
 struct Software {
-    /// What a depth is multiplied by to become the top half of the packed word.
-    ///
-    /// `2^32 − 256`, which is the largest multiple of 256 below `2^32` and therefore **exactly
-    /// representable in a `float`** — the obvious `4294967295` is not, rounds up to `2^32`, and a
-    /// conversion of that to a `uint` is undefined in both targets. The eight bits given up are far
-    /// below what a `float` depth carries anyway: twenty-four bits of mantissa is the real limit, and
-    /// this keeps all of them.
-    const val DepthScale = 4294967040f
-
     /// How far a triangle may reach across the screen before the raster stops following it.
     ///
     /// A loop in a shader has a bound, and this is that bound rather than a policy: the loops break as
@@ -71,14 +62,21 @@ struct Software {
     /// top bit of a depth key is data, so a *signed* max would resolve the far half of the range
     /// backwards — right for every scene that never gets there.
     static func Key(depth: float, identity: uint): uint64 {
-        return (uint64(uint(saturate(depth) * DepthScale)) << 32) | uint64(identity)
+        return (uint64(DepthBits(depth)) << 32) | uint64(identity)
     }
+
+    /// A depth as a number that sorts as it does: the bits of the `float`.
+    ///
+    /// **Not a fraction of `2^32`.** Reversed depth is nearly zero for most of a scene, and the exponent
+    /// is what keeps surfaces apart there. The bits of floats that are not negative are in their order,
+    /// so nothing is lost. What is not above zero, a NaN included, is the far plane.
+    static func DepthBits(depth: float): uint => depth > 0f ? asuint(min(depth, 1f)) : 0u
 
     /// What a pixel nothing covered holds — which is also what the merge writes back.
     static func Empty(): uint64 => uint64(0)
 
     /// The depth a key carries, back in the range the hardware depth buffer holds.
-    static func Depth(key: uint64): float => float(uint(key >> 32)) / DepthScale
+    static func Depth(key: uint64): float => asfloat(uint(key >> 32))
 
     /// The identity it carries.
     static func Identity(key: uint64): uint => uint(key)

@@ -6244,6 +6244,7 @@ float High(uint word);
 uint Bone(uint packed, int slot);
 vec4 Weights(uint packed);
 uint64_t Key(float depth, uint identity);
+uint DepthBits(float depth);
 float Edge(vec2 a, vec2 b, vec2 p);
 vec2 Snap(vec2 position, int bits);
 int First(float from);
@@ -6400,15 +6401,23 @@ vec4 Weights(uint packed) {
 
 uint64_t Key(float depth, uint identity) {
     float _0 = depth;
-    float _1 = clamp(_0, float(0.0), float(1.0));
-    float _3 = (_1 * 4.294967E+09);
-    uint _4 = uint(_3);
-    uint64_t _5 = uint64_t(_4);
-    uint64_t _7 = (_5 << 32);
-    uint _8 = identity;
-    uint64_t _9 = uint64_t(_8);
-    uint64_t _10 = (_7 | _9);
-    return _10;
+    uint _1 = DepthBits(_0);
+    uint64_t _2 = uint64_t(_1);
+    uint64_t _4 = (_2 << 32);
+    uint _5 = identity;
+    uint64_t _6 = uint64_t(_5);
+    uint64_t _7 = (_4 | _6);
+    return _7;
+}
+
+uint DepthBits(float depth) {
+    float _0 = depth;
+    bool _2 = (_0 > 0.0);
+    float _3 = depth;
+    float _5 = min(_3, 1.0);
+    uint _6 = floatBitsToUint(_5);
+    uint _8 = _2 ? _6 : 0u;
+    return _8;
 }
 
 float Edge(vec2 a, vec2 b, vec2 p) {
