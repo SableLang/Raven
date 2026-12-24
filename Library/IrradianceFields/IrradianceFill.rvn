@@ -47,12 +47,6 @@ shader IrradianceFill {
     /// How many probes a brick owns along each axis.
     const val BrickResolution = 4
 
-    /// The constant spherical-harmonic basis function.
-    const val Constant = 0.282095f
-
-    /// The linear ones.
-    const val Linear = 0.488603f
-
     /// The golden angle, which is what makes a Fibonacci spiral cover a sphere evenly.
     const val GoldenAngle = 2.399963f
 
@@ -149,10 +143,12 @@ shader IrradianceFill {
 
             val weighted = arriving * solidAngle
 
-            l00 += weighted * Constant
-            l1m1 += weighted * (Linear * direction.y)
-            l10 += weighted * (Linear * direction.z)
-            l11 += weighted * (Linear * direction.x)
+            val part = IrradianceField.Project(weighted, direction)
+
+            l00 += part.l00
+            l1m1 += part.l1m1
+            l10 += part.l10
+            l11 += part.l11
         }
 
         val sunward = Math.SafeNormalize(toSun)
@@ -168,20 +164,22 @@ shader IrradianceFill {
         )
 
         if (hysteresis > 0f) {
-            val previous = fillL0.Load(texel)
-            val red = fillL1R.Load(texel)
-            val green = fillL1G.Load(texel)
-            val blue = fillL1B.Load(texel)
+            val previous = IrradianceField.Unpack(
+                fillL0.Load(texel),
+                fillL1R.Load(texel),
+                fillL1G.Load(texel),
+                fillL1B.Load(texel)
+            )
 
             val keep = hysteresis
             val take = 1f - hysteresis
 
-            l00 = previous.rgb * keep + l00 * take
-            l1m1 = float3(red.r, green.r, blue.r) * keep + l1m1 * take
-            l10 = float3(red.g, green.g, blue.g) * keep + l10 * take
-            l11 = float3(red.b, green.b, blue.b) * keep + l11 * take
+            l00 = previous.l00 * keep + l00 * take
+            l1m1 = previous.l1m1 * keep + l1m1 * take
+            l10 = previous.l10 * keep + l10 * take
+            l11 = previous.l11 * keep + l11 * take
 
-            Store(texel, l00, l1m1, l10, l11, previous.a * keep + take, red.a * keep + sun * take)
+            Store(texel, l00, l1m1, l10, l11, previous.validity * keep + take, previous.sunShadow * keep + sun * take)
             return
         }
 
@@ -189,14 +187,11 @@ shader IrradianceFill {
     }
 
     /// Writes one probe into the four volumes it is spread across.
-    ///
-    /// Colour-major, matching `IrradianceField.Read` and `IrradianceFieldTexture.PackPool`: a fetch of
-    /// the red volume gives all three of red's linear coefficients rather than one coefficient's RGB.
-    /// Transposing it reads as lighting whose colour rotates with the surface normal.
     func Store(texel: int3, l00: float3, l1m1: float3, l10: float3, l11: float3, validity: float, sun: float) {
-        fillL0.Store(texel, float4(l00, validity))
-        fillL1R.Store(texel, float4(l1m1.x, l10.x, l11.x, sun))
-        fillL1G.Store(texel, float4(l1m1.y, l10.y, l11.y, 0f))
-        fillL1B.Store(texel, float4(l1m1.z, l10.z, l11.z, 0f))
+        val texels = IrradianceField.Pack(IrradianceProbe(l00, l1m1, l10, l11, validity, sun))
+        fillL0.Store(texel, texels.l0)
+        fillL1R.Store(texel, texels.l1r)
+        fillL1G.Store(texel, texels.l1g)
+        fillL1B.Store(texel, texels.l1b)
     }
 }

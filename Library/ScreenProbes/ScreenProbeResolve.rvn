@@ -4,6 +4,7 @@
 package Vixen.Shaders.ScreenProbes
 
 import Vixen.Shaders.Core
+import Vixen.Shaders.IrradianceFields
 
 // Resolving each probe's radiance map into four spherical-harmonic coefficients.
 //
@@ -48,13 +49,6 @@ shader ScreenProbeResolve {
     /// count leaves a lane whose partner does not exist, and the half that goes missing is a texel of
     /// light silently dropped rather than an error.
     const val LaneCount = MapResolution * MapResolution
-
-    /// The constant spherical-harmonic basis function.
-    const val Constant = 0.282095f
-
-    /// The linear ones, raw — this is a projection of radiance, not an irradiance evaluation, so the
-    /// cosine lobe's fold has no business here.
-    const val LinearBasis = 0.488603f
 
     /// Every probe's map, side by side — what the trace wrote.
     var radianceAtlas: Texture2D
@@ -120,10 +114,12 @@ shader ScreenProbeResolve {
         val radiance = radianceAtlas.Load(int3(origin.x + tx, origin.y + ty, 0)).rgb
         val weighted = radiance * solidAngles[ty * MapResolution + tx]
 
-        partialL00[index] = weighted * Constant
-        partialL1m1[index] = weighted * (LinearBasis * direction.y)
-        partialL10[index] = weighted * (LinearBasis * direction.z)
-        partialL11[index] = weighted * (LinearBasis * direction.x)
+        val part = IrradianceField.Project(weighted, direction)
+
+        partialL00[index] = part.l00
+        partialL1m1[index] = part.l1m1
+        partialL10[index] = part.l10
+        partialL11[index] = part.l11
 
         // The tree. Six steps of pairwise addition, a barrier before every one because the half being
         // read was written by lanes of another subgroup — the guarantee a barrier gives and a
@@ -146,10 +142,13 @@ shader ScreenProbeResolve {
         barrier()
 
         if (lane == 0u) {
-            probeL0.Store(probe, float4(partialL00[0], validity))
-            probeL1R.Store(probe, float4(partialL1m1[0].x, partialL10[0].x, partialL11[0].x, 0f))
-            probeL1G.Store(probe, float4(partialL1m1[0].y, partialL10[0].y, partialL11[0].y, 0f))
-            probeL1B.Store(probe, float4(partialL1m1[0].z, partialL10[0].z, partialL11[0].z, 0f))
+            val texels = IrradianceField.Pack(
+                IrradianceProbe(partialL00[0], partialL1m1[0], partialL10[0], partialL11[0], validity, 0f)
+            )
+            probeL0.Store(probe, texels.l0)
+            probeL1R.Store(probe, texels.l1r)
+            probeL1G.Store(probe, texels.l1g)
+            probeL1B.Store(probe, texels.l1b)
         }
     }
 }

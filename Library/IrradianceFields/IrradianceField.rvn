@@ -63,6 +63,15 @@ struct IrradianceProbe {
     var sunShadow: float
 }
 
+/// A probe as the four textures hold it: the constant with the validity, and the linear coefficients of each
+/// channel, the sun's shadow beside red's. See `IrradianceField.Pack`.
+struct IrradianceTexels {
+    var l0: float4
+    var l1r: float4
+    var l1g: float4
+    var l1b: float4
+}
+
 struct IrradianceField {
     /// How many probes a brick owns along each axis. Four, in a footprint of five.
     ///
@@ -191,11 +200,43 @@ struct IrradianceField {
         val g = l1g.SampleLevel(s, uvw, 0f)
         val b = l1b.SampleLevel(s, uvw, 0f)
 
-        val l1m1 = float3(r.r, g.r, b.r)
-        val l10 = float3(r.g, g.g, b.g)
-        val l11 = float3(r.b, g.b, b.b)
+        return Unpack(a, r, g, b)
+    }
 
-        return IrradianceProbe(a.rgb, l1m1, l10, l11, a.a, r.a)
+    /// A probe out of its four texels.
+    ///
+    /// Colour-major, matching `IrradianceFieldTexture.PackPool`: the red texel has all three of red's linear
+    /// coefficients rather than one coefficient's RGB. ⚠ Transposing it reads as lighting whose colour
+    /// rotates with the surface normal, so whatever loads or stores a probe does it by this and `Pack`.
+    static func Unpack(l0: float4, l1r: float4, l1g: float4, l1b: float4): IrradianceProbe {
+        val l1m1 = float3(l1r.r, l1g.r, l1b.r)
+        val l10 = float3(l1r.g, l1g.g, l1b.g)
+        val l11 = float3(l1r.b, l1g.b, l1b.b)
+
+        return IrradianceProbe(l0.rgb, l1m1, l10, l11, l0.a, l1r.a)
+    }
+
+    /// The four texels of a probe: `Unpack` the other way.
+    static func Pack(probe: IrradianceProbe): IrradianceTexels {
+        return IrradianceTexels(
+            float4(probe.l00, probe.validity),
+            float4(probe.l1m1.x, probe.l10.x, probe.l11.x, probe.sunShadow),
+            float4(probe.l1m1.y, probe.l10.y, probe.l11.y, 0f),
+            float4(probe.l1m1.z, probe.l10.z, probe.l11.z, 0f)
+        )
+    }
+
+    /// What light from one direction adds to a probe: the radiance, by the solid angle it stands for. The
+    /// validity and the sun are left at zero.
+    static func Project(weighted: float3, direction: float3): IrradianceProbe {
+        return IrradianceProbe(
+            weighted * Constant,
+            weighted * (LinearBasis * direction.y),
+            weighted * (LinearBasis * direction.z),
+            weighted * (LinearBasis * direction.x),
+            0f,
+            0f
+        )
     }
 
     /// The diffuse lighting a surface facing a direction receives, divided by π.

@@ -88,8 +88,8 @@ fn aGlowingWallLightsTheField(_ cache: String) throws {
         ("    var stepScale", "    const val stepScale"),
         ("    var hysteresis", "    const val hysteresis"),
         ("var arriving = skyColor", "var arriving = float3(0f)"),
-        ("        fillL0.Store(texel, float4(l00, validity))\n", "        results[0] = l00.x\n        results[1] = l11.x\n        results[2] = l1m1.x\n        results[3] = l11.z\n"),
-        ("        fillL1R.Store(texel, float4(l1m1.x, l10.x, l11.x, sun))\n        fillL1G.Store(texel, float4(l1m1.y, l10.y, l11.y, 0f))\n        fillL1B.Store(texel, float4(l1m1.z, l10.z, l11.z, 0f))\n", ""),
+        ("        fillL0.Store(texel, texels.l0)\n", "        results[0] = l00.x\n        results[1] = l11.x\n        results[2] = l1m1.x\n        results[3] = l11.z\n"),
+        ("        fillL1R.Store(texel, texels.l1r)\n        fillL1G.Store(texel, texels.l1g)\n        fillL1B.Store(texel, texels.l1b)\n", ""),
     ])
     if cache == "Glow" {
         expect(found[0] > 1 && found[1] > 1 && found[2].abs() < found[1] * 0.1 && (found[1] / found[3] - 3).abs() < 0.001, "\(found)")
@@ -233,4 +233,11 @@ fn aCoarseBrickAsksForNoFineBorder() throws {
         ("    func Fetch(texel: int3): IrradianceProbe {", "    func Fetch(texel: int3): IrradianceProbe {\n        if (texel.x >= 0) {\n            val unwritten = texel.x % 5 == 4 || texel.y % 5 == 4 || texel.z % 5 == 4\n            return IrradianceProbe(float3(unwritten ? 0f : 1f), float3(0f), float3(0f), float3(0f), 1f, 1f)\n        }\n"),
     ])
     expect(!found.contains(where: { ($0 - 1).abs() > 0.0001 }), "\(found)")
+}
+
+/// #551: a probe comes back out of its four texels as it went in.
+@test
+fn aProbeSurvivesItsPacking() throws {
+    let found = try ran(["Core", "IrradianceFields/IrradianceField.rvn"], "shader S {\n    var results: RWBuffer<float>\n\n    [ComputeShader(1)]\n    func Main() {\n        val texels = IrradianceField.Pack(IrradianceProbe(float3(1f, 2f, 3f), float3(4f, 5f, 6f), float3(7f, 8f, 9f), float3(10f, 11f, 12f), 13f, 14f))\n        val probe = IrradianceField.Unpack(texels.l0, texels.l1r, texels.l1g, texels.l1b)\n        for (i in 0 .. 2) {\n            results[i] = probe.l00[i]\n            results[3 + i] = probe.l1m1[i]\n            results[6 + i] = probe.l10[i]\n            results[9 + i] = probe.l11[i]\n        }\n        results[12] = probe.validity\n        results[13] = probe.sunShadow\n        // All that is red is in one texel.\n        results[14] = texels.l1r.y\n    }\n}\n", results: 15)
+    assertEqual(found, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 7])
 }
