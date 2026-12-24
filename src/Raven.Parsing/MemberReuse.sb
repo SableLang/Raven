@@ -40,7 +40,8 @@ public enum ReuseContext {
 ///
 /// and, Raven's own,
 ///
-/// - it was parsed in the same loop (ReuseContext);
+/// - it was parsed in the same loop (ReuseContext), and at the same depth or
+///   further in, so that it fits under the parser's limit here too;
 /// - its parse reported nothing, over its text and up to the token after it,
 ///   where the line break it ends with is reported missing (a reused node
 ///   keeps its tokens and leaves its diagnostics behind, which were the old
@@ -57,18 +58,20 @@ public struct MemberReuse {
     let oldTokens: LexedToken<RavenTokenKind>[]
     let oldDiagnostics: Diagnostic[]
     let oldReach: [Int: Int]
+    let oldDepths: [Int: Int]
 
     // Where the old tree's members start, in order.
     let oldStarts: Int[]
 
     /// What may be taken of the old tree (its root, tokens, diagnostics and
-    /// how far each member's parse looked) after the changes, in its text's
-    /// positions.
-    public init(old root: GreenNode, _ changes: TextChange[:], tokens: LexedToken<RavenTokenKind>[], diagnostics: Diagnostic[], reach: [Int: Int]) {
+    /// how far each member's parse looked, and how deep it was) after the
+    /// changes, in its text's positions.
+    public init(old root: GreenNode, _ changes: TextChange[:], tokens: LexedToken<RavenTokenKind>[], diagnostics: Diagnostic[], reach: [Int: Int], depths: [Int: Int]) {
         self.reuse = SyntaxReuse(old: root, changes, reach: reach)
         self.oldTokens = tokens
         self.oldDiagnostics = diagnostics
         self.oldReach = reach
+        self.oldDepths = depths
         var starts: Int[] = []
         starts.reserveCapacity(reach.count)
         for (start, _) in reach {
@@ -83,6 +86,7 @@ public struct MemberReuse {
         self.oldTokens = []
         self.oldDiagnostics = []
         self.oldReach = [:]
+        self.oldDepths = [:]
         self.oldStarts = []
     }
 
@@ -93,14 +97,18 @@ public struct MemberReuse {
     public var isActive: Bool => reuse.isActive
 
     /// The old member that starts where the pending trivia starts in the new
-    /// text, if one may be taken there by the loop: it, the index of the new
+    /// text, if one may be taken there by the loop, at that depth: it, the index of the new
     /// tokens to go on from, and how far past its end its parse had looked.
-    public mutating fn take(_ context: Int, at newFullStart: Int, _ newTokens: LexedToken<RavenTokenKind>[]) -> ReusedNode? {
+    public mutating fn take(_ context: Int, at newFullStart: Int, depth: Int, _ newTokens: LexedToken<RavenTokenKind>[]) -> ReusedNode? {
         if !isActive {
             return none
         }
 
         guard let oldStart = reuse.oldPosition(of: newFullStart) else {
+            return none
+        }
+
+        if depth > (oldDepths[oldStart] ?? -1) {
             return none
         }
 
@@ -113,8 +121,8 @@ public struct MemberReuse {
 
     // For the old tree's node that is at that start in the new text: where it
     // and each member inside it start there, and how far the parse of each
-    // looked.
-    fn reaches(of node: GreenNode, at newStart: Int) -> (Int, Int)[] {
+    // looked, and how deep it was.
+    fn reaches(of node: GreenNode, at newStart: Int) -> (Int, Int, Int)[] {
         guard let oldStart = reuse.oldPosition(of: newStart) else {
             return []
         }
@@ -130,10 +138,10 @@ public struct MemberReuse {
             }
         }
 
-        var found: (Int, Int)[] = []
+        var found: (Int, Int, Int)[] = []
         while low < oldStarts.count && oldStarts[low] < oldStart + node.width {
             let start = oldStarts[low]
-            found.append((start - oldStart + newStart, oldReach[start]! - oldStart + newStart))
+            found.append((start - oldStart + newStart, oldReach[start]! - oldStart + newStart, oldDepths[start] ?? 0))
             low += 1
         }
 

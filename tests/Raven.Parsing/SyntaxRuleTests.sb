@@ -291,3 +291,22 @@ fn aReusedMemberKeepsHowFarItsParseLooked() {
     let inner = "package A\n\nstruct S {\n    func G(): float[A(E{a, 1)]\n    [C(8)]\n    val y: int\n    val w: int\n}\n\nstruct Z {\n    val z: int\n}\n"
     _ = edited(inner, [TextChange(TextSpan(start: offset(of: "z: int", in: inner), length: 1), "yy"), TextChange(TextSpan(start: offset(of: "E{a, 1)]", in: inner), length: 10), "(")])
 }
+
+/// #279: a member wrapped in more types is as deep as they make it.
+@test
+fn aReusedMemberIsHeldToTheNestingLimit() {
+    let text = "package A\n\nstruct M {\n    func F(): float {\n        return \("(".repeated(200))1f\(")".repeated(200))\n    }\n}\n"
+    let start = offset(of: "struct M", in: text)
+    var wrap: TextChange[] = []
+    var length = text.utf8Count
+    for _ in 0..<3 {
+        wrap.append(TextChange(TextSpan(start: length, length: 0), "}\n".repeated(100)))
+        wrap.append(TextChange(TextSpan(start: start, length: 0), "struct W {\n".repeated(100)))
+        length += 1300
+    }
+
+    expect(edited(text, wrap).diagnostics.contains(where: { $0.code == "RVN1003" }))
+    // Moved out again, or along, it is taken whole.
+    let shallow = edited(text, [TextChange(TextSpan(start: start, length: 0), "struct W {\n}\n\n")])
+    expect(!shallow.reused.isEmpty)
+}
