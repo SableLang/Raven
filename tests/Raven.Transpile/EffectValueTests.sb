@@ -510,3 +510,45 @@ fn smallTextHasNoBox() throws {
         expect((found[i + 12] - (i < 6 ? F32(64 >> i) : 1)).abs() < 0.001, "\(found)")
     }
 }
+
+/// #559: no `smoothstep` of the library has a first edge that is seen to be
+/// above the second.
+@test
+fn everySmoothstepRises() throws {
+    // The edges of each call that are numbers, as `f` leaves them.
+    fn number(_ text: String) -> F64? {
+        return text.hasSuffix("f") ? String(text.dropLast(1)).toF64() : none
+    }
+
+    var calls = 0
+    for package in ["Core", "DistanceFields", "Material", "PostFx", "Shading", "Ui", "Vfx", "Water"] {
+        for file in sources(under: "Library/\(package)") {
+            for line in readFile(file).split("\n") where !line.trimmed().hasPrefix("//") {
+                for (i, call) in line.split("smoothstep(").enumerated() where i > 0 {
+                    let edges = call.split(", ")
+                    calls += 1
+                    if let low = number(edges[0]), let high = number(edges[1]) {
+                        expect(low < high, "\(file): \(line)")
+                    }
+
+                    expect(!edges[0].contains(" + ") || edges[1] != edges[0].replacing(" + ", with: " - "), "\(file): \(line)")
+                }
+            }
+        }
+    }
+
+    expect(calls > 5)
+}
+
+/// #559: the clip rectangle keeps what is inside.
+@test
+fn aClipKeepsTheInside() throws {
+    let found = try effect(["Ui"], "", """
+        val rect = float4(10f, 20f, 30f, 40f)
+        results[0] = UiCommon.ClipMask(float2(20f, 30f), rect)
+        results[1] = UiCommon.ClipMask(float2(31f, 30f), rect)
+        results[2] = UiCommon.ClipMask(float2(20f, 19f), rect)
+        results[3] = UiCommon.ClipMask(float2(30f, 30f), rect)
+    """, results: 4)
+    assertEqual(found, [1, 0, 0, 0.5])
+}
