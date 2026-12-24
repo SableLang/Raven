@@ -10651,6 +10651,7 @@ shader GlobalDistanceField
     local !light : f32
     local !step : i32
     local !step#limit : i32
+    local !position : vec<f32,3>
     local !distance : f32
     %0 = load $toLight : vec<f32,3>
     %1 = call SafeNormalize(%0) : vec<f32,3>
@@ -10686,43 +10687,95 @@ shader GlobalDistanceField
         %19 = convert.splat %18 : vec<f32,3>
         %20 = multiply %17, %19 : vec<f32,3>
         %21 = add %16, %20 : vec<f32,3>
-        %22 = call SampleField(%21) : f32
-        store !distance, %22
-        %23 = load !distance : f32
-        %24 = load $threshold : f32
-        %25 = lessThan %23, %24 : bool
-        if %25
-          %26 = const 0f : f32
-          store !light, %26
+        store !position, %21
+        %22 = load !position : vec<f32,3>
+        %23 = call SampleField(%22) : f32
+        store !distance, %23
+        %24 = load !distance : f32
+        %25 = load $threshold : f32
+        %26 = lessThan %24, %25 : bool
+        if %26
+          %27 = const 0f : f32
+          store !light, %27
           break
         end
-        %27 = load !light : f32
-        %28 = load $softness : f32
-        %29 = load !distance : f32
-        %30 = multiply %28, %29 : f32
-        %31 = load !travelled : f32
-        %32 = divide %30, %31 : f32
-        %33 = intrinsic.min %27, %32 : f32
-        store !light, %33
-        %34 = load !travelled : f32
-        %35 = load !distance : f32
-        %36 = load $stepScale : f32
-        %37 = multiply %35, %36 : f32
-        %38 = const 0.0001f : f32
-        %39 = intrinsic.max %37, %38 : f32
-        %40 = add %34, %39 : f32
-        store !travelled, %40
+        %28 = load !light : f32
+        %29 = const 1f : f32
+        %30 = load $softness : f32
+        %31 = load !distance : f32
+        %32 = multiply %30, %31 : f32
+        %33 = load !travelled : f32
+        %34 = divide %32, %33 : f32
+        %35 = load !position : vec<f32,3>
+        %36 = load !distance : f32
+        %37 = call Measured(%35, %36) : f32
+        %38 = intrinsic.lerp %29, %34, %37 : f32
+        %39 = intrinsic.min %28, %38 : f32
+        store !light, %39
+        %40 = load !travelled : f32
+        %41 = load !distance : f32
+        %42 = load $stepScale : f32
+        %43 = multiply %41, %42 : f32
+        %44 = const 0.0001f : f32
+        %45 = intrinsic.max %43, %44 : f32
+        %46 = add %40, %45 : f32
+        store !travelled, %46
       step
-        %41 = load !step : i32
-        %42 = const 1 : i32
-        %43 = add %41, %42 : i32
-        store !step, %43
+        %47 = load !step : i32
+        %48 = const 1 : i32
+        %49 = add %47, %48 : i32
+        store !step, %49
     end
-    %44 = load !light : f32
-    %45 = const 0f : f32
-    %46 = const 1f : f32
-    %47 = intrinsic.clamp %44, %45, %46 : f32
-    return %47
+    %50 = load !light : f32
+    %51 = const 0f : f32
+    %52 = const 1f : f32
+    %53 = intrinsic.clamp %50, %51, %52 : f32
+    return %53
+  end
+
+  func Measured($world : vec<f32,3>, $distance : f32) : f32
+    local !level : i32
+    local !level#limit : i32
+    local !limit : f32
+    %0 = const 0 : i32
+    store !level, %0
+    %1 = const 4 : i32
+    %2 = const 1 : i32
+    %3 = subtract %1, %2 : i32
+    store !level#limit, %3
+    loop
+      cond
+        %4 = load !level : i32
+        %5 = load !level#limit : i32
+        %6 = lessThanOrEqual %4, %5 : bool
+      test %6 before-body
+      body
+        %7 = load !level : i32
+        %8 = load @distanceFieldVolumes[%7] : DistanceFieldVolume
+        %9 = load $world : vec<f32,3>
+        %10 = call Contains(%8, %9) : bool
+        if %10
+          %11 = load !level : i32
+          %12 = load @distanceFieldVolumes[%11].3 : f32
+          store !limit, %12
+          %13 = const 1f : f32
+          %14 = const 0.9f : f32
+          %15 = load !limit : f32
+          %16 = multiply %14, %15 : f32
+          %17 = load !limit : f32
+          %18 = load $distance : f32
+          %19 = intrinsic.smoothStep %16, %17, %18 : f32
+          %20 = subtract %13, %19 : f32
+          return %20
+        end
+      step
+        %21 = load !level : i32
+        %22 = const 1 : i32
+        %23 = add %21, %22 : i32
+        store !level, %23
+    end
+    %24 = const 0f : f32
+    return %24
   end
 
   func OcclusionField($position : vec<f32,3>, $normal : vec<f32,3>, $radius : f32, $samples : i32, $strength : f32) : f32

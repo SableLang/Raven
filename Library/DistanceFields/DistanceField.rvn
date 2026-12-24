@@ -279,6 +279,10 @@ shader GlobalDistanceField : IDistanceFieldSource {
     /// shadow map's depth bias has: without it every lit surface shadows itself.
     ///
     /// `softness` is the reciprocal of the light's angular radius. Larger is sharper.
+    ///
+    /// Only a measured distance is a clearance. A sample at its level's limit says "nothing within
+    /// this", and so does any answer from outside the clipmap: a ratio of one of those falls with the
+    /// length of the ray and would shade an empty world.
     func ShadowField(
         origin: float3,
         toLight: float3,
@@ -298,7 +302,8 @@ shader GlobalDistanceField : IDistanceFieldSource {
                 break
             }
 
-            val distance = SampleField(origin + ray * travelled)
+            val position = origin + ray * travelled
+            val distance = SampleField(position)
 
             // Nothing further along can make a fully blocked ray less blocked.
             if (distance < threshold) {
@@ -306,11 +311,24 @@ shader GlobalDistanceField : IDistanceFieldSource {
                 break
             }
 
-            light = min(light, softness * distance / travelled)
+            light = min(light, lerp(1f, softness * distance / travelled, Measured(position, distance)))
             travelled += max(distance * stepScale, DistanceField.MinStep)
         }
 
         return clamp(light, 0f, 1f)
+    }
+
+    /// How much an answer of `SampleField` is a distance to something: one, down to zero at the limit
+    /// of the level it is from. It falls over the last tenth, so that a penumbra has no edge there.
+    func Measured(world: float3, distance: float): float {
+        for (level in 0 .. LevelCount - 1) {
+            if (DistanceField.Contains(distanceFieldVolumes[level], world)) {
+                val limit = distanceFieldVolumes[level].maxDistance
+                return 1f - smoothstep(0.9f * limit, limit, distance)
+            }
+        }
+
+        return 0f
     }
 
     /// How enclosed a point is, from a few samples up its own normal, across the whole clipmap.

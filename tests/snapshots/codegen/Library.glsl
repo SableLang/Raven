@@ -671,6 +671,7 @@ float Sample(DistanceFieldVolume volume, texture3D field, sampler s, vec3 world)
 float SampleField(vec3 world);
 DistanceFieldHit TraceField(vec3 origin, vec3 direction, float maxDistance1, int maxSteps1, float threshold, float stepScale1);
 float ShadowField(vec3 origin, vec3 toLight, float lightDistance, float softness, float bias, int maxSteps1, float threshold, float stepScale1);
+float Measured(vec3 world, float distance_);
 vec3 Direction(int index, int count);
 void Main(uvec3 group, uvec3 thread);
 void Store(ivec3 texel, vec3 l00, vec3 l1m1, vec3 l10, vec3 l11, float validity, float sun);
@@ -925,6 +926,7 @@ float ShadowField(vec3 origin, vec3 toLight, float lightDistance, float softness
     float light;
     int step_;
     int step_limit;
+    vec3 position;
     float distance_;
 
     vec3 _0 = toLight;
@@ -943,9 +945,9 @@ float ShadowField(vec3 origin, vec3 toLight, float lightDistance, float softness
         if (_loop2_first) {
             _loop2_first = false;
         } else {
-            int _41 = step_;
-            int _43 = (_41 + 1);
-            step_ = _43;
+            int _47 = step_;
+            int _49 = (_47 + 1);
+            step_ = _49;
         }
         int _10 = step_;
         int _11 = step_limit;
@@ -965,34 +967,83 @@ float ShadowField(vec3 origin, vec3 toLight, float lightDistance, float softness
         vec3 _19 = vec3(_18);
         vec3 _20 = (_17 * _19);
         vec3 _21 = (_16 + _20);
-        float _22 = SampleField(_21);
-        distance_ = _22;
-        float _23 = distance_;
-        float _24 = threshold;
-        bool _25 = (_23 < _24);
-        if (_25) {
+        position = _21;
+        vec3 _22 = position;
+        float _23 = SampleField(_22);
+        distance_ = _23;
+        float _24 = distance_;
+        float _25 = threshold;
+        bool _26 = (_24 < _25);
+        if (_26) {
             light = 0.0;
             break;
         }
-        float _27 = light;
-        float _28 = softness;
-        float _29 = distance_;
-        float _30 = (_28 * _29);
-        float _31 = travelled;
-        float _32 = (_30 / _31);
-        float _33 = min(_27, _32);
-        light = _33;
-        float _34 = travelled;
-        float _35 = distance_;
-        float _36 = stepScale1;
-        float _37 = (_35 * _36);
-        float _39 = max(_37, 0.0001);
-        float _40 = (_34 + _39);
-        travelled = _40;
+        float _28 = light;
+        float _30 = softness;
+        float _31 = distance_;
+        float _32 = (_30 * _31);
+        float _33 = travelled;
+        float _34 = (_32 / _33);
+        vec3 _35 = position;
+        float _36 = distance_;
+        float _37 = Measured(_35, _36);
+        float _38 = mix(1.0, _34, _37);
+        float _39 = min(_28, _38);
+        light = _39;
+        float _40 = travelled;
+        float _41 = distance_;
+        float _42 = stepScale1;
+        float _43 = (_41 * _42);
+        float _45 = max(_43, 0.0001);
+        float _46 = (_40 + _45);
+        travelled = _46;
     }
-    float _44 = light;
-    float _47 = clamp(_44, 0.0, 1.0);
-    return _47;
+    float _50 = light;
+    float _53 = clamp(_50, 0.0, 1.0);
+    return _53;
+}
+
+float Measured(vec3 world, float distance_) {
+    int level;
+    int level_limit;
+    float limit;
+
+    level = 0;
+    int _3 = (4 - 1);
+    level_limit = _3;
+    bool _loop3_first = true;
+    while (true) {
+        if (_loop3_first) {
+            _loop3_first = false;
+        } else {
+            int _21 = level;
+            int _23 = (_21 + 1);
+            level = _23;
+        }
+        int _4 = level;
+        int _5 = level_limit;
+        bool _6 = (_4 <= _5);
+        if (!(_6)) {
+            break;
+        }
+        int _7 = level;
+        DistanceFieldVolume _8 = distanceFieldVolumes[_7];
+        vec3 _9 = world;
+        bool _10 = Contains(_8, _9);
+        if (_10) {
+            int _11 = level;
+            float _12 = distanceFieldVolumes[_11].maxDistance;
+            limit = _12;
+            float _15 = limit;
+            float _16 = (0.9 * _15);
+            float _17 = limit;
+            float _18 = distance_;
+            float _19 = smoothstep(_16, _17, _18);
+            float _20 = (1.0 - _19);
+            return _20;
+        }
+    }
+    return 0.0;
 }
 
 vec3 Direction(int index, int count) {
@@ -1115,10 +1166,10 @@ void Main(uvec3 group, uvec3 thread) {
     int _70 = rayCount;
     int _72 = (_70 - 1);
     index_limit = _72;
-    bool _loop3_first = true;
+    bool _loop4_first = true;
     while (true) {
-        if (_loop3_first) {
-            _loop3_first = false;
+        if (_loop4_first) {
+            _loop4_first = false;
         } else {
             int _126 = index;
             int _128 = (_126 + 1);
@@ -38713,6 +38764,7 @@ vec2 UvToNdc(vec2 uv);
 vec3 UvDepthToWorld(mat4 inverseViewProjection1, vec2 uv, float deviceDepth);
 float SampleField(vec3 world);
 float ShadowField(vec3 origin, vec3 toLight, float lightDistance, float softness, float bias, int maxSteps, float threshold, float stepScale1);
+float Measured(vec3 world, float distance_);
 float OcclusionField(vec3 position, vec3 normal, float radius, int samples, float strength);
 vec4 Fragment();
 
@@ -38916,6 +38968,7 @@ float ShadowField(vec3 origin, vec3 toLight, float lightDistance, float softness
     float light;
     int step_;
     int step_limit;
+    vec3 position;
     float distance_;
 
     vec3 _0 = toLight;
@@ -38934,9 +38987,9 @@ float ShadowField(vec3 origin, vec3 toLight, float lightDistance, float softness
         if (_loop1_first) {
             _loop1_first = false;
         } else {
-            int _41 = step_;
-            int _43 = (_41 + 1);
-            step_ = _43;
+            int _47 = step_;
+            int _49 = (_47 + 1);
+            step_ = _49;
         }
         int _10 = step_;
         int _11 = step_limit;
@@ -38956,34 +39009,83 @@ float ShadowField(vec3 origin, vec3 toLight, float lightDistance, float softness
         vec3 _19 = vec3(_18);
         vec3 _20 = (_17 * _19);
         vec3 _21 = (_16 + _20);
-        float _22 = SampleField(_21);
-        distance_ = _22;
-        float _23 = distance_;
-        float _24 = threshold;
-        bool _25 = (_23 < _24);
-        if (_25) {
+        position = _21;
+        vec3 _22 = position;
+        float _23 = SampleField(_22);
+        distance_ = _23;
+        float _24 = distance_;
+        float _25 = threshold;
+        bool _26 = (_24 < _25);
+        if (_26) {
             light = 0.0;
             break;
         }
-        float _27 = light;
-        float _28 = softness;
-        float _29 = distance_;
-        float _30 = (_28 * _29);
-        float _31 = travelled;
-        float _32 = (_30 / _31);
-        float _33 = min(_27, _32);
-        light = _33;
-        float _34 = travelled;
-        float _35 = distance_;
-        float _36 = stepScale1;
-        float _37 = (_35 * _36);
-        float _39 = max(_37, 0.0001);
-        float _40 = (_34 + _39);
-        travelled = _40;
+        float _28 = light;
+        float _30 = softness;
+        float _31 = distance_;
+        float _32 = (_30 * _31);
+        float _33 = travelled;
+        float _34 = (_32 / _33);
+        vec3 _35 = position;
+        float _36 = distance_;
+        float _37 = Measured(_35, _36);
+        float _38 = mix(1.0, _34, _37);
+        float _39 = min(_28, _38);
+        light = _39;
+        float _40 = travelled;
+        float _41 = distance_;
+        float _42 = stepScale1;
+        float _43 = (_41 * _42);
+        float _45 = max(_43, 0.0001);
+        float _46 = (_40 + _45);
+        travelled = _46;
     }
-    float _44 = light;
-    float _47 = clamp(_44, 0.0, 1.0);
-    return _47;
+    float _50 = light;
+    float _53 = clamp(_50, 0.0, 1.0);
+    return _53;
+}
+
+float Measured(vec3 world, float distance_) {
+    int level;
+    int level_limit;
+    float limit;
+
+    level = 0;
+    int _3 = (4 - 1);
+    level_limit = _3;
+    bool _loop2_first = true;
+    while (true) {
+        if (_loop2_first) {
+            _loop2_first = false;
+        } else {
+            int _21 = level;
+            int _23 = (_21 + 1);
+            level = _23;
+        }
+        int _4 = level;
+        int _5 = level_limit;
+        bool _6 = (_4 <= _5);
+        if (!(_6)) {
+            break;
+        }
+        int _7 = level;
+        DistanceFieldVolume _8 = distanceFieldVolumes[_7];
+        vec3 _9 = world;
+        bool _10 = Contains(_8, _9);
+        if (_10) {
+            int _11 = level;
+            float _12 = distanceFieldVolumes[_11].maxDistance;
+            limit = _12;
+            float _15 = limit;
+            float _16 = (0.9 * _15);
+            float _17 = limit;
+            float _18 = distance_;
+            float _19 = smoothstep(_16, _17, _18);
+            float _20 = (1.0 - _19);
+            return _20;
+        }
+    }
+    return 0.0;
 }
 
 float OcclusionField(vec3 position, vec3 normal, float radius, int samples, float strength) {
@@ -39013,10 +39115,10 @@ float OcclusionField(vec3 position, vec3 normal, float radius, int samples, floa
     level = 0;
     int _12 = (4 - 1);
     level_limit = _12;
-    bool _loop2_first = true;
+    bool _loop3_first = true;
     while (true) {
-        if (_loop2_first) {
-            _loop2_first = false;
+        if (_loop3_first) {
+            _loop3_first = false;
         } else {
             int _29 = level;
             int _31 = (_29 + 1);
@@ -39058,10 +39160,10 @@ float OcclusionField(vec3 position, vec3 normal, float radius, int samples, floa
     i = 1;
     int _39 = samples;
     i_limit = _39;
-    bool _loop3_first = true;
+    bool _loop4_first = true;
     while (true) {
-        if (_loop3_first) {
-            _loop3_first = false;
+        if (_loop4_first) {
+            _loop4_first = false;
         } else {
             int _87 = i;
             int _89 = (_87 + 1);
