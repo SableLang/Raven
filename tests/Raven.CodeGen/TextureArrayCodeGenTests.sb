@@ -1,0 +1,116 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module TextureArrayCodeGenTests
+
+// #67: `Texture2DArray`, `TextureCubeArray` and `DepthTexture2DArray`, whose
+// layer is the coordinate's last lane, in GLSL and in SPIR-V. In GLSL ES they
+// are in tests/Raven.Transpile/EsslRuleTests.sb.
+
+import CodeGenTestSupport
+import Raven.Binding
+import Raven.IR
+import Raven.Lowering
+import Raven.Parsing
+import Raven.Reflection
+import ReferenceTools
+import Sable.Syntax
+import SemanticTestSupport
+import SpirvTestSupport
+import Sable.Testing
+import Sable.Text
+
+let members = """
+        [PerView] var layers: Texture2DArray
+        [PerView] var probes: TextureCubeArray
+        [PerView] var shadows: DepthTexture2DArray
+        [PerView] var linear: Sampler
+        [PerView] var compare: ComparisonSampler
+
+    """
+
+let fragment = "package A\n\nshader S {\n\(members)\n    [FragmentShader]\n    func Fragment(uv: float2): float4 {\n        val at = float3(uv, 2f)\n        val to = float4(uv, 1f, 3f)\n        var sum = layers.Sample(linear, at) + layers.SampleLevel(linear, at, 1f) + layers.SampleGrad(linear, at, uv, uv)\n        sum = sum + layers.Load(int4(1, 2, 3, 0))\n        sum = sum + probes.Sample(linear, to) + probes.SampleLevel(linear, to, 1f) + probes.SampleGrad(linear, to, float3(uv, 0f), float3(uv, 0f))\n        val size = layers.GetDimensions(0) + probes.GetDimensions(0) + shadows.GetDimensions(0)\n        return sum * shadows.SampleCompare(compare, at, 0.5f) * shadows.SampleCompareLevelZero(compare, at, 0.5f) * float(size.z)\n    }\n}\n"
+
+let compute = "package A\n\nshader S {\n\(members)\n    var out: RWBuffer<float4>\n\n    [ComputeShader(1)]\n    func Main() {\n        out[0] = layers.SampleLevel(linear, float3(0.5f), 0f) * shadows.SampleCompareLevelZero(compare, float3(0.5f), 0.5f)\n        out[1] = layers.Load(int4(1, 2, 3, 0)) + probes.SampleLevel(linear, float4(1f), 0f)\n    }\n}\n"
+
+@test
+fn glslPairsEachWithItsArrayedSampler() async {
+    let unit = single(generateClean(fragment))
+    for expected in [
+        "uniform texture2DArray layers;", "uniform textureCubeArray probes;", "uniform texture2DArray shadows;",
+        "texture(sampler2DArray(layers, linear), ", "textureLod(sampler2DArray(layers, linear), ", "textureGrad(sampler2DArray(layers, linear), ",
+        "texture(samplerCubeArray(probes, linear), ", "textureLod(samplerCubeArray(probes, linear), ", "textureGrad(samplerCubeArray(probes, linear), ",
+        "texture(sampler2DArrayShadow(shadows, compare), vec4(", "textureGrad(sampler2DArrayShadow(shadows, compare), vec4(", "ivec3 ",
+    ] {
+        expectContains(expected, unit.code)
+    }
+
+    // The layer goes with the texel, the level after it.
+    expect(unit.code.contains(".xyz, ") && unit.code.contains(".w)"), unit.code)
+}
+
+/// The reference compiler takes both stages' GLSL.
+@test(arguments: [true, false])
+fn theGeneratedGlslCompiles(_ isFragment: Bool) async throws {
+    try skip(if: glslCompiler() == none, oracleMissing)
+    let unit = single(generateClean(isFragment ? fragment : compute))
+    _ = await glslToSpirv(unit.code, unit.stage)
+}
+
+/// `Arrayed` is 1 of each image, and a cube array has its capability.
+@test(arguments: [true, false])
+fn spirvDeclaresArrayedImages(_ isFragment: Bool) async {
+    let unit = single(generateClean(isFragment ? fragment : compute, "spirv"))
+    await validate(unit)
+    expectContains("OpCapability SampledCubeArray", unit.code)
+    let images = lines(unit.code).filter({ $0.contains("OpTypeImage") })
+    assertEqual(images.count, 3)
+    for (shape, depth) in [("Dim2D", "0"), ("Cube", "0"), ("Dim2D", "1")] {
+        expect(images.contains(where: { $0.contains(" \(shape) \(depth) 1 0 1 ") }), images.joined(separator: "\n"))
+    }
+}
+
+/// One without a cube array does not ask for what a device may lack.
+@test
+fn anArrayOf2DTexturesNeedsNoCapability() {
+    let source = "package A\n\nshader S {\n    var t: Texture2DArray\n    var s: Sampler\n\n    [FragmentShader]\n    func Fragment(): float4 => t.Sample(s, float3(0.5f))\n}\n"
+    expectDoesNotContain("SampledCubeArray", single(generateClean(source, "spirv")).code)
+    let compilation = Compilation.create("Test", [.parse(source, path: "Test.rvn")])
+    assertEqual(IrCapabilities.of(Lowerer.lower(compilation, DiagnosticBag())), [])
+}
+
+/// The reflection says the dimension of every view, which a bind group layout
+/// is made from, and that a cube array is needed.
+@test
+fn theReflectionSaysTheViewsDimension() {
+    let source = "package A\n\nshader S {\n\(members)    var flat: Texture2D\n    var ids: Texture2D<uint4>\n    var volume: Texture3D\n    var cube: TextureCube\n    var many: Texture2DArray[2]\n    [Format(\"rgba16f\")] var image: RWTexture3D<float4>\n    var tint: float4\n\n    [FragmentShader]\n    func Fragment(): float4 => tint\n}\n"
+    let compilation = Compilation.create("Test", [.parse(source, path: "Test.rvn")])
+    require(compilation.getDiagnostics().isEmpty, "\(compilation.getDiagnostics())")
+    let shader = Lowerer.lower(compilation, DiagnosticBag()).shaders[0]
+    let reflection = ReflectionBuilder.describe(shader)
+    var found: [String: IrTextureDimension?] = [:]
+    for set in reflection.sets {
+        for binding in set.bindings {
+            found[binding.name] = binding.dimension
+        }
+    }
+
+    let wanted: (String, IrTextureDimension?)[] = [
+        ("layers", .Texture2DArray), ("probes", .CubeArray), ("shadows", .Texture2DArray), ("flat", .Texture2D), ("ids", .Texture2D), ("volume", .Texture3D),
+        ("cube", .Cube), ("many", .Texture2DArray), ("image", .Texture3D), ("linear", none), ("SPerMaterialUniforms", none),
+    ]
+    for (name, dimension) in wanted {
+        require(found[name] != none, "\(name) is not in the reflection")
+        expect(found[name]! == dimension, "\(name) is \(found[name]!.map({ "\($0)" }) ?? "none")")
+    }
+
+    expect(reflection.requiredCapabilities.contains("TextureCubeArray"))
+}
+
+/// What there is none of is refused, not taken for something else.
+@test(arguments: ["probes.Load(int4(0, 0, 0, 0))", "shadows.Sample(linear, float3(0f))", "layers.Sample(linear, float2(0f))", "layers.SampleCompare(compare, float3(0f), 0f)"])
+fn aFormThereIsNoneOfIsRefused(_ call: String) {
+    let source = "package A\n\nshader S {\n\(members)\n    [FragmentShader]\n    func Fragment(): float4 {\n        val x = \(call)\n        return float4(1f)\n    }\n}\n"
+    let compilation = Compilation.create("Test", [.parse(source, path: "Test.rvn")])
+    expect(compilation.getDiagnostics().contains(where: { $0.isError }), call)
+}

@@ -707,3 +707,64 @@ fn aBroadcastDefaultFillsEveryLane() {
 
     assertEqual(member(members, "grey").defaultValue, "0.5, 0.5, 0.5")
 }
+
+let composed = """
+    package A
+
+    protocol Tint {
+        func Of(at: float2): float4
+    }
+
+    protocol Scale {
+        func By(): float
+    }
+
+    shader Doubled : Scale {
+        [Permutation] val Taps: int = 3
+
+        func By(): float => float(Taps)
+    }
+
+    shader Tinted : Tint {
+        [Permutation] val Taps: int = 2
+        [Permutation] val Strong: bool = false
+        [Permutation] val Unread: uint = 7u
+
+        compose val scale: Scale
+
+        func Of(at: float2): float4 {
+            return float4(at, Strong ? 1.0f : 0.5f, float(Taps)) * scale.By()
+        }
+    }
+
+    shader S {
+        [Permutation] val Own: bool = true
+
+        compose val tint: Tint
+
+        [FragmentShader]
+        func Fragment(uv: float2): float4 {
+            return tint.Of(uv)
+        }
+    }
+
+    """
+
+/// #68: a key read through a compose slot, however deep, is declared in the
+/// reflection, with the shader that declares it; the shader's own list stays
+/// its own.
+@test(arguments: ["Taps=8,Strong=true", "Tinted.Taps=8,Doubled.Taps=4", ""])
+fn aPermutationReadThroughASlotIsDeclared(_ defines: String) {
+    let compose = ComposeBindings.create([("tint", "Tinted"), ("scale", "Doubled")])
+    let reflection = describe(composed, .parse(defines.split(separator: ',')), compose: compose)
+
+    assertEqual(reflection.permutations.map({ $0.name }), ["Own"])
+    assertEqual(
+        reflection.composedPermutations.map({ "\($0.shader).\($0.name): \($0.type.scalar) = \($0.defaultValue)" }).sorted(),
+        ["Doubled.Taps: Int = 3", "Tinted.Strong: Bool = false", "Tinted.Taps: Int = 2", "Tinted.Unread: UInt = 7"]
+    )
+    expect(!reflection.usedPermutationKeys.isEmpty)
+    for key in reflection.usedPermutationKeys {
+        expect(reflection.composedPermutations.contains(where: { $0.isNamed(key) }), "\(key) is used and not declared")
+    }
+}

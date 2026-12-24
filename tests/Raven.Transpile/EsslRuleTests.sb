@@ -98,3 +98,55 @@ fn aFetchHasNoSampler() async throws {
     expect(pairs(both.fragment).contains("t_s = t + s"), both.fragment)
     expect(!both.fragment.contains("DummySampler"), both.fragment)
 }
+
+/// #66: ES 3.00 has no `findLSB`, `findMSB` or `bitCount`, so it is given
+/// their work spelled out; 3.10 has them.
+@test
+fn theBitIntrinsicsAreSpelledOutBefore310() async throws {
+    try requireSpirvCross()
+    let source = shader("    var bits: uint\n    var some: int3", write: "", read: "float4(float(firstbitlow(bits)), float(firstbithigh(some).x), float(countbits(some).y), 1f)")
+    let made = await stages(source)
+    let later = EsslBackend(.Essl310).generate(Lowerer.lower(.create("Test", [.parse(source, path: "Test.rvn")]), DiagnosticBag()), DiagnosticBag())
+    let fragment = later.filter({ $0.stage == .Fragment })[0]
+    for name in ["findLSB(", "findMSB(", "bitCount("] {
+        expect(!made.fragment.contains(name), made.fragment)
+        expect(fragment.code.contains(name), fragment.code)
+    }
+
+    if validator() != none {
+        let verdict = await validate(fragment.code, .Fragment)
+        expect(verdict.accepted, "\(verdict.log)\n\(fragment.code)")
+    }
+}
+
+/// #67: a texture of several 2D layers is in ES 3.00, its comparison and its
+/// fetch too.
+@test
+fn anArrayOf2DTexturesIsInEs300() async throws {
+    try requireSpirvCross()
+    let made = await stages(shader("    var t: Texture2DArray\n    var s: Sampler\n    var d: DepthTexture2DArray\n    var c: ComparisonSampler", write: "", read: "t.Sample(s, float3(at, 1f)) * d.SampleCompare(c, float3(at, 1f), 0.5f) * d.SampleCompareLevelZero(c, float3(at, 1f), 0.5f) + t.Load(int4(0, 0, 1, 0))"))
+    expect(made.fragment.contains("sampler2DArray ") && made.fragment.contains("sampler2DArrayShadow "), made.fragment)
+}
+
+/// #67: a cube array is in ES only from 3.20, and refused before.
+@test
+fn aCubeArrayIsRefusedBefore320() async throws {
+    let source = shader("    var t: TextureCubeArray\n    var s: Sampler", write: "", read: "t.Sample(s, float4(at, 1f, 2f))")
+    let irModule = Lowerer.lower(.create("Test", [.parse(source, path: "Test.rvn")]), DiagnosticBag())
+    for dialect in [GlslDialect.Essl300, .Essl310] {
+        let bag = DiagnosticBag()
+        expect(EsslBackend(dialect).generate(irModule, bag).isEmpty)
+        expect(bag.toArray().contains(where: { $0.code == "RVN4001" && $0.message.contains("TextureCubeArray") }), "\(bag.toArray())")
+    }
+
+    try requireSpirvCross()
+    let bag = DiagnosticBag()
+    let units = EsslBackend(.Essl320).generate(irModule, bag)
+    require(units.count == 2, "\(bag.toArray())")
+    for unit in units {
+        if validator() != none {
+            let verdict = await validate(unit.code, unit.stage)
+            expect(verdict.accepted, "\(verdict.log)\n\(unit.code)")
+        }
+    }
+}

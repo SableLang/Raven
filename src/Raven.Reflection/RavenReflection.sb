@@ -297,7 +297,11 @@ public struct BindingInfo {
     /// one block, bound once, so where its bytes are is the block's).
     public var isDynamicOffset: Bool = false
 
-    public init(_ binding: Int, _ name: String, _ type: DescriptorType, _ count: Int, _ stages: ShaderStages, _ members: MemberInfo[:], size: Int = 0, isWritable: Bool = false, isDynamicOffset: Bool = false) {
+    /// The dimension of the view a texture or a storage image is bound as,
+    /// which a bind group layout states; none for anything else.
+    public var dimension: IrTextureDimension? = none
+
+    public init(_ binding: Int, _ name: String, _ type: DescriptorType, _ count: Int, _ stages: ShaderStages, _ members: MemberInfo[:], size: Int = 0, isWritable: Bool = false, isDynamicOffset: Bool = false, dimension: IrTextureDimension? = none) {
         self.binding = binding
         self.name = name
         self.type = type
@@ -307,6 +311,7 @@ public struct BindingInfo {
         self.size = size
         self.isWritable = isWritable
         self.isDynamicOffset = isDynamicOffset
+        self.dimension = dimension
     }
 }
 
@@ -459,6 +464,43 @@ public struct PermutationInfo {
     }
 }
 
+/// One `[Permutation]` key of a shader whose code came through a `compose`
+/// slot. A list of its own, as `permutations` is what the shader itself
+/// declares; two shaders in two slots may each declare the same name, so the
+/// shader is said. In `usedPermutationKeys` it is `name`, or `shader.name` when
+/// a value was supplied for that shader alone.
+///
+/// ```sable
+/// let key = ComposedPermutationInfo("Tinted", "Taps", ShaderDataType(.Int), "2")
+/// assert(key.isNamed("Taps") && key.isNamed("Tinted.Taps") && !key.isNamed("Screen.Taps"))
+/// ```
+@derive(Equatable, Hashable, Debug)
+public struct ComposedPermutationInfo {
+    /// The shader that declares it.
+    public let shader: String
+
+    /// The declared name.
+    public let name: String
+
+    /// Its shape: `bool`, `int` or `uint`.
+    public let type: ShaderDataType
+
+    /// The declared default, as `PermutationInfo` has it.
+    public let defaultValue: String
+
+    public init(_ shader: String, _ name: String, _ type: ShaderDataType, _ defaultValue: String) {
+        self.shader = shader
+        self.name = name
+        self.type = type
+        self.defaultValue = defaultValue
+    }
+
+    /// Whether a used key is this one.
+    public fn isNamed(_ key: String) -> Bool {
+        return key == name || key == "\(shader).\(name)"
+    }
+}
+
 /// One `val` type parameter the shader declares (`shader Blur<val TapCount:
 /// int>`). It has no default: a host must supply one (RVN2082).
 ///
@@ -552,6 +594,10 @@ public struct RavenReflection {
 
     /// The `[Permutation]` keys the shader declares, with their defaults.
     public var permutations: PermutationInfo[] = []
+
+    /// The `[Permutation]` keys of the shaders in its `compose` slots, however
+    /// deep, with their defaults: other shaders in the slots, other keys.
+    public var composedPermutations: ComposedPermutationInfo[] = []
 
     /// The `val` type parameters the shader declares.
     public var valueParameters: ValueParameterInfo[] = []

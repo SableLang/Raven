@@ -101,3 +101,18 @@ fn aDamagedLibraryIsRefused() {
         expect((error?.message ?? "").hasPrefix("Compiled library is damaged: "), error?.message ?? "")
     }
 }
+
+/// #66, #67: a texture of layers and a bit intrinsic are themselves through a
+/// library, not the first of their kind.
+@test
+fn aLayeredTextureAndABitIntrinsicGoThroughALibrary() {
+    let library = "package Lib\n\nstruct H {\n    static func Layer(t: Texture2DArray, s: Sampler): float4 => t.SampleLevel(s, float3(0.5f), 0f)\n\n    static func Probe(t: TextureCubeArray, s: Sampler): float4 => t.SampleLevel(s, float4(0.5f), 0f)\n\n    static func Lit(t: DepthTexture2DArray, s: ComparisonSampler): float => t.SampleCompareLevelZero(s, float3(0.5f), 0.5f)\n\n    static func Bits(x: uint): int => firstbitlow(x) + firstbithigh(x) + countbits(x)\n}\n"
+    let source = consumer("bf[0] = H.Layer(a, s).x + H.Probe(b, s).x + H.Lit(d, c)\nbi[0] = H.Bits(6u)", members: "    var a: Texture2DArray\n    var b: TextureCubeArray\n    var d: DepthTexture2DArray\n    var s: Sampler\n    var c: ComparisonSampler")
+    let linked = consume(source, [buildLibrary("Lib", library)])
+    let together = lowerTogether([("Lib.rvn", library), ("Consumer.rvn", source)])
+    for (name, expected) in [("Layer", "texture2darray"), ("Probe", "texturecubearray"), ("Lit", "depthtexture2darray"), ("Bits", "intrinsic.firstBitLow")] {
+        let printed = printFunction(linked.irModule, name)
+        expectContains(expected, printed)
+        assertEqualCs(printFunction(together, name), printed)
+    }
+}

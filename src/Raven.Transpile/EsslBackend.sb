@@ -5,6 +5,7 @@ module Raven.Transpile
 
 import Raven.Binding
 import Raven.CodeGen
+import Raven.CodeGen.Spirv
 import Raven.CodeGen.Targets
 import Raven.Diagnostics
 import Raven.IR
@@ -63,12 +64,9 @@ public final class EsslBackend: TargetBackend {
     public fn generate(_ irModule: IrModule, _ diagnostics: DiagnosticBag) -> GeneratedSource[] {
         // The canonical module first: what the SPIR-V backend refuses is
         // refused in its own words, and if it made nothing the diagnostics
-        // say why. Through the table, as C# went through the factory.
-        guard let spirv = TargetBackends.create("spirv") else {
-            fatalError("The spirv backend is not registered, so essl has no input.")
-        }
-
-        let modules = spirv.generate(irModule, diagnostics)
+        // say why. Its own, not the table's, as ESSL has `findLSB`, `findMSB`
+        // and `bitCount` only from 3.10: before, they are spelled out.
+        let modules = SpirvBackend(SpirvOptions(expandsBitIntrinsics: dialect.version < 310)).generate(irModule, diagnostics)
 
         // Keyed by the name the SPIR-V backend writes, `<shader>.<stage
         // suffix>`: a unit carries a name and a stage, not its shader, and a
@@ -139,7 +137,7 @@ public final class EsslBackend: TargetBackend {
     // or a `layout(std430) buffer`, under `#version 300 es`, which fails at
     // glCompileShader on a device rather than at build time. The version each
     // thing arrived in: compute, storage buffers and storage images are 3.1;
-    // geometry and tessellation 3.2; a ray query, a double or a 64-bit
+    // geometry, tessellation and cube arrays 3.2; a ray query, a double or a 64-bit
     // integer are in no GLSL ES, so refused at every dialect. A unit whose
     // shader is not found is not refused beyond its stage: the worst case is
     // a file the ES front end rejects, not a shader dropped from a build.
@@ -163,7 +161,7 @@ public final class EsslBackend: TargetBackend {
             var needed: U32 = 0
             if capability == IrCapability.compute || capability == IrCapability.storageImage {
                 needed = 310
-            } else if capability == IrCapability.geometry {
+            } else if capability == IrCapability.geometry || capability == IrCapability.textureCubeArray {
                 needed = 320
             } else if capability == IrCapability.rayQuery || capability == IrCapability.float64 || capability == IrCapability.int64 || capability == IrCapability.int64Atomics {
                 needed = .max

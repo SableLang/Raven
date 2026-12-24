@@ -403,10 +403,17 @@ Deliberate, and each tested:
   and `EsslRuleTests`, and a few beside those of the part they are about, each with its issue's
   number.
 - So some snapshots are no longer C#'s but this compiler's: the library's GLSL (`Library.glsl` and
-  its hashes: names, and `%` of an `int`), its essl (the header's pairs), every `.rvnlib` (format 5:
-  64-bit and vector values, an enum's values) and the reflection and effects (the keys that
-  attributes read). The trees, the IR and the SPIR-V are still C#'s, byte for byte.
+  its hashes: names, and `%` of an `int`), its essl (the header's pairs), every `.rvnlib` (format 6:
+  64-bit and vector values, an enum's values, and what is below) and the reflection and effects
+  (format 2: the keys that attributes read, `Dimension`, `ComposedPermutations`). The trees, the IR
+  and the SPIR-V are still C#'s, byte for byte.
   `make-snapshots.sh` would write C#'s over them.
+- **What C# has not.** `Texture2DArray`, `TextureCubeArray` and `DepthTexture2DArray` (#67), so
+  `IrType.DepthTexture` has a dimension; `firstbitlow`, `firstbithigh` and `countbits` (#66); a
+  binding's `Dimension` and the keys of the shaders in the `compose` slots, `ComposedPermutations`
+  (#68), in the reflection.
+- `EsslBackend` makes its SPIR-V with a `SpirvBackend` of its own, not the table's: ESSL 3.00 has no
+  `findLSB`, `findMSB` or `bitCount`, so there `SpirvOptions.expandsBitIntrinsics` spells them out.
 
 - **Phase 6.** SPIRV-Cross's C API is bound as the program runs (`DynamicLibrary.open`, the
   `spvc_*` functions by name, their C signatures; the option, enum and struct values those of
@@ -419,7 +426,7 @@ Deliberate, and each tested:
   for each file tried.
 - Without the library, `EsslBackend` reports RVN4002 for each unit with that reason
   (`withoutTheLibraryAUnitIsRefusedWithTheLoadersReason`); C#'s `Cross.GetApi()` threw out of the
-  backend. A missing `spirv` backend is `fatalError` with C#'s message, where C# threw.
+  backend.
 - `EsslBackend.annotate` ends its lines with `\n` on every platform; C# used
   `Environment.NewLine` (the same on macOS and Linux, `\r\n` on Windows).
 - The tests' promise variable keeps C#'s name, `VIXEN_REQUIRE_SPIRV_CROSS`: set to `1` or

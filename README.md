@@ -439,6 +439,35 @@ A stream is a scalar or vector of 32-bit components.
 A stream is not a binding — no descriptor, nothing the host writes — and it does not cross a `.rvnlib`
 boundary, because its location belongs to the shader that declares it.
 
+### Textures
+
+`Texture2D`, `Texture3D`, `TextureCube`, `Texture2DArray` and `TextureCubeArray` are sampled through a
+`Sampler`; `DepthTexture2D` and `DepthTexture2DArray` are compared through a `ComparisonSampler`.
+
+The layer of an array is the last lane of the coordinate, a whole number in a `float`, and a gradient has
+none:
+
+```typescript
+val color = layers.Sample(linear, float3(uv, layer))          // Texture2DArray
+val texel = layers.Load(int4(x, y, layer, level))
+val light = probes.Sample(linear, float4(direction, probe))   // TextureCubeArray
+val lit = shadows.SampleCompare(compare, float3(uv, cascade), depth)
+```
+
+`GetDimensions(level)` of an array is an `int3` whose last lane is how many layers there are, or how many
+cubes. A cube array is the capability `TextureCubeArray`, and GLSL ES has it only from 3.20: before, it is
+`RVN4001`.
+
+The reflection gives each texture and storage image the `Dimension` of its view (`Texture2D`,
+`Texture3D`, `Cube`, `Texture2DArray` or `CubeArray`), which a bind group layout needs.
+
+### Bits
+
+`firstbitlow(x)` and `firstbithigh(x)` are the places of the lowest and the highest set bit, counted from
+0, and `countbits(x)` is how many are set. Each takes an `int`, a `uint` or a vector of them and gives an
+`int` for each lane. Where there is no such bit the first two give -1. For a negative `int`,
+`firstbithigh` is the highest bit that is **clear**, as in HLSL and GLSL.
+
 ### Values, receivers and accessors
 
 - A matrix made from one scalar has it in **every** element: `mat4(2f)` is not twice the identity.

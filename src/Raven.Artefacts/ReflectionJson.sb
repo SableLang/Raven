@@ -54,6 +54,7 @@ public enum ReflectionJson {
         reflection.pushConstants = try JsonFields.list(value, "PushConstants", { try ReflectionJson.readPushConstant($0) })
         reflection.specConstants = try JsonFields.list(value, "SpecConstants", { try ReflectionJson.readSpecConstant($0) })
         reflection.permutations = try JsonFields.list(value, "Permutations", { try ReflectionJson.readPermutation($0) })
+        reflection.composedPermutations = try JsonFields.list(value, "ComposedPermutations", { try ReflectionJson.readComposedPermutation($0) })
         reflection.valueParameters = try JsonFields.list(value, "ValueParameters", { try ReflectionJson.readValueParameter($0) })
         reflection.parameters = try JsonFields.list(value, "Parameters", { try ReflectionJson.readParameter($0) })
         reflection.requiredCapabilities = try JsonFields.list(value, "RequiredCapabilities", { try JsonFields.string($0) })
@@ -72,7 +73,16 @@ public enum ReflectionJson {
             throw JsonFields.unknown(typeName, "DescriptorType")
         }
 
-        return BindingInfo(try JsonFields.int(value, "Binding"), try JsonFields.string(value, "Name") ?? "", type, try JsonFields.int(value, "Count"), try JsonFields.stages(value, "Stages"), try JsonFields.list(value, "Members", { try ReflectionJson.readMember($0) }), size: try JsonFields.int(value, "Size"), isWritable: try JsonFields.bool(value, "IsWritable"), isDynamicOffset: try JsonFields.bool(value, "IsDynamicOffset"))
+        var dimension: IrTextureDimension? = none
+        if let dimensionName = try JsonFields.string(value, "Dimension") {
+            guard let known = JsonFields.dimension(dimensionName) else {
+                throw JsonFields.unknown(dimensionName, "IrTextureDimension")
+            }
+
+            dimension = known
+        }
+
+        return BindingInfo(try JsonFields.int(value, "Binding"), try JsonFields.string(value, "Name") ?? "", type, try JsonFields.int(value, "Count"), try JsonFields.stages(value, "Stages"), try JsonFields.list(value, "Members", { try ReflectionJson.readMember($0) }), size: try JsonFields.int(value, "Size"), isWritable: try JsonFields.bool(value, "IsWritable"), isDynamicOffset: try JsonFields.bool(value, "IsDynamicOffset"), dimension: dimension)
     }
 
     static fn readMember(_ value: JsonValue) throws(ArtefactError) -> MemberInfo {
@@ -97,6 +107,10 @@ public enum ReflectionJson {
 
     static fn readPermutation(_ value: JsonValue) throws(ArtefactError) -> PermutationInfo {
         return PermutationInfo(try JsonFields.string(value, "Name") ?? "", try ReflectionJson.readType(value, "Type"), try JsonFields.string(value, "DefaultValue") ?? "")
+    }
+
+    static fn readComposedPermutation(_ value: JsonValue) throws(ArtefactError) -> ComposedPermutationInfo {
+        return ComposedPermutationInfo(try JsonFields.string(value, "Shader") ?? "", try JsonFields.string(value, "Name") ?? "", try ReflectionJson.readType(value, "Type"), try JsonFields.string(value, "DefaultValue") ?? "")
     }
 
     static fn readValueParameter(_ value: JsonValue) throws(ArtefactError) -> ValueParameterInfo {
@@ -230,6 +244,21 @@ struct ReflectionWriter {
         }
 
         json.endArray()
+        json.key("ComposedPermutations")
+        json.beginArray()
+        for permutation in reflection.composedPermutations {
+            json.beginObject()
+            json.key("Shader")
+            json.string(permutation.shader)
+            json.key("Name")
+            json.string(permutation.name)
+            type("Type", permutation.type)
+            json.key("DefaultValue")
+            json.string(permutation.defaultValue)
+            json.endObject()
+        }
+
+        json.endArray()
         json.key("ValueParameters")
         json.beginArray()
         for parameter in reflection.valueParameters {
@@ -297,6 +326,7 @@ struct ReflectionWriter {
         json.bool(binding.isWritable)
         json.key("IsDynamicOffset")
         json.bool(binding.isDynamicOffset)
+        optionalString("Dimension", binding.dimension.map({ "\($0)" }))
         json.endObject()
     }
 
@@ -493,6 +523,17 @@ enum JsonFields {
         for stage in stages {
             if "\(stage)" == name {
                 return stage
+            }
+        }
+
+        return none
+    }
+
+    static fn dimension(_ name: String) -> IrTextureDimension? {
+        let dimensions: IrTextureDimension[] = [.Texture2D, .Texture3D, .Cube, .Texture2DArray, .CubeArray]
+        for dimension in dimensions {
+            if "\(dimension)" == name {
+                return dimension
             }
         }
 

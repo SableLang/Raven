@@ -1,0 +1,165 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module BitIntrinsicCodeGenTests
+
+// #66: `firstbitlow`, `firstbithigh` and `countbits`, of `int`, `uint` and
+// their vectors. Spelled out for ESSL 3.00, which has none of them: the
+// translated text is in tests/Raven.Transpile/EsslRuleTests.sb.
+
+import CodeGenTestSupport
+import LoweringTestSupport
+import Raven.CodeGen
+import Raven.CodeGen.Spirv
+import ReferenceTools
+import Sable.Syntax
+import SemanticTestSupport
+import SpirvTestSupport
+import Sable.Testing
+import Sable.Text
+
+fn program(_ body: String) -> String {
+    return "package A\n\nshader S {\n    var bi: RWBuffer<int>\n    var bu: RWBuffer<uint>\n\n    [ComputeShader(1)]\n    func Main() {\n\(body)\n    }\n}\n"
+}
+
+let everyForm: String = program("""
+            val u = bu[0]
+            val i = bi[0]
+            bi[1] = firstbitlow(u) + firstbitlow(i)
+            bi[2] = firstbithigh(u) + firstbithigh(i)
+            bi[3] = countbits(u) + countbits(i)
+            val a = firstbitlow(uint2(u, 1u)) + firstbithigh(int2(i, 1)) + countbits(uint2(u, 1u))
+            val b = firstbitlow(int3(i, 1, 2)) + firstbithigh(uint3(u, 1u, 2u)) + countbits(int3(i, 1, 2))
+            val c = firstbitlow(uint4(u, 1u, 2u, 3u)) + firstbithigh(int4(i, 1, 2, 3)) + countbits(uint4(u, 1u, 2u, 3u))
+            bi[4] = a.x + b.y + c.z
+    """)
+
+@test
+fn glslHasAFunctionForEach() async {
+    let unit = single(generateClean(everyForm))
+    for (name, count) in [("findLSB(", 5), ("findMSB(", 5), ("bitCount(", 5)] {
+        assertEqual(unit.code.split(name, omittingEmpty: false).count - 1, count)
+    }
+
+    if glslCompiler() != none {
+        _ = await glslToSpirv(unit.code, unit.stage)
+    }
+}
+
+// How often a listing calls that instruction of GLSL.std.450.
+fn extended(_ listing: String, _ number: String) -> Int {
+    return lines(listing).filter({ line in
+        let words = line.split(separator: ' ')
+        return words.count > 5 && words[2] == "OpExtInst" && words[5] == number
+    }).count
+}
+
+/// The highest bit is asked of the argument's signedness: the answer is an
+/// `int` either way.
+@test
+fn spirvAsksByTheArgumentsSignedness() async {
+    let unit = single(generateClean(everyForm, "spirv"))
+    await validate(unit)
+    // GLSL.std.450's FindILsb, FindSMsb and FindUMsb, by number.
+    for (number, count) in [("73", 5), ("74", 3), ("75", 2)] {
+        assertEqual(extended(unit.code, number), count, "GLSL.std.450 \(number)")
+    }
+
+    assertEqual(lines(unit.code).filter({ $0.contains("OpBitCount") }).count, 5)
+}
+
+fn expanded(_ source: String) async -> GeneratedSource {
+    let bag = DiagnosticBag()
+    let unit = single(SpirvBackend(SpirvOptions(expandsBitIntrinsics: true)).generate(lower(source), bag))
+    require(!bag.hasErrors, bag.toArray().map({ "\($0)" }).joined(separator: "\n"))
+    await validate(unit)
+    return unit
+}
+
+@test
+fn theExpansionHasNoneOfTheInstructions() async {
+    let unit = await expanded(everyForm)
+    expectDoesNotContain("OpExtInst ", unit.code)
+    expectDoesNotContain("OpBitCount", unit.code)
+}
+
+// What an expansion's listing stores in its buffer, in order, where every
+// number it loads is `input`: the store of the local `x` is left out.
+fn evaluate(_ listing: String, _ input: U32) -> U32[] {
+    var values: [String: U32] = [:]
+    var stored: U32[] = []
+    for line in lines(listing) {
+        let words = line.split(separator: ' ')
+        if words.count > 1 && words[0] == "OpStore" {
+            if let value = values[words[2]] {
+                stored.append(value)
+            }
+        }
+
+        if words.count < 4 || words[1] != "=" {
+            continue
+        }
+
+        let operands = words.dropFirst(4).map({ values[String($0)] ?? 0 })
+        let value = match words[2] {
+            case "OpConstant"             => words[4].toU32() ?? words[4].toI32().map({ $0 unchecked as U32 })
+            case "OpLoad"                 => input
+            case "OpBitcast"              => operands[0]
+            case "OpBitwiseAnd"           => operands[0] & operands[1]
+            case "OpBitwiseOr"            => operands[0] | operands[1]
+            case "OpBitwiseXor"           => operands[0] ^ operands[1]
+            case "OpISub"                 => operands[0] &- operands[1]
+            case "OpIAdd"                 => operands[0] &+ operands[1]
+            case "OpIMul"                 => operands[0] &* operands[1]
+            case "OpShiftRightLogical"    => operands[0] >> operands[1]
+            case "OpShiftRightArithmetic" => ((operands[0] unchecked as I32) >> (operands[1] unchecked as I32)) unchecked as U32
+            default                       => none
+        }
+
+        if let known = value {
+            values[words[0]] = known
+        }
+    }
+
+    return stored.dropFirst(1).toArray()
+}
+
+// The place of the highest bit that is `wanted`, from bit 31 down, or -1.
+fn highest(_ number: U32, _ wanted: U32) -> Int {
+    var place = 31
+    while place >= 0 && ((number >> U32(place)) & 1) != wanted {
+        place -= 1
+    }
+
+    return place
+}
+
+/// The expansion computes what the instructions are defined to: checked bit by
+/// bit, zero and the negative numbers too.
+@test
+fn theExpansionComputesTheSame() async {
+    var inputs: U32[] = [0, 0xFFFF_FFFF, 0x5555_5555, 0xAAAA_AAAA, 0x8000_0001, 0x7FFF_FFFF, 0xFFFF_0000, 0xDEAD_BEEF, 40]
+    for place in 0..<32 {
+        inputs.append(U32(1) << U32(place))
+        inputs.append(~(U32(1) << U32(place)))
+        inputs.append(0xFFFF_FFFF << U32(place))
+    }
+
+    let unsigned = await expanded(program("val x = bu[0]\nbi[1] = firstbitlow(x)\nbi[2] = firstbithigh(x)\nbi[3] = countbits(x)"))
+    let signed = await expanded(program("val x = bi[0]\nbi[1] = firstbitlow(x)\nbi[2] = firstbithigh(x)\nbi[3] = countbits(x)"))
+    for input in inputs {
+        var low = -1
+        var count = 0
+        for place in 0..<32 {
+            if ((input >> U32(place)) & 1) == 1 {
+                count += 1
+                low = low < 0 ? place : low
+            }
+        }
+
+        let isNegative = input >= 0x8000_0000
+        for (listing, high) in [(unsigned.code, highest(input, 1)), (signed.code, highest(input, isNegative ? 0 : 1))] {
+            assertEqual(evaluate(listing, input).map({ Int($0 unchecked as I32) }), [low, high, count], "of \(input)")
+        }
+    }
+}

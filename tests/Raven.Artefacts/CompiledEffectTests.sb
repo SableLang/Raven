@@ -17,6 +17,7 @@ import Raven.IR
 import Raven.Lowering
 import Raven.Reflection
 import Sable.Collections
+import Sable.Serialize.Json
 import Sable.Syntax
 import SemanticTestSupport
 import Sable.IO
@@ -307,7 +308,7 @@ fn aTruncatedEffectIsRejected() {
 @test
 fn anUnreadableHeaderIsRejected() {
     var bytes = CompiledEffectFormat.magic
-    bytes.append(contentsOf: [1, 0, 0, 0, 3, 0, 0, 0])
+    bytes.append(contentsOf: [2, 0, 0, 0, 3, 0, 0, 0])
     bytes.append(contentsOf: "{x}".utf8.toArray())
 
     expectThrows(ArtefactError("Compiled effect has an unreadable header.")) {
@@ -339,4 +340,21 @@ fn theHeaderIsReadableJsonAndThePayloadIsRaw() {
 
     // Not base64: the SPIR-V words are appended verbatim after the header.
     expectDoesNotContain("\"Bytes\"", text)
+}
+
+/// #67, #68: a view's dimension and the keys of a composed shader make the
+/// trip, and a dimension nobody knows is refused.
+@test
+fn aDimensionAndAComposedKeySurviveTheTrip() {
+    let text = "package A\n\nprotocol Tint {\n    func Of(): float\n}\n\nshader Tinted : Tint {\n    [Permutation] val Taps: int = 2\n\n    func Of(): float => float(Taps)\n}\n\nshader Lit {\n    var layers: Texture2DArray\n    var linear: Sampler\n    compose val tint: Tint\n\n    [FragmentShader]\n    func Fragment(): float4 => layers.Sample(linear, float3(0.5f)) * tint.Of()\n}\n"
+    let original = build(text, compose: .create([("tint", "Tinted")]))
+    let restored = roundTrip(original)
+    expect(restored == original)
+    assertEqual(single(restored.reflection.composedPermutations).shader, "Tinted")
+    expect(single(restored.reflection.sets).bindings.contains(where: { $0.dimension == .Texture2DArray }))
+
+    let json = ReflectionJson.text(original.reflection)
+    expectContains("\"Dimension\":\"Texture2DArray\"", json)
+    let damaged = try! parse(json.replacing("Texture2DArray", with: "Texture9D"))
+    expect((try? ReflectionJson.read(damaged)) == none)
 }

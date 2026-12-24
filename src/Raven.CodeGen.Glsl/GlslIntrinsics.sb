@@ -61,7 +61,12 @@ public enum GlslIntrinsics {
             case .Transpose  => "transpose"
             case .All        => "all"
             case .Any        => "any"
-            default          => none
+            // `int` or `ivec` of either signedness, -1 for no bit: what the
+            // IR's are.
+            case .FirstBitLow  => "findLSB"
+            case .FirstBitHigh => "findMSB"
+            case .CountBits    => "bitCount"
+            default            => none
         }
     }
 
@@ -110,13 +115,13 @@ public enum GlslIntrinsics {
                 return none
             }
             // GLSL packs the reference into the coordinate's last lane (a
-            // vec3 of u, v, reference) where HLSL, WGSL and SPIR-V keep it
+            // vec3 of u, v, reference; a vec4 with a layer) where HLSL, WGSL and SPIR-V keep it
             // apart; repacked here so one target's convention does not
             // become the language's.
             case .SampleTextureCompare => {
                 if n == 4 {
-                    if case .DepthTexture = argumentTypes[0] {
-                        return "texture(\(GlslTypes.combinedShadow)(\(a[0]), \(a[1])), vec3(\(a[2]), \(a[3])))"
+                    if case .DepthTexture(let dimension) = argumentTypes[0] {
+                        return "texture(\(GlslTypes.combinedShadow(dimension))(\(a[0]), \(a[1])), \(dimension.isArrayed ? "vec4" : "vec3")(\(a[2]), \(a[3])))"
                     }
                 }
 
@@ -124,11 +129,16 @@ public enum GlslIntrinsics {
             }
             // The same, at a stated level zero: a shadow map has one level,
             // and a stated level makes the lookup legal outside a fragment
-            // stage.
+            // stage. GLSL has no textureLod of a sampler2DArrayShadow, so there
+            // the level comes of gradients of zero.
             case .SampleTextureCompareLevelZero => {
                 if n == 4 {
-                    if case .DepthTexture = argumentTypes[0] {
-                        return "textureLod(\(GlslTypes.combinedShadow)(\(a[0]), \(a[1])), vec3(\(a[2]), \(a[3])), 0.0)"
+                    if case .DepthTexture(let dimension) = argumentTypes[0] {
+                        if dimension.isArrayed {
+                            return "textureGrad(\(GlslTypes.combinedShadow(dimension))(\(a[0]), \(a[1])), vec4(\(a[2]), \(a[3])), vec2(0.0), vec2(0.0))"
+                        }
+
+                        return "textureLod(\(GlslTypes.combinedShadow(dimension))(\(a[0]), \(a[1])), vec3(\(a[2]), \(a[3])), 0.0)"
                     }
                 }
 
@@ -142,8 +152,18 @@ public enum GlslIntrinsics {
             case .ImageSize => return n == 1 ? "imageSize(\(a[0]))" : none
             case .BitCast   => return n == 1 ? GlslIntrinsics.bitCast(argumentTypes[0].componentType, result, a[0], resultType) : none
             // No sampler: a fetch by integer coordinate does not filter. The
-            // third coordinate carries the level, as in HLSL.
-            case .LoadTexture => return n == 2 ? "texelFetch(\(a[0]), \(a[1]).xy, \(a[1]).z)" : none
+            // last coordinate carries the level, as in HLSL.
+            case .LoadTexture => {
+                if n == 2 {
+                    if case .Texture(let dimension, _) = argumentTypes[0], dimension.isArrayed {
+                        return "texelFetch(\(a[0]), \(a[1]).xyz, \(a[1]).w)"
+                    }
+
+                    return "texelFetch(\(a[0]), \(a[1]).xy, \(a[1]).z)"
+                }
+
+                return none
+            }
             // A compute stage's `barrier()` is both the execution barrier and
             // the memory barrier over shared storage the opcode means.
             case .ControlBarrier      => return n == 0 ? "barrier()" : none

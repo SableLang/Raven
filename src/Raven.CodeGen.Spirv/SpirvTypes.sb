@@ -203,17 +203,21 @@ final class SpirvTypes {
 
     fn image(_ dimension: IrTextureDimension, _ sampled: IrType) -> U32 {
         let dim = match dimension {
-            case .Texture3D => SpirvDim.Dim3D
-            case .Cube      => .Cube
-            default         => .Dim2D
+            case .Texture3D        => SpirvDim.Dim3D
+            case .Cube, .CubeArray => .Cube
+            default                => .Dim2D
+        }
+
+        if dimension == .CubeArray {
+            spirvModule.addCapability(.SampledCubeArray)
         }
 
         let component = sampled.componentType
-        return spirvModule.intern("image \(dim) \(component.name)", {
+        return spirvModule.intern("image \(dimension) \(component.name)", {
             // The sampled type is the component, not the vector a sample
-            // returns; not depth, arrayed or multisampled, and used with a
-            // sampler (1) rather than as storage (2).
-            spirvModule.addDeclaration(.TypeImage, none, [SpirvOperand.id(scalar(component)), dim.operand, SpirvOperand.literal(0), SpirvOperand.literal(0), SpirvOperand.literal(0), SpirvOperand.literal(1), SpirvImageFormat.Unknown.operand])
+            // returns; not depth or multisampled, and used with a sampler (1)
+            // rather than as storage (2).
+            spirvModule.addDeclaration(.TypeImage, none, [SpirvOperand.id(scalar(component)), dim.operand, SpirvOperand.literal(0), SpirvOperand.literal(dimension.isArrayed ? 1 : 0), SpirvOperand.literal(0), SpirvOperand.literal(1), SpirvImageFormat.Unknown.operand])
         })
     }
 
@@ -222,8 +226,8 @@ final class SpirvTypes {
     /// `Depth = 0` image (what glslc emits for the GLSL backend's output),
     /// but SPIRV-Cross reads the operand to choose `texture_depth_2d` in
     /// WGSL, and WebGPU must say `sampleType: "depth"`; so it is stated.
-    fn depthImage() -> U32 {
-        return spirvModule.intern("depth image 2D", { spirvModule.addDeclaration(.TypeImage, none, [SpirvOperand.id(float), SpirvDim.Dim2D.operand, SpirvOperand.literal(1), SpirvOperand.literal(0), SpirvOperand.literal(0), SpirvOperand.literal(1), SpirvImageFormat.Unknown.operand]) })
+    fn depthImage(_ dimension: IrTextureDimension) -> U32 {
+        return spirvModule.intern("depth image \(dimension)", { spirvModule.addDeclaration(.TypeImage, none, [SpirvOperand.id(float), SpirvDim.Dim2D.operand, SpirvOperand.literal(1), SpirvOperand.literal(dimension.isArrayed ? 1 : 0), SpirvOperand.literal(0), SpirvOperand.literal(1), SpirvImageFormat.Unknown.operand]) })
     }
 
     /// A storage image: `Sampled = 2` and a stated format. A known format
@@ -290,8 +294,8 @@ final class SpirvTypes {
             case .StorageImage(let dimension, let texel, let format) => {
                 return storageImage(dimension, texel, format)
             }
-            case .DepthTexture => {
-                return depthImage()
+            case .DepthTexture(let dimension) => {
+                return depthImage(dimension)
             }
             // The same id as a filtering sampler, deliberately: SPIR-V has
             // one OpTypeSampler, and the compare is on the instruction and

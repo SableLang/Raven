@@ -828,7 +828,8 @@ extension SpirvEmitter {
 
                 return types.constantInt(0)
             }
-            case .TraceRayQuery => return emitTraceRayQuery(intrinsic, resultType, arguments)
+            case .TraceRayQuery                          => return emitTraceRayQuery(intrinsic, resultType, arguments)
+            case .FirstBitLow, .FirstBitHigh, .CountBits => return emitBitIntrinsic(intrinsic, resultType, arguments[0])
             case .Dot => {
                 // OpDot is a vector instruction ("Vector 1 must be a vector
                 // of floating-point type"), and `dot` is declared on the
@@ -858,6 +859,75 @@ extension SpirvEmitter {
         var all: SpirvOperand[] = [.id(extendedInstructions), .literal(instruction as U32)]
         all.append(contentsOf: operands)
         return emit(.ExtInst, resultType, all)
+    }
+
+    /// The bit intrinsics. By the argument's type and not the result's, which
+    /// is an `int` either way: the highest bit of a negative number is another
+    /// question than that of the same bits unsigned.
+    fn emitBitIntrinsic(_ intrinsic: IrIntrinsicInstruction, _ resultType: U32, _ argument: SpirvOperand) -> U32 {
+        let given = intrinsic.arguments[0].type
+        let isSigned = given.componentType == .Int
+        if !expandsBitIntrinsics {
+            return match intrinsic.intrinsic {
+                case .FirstBitLow  => extInst(.FindILsb, resultType, [argument])
+                case .FirstBitHigh => extInst(isSigned ? .FindSMsb : .FindUMsb, resultType, [argument])
+                default            => emit(.BitCount, resultType, [argument])
+            }
+        }
+
+        let word = SpirvEmitter.componentwise(given, .UInt)
+        let wordType = types.of(word)
+        var bits = argument
+        if intrinsic.intrinsic == .FirstBitHigh && isSigned {
+            // A negative number's highest clear bit is its complement's
+            // highest set one, and the shifted sign is all ones just then.
+            let sign = emit(.ShiftRightArithmetic, types.of(given), [bits, constantWord(given, 31)])
+            bits = .id(emit(.BitwiseXor, types.of(given), [bits, SpirvOperand.id(sign)]))
+        }
+
+        if isSigned {
+            bits = .id(emit(.Bitcast, wordType, [bits]))
+        }
+
+        if intrinsic.intrinsic == .CountBits {
+            return emit(.Bitcast, resultType, [countBits(bits, word)])
+        }
+
+        if intrinsic.intrinsic == .FirstBitLow {
+            // The lowest set bit alone, which is then the highest too.
+            let negated = emit(.ISub, wordType, [constantWord(word, 0), bits])
+            bits = .id(emit(.BitwiseAnd, wordType, [bits, SpirvOperand.id(negated)]))
+        }
+
+        // Every bit below the highest set one filled in: as many as its place
+        // and one more, so none gives -1.
+        for shift in [U32(1), 2, 4, 8, 16] {
+            let shifted = emit(.ShiftRightLogical, wordType, [bits, constantWord(word, shift)])
+            bits = .id(emit(.BitwiseOr, wordType, [bits, SpirvOperand.id(shifted)]))
+        }
+
+        let count = emit(.Bitcast, resultType, [countBits(bits, word)])
+        return emit(.ISub, resultType, [SpirvOperand.id(count), constantWord(intrinsic.result!.type, 1)])
+    }
+
+    // How many bits of each `uint` lane are set: summed in pairs, in fours and
+    // in bytes, and the bytes by a multiplication into the highest.
+    fn countBits(_ bits: SpirvOperand, _ word: IrType) -> SpirvOperand {
+        let type = types.of(word)
+        let odd = emit(.BitwiseAnd, type, [SpirvOperand.id(emit(.ShiftRightLogical, type, [bits, constantWord(word, 1)])), constantWord(word, 0x5555_5555)])
+        let pairs = SpirvOperand.id(emit(.ISub, type, [bits, SpirvOperand.id(odd)]))
+        let low = emit(.BitwiseAnd, type, [pairs, constantWord(word, 0x3333_3333)])
+        let high = emit(.BitwiseAnd, type, [SpirvOperand.id(emit(.ShiftRightLogical, type, [pairs, constantWord(word, 2)])), constantWord(word, 0x3333_3333)])
+        let fours = SpirvOperand.id(emit(.IAdd, type, [SpirvOperand.id(low), SpirvOperand.id(high)]))
+        let doubled = emit(.IAdd, type, [fours, SpirvOperand.id(emit(.ShiftRightLogical, type, [fours, constantWord(word, 4)]))])
+        let bytes = emit(.BitwiseAnd, type, [SpirvOperand.id(doubled), constantWord(word, 0x0F0F_0F0F)])
+        let summed = emit(.IMul, type, [SpirvOperand.id(bytes), constantWord(word, 0x0101_0101)])
+        return .id(emit(.ShiftRightLogical, type, [SpirvOperand.id(summed), constantWord(word, 24)]))
+    }
+
+    // A number in every lane of an `int` or `uint` type.
+    fn constantWord(_ type: IrType, _ number: U32) -> SpirvOperand {
+        return .id(splat(type, type.componentType == .Int ? types.constantInt(Int(number)) : types.constantUInt(number)))
     }
 
     // The argument types a sample form takes: a texture, then a sampler,
@@ -899,7 +969,7 @@ extension SpirvEmitter {
     /// form's level is always zero.
     fn emitSampleCompare(_ intrinsic: IrIntrinsicInstruction, _ resultType: U32, _ arguments: SpirvOperand[:]) -> U32 {
         let given = intrinsic.arguments
-        if given.count != 4 || given[0].type != .DepthTexture || given[1].type != .ComparisonSampler {
+        if given.count != 4 || given[0].type.kind != .DepthTexture || given[1].type != .ComparisonSampler {
             return unimplemented("This form of depth comparison", intrinsic.result!.type)
         }
 
@@ -947,7 +1017,7 @@ extension SpirvEmitter {
         if given.count == 2 {
             if case .Texture(_, _) = given[0].type {
                 isImage = true
-            } else if given[0].type == .DepthTexture {
+            } else if given[0].type.kind == .DepthTexture {
                 isImage = true
             }
         }
