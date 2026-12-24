@@ -307,9 +307,41 @@ fn whatIsNotFiniteStaysOutOfTheHistory() throws {
 fn theSkyIsUnoccluded() throws {
     for (bent, first) in [("false", F32(1)), ("true", 0.5)] {
         let found = try effect("Ssao", "val found = Fragment()\n        results[0] = found.x\n        results[1] = found.w", results: 2, permutations: ["BentNormal=\(bent)"], stubs: [
-            ("depthBuffer.Sample(pointSampler, uv).r", "0f"),
-            ("normalBuffer.Sample(pointSampler, uv).xyz", "float3(0f)"),
+            ("depthBuffer.Sample(pointSampler, centreUv).r", "0f"),
+            ("normalBuffer.Sample(pointSampler, centreUv).xyz", "float3(0f)"),
         ])
         assertEqual(found, [first, 1])
+    }
+}
+
+/// #419: an open plane is unoccluded at every slant, wherever the pixel is.
+/// The camera is a metre and a half above a floor, or before a wall.
+@test
+fn anOpenPlaneIsUnoccluded() throws {
+    // The way to a point at depth 1 through a texel, for 60 degrees and 16:9, and the plane's distance.
+    let ray = "float3((at.x * 2f - 1f) * 1.0264f, (1f - at.y * 2f) * 0.57735f, -1f)"
+    for normal in ["float3(0f, 1f, 0f)", "float3(0f, 0f, 1f)", "float3(0.70711f, 0f, 0.70711f)"] {
+        let found = try effect("Ssao", "results[int(id.x)] = Fragment(int(id.x)).x", results: 64, threads: 64, stubs: [
+            ("    [FragmentShader]\n    [Semantic(\"SV_Target\")]\n    func Fragment(): float4 {", "    func Fragment(cell: int): float4 {\n        val uv = float2(0.52f + 0.05f * float(cell % 8), 0.62f + 0.04f * float(cell / 8))"),
+            ("    func Arc(", "    func Ray(at: float2): float3 => \(ray)\n\n    func Depth(at: float2): float => -1.5f / dot(Ray((floor(at / float2(0.00052083f, 0.00092593f)) + 0.5f) * float2(0.00052083f, 0.00092593f)), \(normal))\n\n    func Arc("),
+            ("depthBuffer.Sample(pointSampler, centreUv).r", "Depth(centreUv)"),
+            ("depthBuffer.Sample(pointSampler, sampleUv).r", "Depth(sampleUv)"),
+            ("Transform.UvDepthToView(inverseProjection, centreUv, centreDepth)", "Ray(centreUv) * centreDepth"),
+            ("Transform.UvDepthToView(inverseProjection, sampleUv, sampleDepth)", "Ray(sampleUv) * sampleDepth"),
+            ("normalBuffer.Sample(pointSampler, centreUv).xyz", normal),
+            ("(view * float4(world, 0f)).xyz", "world"),
+            ("projectionScale * (radius", "float2(0.97428f, 1.73205f) * (radius"),
+            ("/ texelSize.x", "/ 0.00052083f"),
+            ("/ texelSize.y", "/ 0.00092593f"),
+            ("(floor(at / texelSize) + 0.5f) * texelSize", "(floor(at / float2(0.00052083f, 0.00092593f)) + 0.5f) * float2(0.00052083f, 0.00092593f)"),
+            ("direction * screenRadius / texelSize", "direction * screenRadius / float2(0.00052083f, 0.00092593f)"),
+            ("    var radius", "    const val radius"),
+            ("    var intensity", "    const val intensity"),
+            ("    var falloff", "    const val falloff"),
+            ("    var bias", "    const val bias"),
+            ("    var thickness", "    const val thickness"),
+        ])
+        let low = found.min()!
+        expect(low > 0.99, "\(normal): \(found)")
     }
 }

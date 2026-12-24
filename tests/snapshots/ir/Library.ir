@@ -29632,6 +29632,7 @@ shader Ssao
   end
 
   func Fragment() : vec<f32,4>
+    local !centreUv : vec<f32,2>
     local !centreDepth : f32
     local !cond : vec<f32,4>
     local !centre : vec<f32,3>
@@ -29642,16 +29643,19 @@ shader Ssao
     local !toCamera : vec<f32,3>
     local !visibility : f32
     local !bent : vec<f32,3>
+    local !total : f32
     local !directionCount : i32
     local !d : i32
     local !d#limit : i32
     local !angle : f32
     local !direction : vec<f32,2>
     local !lifted : vec<f32,3>
+    local !along : f32
     local !slice : vec<f32,3>
     local !axis : vec<f32,3>
     local !projected : vec<f32,3>
     local !projectedLength : f32
+    local !share : f32
     local !cosGamma : f32
     local !gamma : f32
     local !forward : f32
@@ -29659,256 +29663,293 @@ shader Ssao
     local !h2 : f32
     local !h1 : f32
     local !occlusion : f32
-    %1 = load @depthBuffer : texture2d
-    %2 = load @pointSampler : sampler
-    %3 = load @uv : vec<f32,2>
-    %4 = intrinsic.sampleTexture %1, %2, %3 : vec<f32,4>
-    %0 = extract %4.x : f32
-    store !centreDepth, %0
-    %5 = load !centreDepth : f32
-    %6 = const 0f : f32
-    %7 = lessThanOrEqual %5, %6 : bool
-    if %7
-      %8 = const false : bool
-      if %8
-        %9 = const 0f : f32
-        %10 = const 0f : f32
-        %11 = const 1f : f32
-        %12 = construct %9, %10, %11 : vec<f32,3>
-        %13 = call ToUnorm(%12) : vec<f32,3>
-        %14 = const 1f : f32
-        %15 = construct %13, %14 : vec<f32,4>
-        store !cond, %15
-      else
+    %0 = load @uv : vec<f32,2>
+    %1 = call TexelCentre(%0) : vec<f32,2>
+    store !centreUv, %1
+    %3 = load @depthBuffer : texture2d
+    %4 = load @pointSampler : sampler
+    %5 = load !centreUv : vec<f32,2>
+    %6 = intrinsic.sampleTexture %3, %4, %5 : vec<f32,4>
+    %2 = extract %6.x : f32
+    store !centreDepth, %2
+    %7 = load !centreDepth : f32
+    %8 = const 0f : f32
+    %9 = lessThanOrEqual %7, %8 : bool
+    if %9
+      %10 = const false : bool
+      if %10
+        %11 = const 0f : f32
+        %12 = const 0f : f32
+        %13 = const 1f : f32
+        %14 = construct %11, %12, %13 : vec<f32,3>
+        %15 = call ToUnorm(%14) : vec<f32,3>
         %16 = const 1f : f32
-        %17 = convert.splat %16 : vec<f32,4>
+        %17 = construct %15, %16 : vec<f32,4>
         store !cond, %17
+      else
+        %18 = const 1f : f32
+        %19 = convert.splat %18 : vec<f32,4>
+        store !cond, %19
       end
-      %18 = load !cond : vec<f32,4>
-      return %18
+      %20 = load !cond : vec<f32,4>
+      return %20
     end
-    %19 = load @inverseProjection : mat<f32,4,4>
-    %20 = load @uv : vec<f32,2>
-    %21 = load !centreDepth : f32
-    %22 = call UvDepthToView(%19, %20, %21) : vec<f32,3>
-    store !centre, %22
-    %24 = load @normalBuffer : texture2d
-    %25 = load @pointSampler : sampler
-    %26 = load @uv : vec<f32,2>
-    %27 = intrinsic.sampleTexture %24, %25, %26 : vec<f32,4>
-    %23 = extract %27.xyz : vec<f32,3>
-    %28 = call SafeNormalize(%23) : vec<f32,3>
-    store !world, %28
-    %30 = load @view : mat<f32,4,4>
-    %31 = load !world : vec<f32,3>
-    %32 = const 0f : f32
-    %33 = construct %31, %32 : vec<f32,4>
-    %34 = matrixMultiply %30, %33 : vec<f32,4>
-    %29 = extract %34.xyz : vec<f32,3>
-    %35 = call SafeNormalize(%29) : vec<f32,3>
-    store !n, %35
-    %36 = load @projectionScale : vec<f32,2>
-    %37 = load @radius : f32
-    %38 = const 0.5f : f32
-    %39 = multiply %37, %38 : f32
-    %40 = load !centre.z : f32
-    %41 = intrinsic.abs %40 : f32
-    %42 = const 0.0001f : f32
-    %43 = intrinsic.max %41, %42 : f32
-    %44 = divide %39, %43 : f32
-    %45 = convert.splat %44 : vec<f32,2>
-    %46 = multiply %36, %45 : vec<f32,2>
-    store !screenRadius, %46
-    %47 = load @uv.x : f32
-    %48 = load @texelSize.x : f32
-    %49 = divide %47, %48 : f32
-    %50 = convert.numeric %49 : i32
-    %51 = convert.numeric %50 : u32
-    %52 = load @uv.y : f32
-    %53 = load @texelSize.y : f32
-    %54 = divide %52, %53 : f32
-    %55 = convert.numeric %54 : i32
-    %56 = convert.numeric %55 : u32
-    %57 = call Hash2(%51, %56) : u32
-    %58 = call Float01(%57) : f32
-    store !jitter, %58
-    %59 = load !centre : vec<f32,3>
-    %60 = negate %59 : vec<f32,3>
-    %61 = call SafeNormalize(%60) : vec<f32,3>
-    store !toCamera, %61
-    %62 = const 0f : f32
-    store !visibility, %62
-    %63 = const 0f : f32
-    %64 = convert.splat %63 : vec<f32,3>
-    store !bent, %64
-    %65 = const 8 : i32
-    %66 = const 1 : i32
-    %67 = intrinsic.max %65, %66 : i32
-    store !directionCount, %67
-    %68 = const 0 : i32
-    store !d, %68
-    %69 = load !directionCount : i32
-    %70 = const 1 : i32
-    %71 = subtract %69, %70 : i32
-    store !d#limit, %71
+    %21 = load @inverseProjection : mat<f32,4,4>
+    %22 = load !centreUv : vec<f32,2>
+    %23 = load !centreDepth : f32
+    %24 = call UvDepthToView(%21, %22, %23) : vec<f32,3>
+    store !centre, %24
+    %26 = load @normalBuffer : texture2d
+    %27 = load @pointSampler : sampler
+    %28 = load !centreUv : vec<f32,2>
+    %29 = intrinsic.sampleTexture %26, %27, %28 : vec<f32,4>
+    %25 = extract %29.xyz : vec<f32,3>
+    %30 = call SafeNormalize(%25) : vec<f32,3>
+    store !world, %30
+    %32 = load @view : mat<f32,4,4>
+    %33 = load !world : vec<f32,3>
+    %34 = const 0f : f32
+    %35 = construct %33, %34 : vec<f32,4>
+    %36 = matrixMultiply %32, %35 : vec<f32,4>
+    %31 = extract %36.xyz : vec<f32,3>
+    %37 = call SafeNormalize(%31) : vec<f32,3>
+    store !n, %37
+    %38 = load @projectionScale : vec<f32,2>
+    %39 = load @radius : f32
+    %40 = const 0.5f : f32
+    %41 = multiply %39, %40 : f32
+    %42 = load !centre.z : f32
+    %43 = intrinsic.abs %42 : f32
+    %44 = const 0.0001f : f32
+    %45 = intrinsic.max %43, %44 : f32
+    %46 = divide %41, %45 : f32
+    %47 = convert.splat %46 : vec<f32,2>
+    %48 = multiply %38, %47 : vec<f32,2>
+    store !screenRadius, %48
+    %49 = load @uv.x : f32
+    %50 = load @texelSize.x : f32
+    %51 = divide %49, %50 : f32
+    %52 = convert.numeric %51 : i32
+    %53 = convert.numeric %52 : u32
+    %54 = load @uv.y : f32
+    %55 = load @texelSize.y : f32
+    %56 = divide %54, %55 : f32
+    %57 = convert.numeric %56 : i32
+    %58 = convert.numeric %57 : u32
+    %59 = call Hash2(%53, %58) : u32
+    %60 = call Float01(%59) : f32
+    store !jitter, %60
+    %61 = load !centre : vec<f32,3>
+    %62 = negate %61 : vec<f32,3>
+    %63 = call SafeNormalize(%62) : vec<f32,3>
+    store !toCamera, %63
+    %64 = const 0f : f32
+    store !visibility, %64
+    %65 = const 0f : f32
+    %66 = convert.splat %65 : vec<f32,3>
+    store !bent, %66
+    %67 = const 0f : f32
+    store !total, %67
+    %68 = const 8 : i32
+    %69 = const 1 : i32
+    %70 = intrinsic.max %68, %69 : i32
+    store !directionCount, %70
+    %71 = const 0 : i32
+    store !d, %71
+    %72 = load !directionCount : i32
+    %73 = const 1 : i32
+    %74 = subtract %72, %73 : i32
+    store !d#limit, %74
     loop
       cond
-        %72 = load !d : i32
-        %73 = load !d#limit : i32
-        %74 = lessThanOrEqual %72, %73 : bool
-      test %74 before-body
-      body
         %75 = load !d : i32
-        %76 = convert.numeric %75 : f32
-        %77 = load !jitter : f32
-        %78 = add %76, %77 : f32
-        %79 = const 3.1415927f : f32
-        %80 = multiply %78, %79 : f32
-        %81 = load !directionCount : i32
-        %82 = convert.numeric %81 : f32
-        %83 = divide %80, %82 : f32
-        store !angle, %83
-        %84 = load !angle : f32
-        %85 = intrinsic.cos %84 : f32
-        %86 = load !angle : f32
-        %87 = intrinsic.sin %86 : f32
-        %88 = construct %85, %87 : vec<f32,2>
-        store !direction, %88
-        %89 = load !direction.x : f32
-        %90 = load !direction.y : f32
-        %91 = negate %90 : f32
-        %92 = const 0f : f32
-        %93 = construct %89, %91, %92 : vec<f32,3>
-        store !lifted, %93
-        %94 = load !lifted : vec<f32,3>
-        %95 = load !toCamera : vec<f32,3>
-        %96 = load !lifted : vec<f32,3>
-        %97 = load !toCamera : vec<f32,3>
-        %98 = intrinsic.dot %96, %97 : f32
-        %99 = convert.splat %98 : vec<f32,3>
-        %100 = multiply %95, %99 : vec<f32,3>
-        %101 = subtract %94, %100 : vec<f32,3>
-        %102 = call SafeNormalize(%101) : vec<f32,3>
-        store !slice, %102
-        %103 = load !slice : vec<f32,3>
-        %104 = load !toCamera : vec<f32,3>
-        %105 = intrinsic.cross %103, %104 : vec<f32,3>
+        %76 = load !d#limit : i32
+        %77 = lessThanOrEqual %75, %76 : bool
+      test %77 before-body
+      body
+        %78 = load !d : i32
+        %79 = convert.numeric %78 : f32
+        %80 = load !jitter : f32
+        %81 = add %79, %80 : f32
+        %82 = const 3.1415927f : f32
+        %83 = multiply %81, %82 : f32
+        %84 = load !directionCount : i32
+        %85 = convert.numeric %84 : f32
+        %86 = divide %83, %85 : f32
+        store !angle, %86
+        %87 = load !angle : f32
+        %88 = intrinsic.cos %87 : f32
+        %89 = load !angle : f32
+        %90 = intrinsic.sin %89 : f32
+        %91 = construct %88, %90 : vec<f32,2>
+        store !direction, %91
+        %92 = load !direction.x : f32
+        %93 = load !direction.y : f32
+        %94 = negate %93 : f32
+        %95 = const 0f : f32
+        %96 = construct %92, %94, %95 : vec<f32,3>
+        store !lifted, %96
+        %97 = load !lifted : vec<f32,3>
+        %98 = load !toCamera : vec<f32,3>
+        %99 = intrinsic.dot %97, %98 : f32
+        store !along, %99
+        %100 = load !lifted : vec<f32,3>
+        %101 = load !toCamera : vec<f32,3>
+        %102 = load !along : f32
+        %103 = convert.splat %102 : vec<f32,3>
+        %104 = multiply %101, %103 : vec<f32,3>
+        %105 = subtract %100, %104 : vec<f32,3>
         %106 = call SafeNormalize(%105) : vec<f32,3>
-        store !axis, %106
-        %107 = load !n : vec<f32,3>
-        %108 = load !axis : vec<f32,3>
-        %109 = load !n : vec<f32,3>
-        %110 = load !axis : vec<f32,3>
-        %111 = intrinsic.dot %109, %110 : f32
-        %112 = convert.splat %111 : vec<f32,3>
-        %113 = multiply %108, %112 : vec<f32,3>
-        %114 = subtract %107, %113 : vec<f32,3>
-        store !projected, %114
-        %115 = load !projected : vec<f32,3>
-        %116 = intrinsic.length %115 : f32
-        store !projectedLength, %116
-        %117 = load !projectedLength : f32
-        %118 = const 0.0001f : f32
-        %119 = greaterThan %117, %118 : bool
-        if %119
-          %120 = load !projected : vec<f32,3>
-          %121 = load !toCamera : vec<f32,3>
-          %122 = intrinsic.dot %120, %121 : f32
-          %123 = load !projectedLength : f32
-          %124 = divide %122, %123 : f32
-          %125 = const 1f : f32
-          %126 = negate %125 : f32
-          %127 = const 1f : f32
-          %128 = intrinsic.clamp %124, %126, %127 : f32
-          store !cosGamma, %128
-          %129 = load !projected : vec<f32,3>
-          %130 = load !slice : vec<f32,3>
-          %131 = intrinsic.dot %129, %130 : f32
-          %132 = call SignedOne(%131) : f32
-          %133 = load !cosGamma : f32
-          %134 = intrinsic.acos %133 : f32
-          %135 = multiply %132, %134 : f32
-          store !gamma, %135
-          %136 = load !centre : vec<f32,3>
+        store !slice, %106
+        %107 = load !slice : vec<f32,3>
+        %108 = load !toCamera : vec<f32,3>
+        %109 = intrinsic.cross %107, %108 : vec<f32,3>
+        %110 = call SafeNormalize(%109) : vec<f32,3>
+        store !axis, %110
+        %111 = load !n : vec<f32,3>
+        %112 = load !axis : vec<f32,3>
+        %113 = load !n : vec<f32,3>
+        %114 = load !axis : vec<f32,3>
+        %115 = intrinsic.dot %113, %114 : f32
+        %116 = convert.splat %115 : vec<f32,3>
+        %117 = multiply %112, %116 : vec<f32,3>
+        %118 = subtract %111, %117 : vec<f32,3>
+        store !projected, %118
+        %119 = load !projected : vec<f32,3>
+        %120 = intrinsic.length %119 : f32
+        store !projectedLength, %120
+        %121 = const 1f : f32
+        %122 = const 1f : f32
+        %123 = load !along : f32
+        %124 = load !along : f32
+        %125 = multiply %123, %124 : f32
+        %126 = subtract %122, %125 : f32
+        %127 = const 0.0001f : f32
+        %128 = intrinsic.max %126, %127 : f32
+        %129 = divide %121, %128 : f32
+        store !share, %129
+        %130 = load !total : f32
+        %131 = load !share : f32
+        %132 = add %130, %131 : f32
+        store !total, %132
+        %133 = load !projectedLength : f32
+        %134 = const 0.0001f : f32
+        %135 = greaterThan %133, %134 : bool
+        if %135
+          %136 = load !projected : vec<f32,3>
           %137 = load !toCamera : vec<f32,3>
-          %138 = load !n : vec<f32,3>
-          %139 = load !direction : vec<f32,2>
-          %140 = load !screenRadius : vec<f32,2>
-          %141 = call SearchHorizon(%136, %137, %138, %139, %140) : f32
-          store !forward, %141
-          %142 = load !centre : vec<f32,3>
-          %143 = load !toCamera : vec<f32,3>
-          %144 = load !n : vec<f32,3>
-          %145 = load !direction : vec<f32,2>
-          %146 = negate %145 : vec<f32,2>
-          %147 = load !screenRadius : vec<f32,2>
-          %148 = call SearchHorizon(%142, %143, %144, %146, %147) : f32
-          store !backward, %148
-          %149 = load !forward : f32
+          %138 = intrinsic.dot %136, %137 : f32
+          %139 = load !projectedLength : f32
+          %140 = divide %138, %139 : f32
+          %141 = const 1f : f32
+          %142 = negate %141 : f32
+          %143 = const 1f : f32
+          %144 = intrinsic.clamp %140, %142, %143 : f32
+          store !cosGamma, %144
+          %145 = load !projected : vec<f32,3>
+          %146 = load !slice : vec<f32,3>
+          %147 = intrinsic.dot %145, %146 : f32
+          %148 = call SignedOne(%147) : f32
+          %149 = load !cosGamma : f32
           %150 = intrinsic.acos %149 : f32
-          store !h2, %150
-          %151 = load !backward : f32
-          %152 = intrinsic.acos %151 : f32
-          %153 = negate %152 : f32
-          store !h1, %153
-          %154 = load !gamma : f32
-          %155 = load !h1 : f32
-          %156 = load !gamma : f32
-          %157 = subtract %155, %156 : f32
-          %158 = const 3.1415927f : f32
-          %159 = negate %158 : f32
-          %160 = const 0.5f : f32
-          %161 = multiply %159, %160 : f32
-          %162 = intrinsic.max %157, %161 : f32
-          %163 = add %154, %162 : f32
-          store !h1, %163
-          %164 = load !gamma : f32
-          %165 = load !h2 : f32
-          %166 = load !gamma : f32
-          %167 = subtract %165, %166 : f32
-          %168 = const 3.1415927f : f32
-          %169 = const 0.5f : f32
-          %170 = multiply %168, %169 : f32
-          %171 = intrinsic.min %167, %170 : f32
-          %172 = add %164, %171 : f32
-          store !h2, %172
-          %173 = load !visibility : f32
-          %174 = load !projectedLength : f32
-          %175 = load !h1 : f32
-          %176 = load !gamma : f32
-          %177 = call Arc(%175, %176) : f32
-          %178 = load !h2 : f32
-          %179 = load !gamma : f32
-          %180 = call Arc(%178, %179) : f32
-          %181 = add %177, %180 : f32
-          %182 = multiply %174, %181 : f32
-          %183 = add %173, %182 : f32
-          store !visibility, %183
+          %151 = multiply %148, %150 : f32
+          store !gamma, %151
+          %152 = load !centreUv : vec<f32,2>
+          %153 = load !centre : vec<f32,3>
+          %154 = load !toCamera : vec<f32,3>
+          %155 = load !n : vec<f32,3>
+          %156 = load !direction : vec<f32,2>
+          %157 = load !screenRadius : vec<f32,2>
+          %158 = call SearchHorizon(%152, %153, %154, %155, %156, %157) : f32
+          store !forward, %158
+          %159 = load !centreUv : vec<f32,2>
+          %160 = load !centre : vec<f32,3>
+          %161 = load !toCamera : vec<f32,3>
+          %162 = load !n : vec<f32,3>
+          %163 = load !direction : vec<f32,2>
+          %164 = negate %163 : vec<f32,2>
+          %165 = load !screenRadius : vec<f32,2>
+          %166 = call SearchHorizon(%159, %160, %161, %162, %164, %165) : f32
+          store !backward, %166
+          %167 = load !forward : f32
+          %168 = intrinsic.acos %167 : f32
+          store !h2, %168
+          %169 = load !backward : f32
+          %170 = intrinsic.acos %169 : f32
+          %171 = negate %170 : f32
+          store !h1, %171
+          %172 = load !gamma : f32
+          %173 = load !h1 : f32
+          %174 = load !gamma : f32
+          %175 = subtract %173, %174 : f32
+          %176 = const 3.1415927f : f32
+          %177 = negate %176 : f32
+          %178 = const 0.5f : f32
+          %179 = multiply %177, %178 : f32
+          %180 = intrinsic.max %175, %179 : f32
+          %181 = add %172, %180 : f32
+          store !h1, %181
+          %182 = load !gamma : f32
+          %183 = load !h2 : f32
+          %184 = load !gamma : f32
+          %185 = subtract %183, %184 : f32
+          %186 = const 3.1415927f : f32
+          %187 = const 0.5f : f32
+          %188 = multiply %186, %187 : f32
+          %189 = intrinsic.min %185, %188 : f32
+          %190 = add %182, %189 : f32
+          store !h2, %190
+          %191 = load !visibility : f32
+          %192 = load !share : f32
+          %193 = load !projectedLength : f32
+          %194 = multiply %192, %193 : f32
+          %195 = load !h1 : f32
+          %196 = load !gamma : f32
+          %197 = call Arc(%195, %196) : f32
+          %198 = load !h2 : f32
+          %199 = load !gamma : f32
+          %200 = call Arc(%198, %199) : f32
+          %201 = add %197, %200 : f32
+          %202 = multiply %194, %201 : f32
+          %203 = add %191, %202 : f32
+          store !visibility, %203
         end
       step
-        %184 = load !d : i32
-        %185 = const 1 : i32
-        %186 = add %184, %185 : i32
-        store !d, %186
+        %204 = load !d : i32
+        %205 = const 1 : i32
+        %206 = add %204, %205 : i32
+        store !d, %206
     end
-    %187 = load !visibility : f32
-    %188 = load !directionCount : i32
-    %189 = convert.numeric %188 : f32
-    %190 = divide %187, %189 : f32
-    %191 = intrinsic.saturate %190 : f32
-    store !occlusion, %191
-    %192 = load !occlusion : f32
-    %193 = load @intensity : f32
-    %194 = const 0.0001f : f32
-    %195 = intrinsic.max %193, %194 : f32
-    %196 = intrinsic.pow %192, %195 : f32
-    store !occlusion, %196
-    %197 = load !occlusion : f32
-    %198 = load !occlusion : f32
-    %199 = load !occlusion : f32
-    %200 = const 1f : f32
-    %201 = construct %197, %198, %199, %200 : vec<f32,4>
-    return %201
+    %207 = load !visibility : f32
+    %208 = load !total : f32
+    %209 = divide %207, %208 : f32
+    %210 = intrinsic.saturate %209 : f32
+    store !occlusion, %210
+    %211 = load !occlusion : f32
+    %212 = load @intensity : f32
+    %213 = const 0.0001f : f32
+    %214 = intrinsic.max %212, %213 : f32
+    %215 = intrinsic.pow %211, %214 : f32
+    store !occlusion, %215
+    %216 = load !occlusion : f32
+    %217 = load !occlusion : f32
+    %218 = load !occlusion : f32
+    %219 = const 1f : f32
+    %220 = construct %216, %217, %218, %219 : vec<f32,4>
+    return %220
+  end
+
+  func TexelCentre($at : vec<f32,2>) : vec<f32,2>
+    %0 = load $at : vec<f32,2>
+    %1 = load @texelSize : vec<f32,2>
+    %2 = divide %0, %1 : vec<f32,2>
+    %3 = intrinsic.floor %2 : vec<f32,2>
+    %4 = const 0.5f : f32
+    %5 = convert.splat %4 : vec<f32,2>
+    %6 = add %3, %5 : vec<f32,2>
+    %7 = load @texelSize : vec<f32,2>
+    %8 = multiply %6, %7 : vec<f32,2>
+    return %8
   end
 
   func Arc($h : f32, $gamma : f32) : f32
@@ -29934,7 +29975,7 @@ shader Ssao
     return %18
   end
 
-  func SearchHorizon($centre : vec<f32,3>, $toCamera : vec<f32,3>, $n : vec<f32,3>, $direction : vec<f32,2>, $screenRadius : vec<f32,2>) : f32
+  func SearchHorizon($centreUv : vec<f32,2>, $centre : vec<f32,3>, $toCamera : vec<f32,3>, $n : vec<f32,3>, $direction : vec<f32,2>, $screenRadius : vec<f32,2>) : f32
     local !maxCosine : f32
     local !stepCount : i32
     local !stride : vec<f32,2>
@@ -30004,7 +30045,7 @@ shader Ssao
         %41 = divide %34, %40 : f32
         %42 = add %26, %41 : f32
         store !t, %42
-        %43 = load @uv : vec<f32,2>
+        %43 = load $centreUv : vec<f32,2>
         %44 = load $direction : vec<f32,2>
         %45 = load $screenRadius : vec<f32,2>
         %46 = multiply %44, %45 : vec<f32,2>
@@ -30012,88 +30053,89 @@ shader Ssao
         %48 = convert.splat %47 : vec<f32,2>
         %49 = multiply %46, %48 : vec<f32,2>
         %50 = add %43, %49 : vec<f32,2>
-        store !sampleUv, %50
-        %51 = load !sampleUv : vec<f32,2>
-        %52 = call InBounds(%51) : bool
-        %53 = not %52 : bool
-        if %53
+        %51 = call TexelCentre(%50) : vec<f32,2>
+        store !sampleUv, %51
+        %52 = load !sampleUv : vec<f32,2>
+        %53 = call InBounds(%52) : bool
+        %54 = not %53 : bool
+        if %54
           break
         end
-        %55 = load @depthBuffer : texture2d
-        %56 = load @pointSampler : sampler
-        %57 = load !sampleUv : vec<f32,2>
-        %58 = intrinsic.sampleTexture %55, %56, %57 : vec<f32,4>
-        %54 = extract %58.x : f32
-        store !sampleDepth, %54
-        %59 = load @inverseProjection : mat<f32,4,4>
-        %60 = load !sampleUv : vec<f32,2>
-        %61 = load !sampleDepth : f32
-        %62 = call UvDepthToView(%59, %60, %61) : vec<f32,3>
-        store !samplePosition, %62
-        %63 = load !samplePosition : vec<f32,3>
-        %64 = load $centre : vec<f32,3>
-        %65 = subtract %63, %64 : vec<f32,3>
-        store !toSample, %65
-        %66 = load !toSample : vec<f32,3>
-        %67 = intrinsic.length %66 : f32
-        store !distance, %67
-        %68 = load !toSample : vec<f32,3>
-        %69 = call SafeNormalize(%68) : vec<f32,3>
-        store !towards, %69
-        %70 = const 1f : f32
-        %71 = load !distance : f32
-        %72 = load @radius : f32
-        %73 = load @falloff : f32
-        %74 = multiply %72, %73 : f32
-        %75 = const 0.0001f : f32
-        %76 = intrinsic.max %74, %75 : f32
-        %77 = divide %71, %76 : f32
-        %78 = subtract %70, %77 : f32
-        %79 = intrinsic.saturate %78 : f32
-        store !attenuation, %79
-        %80 = const 1f : f32
-        %81 = negate %80 : f32
-        store !cosine, %81
-        %82 = load !towards : vec<f32,3>
-        %83 = load $n : vec<f32,3>
-        %84 = intrinsic.dot %82, %83 : f32
-        %85 = load @bias : f32
-        %86 = greaterThan %84, %85 : bool
-        if %86
-          %87 = const 1f : f32
-          %88 = negate %87 : f32
-          %89 = load !towards : vec<f32,3>
-          %90 = load $toCamera : vec<f32,3>
-          %91 = intrinsic.dot %89, %90 : f32
-          %92 = load !attenuation : f32
-          %93 = intrinsic.lerp %88, %91, %92 : f32
-          store !cosine, %93
+        %56 = load @depthBuffer : texture2d
+        %57 = load @pointSampler : sampler
+        %58 = load !sampleUv : vec<f32,2>
+        %59 = intrinsic.sampleTexture %56, %57, %58 : vec<f32,4>
+        %55 = extract %59.x : f32
+        store !sampleDepth, %55
+        %60 = load @inverseProjection : mat<f32,4,4>
+        %61 = load !sampleUv : vec<f32,2>
+        %62 = load !sampleDepth : f32
+        %63 = call UvDepthToView(%60, %61, %62) : vec<f32,3>
+        store !samplePosition, %63
+        %64 = load !samplePosition : vec<f32,3>
+        %65 = load $centre : vec<f32,3>
+        %66 = subtract %64, %65 : vec<f32,3>
+        store !toSample, %66
+        %67 = load !toSample : vec<f32,3>
+        %68 = intrinsic.length %67 : f32
+        store !distance, %68
+        %69 = load !toSample : vec<f32,3>
+        %70 = call SafeNormalize(%69) : vec<f32,3>
+        store !towards, %70
+        %71 = const 1f : f32
+        %72 = load !distance : f32
+        %73 = load @radius : f32
+        %74 = load @falloff : f32
+        %75 = multiply %73, %74 : f32
+        %76 = const 0.0001f : f32
+        %77 = intrinsic.max %75, %76 : f32
+        %78 = divide %72, %77 : f32
+        %79 = subtract %71, %78 : f32
+        %80 = intrinsic.saturate %79 : f32
+        store !attenuation, %80
+        %81 = const 1f : f32
+        %82 = negate %81 : f32
+        store !cosine, %82
+        %83 = load !towards : vec<f32,3>
+        %84 = load $n : vec<f32,3>
+        %85 = intrinsic.dot %83, %84 : f32
+        %86 = load @bias : f32
+        %87 = greaterThan %85, %86 : bool
+        if %87
+          %88 = const 1f : f32
+          %89 = negate %88 : f32
+          %90 = load !towards : vec<f32,3>
+          %91 = load $toCamera : vec<f32,3>
+          %92 = intrinsic.dot %90, %91 : f32
+          %93 = load !attenuation : f32
+          %94 = intrinsic.lerp %89, %92, %93 : f32
+          store !cosine, %94
         end
-        %94 = load !cosine : f32
-        %95 = load !maxCosine : f32
-        %96 = greaterThan %94, %95 : bool
-        if %96
-          %97 = load !cosine : f32
-          store !maxCosine, %97
+        %95 = load !cosine : f32
+        %96 = load !maxCosine : f32
+        %97 = greaterThan %95, %96 : bool
+        if %97
+          %98 = load !cosine : f32
+          store !maxCosine, %98
         else
-          %98 = load !maxCosine : f32
-          %99 = load !cosine : f32
-          %100 = load @thickness : f32
-          %101 = intrinsic.lerp %98, %99, %100 : f32
-          store !maxCosine, %101
+          %99 = load !maxCosine : f32
+          %100 = load !cosine : f32
+          %101 = load @thickness : f32
+          %102 = intrinsic.lerp %99, %100, %101 : f32
+          store !maxCosine, %102
         end
       step
-        %102 = load !s : i32
-        %103 = const 1 : i32
-        %104 = add %102, %103 : i32
-        store !s, %104
+        %103 = load !s : i32
+        %104 = const 1 : i32
+        %105 = add %103, %104 : i32
+        store !s, %105
     end
-    %105 = load !maxCosine : f32
-    %106 = const 1f : f32
-    %107 = negate %106 : f32
-    %108 = const 1f : f32
-    %109 = intrinsic.clamp %105, %107, %108 : f32
-    return %109
+    %106 = load !maxCosine : f32
+    %107 = const 1f : f32
+    %108 = negate %107 : f32
+    %109 = const 1f : f32
+    %110 = intrinsic.clamp %106, %108, %109 : f32
+    return %110
   end
 end
 
