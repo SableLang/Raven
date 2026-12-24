@@ -73,12 +73,14 @@ created if it is missing.
 | `--emit-effect` | also write each shader's compiled effect (`.rvnfx`), what a runtime loads |
 | `--capabilities` | print the target features each shader that is written requires |
 | `-v`, `--verbose` | name every file as it is written |
+| `--deny-warnings` | fail when there is a warning, with status 1, and write nothing |
 | `--no-color` | never colour the diagnostics (they are coloured only on a terminal, and not with `NO_COLOR` set or `TERM=dumb`) |
 | `-h`, `--help` | the help |
 
 `-D`, `-C`, `-r`, `-s` and `--shader` may be given more than once (`-D A -D B=2`), and each takes
 every value up to the next option (`-D A B=2`), so give them after the input and the output:
-`raven compile lit.rvn out -D A B=2`. The exit code is 0 when everything was written, 1 when the
+`raven compile lit.rvn out -D A B=2`. `raven --version` prints the version, and those of the
+formats it writes. The exit code is 0 when everything was written, 1 when the
 shader has errors, and 2 when the command line, an input, a reference or the output path is wrong.
 
 The `essl` target (GLSL ES 3.00) and the `metal` target go through SPIRV-Cross's C library, loaded

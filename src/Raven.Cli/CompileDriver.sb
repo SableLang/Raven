@@ -34,7 +34,7 @@ public enum CompileDriver {
     /// diagnostics and errors to `errors`, the files written (with `verbose`)
     /// and the capabilities to `output`.
     public static fn run<Output: TextWriter, Failure: TextWriter>(_ request: CompileRequest, _ output: inout Output, _ errors: inout Failure) -> ExitCode {
-        let formatting = DiagnosticFormatterOptions(useColor: request.useColor)
+        let formatting = Reporting(DiagnosticFormatterOptions(useColor: request.useColor), denyWarnings: request.denyWarnings)
 
         guard let backend = TargetBackends.create(request.target) else {
             errors.writeLine("error: unknown target '\(request.target)'. Available: \(TargetBackends.names.joined(separator: ", "))")
@@ -226,7 +226,7 @@ public enum CompileDriver {
         _ seen: inout Int,
         _ output: inout Output,
         _ errors: inout Failure,
-        _ formatting: DiagnosticFormatterOptions
+        _ formatting: Reporting
     ) -> ExitCode {
         let library = LibraryBuilder.build(compilation, lowered, bag)
 
@@ -370,26 +370,35 @@ public enum CompileDriver {
     }
 
     // Reports the diagnostics a bag has grown since it was last read.
-    static fn reportNew<Failure: TextWriter>(_ bag: DiagnosticBag, _ seen: inout Int, _ errors: inout Failure, _ formatting: DiagnosticFormatterOptions) -> Bool {
+    static fn reportNew<Failure: TextWriter>(_ bag: DiagnosticBag, _ seen: inout Int, _ errors: inout Failure, _ formatting: Reporting) -> Bool {
         let all = bag.toArray()
         let fresh = all[seen...].toArray()
         seen = all.count
         return CompileDriver.report(fresh, &errors, formatting)
     }
 
-    // Reports every diagnostic and answers whether any was an error.
-    static fn report<Failure: TextWriter>(_ diagnostics: Diagnostic[:], _ errors: inout Failure, _ formatting: DiagnosticFormatterOptions) -> Bool {
+    // Reports every diagnostic and answers whether any was an error, or a
+    // warning where those are denied.
+    static fn report<Failure: TextWriter>(_ diagnostics: Diagnostic[:], _ errors: inout Failure, _ formatting: Reporting) -> Bool {
         var count = 0
+        var warnings = 0
         for diagnostic in diagnostics {
-            errors.write(DiagnosticFormatter.format(diagnostic, formatting))
+            errors.write(DiagnosticFormatter.format(diagnostic, formatting.options))
             errors.write("\n")
             if diagnostic.isError {
                 count += 1
+            } else if diagnostic.severity == .Warning {
+                warnings += 1
             }
         }
 
         if count > 0 {
             errors.writeLine("error: compilation failed with \(count) error\(count == 1 ? "" : "s")")
+        }
+
+        if count == 0 && formatting.denyWarnings && warnings > 0 {
+            errors.writeLine("error: \(warnings) warning\(warnings == 1 ? "" : "s"), and --deny-warnings is given")
+            return true
         }
 
         return count > 0
@@ -491,6 +500,17 @@ public enum CompileDriver {
         } catch {
             throw WriteFailure(error.message)
         }
+    }
+}
+
+// How diagnostics are written, and which of them fail the compilation.
+struct Reporting {
+    let options: DiagnosticFormatterOptions
+    let denyWarnings: Bool
+
+    init(_ options: DiagnosticFormatterOptions, denyWarnings: Bool) {
+        self.options = options
+        self.denyWarnings = denyWarnings
     }
 }
 
