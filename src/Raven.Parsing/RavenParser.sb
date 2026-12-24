@@ -374,17 +374,18 @@ public final class RavenParser {
     // ---- Names ------------------------------------------------------------------
 
     // A dotted chain of simple names, taken whole: all of 'a.b.c' is one
-    // qualified name, as the left-recursive rule of the grammar folds it.
+    // qualified name, as the left-recursive rule of the grammar folds it. Each
+    // part is one node deeper than the ones before it, and than what is in
+    // their type arguments.
     fn parseName() -> GreenNode {
-        var name = parseSimpleName()
-        var depth = 0
-        while stream.at(.Dot) {
-            depth += 1
-            if depth > RavenParser.maximumExpressionDepth {
-                stopTooDeep(RavenParser.maximumExpressionDepth)
-                break
-            }
+        let before = expressionDepth
+        expressionDepth = 0
+        defer {
+            expressionDepth = expressionDepth.max(other: before)
+        }
 
+        var name = parseSimpleName()
+        while stream.at(.Dot) && deepen(0) {
             let dot = take(.DotToken)
             let right = parseSimpleName()
             name = QualifiedNameSyntax.make(left: name, dotToken: dot, right: right)
@@ -396,7 +397,11 @@ public final class RavenParser {
     fn parseSimpleName() -> GreenNode {
         let identifier = expectIdentifier()
         if stream.at(.LessThan) && scanTypeArgumentList() {
+            let before = expressionDepth
+            expressionDepth = 0
             let typeArguments = parseTypeArgumentList()
+            _ = deepen(0)
+            expressionDepth = expressionDepth.max(other: before)
             return GenericNameSyntax.make(identifier: identifier, typeArgumentList: typeArguments)
         }
 
