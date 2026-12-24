@@ -25,7 +25,7 @@ struct Cluster {
 
 /// An instance of a DAG, whose children stand in order, and what of it is
 /// drawn. A `plane` keeps the points where it is positive.
-fn traversed(_ clusters: Cluster[], roots: U32[], planes: (F32, F32)[] = [(0, 1)], motion: F32 = 0, permutations: String[] = [], stubs: (String, String)[] = []) throws -> U32[] {
+fn traversed(_ clusters: Cluster[], roots: U32[], planes: (F32, F32)[] = [(0, 1)], motion: F32 = 0, rotation: F32[] = [0, 0, 0, 0], permutations: String[] = [], stubs: (String, String)[] = []) throws -> U32[] {
     var records: U32[] = []
     var children: U32[] = []
     for cluster in clusters {
@@ -38,6 +38,7 @@ fn traversed(_ clusters: Cluster[], roots: U32[], planes: (F32, F32)[] = [(0, 1)
     var instance = [U32(0), U32(clusters.count), 0, U32(roots.count)]
     instance.append(contentsOf: [F32(0), 0, 0, 1].map({ $0.bits }))
     instance.append(contentsOf: [1, 0, 1, 0, 0, motion.bits, 0, 0])
+    instance.append(contentsOf: rotation.map({ $0.bits }))
 
     // Each looks along x from 100 away. An error above 0.1 is refined.
     var views: U32[] = []
@@ -199,4 +200,21 @@ fn aTreeThatTheLastFrameDidNotShowIsKept() throws {
         ("occluders.Load(int3(x1, y1, level))", "float4(0.5f)"),
     ])
     assertEqual(found, [1, 0, 0])
+}
+
+/// #263: an instance that is turned by half a circle about y is drawn as the
+/// same mesh with its clusters turned, their cones and their errors' places too.
+@test(arguments: [(F32(1), F32(0)), (-1, 0), (1, -6)])
+fn aTurnedInstanceIsItsTurnedMesh(_ side: F32, _ off: F32) throws {
+    fn mesh(_ sign: F32) -> Cluster[] {
+        return [
+            Cluster(x: -10 * sign, children: 2..<4, error: 1, lead: 0, group: (-5 * sign, 6)),
+            Cluster(x: 5 * sign, cone: (sign, 0.9)),
+            Cluster(x: -12 * sign), Cluster(x: -3 * sign, cone: (-sign, 0.9)),
+        ]
+    }
+
+    let turned = try traversed(mesh(1), roots: [0, 1], planes: [(side, off)], rotation: [0, 1, 0, 0])
+    assertEqual(turned, try traversed(mesh(-1), roots: [0, 1], planes: [(side, off)]))
+    expect(turned != (try traversed(mesh(1), roots: [0, 1], planes: [(side, off)])) || off != 0)
 }

@@ -168,3 +168,55 @@ fn aKeyKeepsTheOrderOfDepths(_ depth: F64) throws {
         """, results: 4)
     assertEqual(found, [1, F32(depth), 1, 0])
 }
+
+/// One cluster of an instance, with what its page holds: its vertices, at 16
+/// bytes each, and no triangles. `rotation` and the rest are the instance's.
+fn decoded(_ vertices: U32[], position: F32[], scale: F32, rotation: F32[], step: F32) throws -> F32[] {
+    let count = vertices.count / 4
+    var instance: U32[] = [0, 1, 0, 1]
+    instance.append(contentsOf: position.map({ $0.bits }))
+    instance.append(contentsOf: [scale.bits, 1, 0, 1, 0, 0, 0, 0, 0])
+    instance.append(contentsOf: rotation.map({ $0.bits }))
+    let empty = U32[](repeating: 0, count: 8)
+    let absent = U32.max
+    let left = try dispatched(raster, """
+        shader S : ClusterPages {
+            var results: RWBuffer<float>
+
+            [ComputeShader(1)]
+            func Main([Semantic("SV_DispatchThreadID")] id: uint3) {
+                val packed = Packed(3)
+                val vertex = Decode(Cluster(packed, Instance(packed)), id.x, true)
+                for (i in 0 .. 2) {
+                    results[int(id.x) * 6 + i] = vertex.position[i]
+                    results[int(id.x) * 6 + 3 + i] = vertex.normal[i]
+                }
+            }
+        }
+        """, buffers: [
+        [U32(65536), 0, 0, 0, 0, 0, 0, 0], U32[](repeating: 0, count: count * 6), [0, 0, 0, 0, 0, 0, 0, 0], instance,
+        [0, 0, 0, 0, 0, U32(count) * 16, 0, 16], [0, 0, 0, step.bits, absent, absent, 0, 0],
+        empty, vertices, empty, empty, empty,
+    ], groups: (count, 1))
+    return left[1].map({ F32.fromBits($0) })
+}
+
+/// #263: the vertices and the normals of an instance are turned with it, by a
+/// quarter about z here.
+@test
+fn aTurnedInstanceHasTurnedVertices() throws {
+    // At (4, 2, 6) of the grid with a normal along x, as halves.
+    let vertex: U32[] = [4 | 2 << 16, 6 | 0x3C00 << 16, 0, 0]
+    let half = F32(0.70710678)
+    let turned = try decoded(vertex, position: [100, 0, 0], scale: 2, rotation: [0, 0, half, half], step: 0.5)
+    for (value, expected) in zipped(turned, [98, 4, 6, 0, 1, 0]) {
+        expect((value - expected).abs() < 0.0001, "\(turned)")
+    }
+
+    assertEqual(try decoded(vertex, position: [100, 0, 0], scale: 2, rotation: [0, 0, 0, 0], step: 0.5), [104, 2, 6, 1, 0, 0])
+}
+
+fn zipped(_ left: F32[], _ right: F32[]) -> (F32, F32)[] {
+    assertEqual(left.count, right.count)
+    return left.enumerated().map({ ($0.element, right[$0.offset]) })
+}

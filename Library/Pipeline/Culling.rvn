@@ -208,9 +208,12 @@ struct CullCluster {
 /// One instance of a cluster DAG: which clusters, where, and how big it is on screen.
 ///
 /// The traversal is per instance per view, so this is what turns a mesh's object-space errors into
-/// this instance's screen-space ones. A whole matrix is not needed and is not carried: what the tests
-/// want is a world-space sphere and a scale, and a record that carried a matrix would make every
-/// instance's record four times the size for a transform this pass would only use to derive them.
+/// this instance's screen-space ones. A whole matrix is not carried: a position, a scale and a rotation are
+/// half of one.
+///
+/// ⚠ **One scale for all axes.** An instance that is scaled differently along them, or sheared, cannot be
+/// drawn by this path: the host has to draw it as an ordinary mesh. The bounds would be too small for it, and
+/// the vertices in other places.
 struct CullInstance {
     /// Where the instance's clusters start in `clusters`.
     var firstCluster: uint
@@ -222,10 +225,10 @@ struct CullInstance {
     var firstRoot: uint
     var rootCount: uint
 
-    /// The instance's world transform, as the three numbers the tests actually use.
+    /// The instance's world transform, with `rotation` below: scaled, then turned, then moved.
     var position: float3
 
-    /// The largest scale factor any axis has, which is what an object-space length is multiplied by.
+    /// What an object-space length is multiplied by.
     var scale: float
 
     /// Which stages this instance appears in.
@@ -267,14 +270,22 @@ struct CullInstance {
     /// every cluster of every instance, so there is no per-object command to push a per-object index
     /// through.
     ///
-    /// ⚠ **This was `padding0`**, so the record is still 64 bytes and the stride is unchanged — which
-    /// matters, because a stride that disagrees does not fail, it reads instance one out of the middle
-    /// of instance zero. `CullObject`'s padding exists for the same reason and this record's was
-    /// earned the hard way.
     var firstWeight: uint
 
-    /// Declared rather than left to the compiler, so the record is 64 bytes on both sides.
+    /// Declared rather than left to the compiler, so the record is 80 bytes on both sides. A stride that
+    /// disagrees does not fail, it reads instance one out of the middle of instance zero.
     var padding1: uint
+
+    /// How the instance is turned, as a unit quaternion, xyzw. All zeros is not turned at all.
+    ///
+    /// ⚠ The bounds are spheres, and a sphere is the same however it is turned, but only about its own
+    /// centre: the centre of a cluster goes around the mesh's origin.
+    var rotation: float4
+
+    /// Where a point of the mesh is in the world.
+    static func Place(instance: CullInstance, point: float3): float3 {
+        return instance.position + Instancing.RotateByQuaternion(instance.rotation, point) * instance.scale
+    }
 }
 
 /// The constants and the tests both sides of the culler have to agree on.
@@ -883,7 +894,7 @@ shader Culling {
         // the group decides identically — see `CullCluster.errorCenter`. Measured to the surface
         // rather than to the centre: at the centre a large group's error reads smaller than it is
         // where anybody is looking, which is the silhouette.
-        val errorCenter = instance.position + record.errorCenter * instance.scale
+        val errorCenter = CullInstance.Place(instance, record.errorCenter)
         val errorRadius = record.errorRadius * instance.scale
         val distance = max(length(errorCenter - view.position) - errorRadius, Const.Epsilon)
         val pixels = Cull.PixelError(record.error * instance.scale, distance, view.errorScale)
@@ -933,15 +944,14 @@ shader Culling {
     func Settle(cluster: uint, owner: uint, instance: CullInstance, view: CullView) {
         val record = clusterRecords[int(instance.firstCluster + cluster)]
 
-        // The bind-pose bound placed and scaled. A rotation is not applied and does not need to be:
-        // the bound is a sphere, and a sphere is what every test below takes.
+        // The bind-pose bound, placed.
         //
         // The pose is what the second term is for. `motionRadius` bounds how far *any* point of the mesh
         // can be moved by this frame's palette, so adding it to every cluster covers the deformation
         // without a per-cluster read — the loose form of improvement 1, which expands each cluster by
         // the bones of its own range instead. It can only ever keep a cluster the bind pose would have
         // rejected, which is the direction a bound is allowed to be wrong in.
-        val center = instance.position + record.center * instance.scale
+        val center = CullInstance.Place(instance, record.center)
         val radius = (record.radius + instance.motionRadius) * instance.scale
 
         if (Hidden(center, radius, view)) {
@@ -952,8 +962,12 @@ shader Culling {
         // point has moved and nothing about how far a normal has turned.
         val rigid = instance.motionRadius <= 0f
 
-        if (rigid && Cull.Backfacing(center, radius, record.coneAxis, record.coneCosine, view.position)) {
-            return
+        if (rigid) {
+            val axis = Instancing.RotateByQuaternion(instance.rotation, record.coneAxis)
+
+            if (Cull.Backfacing(center, radius, axis, record.coneCosine, view.position)) {
+                return
+            }
         }
 
         Accept(cluster, owner, record, center, radius, view)
