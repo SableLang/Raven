@@ -31,28 +31,14 @@ import Vixen.Shaders.PostFx
 // and the network path passes no ripples at all — see `IWaterRipples`, whose separate argument is
 // what enforces that.
 //
-// ⚠ **§ B5: `glBindImageTexture` is ⬜ in the GL backend.** The `Fragment` permutation is the same
-// arithmetic writing a colour target instead of a storage image, which is the variant every other
-// compute path in the engine already carries. The injection is part of the step in both:
-// every texel measures its distance to each of the step's splashes, `injectionCount` of them.
+// ⚠ **Two shaders for one step.** `Ripples` writes a storage image, and `RipplesFragment` a colour target,
+// for a backend that has no storage images. The arithmetic of both is `RippleStep`'s. The injection is
+// part of the step in both: every texel measures its distance to each of the step's splashes,
+// `injectionCount` of them.
 
-shader Ripples {
-    /// Whether this variant writes a storage image or a colour target. See § B5 above.
-    [Permutation] val Compute: bool = true
-
+shader RippleStep {
     /// The field as it stands: `r` is the displacement in metres, `g` is its rate.
     var state: Texture2D
-
-    /// Where the advanced field goes, for the compute variant.
-    ///
-    /// ⚠ **`rgba16f` and not `rg16f`, and the two spare channels are the price of portability.**
-    /// Vulkan's *required* storage-image formats are a short list and two-channel half is not on it —
-    /// a device without `StorageImageExtendedFormats` refuses the module outright, which is what the
-    /// seam fixture found on the first machine it ran on. Four-channel half is required everywhere,
-    /// and `ba` are somewhere a future consumer can put the surface normal without another texture.
-    [Format("rgba16f")] var target: RWTexture2D<float4>
-
-    var pointSampler: Sampler
 
     /// How many texels along each axis.
     var resolution: int = 257
@@ -98,35 +84,6 @@ shader Ripples {
 
     /// How many of them this step has. The rest of the array is not read.
     var injectionCount: int = 0
-
-    stream var uv: float2
-
-    [VertexShader]
-    [Semantic("SV_Position")]
-    func Vertex([Semantic("SV_VertexID")] vertexIndex: int): float4 {
-        uv = Fullscreen.Uv(vertexIndex)
-        return Fullscreen.Position(vertexIndex)
-    }
-
-    [FragmentShader]
-    [Semantic("SV_Target")]
-    func Fragment(): float4 {
-        val coord = int2(int(uv.x * float(resolution)), int(uv.y * float(resolution)))
-        return Advance(coord)
-    }
-
-    [ComputeShader(8, 8, 1)]
-    func Main([Semantic("SV_DispatchThreadID")] id: uint3) {
-        val coord = int2(int(id.x), int(id.y))
-
-        // The dispatch is rounded up to whole groups, so the tail invocations have no texel. Storing
-        // outside a storage image is undefined in both targets.
-        if (coord.x >= resolution || coord.y >= resolution) {
-            return
-        }
-
-        target.Store(coord, Advance(coord))
-    }
 
     /// One texel of one step: the wave equation, damped, then faded at the edge.
     ///
@@ -212,5 +169,48 @@ shader Ripples {
         val t = saturate(nearest / edgeFade)
 
         return t * t * (3f - (2f * t))
+    }
+}
+
+/// The step as a compute shader, one thread for each texel.
+shader Ripples : RippleStep {
+    /// Where the advanced field goes.
+    ///
+    /// ⚠ **`rgba16f` and not `rg16f`, and the two spare channels are the price of portability.**
+    /// Vulkan's *required* storage-image formats are a short list and two-channel half is not on it —
+    /// a device without `StorageImageExtendedFormats` refuses the module outright, which is what the
+    /// seam fixture found on the first machine it ran on. Four-channel half is required everywhere,
+    /// and `ba` are somewhere a future consumer can put the surface normal without another texture.
+    [Format("rgba16f")] var target: RWTexture2D<float4>
+
+    [ComputeShader(8, 8, 1)]
+    func Main([Semantic("SV_DispatchThreadID")] id: uint3) {
+        val coord = int2(int(id.x), int(id.y))
+
+        // The dispatch is rounded up to whole groups, so the tail invocations have no texel. Storing
+        // outside a storage image is undefined in both targets.
+        if (coord.x >= resolution || coord.y >= resolution) {
+            return
+        }
+
+        target.Store(coord, Advance(coord))
+    }
+}
+
+/// The step as a draw over a target of `resolution` texels a side.
+shader RipplesFragment : RippleStep {
+    stream var uv: float2
+
+    [VertexShader]
+    [Semantic("SV_Position")]
+    func Vertex([Semantic("SV_VertexID")] vertexIndex: int): float4 {
+        uv = Fullscreen.Uv(vertexIndex)
+        return Fullscreen.Position(vertexIndex)
+    }
+
+    [FragmentShader]
+    [Semantic("SV_Target")]
+    func Fragment(): float4 {
+        return Advance(int2(int(uv.x * float(resolution)), int(uv.y * float(resolution))))
     }
 }
