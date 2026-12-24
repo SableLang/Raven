@@ -9,6 +9,7 @@ module Raven.CodeGen.Targets
 import Raven.CodeGen
 import Raven.CodeGen.Glsl
 import Raven.CodeGen.Spirv
+import Sable.Concurrency
 
 /// The backends this compiler knows: two built in, and more registered from
 /// outside (Vixen's transpiler adds `essl`). Names are matched ignoring
@@ -21,7 +22,7 @@ import Raven.CodeGen.Spirv
 /// assert(TargetBackends.create("hlsl") == none)
 /// ```
 public enum TargetBackends {
-    static var factories: [String: () -> any TargetBackend] = TargetBackends.builtIn()
+    static let factories: Mutex<[String: () -> any TargetBackend]> = Mutex(TargetBackends.builtIn())
 
     static fn builtIn() -> [String: () -> any TargetBackend] {
         var table: [String: () -> any TargetBackend] = [:]
@@ -34,7 +35,7 @@ public enum TargetBackends {
     public static var names: String[] {
         get {
             var all: String[] = []
-            for (name, _) in TargetBackends.factories {
+            for (name, _) in TargetBackends.factories.withLock({ $0 }) {
                 all.append(name)
             }
 
@@ -45,7 +46,7 @@ public enum TargetBackends {
 
     /// A backend of that name, or none when there is no such target.
     public static fn create(_ name: String) -> (any TargetBackend)? {
-        guard let factory = TargetBackends.factories[name.lowercased()] else {
+        guard let factory = TargetBackends.factories.withLock({ $0[name.lowercased()] }) else {
             return none
         }
 
@@ -58,6 +59,6 @@ public enum TargetBackends {
     /// factory is called per compilation.
     public static fn register(_ name: String, _ factory: @escaping () -> any TargetBackend) {
         precondition(!name.trimmed().isEmpty, "a backend needs a name")
-        TargetBackends.factories[name.lowercased()] = factory
+        TargetBackends.factories.withLock { $0[name.lowercased()] = factory }
     }
 }

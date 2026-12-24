@@ -745,10 +745,13 @@ where it is used, marked `// GAP: <name>`, and described here.
 
 ## Not done, not verified
 
-- Raven is pinned to Sable 0.24.0 (`sable-toolchain`), whose growable array is written `T[]`
-  (`T[>..]` before). Checked on macOS: 3287 passing and 11 skipped with `--doc`, without
-  `RAVEN_SPIRV_CROSS`; the release build. Not run for this pin: the essl tests, the comparison
-  with the C# command line, the timing.
+- Raven is pinned to Sable 0.25.0 (`sable-toolchain`), which holds a static to being safe to share
+  (S3211): the built-in types, the intrinsics and the stage built-ins are `unsafe`, with the members
+  a built-in type makes when asked behind a lock in it. Checked on macOS: 3366 passing and 1 skipped
+  with `--doc` and `RAVEN_SPIRV_CROSS`; the release build. Not run for this pin: the comparison with
+  the C# command line, the timing.
+- Before that it was pinned to Sable 0.24.0, whose growable array is written `T[]` (`T[>..]`
+  before): 3287 passing and 11 skipped with `--doc`, without `RAVEN_SPIRV_CROSS`.
 - Before that it was pinned to Sable 0.17.0. The compiler's unspecialised mode is gone
   and `sable test` always checks shared references, so there is one way to run the tests; the runs
   below in three modes were with earlier compilers. Checked on macOS: 3118 passing and 11 skipped

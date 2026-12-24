@@ -4,6 +4,7 @@
 module Raven.Binding
 
 import Raven.Parsing
+import Sable.Concurrency
 import Sable.Syntax
 
 /// A built-in scalar, vector or matrix (`int`, `float3`, `mat3x4`). Each is
@@ -18,8 +19,9 @@ import Sable.Syntax
 /// assert(v.getMembers("xr").isEmpty)
 /// ```
 public final class PrimitiveTypeSymbol: NamedTypeSymbol {
-    // The swizzle members handed out so far, so `v.xy` is one symbol.
-    var swizzles: [String: Symbol] = [:]
+    // The swizzle members handed out so far, so `v.xy` is one symbol. Behind a
+    // lock, as every compilation of the process has this type.
+    let swizzles: Mutex<[String: Symbol]> = Mutex([:])
 
     /// The scalar each component holds (itself, for a scalar type).
     public let componentSpecialType: SpecialType
@@ -53,7 +55,7 @@ public final class PrimitiveTypeSymbol: NamedTypeSymbol {
             return []
         }
 
-        if let cached = swizzles[name] {
+        if let cached = swizzles.withLock({ $0[name] }) {
             return [cached]
         }
 
@@ -96,8 +98,15 @@ public final class PrimitiveTypeSymbol: NamedTypeSymbol {
         // A swizzle over distinct components is assignable; `v.xx` is not.
         let writable = used.count == count
         let symbol = SynthesizedFieldSymbol(self, name, type, isReadOnly: !writable)
-        swizzles[name] = symbol
-        return [symbol]
+        return [swizzles.withLock { known in
+            // Another task may have made it meanwhile: the first one stays.
+            if let first = known[name] {
+                return first
+            }
+
+            known[name] = symbol
+            return symbol
+        }]
     }
 }
 
@@ -110,20 +119,29 @@ public final class PrimitiveTypeSymbol: NamedTypeSymbol {
 /// assert(BuiltInTypes.texture2D.getMembers("Sample").count == 1)
 /// ```
 public final class BuiltInNamedTypeSymbol: NamedTypeSymbol {
-    var members: Symbol[]? = none
+    // Behind a lock, as every compilation of the process has this type.
+    let members: Mutex<Symbol[]?> = Mutex(none)
 
     init(_ name: String, _ specialType: SpecialType, _ typeKind: TypeKind, _ resourceKind: ResourceKind = .None) {
         super.init(name: name, containingSymbol: none, typeKind: typeKind, specialType: specialType, resourceKind: resourceKind)
     }
 
     public override fn getMembers() -> Symbol[] {
-        if let made = members {
-            return made
+        if let known = members.withLock({ $0 }) {
+            return known
         }
 
+        // Made outside the lock: another task may do so too, and the first
+        // one's stay, so a member is one symbol.
         let made = BuiltInTypes.resourceMembers(of: self)
-        members = made
-        return made
+        return members.withLock { known in
+            if let first = known {
+                return first
+            }
+
+            known = made
+            return made
+        }
     }
 
     public override fn toDisplayString() -> String {
@@ -140,7 +158,10 @@ public final class BuiltInNamedTypeSymbol: NamedTypeSymbol {
 /// ```
 public final class ErrorTypeSymbol: NamedTypeSymbol {
     /// The one error type.
-    public static let instance: ErrorTypeSymbol = ErrorTypeSymbol("?")
+    public static var instance: ErrorTypeSymbol => unsafe { made }
+
+    // Nothing of it changes once it is made.
+    unsafe static let made: ErrorTypeSymbol = ErrorTypeSymbol("?")
 
     init(_ name: String) {
         super.init(kind: .ErrorType, name: name, containingSymbol: none, typeKind: .Error)

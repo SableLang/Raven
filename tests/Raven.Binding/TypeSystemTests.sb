@@ -8,6 +8,7 @@ module TypeSystemTests
 
 import Raven.Binding
 import SemanticTestSupport
+import Sable.Concurrency
 import Sable.Testing
 
 @test(arguments: [("int", TypeKind.Scalar), ("float", .Scalar), ("float3", .Vector), ("mat3x4", .Matrix), ("Texture2D", .Resource)])
@@ -201,4 +202,24 @@ fn aConstFieldMayBeAConstantExpression() {
 
         """), "S")
     assertEqual(constant(shader, "Radius"), ConstantValue.Int(9))
+}
+
+// Every compilation of a process has the same built-in types, and a member of
+// one is made when it is first asked for: tasks that ask at once get one symbol.
+@test
+async fn aMemberOfABuiltInTypeIsOneSymbolToEveryTask() {
+    var swizzles: Task<Bool>[] = []
+    for _ in 0..<16 {
+        swizzles.append(Task.detached {
+            let swizzle = BuiltInTypes.float4.getMembers("wzyx")
+            let sample = BuiltInTypes.texture3D.getMembers("Sample")
+            return swizzle.count == 1 && sample.count == 1
+                && swizzle[0] === BuiltInTypes.float4.getMembers("wzyx")[0]
+                && sample[0] === BuiltInTypes.texture3D.getMembers("Sample")[0]
+        })
+    }
+
+    for task in swizzles {
+        expect(await task.value)
+    }
 }
