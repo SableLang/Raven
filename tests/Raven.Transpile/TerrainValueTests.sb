@@ -7,6 +7,7 @@ module TerrainValueTests
 // (github.com/SableLang/Raven).
 
 import LibraryValues
+import RavenTestSupport
 import Sable.Testing
 
 /// What a compute shader derived from `base` leaves in its results. `body` is
@@ -92,12 +93,12 @@ fn aQuadWithAHoleAtACornerIsMissing(_ base: String, _ metres: String) throws {
 /// The weight, the mode, the contrast, the height and the alpha of two layers,
 /// whose colours are 0.5 and 0.25.
 fn blended(_ weights: String, _ modes: String, alpha: String) throws -> F32 {
-    return try ground("TerrainBase", "results[0] = Albedo().x", results: 1, permutations: ["HeightBlend=true", "LayerSlots=2"], stubs: [
-        ("    func Weight(layer: int): float {", "    func Weight(layer: int): float => (\(weights))[layer]\n\n    func Unused(layer: int): float {"),
+    return try ground("TerrainBase", "results[0] = Albedo(TerrainFootprint(float2(0f), float2(0f))).x", results: 1, permutations: ["HeightBlend=true", "LayerSlots=2"], stubs: [
+        ("    func Weight(layer: int, footprint: TerrainFootprint): float {", "    func Weight(layer: int, footprint: TerrainFootprint): float => (\(weights))[layer]\n\n    func Unused(layer: int, footprint: TerrainFootprint): float {"),
         ("layerBlends[layer].x", "(\(modes))[layer]"),
         ("layerBlends[layer].y", "0.2f"),
-        ("surfaceMaps[layer].Sample(layerSampler, LayerUv(layer)).a", "(layer == 0 ? 0.5f : 0.3f)"),
-        ("layerMaps[layer].Sample(layerSampler, LayerUv(layer))", "(layer == 0 ? float4(0.5f, 0.5f, 0.5f, \(alpha)) : float4(0.25f))"),
+        ("        return surfaceMaps[layer].SampleGrad(\n            layerSampler,\n            positionWS.xz / scale,\n            footprint.across / scale,\n            footprint.down / scale\n        ).a", "        return (layer == 0 ? 0.5f : 0.3f)"),
+        ("        return layerMaps[layer].SampleGrad(\n            layerSampler,\n            positionWS.xz / scale,\n            footprint.across / scale,\n            footprint.down / scale\n        )", "        return (layer == 0 ? float4(0.5f, 0.5f, 0.5f, \(alpha)) : float4(0.25f))"),
     ])[0]
 }
 
@@ -109,4 +110,18 @@ fn theGroundIsNeverWithoutAColour() throws {
     assertEqual(try blended("float2(1f, 0f)", "float2(2f, 1f)", alpha: "0f"), 0.5)
     assertEqual(try blended("float2(0f, 0f)", "float2(2f, 2f)", alpha: "1f"), 0.5)
     assertEqual(try blended("float2(0f, 0.1f)", "float2(0f, 0f)", alpha: "1f"), 0.25)
+}
+
+/// #478: in no fragment stage of the terrain is there a derivative after the
+/// discard, or a texture that takes one itself.
+@test
+fn theTerrainTakesItsDerivativesFirst() throws {
+    let source = readFile("Library/Terrain/Terrain.rvn")
+    expect(!source.contains(".Sample("))
+    assertEqual(source.split("ddx(").count, 2)
+    assertEqual(source.split("ddy(").count, 2)
+    for (i, stage) in source.split("    func Fragment()").enumerated() where i > 0 && stage.split("    }\n}\n")[0].contains("Albedo(") {
+        let before = stage.split("if (Hole(sampleCoord)) {")[0]
+        expect(before.contains("val footprint = Footprint()"))
+    }
 }

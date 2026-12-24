@@ -86,6 +86,15 @@ struct TerrainTargets {
     var specular: float4
 }
 
+/// How far a pixel reaches over the ground, in metres of its x and z, along the screen's x and y.
+///
+/// Taken once, at the top of a fragment stage: a derivative is of the pixels beside this one, and those
+/// have none to give where they do not run the same code, as in a branch or after a `discard`.
+struct TerrainFootprint {
+    var across: float2
+    var down: float2
+}
+
 shader TerrainBase {
     /// How many quads the shared grid patch spans. A compile-time constant so the morph can fold.
     [Permutation] val GridQuads: int = 32
@@ -299,13 +308,13 @@ shader TerrainBase {
     /// *highest* contender at this fragment before it can say how much any of them contributes, and
     /// that is not known until every layer has been looked at. The first pass costs the height
     /// samples and nothing else, and a terrain whose layers all blend by weight compiles it out.
-    func Albedo(): float3 {
+    func Albedo(footprint: TerrainFootprint): float3 {
         var peak = 0f
         var most = 0
         var greatest = 0f
 
         for (layer in 0 .. LayerSlots - 1) {
-            val weight = Weight(layer)
+            val weight = Weight(layer, footprint)
 
             if (weight > greatest) {
                 greatest = weight
@@ -314,8 +323,8 @@ shader TerrainBase {
 
             if (HeightBlend && weight > 0f) {
                 // A layer gated by its alpha is as high as that leaves it.
-                val gate = layerBlends[layer].x > 1.5f ? LayerAlbedo(layer).a : 1f
-                peak = max(peak, (LayerHeight(layer) + weight) * gate)
+                val gate = layerBlends[layer].x > 1.5f ? LayerAlbedo(layer, footprint).a : 1f
+                peak = max(peak, (LayerHeight(layer, footprint) + weight) * gate)
             }
         }
 
@@ -323,13 +332,13 @@ shader TerrainBase {
         var total = 0f
 
         for (layer in 0 .. LayerSlots - 1) {
-            val weight = Weight(layer)
+            val weight = Weight(layer, footprint)
 
             if (weight > 0f) {
-                val contribution = Contribution(layer, weight, peak)
+                val contribution = Contribution(layer, weight, peak, footprint)
 
                 if (contribution > 0f) {
-                    colour = colour + LayerAlbedo(layer).rgb * contribution
+                    colour = colour + LayerAlbedo(layer, footprint).rgb * contribution
                     total = total + contribution
                 }
             }
@@ -345,29 +354,42 @@ shader TerrainBase {
         }
 
         // Nothing is painted, or what is has a hole here: the layer with the most weight, or the first.
-        return LayerAlbedo(most).rgb
+        return LayerAlbedo(most, footprint).rgb
     }
 
     /// One layer's albedo at this fragment, at its own world scale.
-    func LayerAlbedo(layer: int): float4 {
-        return layerMaps[layer].Sample(layerSampler, LayerUv(layer))
+    func LayerAlbedo(layer: int, footprint: TerrainFootprint): float4 {
+        val scale = LayerScale(layer)
+
+        return layerMaps[layer].SampleGrad(
+            layerSampler,
+            positionWS.xz / scale,
+            footprint.across / scale,
+            footprint.down / scale
+        )
     }
 
     /// The blend height a height-blended layer reads, from its surface texture's alpha.
-    func LayerHeight(layer: int): float {
-        return surfaceMaps[layer].Sample(layerSampler, LayerUv(layer)).a
+    func LayerHeight(layer: int, footprint: TerrainFootprint): float {
+        val scale = LayerScale(layer)
+
+        return surfaceMaps[layer].SampleGrad(
+            layerSampler,
+            positionWS.xz / scale,
+            footprint.across / scale,
+            footprint.down / scale
+        ).a
     }
 
-    /// Where in a layer's own texture this fragment lands.
+    /// How many metres of world one tile of a layer covers, which its place in its texture is over.
     ///
-    /// World XZ over the layer's tiling in metres. Metres of world rather than repeats per terrain,
+    /// Metres of world rather than repeats per terrain,
     /// because repeats-per-terrain is the spelling that makes a layer stop being reusable — and it
     /// is the mistake in Unreal's own quick-start troubleshooting section.
-    func LayerUv(layer: int): float2 {
-        val scale = max(layerScales[layer], 0.001f)
+    func LayerScale(layer: int): float => max(layerScales[layer], 0.001f)
 
-        return float2(positionWS.x, positionWS.z) / scale
-    }
+    /// What a pixel covers of the ground. ⚠ The first thing in a fragment stage: see `TerrainFootprint`.
+    func Footprint(): TerrainFootprint => TerrainFootprint(ddx(positionWS.xz), ddy(positionWS.xz))
 
     /// How much of a layer reaches the fragment, after its own blend mode has had its say.
     ///
@@ -376,12 +398,12 @@ shader TerrainBase {
     /// than cross-fading with it — the contrast is how wide the transition is, and a narrow one is a
     /// hard edge that follows the texture. Alpha gates the layer by its albedo's alpha, which is what
     /// lets a layer have holes in it.
-    func Contribution(layer: int, weight: float, peak: float): float {
+    func Contribution(layer: int, weight: float, peak: float, footprint: TerrainFootprint): float {
         val mode = layerBlends[layer].x
         val contrast = max(layerBlends[layer].y, 0.001f)
 
         if (mode > 1.5f) {
-            return weight * LayerAlbedo(layer).a
+            return weight * LayerAlbedo(layer, footprint).a
         }
 
         if (mode > 0.5f) {
@@ -389,7 +411,7 @@ shader TerrainBase {
             // in. Zero at the winner and one contrast-width below it at the point it stops
             // contributing at all — a smoothstep rather than a step, so the boundary has a pixel or
             // two to resolve in and does not alias.
-            val above = LayerHeight(layer) + weight - peak + contrast
+            val above = LayerHeight(layer, footprint) + weight - peak + contrast
 
             return weight * saturate(above / contrast)
         }
@@ -423,15 +445,15 @@ shader TerrainBase {
     /// atlas coordinate jumps by a whole block at every tile boundary, so the hardware's own
     /// derivative there is enormous and it picks the coarsest level it has — which draws as a dark
     /// line one pixel wide along every tile edge, on every terrain, and reads as a crack in the mesh.
-    /// The packed coordinate is continuous, and inside a block the atlas map is that coordinate
+    /// The place on the ground is continuous, and inside a block the atlas map is that place scaled and
     /// translated, so its derivative is the right one everywhere including across the seam.
-    func Weight(layer: int): float {
-        val duv = float2(1f, 1f) / heightMapSize
+    func Weight(layer: int, footprint: TerrainFootprint): float {
+        val duv = float2(1f, 1f) / (heightMapSize * metresPerQuad)
         val texel = weightMaps[layer / 4].SampleGrad(
             weightSampler,
             AtlasUv(sampleCoord),
-            ddx(sampleCoord) * duv,
-            ddy(sampleCoord) * duv
+            footprint.across * duv,
+            footprint.down * duv
         )
         val channel = layer % 4
 
@@ -465,6 +487,8 @@ shader Terrain : TerrainBase {
     [FragmentShader]
     [Semantic("SV_Target")]
     func Fragment(): float4 {
+        val footprint = Footprint()
+
         // ⚠ Discarded here rather than dropped from the index buffer, and the two are not the same
         // fix. Dropping the quad is what the *collider* does, because a shape is built once per tile
         // and can afford to be rebuilt; the draw is one instanced call over a shared lattice, so
@@ -484,7 +508,7 @@ shader Terrain : TerrainBase {
         // A directional term and nothing else — the preview the editor embeds, and the default a
         // frame that publishes no lighting falls back to. The frame's own look is `TerrainLit`
         // below, which is the same geometry lit on the scene pass's terms.
-        return float4(Albedo() * (0.25f + 0.75f * light), 1f)
+        return float4(Albedo(footprint) * (0.25f + 0.75f * light), 1f)
     }
 }
 
@@ -719,13 +743,15 @@ shader TerrainLit : TerrainBase {
 
     [FragmentShader]
     func Fragment(): TerrainTargets {
+        val footprint = Footprint()
+
         // The same discard the preview takes, for the same three-places-agree reason.
         if (Hole(sampleCoord)) {
             discard
         }
 
         val n = Math.SafeNormalize(normalWS)
-        val albedo = Albedo()
+        val albedo = Albedo(footprint)
 
         // Back into the frame's spaces: the world position the cascades and the lamps live in, and
         // the view-space position the froxel grid and the cascade splits were built in.
