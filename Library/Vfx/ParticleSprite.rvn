@@ -59,7 +59,7 @@ shader ParticleSprite {
     ///
     /// One is a dome, `1 − r²`; higher concentrates the brightness into the middle, which is what makes a
     /// spark look like a point with a glow rather than like a ball. Below one it flattens towards a
-    /// hard-edged circle.
+    /// hard-edged circle, which it is at zero.
     var edgeSharpness: float = 1.6f
 
     stream var spriteColor: float4
@@ -86,13 +86,7 @@ shader ParticleSprite {
         var alpha = spriteColor.a
 
         if (SoftEdge) {
-            // The squared radius from the quad's centre, so the falloff is round and needs no `sqrt`.
-            // Saturated before the `pow` because a corner of the quad is at radius sqrt(2), where the
-            // unclamped expression is negative and `pow` of a negative is undefined.
-            val offset = spriteUv * 2f - 1f
-            val falloff = saturate(1f - dot(offset, offset))
-
-            alpha = alpha * pow(falloff, edgeSharpness)
+            alpha = alpha * Disc(spriteUv * 2f - 1f)
         }
 
         // ⚠ Not premultiplied. `BlendState.Additive` is `src × srcAlpha + dst`, so the alpha is applied
@@ -100,5 +94,15 @@ shader ParticleSprite {
         // would come out at a quarter. `ParticleBillboard` returns premultiplied because it is written
         // for `PremultipliedAlpha`; the two are not interchangeable and this is where that is said.
         return float4(spriteColor.rgb * tint.rgb * emissive, alpha * tint.a)
+    }
+
+    /// How much of the disc there is at a place in the quad, whose sides are at -1 and 1.
+    ///
+    /// By the squared radius, so the falloff is round and needs no `sqrt`. ⚠ The corners are outside, where
+    /// `pow` would be asked for a power of zero or less, and has no answer for some.
+    func Disc(offset: float2): float {
+        val falloff = 1f - dot(offset, offset)
+
+        return falloff > 0f ? pow(falloff, max(edgeSharpness, 0f)) : 0f
     }
 }
