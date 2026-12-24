@@ -654,3 +654,36 @@ fn theWallBesideAWindowKeepsItsBase() throws {
         expect((base - (i < 2 ? 13.2877 : 3.3219)).abs() < 0.05, "\(i): \(found)")
     }
 }
+
+/// #512: three passes make one exponential of a bright texel, which never
+/// rises on its way out.
+@test
+fn aStreakIsOneExponential() throws {
+    var line = F32[](repeating: 0, count: 601)
+    line[300] = 1
+    for stride in [1, 9, 81] {
+        let weights = try effect("LightStreak", "results[int(id.x)] = Weight(int(id.x) - 8)", results: 17, threads: 17, stubs: [
+            ("    var attenuation", "    const val attenuation"),
+            ("    var stride: float = 1f", "    const val stride: float = \(stride)f"),
+        ])
+        var next = F32[](repeating: 0, count: 601)
+        for at in 0..<601 {
+            for tap in 0..<17 {
+                let from = at + (tap - 8) * stride
+                if from >= 0 && from < 601 && weights[tap] > 0.0001 {
+                    next[at] += line[from] * weights[tap]
+                }
+            }
+        }
+
+        line = next
+    }
+
+    var expected: F32 = 1
+    for distance in 0..<100 {
+        let value = line[300 + distance] / line[300]
+        expect((value / expected - 1).abs() < 0.03, "\(distance): \(value), not \(expected)")
+        expect(line[300 + distance + 1] <= line[300 + distance], "it rises after \(distance)")
+        expected *= 0.94
+    }
+}
