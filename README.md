@@ -242,6 +242,9 @@ the `)`. Nothing in the grammar begins with a `,` or a `)`, so a newline in fron
 the end of anything — which is what makes these three safe and the rest not. A newline in the
 middle of a parameter or an argument is still a terminator, and still an error.
 
+The last entry of a signature, a call, an `enum` or a collection `[a, b]` may have a comma after
+it, so that each can be on a line that looks like the others.
+
 The body of an `if`, an `else`, a `for`, a `while` or a `repeat` is a `{ … }` or a single
 statement, and may stand on the next line: nothing can end between the `)` and it. The `{` of a
 `switch` may too; that of a declaration stays on the line of its name. An `else` may
