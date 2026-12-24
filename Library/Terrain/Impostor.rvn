@@ -202,9 +202,12 @@ shader Impostor {
         return viewProjection * float4(corner.world, 1f)
     }
 
-    /// One view's albedo out of the atlas.
-    func Sample(cell: float2): float4 {
-        return albedoAtlas.Sample(atlasSampler, ImpostorMath.AtlasUv(atlas, cell, uv))
+    /// One view's albedo out of the atlas, by its share of the blend. Premultiplied: a view with no tree
+    /// at this texel adds nothing, and not black.
+    func Sample(cell: float2, share: float): float4 {
+        val texel = albedoAtlas.Sample(atlasSampler, ImpostorMath.AtlasUv(atlas, cell, uv))
+
+        return float4(texel.rgb * texel.a, texel.a) * share
     }
 
     /// The cell a grid coordinate names, clamped so a blend at the rim stays inside the atlas.
@@ -239,16 +242,16 @@ shader Impostor {
             // barycentric that falls to zero at the opposite edge, and the blend faded to black
             // instead of to a neighbour. `RVN2141` refuses that arrangement now.
             if (f.x + f.y <= 1f) {
-                colour = Sample(Clamped(corner)) * (1f - f.x - f.y)
-                colour += Sample(Clamped(corner + float2(1f, 0f))) * f.x
-                colour += Sample(Clamped(corner + float2(0f, 1f))) * f.y
+                colour = Sample(Clamped(corner), 1f - f.x - f.y)
+                colour += Sample(Clamped(corner + float2(1f, 0f)), f.x)
+                colour += Sample(Clamped(corner + float2(0f, 1f)), f.y)
             } else {
-                colour = Sample(Clamped(corner + float2(1f, 1f))) * (f.x + f.y - 1f)
-                colour += Sample(Clamped(corner + float2(0f, 1f))) * (1f - f.x)
-                colour += Sample(Clamped(corner + float2(1f, 0f))) * (1f - f.y)
+                colour = Sample(Clamped(corner + float2(1f, 1f)), f.x + f.y - 1f)
+                colour += Sample(Clamped(corner + float2(0f, 1f)), 1f - f.x)
+                colour += Sample(Clamped(corner + float2(1f, 0f)), 1f - f.y)
             }
         } else {
-            colour = Sample(Clamped(floor(g + float2(0.5f, 0.5f))))
+            colour = Sample(Clamped(floor(g + float2(0.5f, 0.5f))), 1f)
         }
 
         // ⚠ Cut out rather than blended. An impostor is a silhouette with a lot of empty texels, and
@@ -263,7 +266,9 @@ shader Impostor {
 
         val light = saturate(dot(normal, Math.SafeNormalize(float3(0.4f, 0.8f, 0.3f))))
 
+        val albedo = colour.rgb / max(colour.a, Const.Epsilon)
+
         // One, not `colour.a`, as `Grass.Fragment` explains: the target is opaque.
-        return float4(colour.rgb * tint * (0.25f + 0.75f * light), 1f)
+        return float4(albedo * tint * (0.25f + 0.75f * light), 1f)
     }
 }

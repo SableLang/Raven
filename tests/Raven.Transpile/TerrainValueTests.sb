@@ -164,3 +164,36 @@ fn aTurnedImpostorShowsAnotherSide() throws {
     """, results: 3, threads: 1)
     expect(found[0] < 0.00001 && found[1] < 0.00001 && found[2] > 0.5, "\(found)")
 }
+
+/// The colour of an impostor for a place in the grid of 5 x 5 views. `albedo`
+/// and `normal` are the texels of the cell `at`.
+fn impostor(_ place: String, albedo: String, normal: String, permutations: String[] = []) throws -> F32 {
+    let shader = "shader S : Impostor {\n    var results: RWBuffer<float>\n\n    [ComputeShader(1)]\n    func Main() {\n        results[0] = Fragment().x\n    }\n}\n"
+    return try ran(["Core", "Geometry", "Terrain/Impostor.rvn"], shader, results: 1, permutations: permutations, stubs: [
+        ("    stream var uv: float2\n", ""),
+        ("    stream var toEye: float3\n", ""),
+        ("    stream var rotation: float4\n", ""),
+        ("    stream var tint: float\n", ""),
+        ("        uv = corner.uv\n", ""),
+        ("        toEye = ImpostorMath.InSpaceOf(record.rotation, viewPosition - record.position)\n", ""),
+        ("        rotation = record.rotation\n", ""),
+        ("        tint = 1f\n", ""),
+        ("albedo * tint * (0.25f + 0.75f * light)", "albedo * light"),
+        ("ImpostorMath.Encode(Math.SafeNormalize(toEye))", "\(place) / 4f"),
+        ("atlas.side - 1f", "4f"),
+        ("colour.a < cutoff) {\n            discard", "colour.a < 0.25f) {\n            return float4(0f)"),
+        ("RotateByQuaternion(rotation, taken)", "RotateByQuaternion(float4(0f, 0f, 0f, 1f), taken)"),
+        ("albedoAtlas.Sample(atlasSampler, ImpostorMath.AtlasUv(atlas, cell, uv))", albedo),
+        ("normalAtlas.Sample(atlasSampler, ImpostorMath.AtlasUv(atlas, Clamped(corner), uv))", "Normal(Clamped(corner))"),
+        ("    func Clamped(cell: float2): float2 {", "    func Normal(cell: float2): float4 => \(normal)\n\n    func Clamped(cell: float2): float2 {"),
+    ])[0]
+}
+
+let facingTheLight = "float4(normalize(float3(0.4f, 0.8f, 0.3f)) * 0.5f + 0.5f, 1f)"
+
+/// #482: a texel that one of the views covers has that one's colour.
+@test
+fn anEmptyViewDoesNotDarkenAnImpostor() throws {
+    let found = try impostor("float2(1.5f, 1.25f)", albedo: "(cell.x == 2f ? float4(0.6f, 0.6f, 0.6f, 1f) : float4(0f))", normal: facingTheLight)
+    expect((found - 0.6).abs() < 0.001, "\(found)")
+}
