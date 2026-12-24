@@ -1,0 +1,57 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module SyntaxRuleTests
+
+// What the parser and the lexer got wrong, each found by a source that was
+// refused, or read otherwise than it is written. The number is the issue's
+// (github.com/SableLang/Raven).
+
+import Raven.Diagnostics
+import Raven.Parsing
+import Raven.Syntax
+import RavenTestSupport
+import Sable.Syntax
+import Sable.Testing
+
+// A file with that body of a method.
+fn inBody(_ body: String) -> String {
+    return "package A\n\nshader S {\n    func M() {\n        \(body)\n    }\n}\n"
+}
+
+// The messages of a text, whose tree gives it back whatever is wrong.
+fn messages(_ text: String) -> String[] {
+    let tree = parse(text)
+    assertEqualText(tree.root.fullText, text)
+    return tree.diagnostics.map({ $0.message })
+}
+
+fn errors(_ body: String) -> String[] {
+    return messages(inBody(body))
+}
+
+// The body's statements, the empty ones left out, of a file with nothing
+// wrong.
+fn statements(_ body: String) -> StatementSyntax[] {
+    assertEqual(errors(body), [], body)
+    let block = require(BlockSyntax.cast(require(first(.Block, in: parse(inBody(body)).root))))
+    return block.statements.toArray().filter({ $0.asEmptyStatement == none })
+}
+
+/// #77: the body of a loop is what is on the next line, and never the line
+/// break.
+@test
+fn aLoopsBodyMayStandOnTheNextLine() {
+    for loop in ["while (a)\n        {\n            x = 1\n        }", "while (a)\n            x = 1", "while (a)\n        [Unroll]\n        {\n            x = 1\n        }"] {
+        let statement = require(statements(loop)[0].asWhileStatement, loop)
+        expect(statement.statement.asEmptyStatement == none, loop)
+        expect(statement.statement.node.text.contains("x = 1"), loop)
+    }
+
+    for loop in ["repeat\n        {\n            x = 1\n        }\n        while (a)", "repeat\n            x = 1\n        while (a)", "repeat {\n            x = 1\n        } while (a)"] {
+        let statement = require(statements(loop)[0].asRepeatStatement, loop)
+        expect(statement.statement.node.text.contains("x = 1"), loop)
+    }
+
+    assertEqual(errors("while (a)"), ["Syntax error: expected a statement, found '}'"])
+}

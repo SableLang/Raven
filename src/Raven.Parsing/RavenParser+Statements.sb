@@ -28,7 +28,20 @@ extension RavenParser {
         return BlockSyntax.make(attributeLists: attributes ?? GreenNode.list([]), openBraceToken: opener, statements: .list(statements), closeBraceToken: close)
     }
 
-    fn parseStatement() -> GreenNode {
+    // The statement a loop is around: a block or another, on this line or
+    // the next. A line break is not one, or 'while (c)' with its '{' on a line
+    // of its own would do nothing for ever.
+    fn parseBody() -> GreenNode {
+        skipNewLines()
+        if !RavenParser.startsStatement(kind) {
+            reportExpected("a statement")
+            return EmptyStatementSyntax.make(attributeLists: .list([]))
+        }
+
+        return parseStatement(isBody: true)
+    }
+
+    fn parseStatement(isBody: Bool = false) -> GreenNode {
         // A run of line breaks is an empty statement of no width, as the
         // grammar's greedy loop of statements took blank lines.
         if atNewLine {
@@ -50,8 +63,9 @@ extension RavenParser {
             // The grammar's empty statement comes before every other, so
             // attributes with a line break after them are an empty statement
             // of their own: '[Unroll]' on a line of its own is on nothing, and
-            // the statement under it has none.
-            if newlineAfterLast || !RavenParser.startsStatement(kind) {
+            // the statement under it has none. A body is a statement, so its
+            // attributes are that one's.
+            if (newlineAfterLast && !isBody) || !RavenParser.startsStatement(kind) {
                 return EmptyStatementSyntax.make(attributeLists: attributes)
             }
         }
@@ -133,7 +147,8 @@ extension RavenParser {
 
     fn parseRepeatStatement(_ attributes: GreenNode) -> GreenNode {
         let repeatKeyword = take(.RepeatKeyword)
-        let statement = parseStatement()
+        let statement = parseBody()
+        skipNewLines()
         let whileKeyword = expect(.WhileKeyword, .WhileKeyword)
         let opener = expect(.OpenParen, .OpenParenToken)
         let condition = parseExpression()
@@ -189,7 +204,7 @@ extension RavenParser {
         let opener = expect(.OpenParen, .OpenParenToken)
         let condition = parseExpression()
         let close = expect(.CloseParen, .CloseParenToken)
-        let statement = parseStatement()
+        let statement = parseBody()
         return WhileStatementSyntax.make(attributeLists: attributes, whileKeyword: keyword, openParenToken: opener, condition: condition, closeParenToken: close, statement: statement)
     }
 
