@@ -334,3 +334,26 @@ fn everyCellOfGrassHasItsOwnField() throws {
 
     assertEqual(twins, 0)
 }
+
+/// #541: a plane has one normal, in the middle and at all four borders and
+/// corners. The terrain has 9 quads a side of 2 m, and its samples outside are
+/// those of its border.
+@test(arguments: [("TerrainBase", "1f", "sample", ", 1f, 0f"), ("GrassScatter", "2f", "local", "")])
+fn aPlaneHasOneNormal(_ base: String, _ unit: String, _ place: String, _ more: String) throws {
+    let height = base == "TerrainBase" ? "(sample: float2, level: float): float {" : "(local: float2): float {"
+    let found = try ground(base, """
+        val at = float2(float(id.x % 3u), float(id.x / 3u)) * 4.5f * \(unit)
+        val normal = Normal(at\(more))
+        results[int(id.x) * 2] = -normal.x / normal.y
+        results[int(id.x) * 2 + 1] = -normal.z / normal.y
+    """, results: 18, threads: 9, stubs: [
+        ("    func Height\(height)", "    func Height\(height)\n        return Plane(clamp(\(place), float2(0f), float2(9f) * \(unit)) / \(unit) * 2f)\n    }\n\n    func Plane(at: float2): float => at.x * 0.75f - at.y * 2f\n\n    func Unused\(height)"),
+        ("atlasTiles * tileQuads", "float2(9f)"),
+        ("metresPerQuad)", "2f)"),
+        ("metresPerQuad,", "2f,"),
+        (" * metresPerQuad\n", " * 2f\n"),
+    ])
+    for i in 0..<9 {
+        expect((found[i * 2] - 0.75).abs() < 0.0001 && (found[i * 2 + 1] + 2).abs() < 0.0001, "\(found)")
+    }
+}
