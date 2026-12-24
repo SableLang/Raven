@@ -37631,6 +37631,7 @@ layout(location = 0) out vec4 out_result;  // SV_Target
 float LinearizeReverseZ(float deviceDepth, float near, float far);
 vec4 Fragment();
 float RadiusAt(vec2 at);
+float RadiusOf(float distance_);
 float BladeRadius(float angle);
 
 float LinearizeReverseZ(float deviceDepth, float near, float far) {
@@ -37769,8 +37770,18 @@ vec4 Fragment() {
 }
 
 float RadiusAt(vec2 at) {
-    float distance_;
-    float diameter;
+    vec2 _3 = at;
+    vec4 _4 = texture(sampler2D(depthBuffer, pointSampler), _3);
+    float _0 = _4.x;
+    float _5 = nearPlane;
+    float _6 = farPlane;
+    float _7 = LinearizeReverseZ(_0, _5, _6);
+    float _8 = RadiusOf(_7);
+    return _8;
+}
+
+float RadiusOf(float distance_) {
+    float opening;
     float onSensor;
 
     float _0 = focusDistance;
@@ -37779,51 +37790,43 @@ float RadiusAt(vec2 at) {
     float _4 = focalLength;
     bool _5 = (_3 <= _4);
     bool _6 = (_2 || _5);
-    if (_6) {
+    float _7 = distance_;
+    bool _9 = (_7 <= 0.0);
+    bool _10 = (_6 || _9);
+    if (_10) {
         return 0.0;
     }
-    vec2 _11 = at;
-    vec4 _12 = texture(sampler2D(depthBuffer, pointSampler), _11);
-    float _8 = _12.x;
-    float _13 = nearPlane;
-    float _14 = farPlane;
-    float _15 = LinearizeReverseZ(_8, _13, _14);
-    distance_ = _15;
-    float _16 = distance_;
-    bool _18 = (_16 <= 0.0);
-    if (_18) {
-        return 0.0;
-    }
-    float _20 = focalLength;
-    float _21 = aperture;
-    float _23 = max(_21, 0.01);
-    float _24 = (_20 / _23);
-    diameter = _24;
-    float _25 = diameter;
-    float _26 = distance_;
-    float _27 = focusDistance;
+    float _12 = focalLength;
+    float _13 = aperture;
+    float _15 = max(_13, 0.01);
+    float _16 = (_12 / _15);
+    opening = _16;
+    float _17 = opening;
+    float _18 = distance_;
+    float _19 = focusDistance;
+    float _20 = (_18 - _19);
+    float _21 = abs(_20);
+    float _22 = distance_;
+    float _23 = (_21 / _22);
+    float _24 = (_17 * _23);
+    float _25 = focalLength;
+    float _26 = focusDistance;
+    float _27 = focalLength;
     float _28 = (_26 - _27);
-    float _29 = abs(_28);
-    float _30 = distance_;
-    float _31 = (_29 / _30);
-    float _32 = (_25 * _31);
-    float _33 = focalLength;
-    float _34 = focusDistance;
-    float _35 = focalLength;
-    float _36 = (_34 - _35);
+    float _29 = (_25 / _28);
+    float _30 = (_24 * _29);
+    onSensor = _30;
+    float _32 = onSensor;
+    float _33 = (0.5 * _32);
+    float _34 = sensorWidth;
+    float _36 = max(_34, 0.0001);
     float _37 = (_33 / _36);
-    float _38 = (_32 * _37);
-    onSensor = _38;
-    float _39 = onSensor;
-    float _40 = sensorWidth;
-    float _42 = max(_40, 0.0001);
-    float _43 = (_39 / _42);
-    float _44 = texelSize.x;
-    float _46 = max(_44, 0.0001);
-    float _47 = (_43 / _46);
-    float _48 = maxRadius;
-    float _49 = min(_47, _48);
-    return _49;
+    float _38 = texelSize.x;
+    float _40 = max(_38, 0.0001);
+    float _41 = (_37 / _40);
+    float _42 = maxRadius;
+    float _43 = min(_41, _42);
+    return _43;
 }
 
 float BladeRadius(float angle) {

@@ -56,7 +56,7 @@ shader DepthOfField {
     /// image.
     var sensorWidth: float = 0.036f
 
-    /// How wide the blur may get, in pixels. A ceiling on the cost as much as on the look.
+    /// How far the blur may reach from its centre, in pixels: a radius. A ceiling on the cost as much as on the look.
     var maxRadius: float = 24f
 
     /// How many diaphragm blades. Below three is a circular opening.
@@ -122,29 +122,28 @@ shader DepthOfField {
         return float4(total / max(weight, Const.Epsilon), 1f)
     }
 
-    /// The circle of confusion at a point, in pixels.
+    /// The radius of the circle of confusion at a point, in pixels.
     ///
-    /// The thin-lens formula: `C = A · |S₂ − S₁| / S₂ · f / (S₁ − f)`, which gives a diameter on the
-    /// sensor in metres — so it is divided by the sensor's width to become a fraction of the image and
+    /// The thin-lens formula: `C = A · |S₂ − S₁| / S₂ · f / (S₁ − f)`, which gives a **diameter** on the
+    /// sensor in metres — so it is halved, divided by the sensor's width to become a fraction of the image and
     /// multiplied by the target's width to become pixels. Skipping that conversion gives a defocus that
     /// changes when the window is resized.
     func RadiusAt(at: float2): float {
-        if (focusDistance <= 0f || focusDistance <= focalLength) {
+        return RadiusOf(Transform.LinearizeReverseZ(depthBuffer.Sample(pointSampler, at).r, nearPlane, farPlane))
+    }
+
+    /// The same for something that is `distance` metres away.
+    func RadiusOf(distance: float): float {
+        if (focusDistance <= 0f || focusDistance <= focalLength || distance <= 0f) {
             return 0f
         }
 
-        val distance = Transform.LinearizeReverseZ(depthBuffer.Sample(pointSampler, at).r, nearPlane, farPlane)
-
-        if (distance <= 0f) {
-            return 0f
-        }
-
-        val diameter = focalLength / max(aperture, 0.01f)
-        val onSensor = diameter * (abs(distance - focusDistance) / distance) * (focalLength / (focusDistance - focalLength))
+        val opening = focalLength / max(aperture, 0.01f)
+        val onSensor = opening * (abs(distance - focusDistance) / distance) * (focalLength / (focusDistance - focalLength))
 
         // `1 / texelSize.x` is the target's width in pixels, which is the only place the resolution
         // enters — and is why the blur is the same size on screen whatever the window is.
-        return min(onSensor / max(sensorWidth, 0.0001f) / max(texelSize.x, Const.Epsilon), maxRadius)
+        return min(0.5f * onSensor / max(sensorWidth, 0.0001f) / max(texelSize.x, Const.Epsilon), maxRadius)
     }
 
     /// How far the aperture's edge is at an angle, as a fraction of the circumscribed circle.
