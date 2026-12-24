@@ -109,3 +109,45 @@ fn aGroupIsRefinedByAnyParent() throws {
     // No parent is on the screen, but a child is: they deviate by 1.
     assertEqual(try traversed(dag, roots: [0, 1], planes: [(1, -11.5)]), [5])
 }
+
+/// #265: a front that is too wide for the queue draws every place once, by
+/// what there is of it or by what stands for it.
+@test(arguments: [(200, 2, 8), (100, 3, 10), (340, 3, 4)])
+fn aFullQueueLosesNothing(_ groups: Int, _ parents: Int, _ below: Int) throws {
+    var dag: Cluster[] = []
+    let coarse = groups * parents
+    for group in 0..<groups {
+        for _ in 0..<parents {
+            dag.append(Cluster(x: 0, children: (coarse + group * below)..<(coarse + (group + 1) * below), error: 1, lead: group * parents, group: (0, 1)))
+        }
+    }
+
+    for _ in 0..<(groups * below) {
+        dag.append(Cluster(x: 0))
+    }
+
+    let found = try traversed(dag, roots: (0..<coarse).map({ U32($0) }))
+    var drawn = Int[](repeating: 0, count: dag.count)
+    for cluster in found {
+        drawn[Int(cluster)] += 1
+    }
+
+    var refined = 0
+    for group in 0..<groups {
+        let above = drawn[(group * parents)..<((group + 1) * parents)]
+        let under = drawn[(coarse + group * below)..<(coarse + (group + 1) * below)]
+        let fine = above.allSatisfy({ $0 == 0 }) && under.allSatisfy({ $0 == 1 })
+        expect(fine || above.allSatisfy({ $0 == 1 }) && under.allSatisfy({ $0 == 0 }), "group \(group): \(above) above \(under)")
+        refined += fine ? 1 : 0
+    }
+
+    // As many as there is room for, but for those refused beside the last.
+    expect(refined > 0 && refined < groups, "\(refined) of \(groups) are refined")
+}
+
+/// #265: roots that do not fit into the queue are drawn as they are.
+@test
+fn moreRootsThanTheQueueHoldsAreAllDrawn() throws {
+    let found = try traversed(Cluster[](repeating: Cluster(x: 0), count: 1500), roots: (0..<1500).map({ U32($0) }))
+    assertEqual(found, (0..<1500).map({ U32($0) }))
+}
