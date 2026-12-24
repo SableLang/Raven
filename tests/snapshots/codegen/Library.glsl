@@ -34479,11 +34479,20 @@ void Reduce(ivec2 coord) {
 }
 
 float LogLuminance(vec3 color) {
+    float luminance;
+
     vec3 _0 = color;
     float _1 = Luminance(_0);
-    float _3 = max(_1, 0.0001);
-    float _4 = log(_3);
-    return _4;
+    luminance = _1;
+    float _2 = luminance;
+    bool _4 = (_2 > 0.0001);
+    float _5 = luminance;
+    float _6 = maximumLogLuminance;
+    float _7 = exp2(_6);
+    float _8 = min(_5, _7);
+    float _10 = _4 ? _8 : 0.0001;
+    float _11 = log(_10);
+    return _11;
 }
 
 void Adapt() {
