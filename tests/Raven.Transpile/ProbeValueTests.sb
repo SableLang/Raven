@@ -1,0 +1,28 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module ProbeValueTests
+
+// What the probe shaders of the library work out: the screen's, the
+// irradiance field's, and the traces that go with them. The number is the
+// issue's (github.com/SableLang/Raven).
+
+import LibraryValues
+import Sable.Testing
+
+/// #453: a ray that goes up from a flat floor sees the sky, from where the
+/// shader starts it and with its own threshold.
+@test(arguments: ["ScreenProbes/ScreenProbeTrace.rvn", "Reflections", "SurfaceCache/SurfaceCacheGather.rvn", "SurfaceCache/SurfaceCacheLight.rvn"])
+fn aRayLeavesTheFloorItStartsOn(_ file: String) throws {
+    let name = file == "Reflections" ? "ReflectionTrace" : file.split(separator: '/')[1].split(separator: '.')[0]
+    let start = name == "ScreenProbeTrace" ? "0.01f" : "bias"
+    let shader = "shader S : \(name) {\n    var results: RWBuffer<float>\n\n    [ComputeShader(1)]\n    func Main([Semantic(\"SV_DispatchThreadID\")] id: uint3) {\n        val floorAt = float(id.x) * 0.317f - 20f\n        val angle = 0.05f + float(id.x % 16u) * 0.09f\n        val hit = distanceField.TraceField(float3(0f, floorAt + \(start), float(id.x)), float3(cos(angle), sin(angle), 0f), 100f, 128, surfaceThreshold, 0.9f)\n        results[int(id.x)] = hit.hit ? 1f : 0f\n    }\n}\n"
+    var stubs = [("    var surfaceThreshold", "    const val surfaceThreshold"), (": IDistanceFieldSource = NoDistanceField", ": IDistanceFieldSource = GlobalDistanceField")]
+    if start == "bias" {
+        stubs.append(("    var bias", "    const val bias"))
+    }
+
+    stubs.append(("    func SampleField(world: float3): float {", "    func SampleField(world: float3): float => world.y - (world.z * 0.317f - 20f)\n\n    func Sampled(world: float3): float {"))
+    let found = try ran(["Core", "Geometry", "DistanceFields", "IrradianceFields/IrradianceField.rvn", "Shading", "SurfaceCache/SurfaceCache.rvn", "ScreenProbes/ScreenProbeAtlas.rvn", file], shader, results: 128, threads: 128, stubs: stubs)
+    expect(!found.contains(1), "\(found)")
+}
