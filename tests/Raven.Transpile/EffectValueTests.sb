@@ -223,3 +223,69 @@ fn aDitherIsOneStepWide() throws {
 
     expect(least >= -0.501 && least < -0.45 && most <= 0.501 && most > 0.45 && (sum / 1024).abs() < 0.05, "\(least)...\(most), \(sum / 1024)")
 }
+
+/// The uniforms of `Water` and `Underwater` with the value each has by default,
+/// as constants, and what the test sets instead.
+fn waterStubs(_ file: String, _ values: (String, String)[]) throws -> (String, String)[] {
+    var stubs: (String, String)[] = []
+    for line in readFile("Library/Water/\(file).rvn").split("\n") where line.hasPrefix("    var ") && line.contains(" = ") {
+        let name = String(line.dropFirst(8).split(":")[0])
+        let given = values.first(where: { $0.0 == name })?.1 ?? String(line.split(" = ")[1])
+        if name == "scattering" || name == "absorption" || name == "phaseG" {
+            // The names of the medium's fields too.
+            stubs.append(("medium.\(name) = \(name)", "medium.\(name) = \(given)"))
+        } else if name != "behindScale" {
+            stubs.append((line, ""))
+            stubs.append((name, "(\(given))"))
+        }
+    }
+
+    return stubs
+}
+
+/// What `Water` makes of one pixel: the surface is 10 m away at a depth of 0.5,
+/// and what is behind it is `behind` and as far away as `scene` says.
+fn water(foam: String, camera: String, normal: String, _ body: String, results: Int, values: (String, String)[] = [], permutations: String[] = ["Reflections=false"]) throws -> F32[] {
+    var stubs: (String, String)[] = [
+        ("    stream var uv: float2\n", ""),
+        ("        uv = Fullscreen.Uv(vertexIndex)\n        return Fullscreen.Position(vertexIndex)", "        return Fullscreen.Position(vertexIndex)"),
+        ("        if (Tiled) {\n            return TileVertex(vertexIndex, instanceIndex)\n        }\n", ""),
+        ("        uv = float2(0f)\n", "        var uv = float2(0f)\n"),
+        ("WaterTile.Unindex(instanceIndex, tileCount)", "int2(0, 0)"),
+        ("WaterTile.Corner(vertexIndex)", "float2(0f)"),
+        ("float(WaterTile.Size)", "8f"),
+        ("sceneColourCopy.Sample(pointSampler, uv).rgb", "float3(1000f)"),
+        ("waterSurface.Sample(pointSampler, uv)", "float4(0.5f, 1f, 0f, 0f)"),
+        ("sceneDepth.Sample(pointSampler, uv).r", "0f"),
+        ("waterNormal.Sample(linearSampler, uv)", "float4(\(normal), \(foam))"),
+        ("Transform.UvDepthToWorld(inverseViewProjection, uv, surface.r)", "float3(0f)"),
+        ("Transform.UvDepthToWorld(inverseViewProjection, uv, behindDepth)", "float3(0f)"),
+        ("World - cameraPosition", "World - \(camera)"),
+        ("reflectionPlane.Sample(linearSampler, uv)", "float4(0f)"),
+        ("skyColour, behindScale)", "skyColour, float3(1f))"),
+    ]
+    stubs.append(contentsOf: try waterStubs("Water", values))
+    return try effect(["PostFx/Fullscreen.rvn", "Shading", "Water/WaterShading.rvn", "Water/Water.rvn"], "Water", body, results: results, permutations: permutations, stubs: stubs)
+}
+
+/// #500: under the default sun and sky, foam is brighter than the water, and as
+/// bright as white paper would be.
+@test
+fn foamIsLitByTheSunAndTheSky() throws {
+    let body = "val seen = Fragment()\n        for (i in 0 .. 2) {\n            results[i] = seen[i]\n        }"
+    let bare = try water(foam: "0f", camera: "float3(0f, 10f, 0f)", normal: "0f, 1f, 0f", body, results: 3)
+    let foam = try water(foam: "1f", camera: "float3(0f, 10f, 0f)", normal: "0f, 1f, 0f", body, results: 3)
+    for i in 0..<3 {
+        expect(foam[i] > bare[i] * 3, "foam \(foam), water \(bare)")
+    }
+
+    let red: F32 = 0.9 * (90000 / 3.1415927 + 1400)
+    expect((foam[0] - red).abs() < red * 0.0001, "\(foam)")
+}
+
+/// #500: and a caustic is a share of what is seen.
+@test
+fn aCausticIsAsBrightAsWhatItLiesOn() throws {
+    let source = readFile("Library/Water/Underwater.rvn")
+    expect(source.contains("colour = colour + through * Caustic(sampled)"))
+}
