@@ -71,7 +71,7 @@ created if it is missing.
 | `--emit-listing` | for SPIR-V, also write the readable listing (`.spvasm`) |
 | `--emit-reflection` | also write each shader's reflection as JSON (`.reflect.json`) |
 | `--emit-effect` | also write each shader's compiled effect (`.rvnfx`), what a runtime loads |
-| `--capabilities` | print the target features each shader requires |
+| `--capabilities` | print the target features each shader that is written requires |
 | `-v`, `--verbose` | name every file as it is written |
 | `--no-color` | never colour the diagnostics (they are coloured only on a terminal, and not with `NO_COLOR` set or `TERM=dumb`) |
 | `-h`, `--help` | the help |
