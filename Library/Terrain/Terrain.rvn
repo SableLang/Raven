@@ -301,12 +301,21 @@ shader TerrainBase {
     /// samples and nothing else, and a terrain whose layers all blend by weight compiles it out.
     func Albedo(): float3 {
         var peak = 0f
+        var most = 0
+        var greatest = 0f
 
-        if (HeightBlend) {
-            for (layer in 0 .. LayerSlots - 1) {
-                if (Weight(layer) > 0f) {
-                    peak = max(peak, LayerHeight(layer) + Weight(layer))
-                }
+        for (layer in 0 .. LayerSlots - 1) {
+            val weight = Weight(layer)
+
+            if (weight > greatest) {
+                greatest = weight
+                most = layer
+            }
+
+            if (HeightBlend && weight > 0f) {
+                // A layer gated by its alpha is as high as that leaves it.
+                val gate = layerBlends[layer].x > 1.5f ? LayerAlbedo(layer).a : 1f
+                peak = max(peak, (LayerHeight(layer) + weight) * gate)
             }
         }
 
@@ -331,7 +340,12 @@ shader TerrainBase {
         // non-weight-blended layer is excluded from that sum by design, and a height blend narrows
         // the set further, so the total is the honest divisor. Dividing by a constant would darken
         // wherever snow lies and wherever two grounds meet.
-        return colour / max(total, 0.001f)
+        if (total > 0f) {
+            return colour / total
+        }
+
+        // Nothing is painted, or what is has a hole here: the layer with the most weight, or the first.
+        return LayerAlbedo(most).rgb
     }
 
     /// One layer's albedo at this fragment, at its own world scale.
