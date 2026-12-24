@@ -655,3 +655,28 @@ fn twoShadersAreNotWrittenToOneFile() {
     expect(effect.modules[0].asText().contains("vec4(0.5)"))
     scratch.remove()
 }
+
+let workAndDraw: String = "package T\n\nshader Work {\n    var data: RWBuffer<uint>\n\n    [ComputeShader(8)]\n    func Main([Semantic(\"SV_DispatchThreadID\")] id: uint3) {\n        data[int(id.x)] = 1u\n    }\n}\n\nshader Draw {\n    [FragmentShader]\n    func Fragment(): float4 => float4(1f, 0f, 0f, 1f)\n}\n"
+
+/// #269: a shader that was not asked for is not generated, so what the target
+/// has no place for in it does not matter.
+@test
+fn aShaderNotAskedForStopsNothing() throws {
+    try requireSpirvCross()
+    let scratch = Scratch()
+    let input = scratch.write("two.rvn", workAndDraw)
+    assertEqual(scratch.invoke(["compile", input, scratch.at("all"), "-t", "essl"]), 1)
+    expectContains(scratch.errors, "RVN4001: The compute entry point 'Work.comp'")
+    scratch.errors = ""
+    assertEqual(scratch.invoke(["compile", input, scratch.at("one"), "-t", "essl", "--shader", "Draw"]), 0)
+    assertEqual(scratch.errors, "")
+    assertEqual(try Directory.list(scratch.at("one")), ["Draw.frag.glsl"])
+
+    // What fills a slot is another shader's code, and still there.
+    let composed = scratch.write("composed.rvn", "package T\n\nprotocol ILight {\n    func Light(): float\n}\n\nshader Dim : ILight {\n    func Light(): float => 0.25f\n}\n\nshader Lit {\n    compose val light: ILight = Dim\n\n    [FragmentShader]\n    func Fragment(): float4 => float4(light.Light())\n}\n")
+    for target in ["glsl", "spirv", "essl", "metal"] {
+        assertEqual(scratch.invoke(["compile", composed, scratch.at(target), "-t", target, "--shader", "Lit"]), 0, scratch.errors)
+    }
+
+    scratch.remove()
+}

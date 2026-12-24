@@ -120,6 +120,22 @@ public enum CompileDriver {
             return CompileDriver.writeLibrary(request, compilation, lowered, bag, &seen, &output, &errors, formatting)
         }
 
+        // Only the shaders asked for are generated, as a target refuses what it
+        // cannot express: one that nobody wants must not stop another.
+        var chosen = irModule
+        let generating = irModule.shaders.filter({ !$0.entryPoints.isEmpty })
+        if !request.shaders.isEmpty && !generating.isEmpty {
+            let wanted = Set(request.shaders)
+            chosen = irModule.having(generating.filter({ CompileDriver.isWanted($0, wanted) }))
+
+            if chosen.shaders.isEmpty {
+                var names = generating.map({ $0.qualifiedName })
+                names.sort(by: { CompileDriver.ordinalLess($0, $1) })
+                errors.writeLine("error: --shader named \(request.shaders.joined(separator: ", ")), and this compilation generates \(names.joined(separator: ", ")). Nothing was written.")
+                return .UsageError
+            }
+        }
+
         if request.showCapabilities {
             // Per shader, because a host gates a pipeline, not a compilation.
             for shader in irModule.shaders {
@@ -128,7 +144,7 @@ public enum CompileDriver {
             }
         }
 
-        var generated = backend.generate(irModule, bag)
+        let generated = backend.generate(chosen, bag)
 
         if CompileDriver.reportNew(bag, &seen, &errors, formatting) {
             return .CompilationFailed
@@ -139,36 +155,11 @@ public enum CompileDriver {
             return .CompilationFailed
         }
 
-        if !request.shaders.isEmpty {
-            let wanted = Set(request.shaders)
-            let kept = generated.filter({ CompileDriver.isWanted($0.shader, wanted) })
-
-            if kept.isEmpty {
-                var names: String[] = []
-                for unit in generated {
-                    let name = unit.shaderName
-                    if !names.contains(name) {
-                        names.append(name)
-                    }
-                }
-
-                names.sort(by: { CompileDriver.ordinalLess($0, $1) })
-                errors.writeLine("error: --shader named \(request.shaders.joined(separator: ", ")), and this compilation generates \(names.joined(separator: ", ")). Nothing was written.")
-                return .UsageError
-            }
-
-            generated = kept
-        }
-
-        return CompileDriver.write(request, backend, irModule, generated, compilation, permutations, &output, &errors)
+        return CompileDriver.write(request, backend, chosen, generated, compilation, permutations, &output, &errors)
     }
 
     // Whether `--shader` names a shader, with its package or without.
-    static fn isWanted(_ shader: IrShader?, _ wanted: Set<String>) -> Bool {
-        guard let shader = shader else {
-            return false
-        }
-
+    static fn isWanted(_ shader: IrShader, _ wanted: Set<String>) -> Bool {
         return wanted.contains(shader.name) || wanted.contains(shader.qualifiedName)
     }
 
@@ -250,15 +241,10 @@ public enum CompileDriver {
 
         let directory = single ? CompileDriver.directoryOf(request.output) : request.output
 
-        // The shaders to describe: those asked for, and with one file to
-        // write to, the one whose unit is in it.
-        let wanted = Set(request.shaders)
+        // The shaders to describe: with one file to write to, the one whose
+        // unit is in it.
         let shaders = irModule.shaders.filter({ shader in
-            if single {
-                return generated.contains(where: { $0.shader === shader })
-            }
-
-            return wanted.isEmpty || CompileDriver.isWanted(shader, wanted)
+            !single || generated.contains(where: { $0.shader === shader })
         })
 
         if let (first, second) = CompileDriver.clash(shaders) {
