@@ -740,7 +740,14 @@ Not needed:
 
 ## Compiler and stdlib gaps
 
-None is open: the fourteen the port found are fixed in Sable and their workarounds undone, the
+One is open:
+
+- `token-stream-split` (#280): Sable.Syntax's `TokenStream.split` inserts the second half of a token
+  into its array, which moves every token after it, so n nested type arguments closed by a `>>` take n
+  times the file. There is no way round it here that is not a stream of our own; it could keep the
+  half beside the array until it is taken. `RavenParser.expectCloseAngle` is the one use.
+
+The fourteen the port found are fixed in Sable and their workarounds undone, the
 last (`flags-enum-conformance`: a `@flags` enum could not derive `Equatable`, `Hashable` or
 `Debug`, so `ShaderStages` had them by hand) with Sable `55c3f6a4`. A new one is worked around
 where it is used, marked `// GAP: <name>`, and described here.
