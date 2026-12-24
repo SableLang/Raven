@@ -98,9 +98,21 @@ struct IrradianceField {
         return (world - volume.minimum) * volume.inverseCellSize
     }
 
+    /// Where a probe sits in the grid, in finest cells, without the rounding of its world position.
+    ///
+    /// ⚠ For the position of a probe, and for nothing else. The finest brick is a cell across and has
+    /// `BrickResolution` gaps, so every probe is at a whole number of those, and that is what this gives. A
+    /// probe on the border of two bricks is on the very edge of a cell, where the least rounding makes
+    /// `floor` answer the other one.
+    static func ProbeVoxel(volume: IrradianceFieldVolume, world: float3): float3 {
+        return floor(Voxel(volume, world) * BrickResolution + 0.5f) / BrickResolution
+    }
+
     /// Which cell a position falls in, with the far face inside the last one rather than past it.
-    static func Cell(volume: IrradianceFieldVolume, world: float3): float3 {
-        val voxel = Voxel(volume, world)
+    static func Cell(volume: IrradianceFieldVolume, world: float3): float3 => CellAt(volume, Voxel(volume, world))
+
+    /// The same, of a place in the grid that is in cells already.
+    static func CellAt(volume: IrradianceFieldVolume, voxel: float3): float3 {
         val limit = volume.resolution - float3(1f, 1f, 1f)
         return clamp(floor(voxel), float3(0f, 0f, 0f), limit)
     }
@@ -118,7 +130,12 @@ struct IrradianceField {
     /// A coarse brick writes both numbers into every cell it covers, so this is one fetch and never a
     /// search. Point sampled, obviously: interpolating two slot indices gives a third that means nothing.
     static func Fetch(volume: IrradianceFieldVolume, indirection: Texture3D, point: Sampler, world: float3): float4 {
-        val uvw = IndirectionUvw(volume, Cell(volume, world))
+        return FetchAt(volume, indirection, point, Voxel(volume, world))
+    }
+
+    /// The same, of a place in the grid that is in cells already.
+    static func FetchAt(volume: IrradianceFieldVolume, indirection: Texture3D, point: Sampler, voxel: float3): float4 {
+        val uvw = IndirectionUvw(volume, CellAt(volume, voxel))
         return indirection.SampleLevel(point, uvw, 0f)
     }
 
@@ -131,9 +148,13 @@ struct IrradianceField {
     /// grid's far face — where the coordinate is a whole cell count and a fractional part would be zero,
     /// putting a sample at the near face of a brick it is at the far face of.
     static func Local(volume: IrradianceFieldVolume, entry: float4, world: float3): float3 {
+        return LocalAt(volume, entry, Voxel(volume, world))
+    }
+
+    /// The same, of a place in the grid that is in cells already.
+    static func LocalAt(volume: IrradianceFieldVolume, entry: float4, voxel: float3): float3 {
         val size = entry.a
-        val voxel = Voxel(volume, world)
-        val origin = floor(Cell(volume, world) / size) * size
+        val origin = floor(CellAt(volume, voxel) / size) * size
         val local = (voxel - origin) / size
         return clamp(local, float3(0f, 0f, 0f), float3(1f, 1f, 1f))
     }

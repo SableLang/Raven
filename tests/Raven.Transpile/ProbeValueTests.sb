@@ -26,3 +26,41 @@ fn aRayLeavesTheFloorItStartsOn(_ file: String) throws {
     let found = try ran(["Core", "Geometry", "DistanceFields", "IrradianceFields/IrradianceField.rvn", "Shading", "SurfaceCache/SurfaceCache.rvn", "ScreenProbes/ScreenProbeAtlas.rvn", file], shader, results: 128, threads: 128, stubs: stubs)
     expect(!found.contains(1), "\(found)")
 }
+
+/// #487: what a border texel takes is the first probe of the brick beyond it,
+/// in fields whose cells are no whole number of units. Each brick is a cell,
+/// and a probe of brick `b` with index `i` holds `4 * b + i`.
+@test(arguments: [(F32(-10), F32(20), 12), (-7.3, 21.7, 13), (0, 30, 7), (-32, 64, 24), (-12.5, 40, 30)])
+fn aBorderTakesTheNextBricksFirstProbe(_ minimum: F32, _ size: F32, _ cells: Int) throws {
+    let shader = """
+    shader S : IrradianceRepair {
+        var results: RWBuffer<float>
+
+        [ComputeShader(1)]
+        func Main([Semantic("SV_DispatchThreadID")] id: uint3) {
+            val brick = int(id.x) % \(cells)
+            val size = \(size)f / \(cells)f
+            val position = float3(\(minimum)f + float(brick) * size, \(minimum)f, \(minimum)f)
+            val job = IrradianceRepairJob(int3(brick * 5, 0, 0), position, float3(size / 4f), 1f)
+            if (id.x < \(cells)u) {
+                results[int(id.x)] = Beyond(job, int3(4, 0, 0), position + job.spacing * float3(4f, 0f, 0f)).l00.x
+            } else {
+                // And what the dilation of the first probe finds before it.
+                results[int(id.x)] = float(Nearest(position - job.spacing * float3(1f, 0f, 0f)).x)
+            }
+        }
+    }
+    """
+    let volume = "IrradianceFieldVolume(float3(\(minimum)f), float3(\(minimum)f + \(size)f), float3(\(cells)f / \(size)f), float3(\(cells)f), float3(1f), 0f, 0f)"
+    let found = try ran(["Core", "IrradianceFields/IrradianceField.rvn", "IrradianceFields/IrradianceRepair.rvn"], shader, results: 2 * cells, threads: 2 * cells, stubs: [
+        ("(irradianceField, ", "(\(volume), "),
+        ("irradianceField.resolution", "float3(\(cells)f)"),
+        ("indirection.SampleLevel(point, uvw, 0f)", "float4(floor(uvw.x * volume.resolution.x) * 5f, 0f, 0f, 1f)"),
+        ("    func Fetch(texel: int3): IrradianceProbe {", "    func Fetch(texel: int3): IrradianceProbe {\n        if (texel.x >= 0) {\n            return IrradianceProbe(float3(float(texel.x / 5 * 4 + texel.x % 5)), float3(0f), float3(0f), float3(0f), 1f, 1f)\n        }\n"),
+    ])
+    for brick in 0..<cells {
+        // Beyond the last one there is nothing, and it keeps its own.
+        assertEqual(found[brick], F32(brick + 1 < cells ? brick * 4 + 4 : brick * 4 + 3), "border of brick \(brick)")
+        assertEqual(found[cells + brick], F32(brick > 0 ? (brick - 1) * 5 + 3 : 0), "before brick \(brick)")
+    }
+}

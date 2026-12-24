@@ -179,6 +179,13 @@ shader IrradianceRepair {
         return Between(Between(c00, c10, f.y), Between(c01, c11, f.y), f.z)
     }
 
+    /// Whether a place in the grid, in cells, is in the field, its faces with it.
+    func Covers(voxel: float3): bool {
+        val last = irradianceField.resolution
+        val above = voxel.x >= 0f && voxel.y >= 0f && voxel.z >= 0f
+        return above && voxel.x <= last.x && voxel.y <= last.y && voxel.z <= last.z
+    }
+
     /// The pool texel of the probe a brick holds nearest a world position, with `w` set when one exists.
     ///
     /// `IrradianceField.TryProbeAt`: rounded to the nearest OWNED probe rather than floored to a cell, so
@@ -188,18 +195,19 @@ shader IrradianceRepair {
     /// would be a texel some pool legitimately has.
     func Nearest(world: float3): int4 {
         val missing = int4(0, 0, 0, 0)
+        val voxel = IrradianceField.ProbeVoxel(irradianceField, world)
 
-        if (!IrradianceField.Contains(irradianceField, world)) {
+        if (!Covers(voxel)) {
             return missing
         }
 
-        val entry = IrradianceField.Fetch(irradianceField, irradianceIndirection, irradiancePointSampler, world)
+        val entry = IrradianceField.FetchAt(irradianceField, irradianceIndirection, irradiancePointSampler, voxel)
 
         if (entry.a <= 0f) {
             return missing
         }
 
-        val local = IrradianceField.Local(irradianceField, entry, world)
+        val local = IrradianceField.LocalAt(irradianceField, entry, voxel)
         val index = Round(local, float(Owned), float(Owned - 1))
         val texel = int3(int(entry.r), int(entry.g), int(entry.b)) + int3(int(index.x), int(index.y), int(index.z))
 
@@ -285,13 +293,14 @@ shader IrradianceRepair {
     /// texel is a different answer for different texels of the same plane: a coarse brick's +X face can
     /// span four finer neighbours, and the cell at the plane's own corner names only the first of them.
     func Beyond(job: IrradianceRepairJob, probe: int3, world: float3): IrradianceProbe {
-        val inside = IrradianceField.Contains(irradianceField, world)
-        val entry = IrradianceField.Fetch(irradianceField, irradianceIndirection, irradiancePointSampler, world)
+        val voxel = IrradianceField.ProbeVoxel(irradianceField, world)
+        val inside = Covers(voxel)
+        val entry = IrradianceField.FetchAt(irradianceField, irradianceIndirection, irradiancePointSampler, voxel)
         val origin = int3(int(entry.r), int(entry.g), int(entry.b))
         val same = origin.x == job.origin.x && origin.y == job.origin.y && origin.z == job.origin.z
 
         if (inside && entry.a > 0f && !same) {
-            val local = IrradianceField.Local(irradianceField, entry, world)
+            val local = IrradianceField.LocalAt(irradianceField, entry, voxel)
 
             // Same size, same lattice: the border probe and one of the neighbour's own probes are the same
             // world position, so this is a copy by index and nothing happens to the value.
