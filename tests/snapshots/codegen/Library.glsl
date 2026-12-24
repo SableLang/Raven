@@ -37630,6 +37630,7 @@ layout(location = 0) out vec4 out_result;  // SV_Target
 
 float LinearizeReverseZ(float deviceDepth, float near, float far);
 vec4 Fragment();
+float Reaches(float sampleRadius, vec2 offset);
 float RadiusAt(vec2 at);
 float RadiusOf(float distance_);
 float BladeRadius(float angle);
@@ -37690,9 +37691,9 @@ vec4 Fragment() {
         if (_loop0_first) {
             _loop0_first = false;
         } else {
-            int _75 = i;
-            int _77 = (_75 + 1);
-            i = _77;
+            int _72 = i;
+            int _74 = (_72 + 1);
+            i = _74;
         }
         int _18 = i;
         int _19 = i_limit;
@@ -37738,35 +37739,43 @@ vec4 Fragment() {
         float _52 = RadiusAt(_51);
         sampleRadius = _52;
         float _53 = sampleRadius;
-        float _54 = radius;
-        float _55 = fraction;
-        float _56 = sqrt(_55);
-        float _57 = (_54 * _56);
-        float _58 = (_53 - _57);
-        float _60 = (_58 + 1.0);
-        float _61 = clamp(_60, float(0.0), float(1.0));
-        reaches = _61;
-        vec3 _62 = total;
-        vec2 _66 = at;
-        vec4 _67 = texture(sampler2D(source, sourceSampler), _66);
-        vec3 _63 = _67.xyz;
-        float _68 = reaches;
-        vec3 _69 = vec3(_68);
-        vec3 _70 = (_63 * _69);
-        vec3 _71 = (_62 + _70);
-        total = _71;
-        float _72 = weight;
-        float _73 = reaches;
-        float _74 = (_72 + _73);
-        weight = _74;
+        vec2 _54 = offset;
+        float _55 = radius;
+        vec2 _56 = vec2(_55);
+        vec2 _57 = (_54 * _56);
+        float _58 = Reaches(_53, _57);
+        reaches = _58;
+        vec3 _59 = total;
+        vec2 _63 = at;
+        vec4 _64 = texture(sampler2D(source, sourceSampler), _63);
+        vec3 _60 = _64.xyz;
+        float _65 = reaches;
+        vec3 _66 = vec3(_65);
+        vec3 _67 = (_60 * _66);
+        vec3 _68 = (_59 + _67);
+        total = _68;
+        float _69 = weight;
+        float _70 = reaches;
+        float _71 = (_69 + _70);
+        weight = _71;
     }
-    vec3 _78 = total;
-    float _79 = weight;
-    float _81 = max(_79, 0.0001);
-    vec3 _82 = vec3(_81);
-    vec3 _83 = (_78 / _82);
-    vec4 _85 = vec4(_83, 1.0);
-    return _85;
+    vec3 _75 = total;
+    float _76 = weight;
+    float _78 = max(_76, 0.0001);
+    vec3 _79 = vec3(_78);
+    vec3 _80 = (_75 / _79);
+    vec4 _82 = vec4(_80, 1.0);
+    return _82;
+}
+
+float Reaches(float sampleRadius, vec2 offset) {
+    float _0 = sampleRadius;
+    vec2 _1 = offset;
+    float _2 = length(_1);
+    float _3 = (_0 - _2);
+    float _5 = (_3 + 1.0);
+    float _6 = clamp(_5, float(0.0), float(1.0));
+    return _6;
 }
 
 float RadiusAt(vec2 at) {
