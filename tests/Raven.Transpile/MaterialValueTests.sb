@@ -101,3 +101,46 @@ fn anAnisotropicLobeFollowsTheNormal() throws {
         expect((value - 1).abs() < 0.001, "the lobe is \(value) of the isotropic one")
     }
 }
+
+/// #97: softness is a share of a band, at any number of bands, and the
+/// response has no jump.
+@test(arguments: [2.0, 8.0])
+fn aCelBandsEdgeIsAShareOfTheBand(_ steps: F64) throws {
+    let shader = """
+        shader S : CelShading {
+            var results: RWBuffer<float>
+
+            /// How much of the step to the next band there is at a place in band 1.
+            func Risen(place: float): float {
+                var d: MaterialData
+                MaterialDefaults.Reset(d)
+                d.f0 = float3(0f)
+
+                var a: ShadingAngles
+                a.NdotL = (1f + place) / steps
+                a.NdotV = 1f
+                a.NdotH = 0f
+                a.VdotH = 1f
+
+                var s: ShadingVectors
+                s.n = float3(0f, 0f, 1f)
+                s.v = s.n
+                s.l = s.n
+                return Shade(d, a, s, 1f).x * Const.Pi * steps - 1f
+            }
+
+            [ComputeShader(1)]
+            func Main() {
+                results[0] = Risen(0f)
+                results[1] = Risen(0.125f)
+                results[2] = Risen(0.26f)
+                results[3] = Risen(0.99f)
+            }
+        }
+        """
+    // steps, specularThreshold and softness.
+    let found = try ran(["Core", "Shading", "Geometry", "Material"], shader, results: 4, uniforms: [F32(steps), 0.4, 0.25])
+    for (value, wanted) in zip(found, [F32(0), 0.5, 1, 1]) {
+        expect((value - wanted).abs() < 0.001, "\(value) is not \(wanted) at \(steps) steps")
+    }
+}
