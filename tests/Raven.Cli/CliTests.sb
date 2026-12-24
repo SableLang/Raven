@@ -892,3 +892,110 @@ fn aMissingLibraryIsSaidOnce(_ target: String) async throws {
     expect(!Directory.exists(scratch.at("out")))
     scratch.remove()
 }
+
+/// #432: `-D`, `-C`, `-s` and `--shader` do what the README says of them.
+@test
+fn theOptionsDecideWhatIsCompiled() {
+    let scratch = Scratch()
+    let shared = scratch.write("shared.rvn", """
+        package A
+
+        protocol ILight {
+            func Light(): float
+        }
+
+        shader Dim : ILight {
+            func Light(): float => 0.25f
+        }
+
+        shader Bright : ILight {
+            func Light(): float => 0.75f
+        }
+
+        """)
+    let input = scratch.write("lit.rvn", """
+        package A
+
+        shader Lit {
+            [Permutation]
+            val Taps: int = 3
+
+            [Permutation]
+            val On: bool = false
+
+            compose val light: ILight = Dim
+
+            [FragmentShader]
+            func Fragment(): float4 => float4(light.Light(), float(Taps), On ? 1f : 0f, 1f)
+        }
+
+        shader Other {
+            [Permutation]
+            val Taps: int = 5
+
+            compose val light: ILight = Dim
+
+            [FragmentShader]
+            func Fragment(): float4 => float4(light.Light(), float(Taps), 0f, 1f)
+        }
+
+        """)
+    // Of each shader: its light, its Taps and its On.
+    for (options, lit, other) in [
+        (["--shader", "Lit", "Other"], ["0.25", "3.0", "false"], ["0.25", "5.0"]),
+        (["-D", "On", "Taps=7"], ["0.25", "7.0", "true"], ["0.25", "7.0"]),
+        (["-D", "Lit.Taps=7"], ["0.25", "7.0", "false"], ["0.25", "5.0"]),
+        (["-C", "light=Bright"], ["0.75", "3.0", "false"], ["0.75", "5.0"]),
+        (["-C", "light=Bright", "Other.light=Dim"], ["0.75", "3.0", "false"], ["0.25", "5.0"]),
+    ] {
+        var line = ["compile", input, scratch.at("out"), "-s", shared]
+        line.append(contentsOf: options)
+        assertEqual(scratch.invoke(line), 0, scratch.errors)
+        assertEqual(scratch.errors, "")
+        for (name, parts) in [("Lit", lit), ("Other", other)] {
+            let glsl = scratch.read("out/\(name).frag.glsl")
+            for part in parts {
+                expectContains(glsl, part)
+            }
+        }
+    }
+
+    scratch.remove()
+}
+
+/// #432: which status each mistake has.
+@test(arguments: [
+    (["-s", "missing.rvn"], 2, "error: input file not found: missing.rvn"), (["-r", "missing.rvnlib"], 2, "error: could not read reference missing.rvnlib"),
+    (["-C", "light"], 2, "error: Malformed compose binding 'light'"), (["-D", "Taps=1.5"], 2, "error: Malformed permutation define 'Taps=1.5'"),
+    (["-D", "Taps=true"], 1, "error RVN2064"), (["-C", "light=Nobody"], 1, "error RVN"),
+])
+fn aMistakeHasItsStatus(_ options: String[], _ status: Int, _ message: String) {
+    let scratch = Scratch()
+    let input = scratch.write("lit.rvn", "package A\n\nprotocol ILight {\n    func Light(): float\n}\n\nshader Dim : ILight {\n    func Light(): float => 0.25f\n}\n\nshader Lit {\n    [Permutation]\n    val Taps: int = 3\n\n    compose val light: ILight = Dim\n\n    [FragmentShader]\n    func Fragment(): float4 => float4(light.Light() * float(Taps))\n}\n")
+    var line = ["compile", input, scratch.at("out")]
+    line.append(contentsOf: options)
+    assertEqual(scratch.invoke(line), status)
+    expectContains(scratch.errors, message)
+    expect(!Directory.exists(scratch.at("out")))
+    scratch.remove()
+}
+
+/// #432: an output that cannot be written, a directory in a file here, is 2.
+@test
+fn anOutputThatCannotBeWrittenIsSaid() {
+    let scratch = Scratch()
+    _ = scratch.write("taken", "")
+    assertEqual(scratch.invoke(["compile", lambert, scratch.at("taken/out")]), 2)
+    expectContains(scratch.errors, "error: could not write output: ")
+    scratch.remove()
+}
+
+/// #432: a feature that a shader needs is named.
+@test
+fn aCapabilityIsNamed() {
+    let scratch = Scratch()
+    let input = scratch.write("wide.rvn", "package A\n\nshader Wide {\n    var Out: RWBuffer<double>\n\n    [ComputeShader(1)]\n    func Main() {\n        Out[0] = Out[1] * 2.0\n    }\n}\n")
+    assertEqual(scratch.invoke(["compile", input, scratch.at("out"), "--capabilities"]), 0)
+    assertEqual(scratch.output, "Wide: Compute, Float64\n")
+    scratch.remove()
+}
