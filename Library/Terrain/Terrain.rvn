@@ -552,9 +552,7 @@ shader TerrainVelocity : TerrainBase {
     /// The camera's placed view-projection *last* frame — the previous matrix with this terrain's
     /// placement folded in, exactly as `viewProjection` rides the current one.
     ///
-    /// ⚠ **Unjittered, like `viewProjection` itself.** The engine's camera path never folds TAA's
-    /// jitter into the view matrices — the resolve accumulates the jitter, motion never sees it —
-    /// so the two matrices here compare positions on the same terms `MotionVectors.rvn`'s pair do.
+    /// Where the two matrices are jittered, `jitter` and `previousJitter` take that out of the motion.
     ///
     /// ⚠ **The morph is this frame's under both matrices.** Reprojecting with last frame's morph
     /// would need last frame's camera and node records; the error accepted instead is the morph's own movement
@@ -562,6 +560,11 @@ shader TerrainVelocity : TerrainBase {
     /// morph band is metres wide and the camera crosses it over many frames. TAA's variance clip
     /// absorbs sub-texel disagreement; a second record upload would not earn its bytes.
     var previousViewProjection: mat4
+
+    /// What is in this frame's matrix to jitter the camera, in normalised device coordinates, and what
+    /// was in last frame's. A resolve wants the motion of the surface: see `Transform.Motion`.
+    var jitter: float2 = float2(0f, 0f)
+    var previousJitter: float2 = float2(0f, 0f)
 
     stream var currentClip: float4
     stream var previousClip: float4
@@ -598,9 +601,7 @@ shader TerrainVelocity : TerrainBase {
             discard
         }
 
-        val here = currentClip.xy / max(currentClip.w, Const.Epsilon)
-        val there = previousClip.xy / max(previousClip.w, Const.Epsilon)
-        val motion = (there - here) * float2(0.5f, -0.5f)
+        val motion = Transform.Motion(currentClip, previousClip, jitter, previousJitter)
 
         return float4(motion.x, motion.y, 0f, 1f)
     }
