@@ -112,3 +112,44 @@ fn aPixelOfNoObjectUsesTheBlock() throws {
     ])
     assertEqual(found, [2, 0.75, 1, 0.5])
 }
+
+/// #270: a surface that scatters is in the sun's shadow on both sides, and the
+/// lookup is for the side that faces the light.
+@test
+fn lightFromBehindIsShadowedToo() throws {
+    let found = try shaded("""
+            compose val model: IShadingModel = SubsurfaceShading
+
+            override func Shade(d: MaterialData, a: ShadingAngles, s: ShadingVectors, alpha: float): float3 => model.Shade(d, a, s, alpha)
+
+            /// A quarter gets through, if the side asked for faces the light.
+            override func Shadow(p: ShadingPoint, n: float3, NdotL: float): float => (NdotL > 0f && n.y > 0f) ? 0.25f : 1f
+
+            func Share(n: float3): float {
+                var d: MaterialData
+                MaterialDefaults.Reset(d)
+                d.scatterColor = float3(1f)
+                var p: ShadingPoint
+                p.positionWS = float3(0f)
+                p.positionVS = float3(0f)
+                p.objectIndex = -1
+                val v = float3(0f, 0f, 1f)
+                var s: ShadingVectors
+                s.n = n
+                s.v = v
+                s.l = float3(0f, 1f, 0f)
+                return Direct(d, p, n, v, 0.5f).x / Shade(d, ShadingAngles.Of(n, v, s.l), s, 0.5f).x
+            }
+
+            [ComputeShader(1)]
+            func Main() {
+                results[0] = Share(float3(0f, 0.2f, 0.9798f))
+                results[1] = Share(float3(0f, -0.2f, 0.9798f))
+            }
+        """, results: 2, uniforms: [0.5, 4], stubs: [
+        ("Lighting.Directional(lightDirection, lightColor)", "Lighting.Directional(float3(0f, -1f, 0f), float3(1f))"),
+    ])
+    for share in found {
+        expect((share - 0.25).abs() < 0.001, "\(found)")
+    }
+}

@@ -421,10 +421,19 @@ shader ClusteredShading {
         s.v = v
         s.l = light.l
 
-        // Shadowed only where the surface faces the light. Not an early return any more, because a
-        // scattering material's whole contribution lives past the terminator — but the shadow lookup
-        // itself is still worth skipping, and a fragment facing away is in shadow by geometry.
-        val visibility = (UseShadows && angles.NdotL > 0f) ? Shadow(p, n, angles.NdotL) : 1f
+        val shaded = Shade(d, angles, s, alpha)
+        var visibility = 1f
+
+        if (UseShadows) {
+            // Looked up wherever the model answers any light, and it is the model that knows: past the
+            // terminator every one of them is zero but `SubsurfaceShading` and `HairShading`, for which
+            // that is where much of the light is. What it scatters came in on the side that faces the
+            // light, so that is the side the lookup is for.
+            if (Math.MaxComponent(shaded) > 0f) {
+                val facing = dot(n, light.l)
+                visibility = Shadow(p, facing < 0f ? -n : n, abs(facing))
+            }
+        }
 
         // The debug view replaces the sun's contribution rather than adding to it, and takes the
         // sun's own radiance as its scale — so the tint lands in the range the frame is already
@@ -436,7 +445,7 @@ shader ClusteredShading {
             return CascadeColour(CascadeContaining(here)) * level * (0.3f + 0.7f * visibility)
         }
 
-        return Shade(d, angles, s, alpha) * light.radiance * visibility
+        return shaded * light.radiance * visibility
     }
 
 
@@ -544,7 +553,11 @@ shader ClusteredShading {
         // The multiply is on the whole contribution — the BRDF included — rather than on the radiance
         // alone, because occlusion of a *light* occludes everything that light does. This is not
         // `d.occlusion`, which belongs to indirect light and to nothing else.
-        val visibility = PunctualVisibility(light, p.positionWS, n, angles.NdotL)
+        //
+        // For the side that faces the light, as in `Direct`: a material that scatters gets here past
+        // the terminator too.
+        val facing = dot(n, sample.l)
+        val visibility = PunctualVisibility(light, p.positionWS, facing < 0f ? -n : n, abs(facing))
 
         return Shade(d, angles, s, sample.alphaPrime) * sample.radiance * visibility
     }

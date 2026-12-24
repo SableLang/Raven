@@ -15832,8 +15832,9 @@ vec3 ForwardPlus_Direct(MaterialData d, ShadingPoint p, vec3 n, vec3 v, float al
     LightSample light;
     ShadingAngles angles;
     ShadingVectors s;
+    vec3 shaded;
     float visibility;
-    float cond;
+    float facing;
 
     vec3 _0 = lightDirection;
     vec3 _1 = lightColor;
@@ -15850,31 +15851,40 @@ vec3 ForwardPlus_Direct(MaterialData d, ShadingPoint p, vec3 n, vec3 v, float al
     s.v = _8;
     vec3 _9 = light.l;
     s.l = _9;
-    float _11 = angles.NdotL;
-    bool _13 = (_11 > 0.0);
-    bool _14 = (true && _13);
-    if (_14) {
-        ShadingPoint _15 = p;
-        vec3 _16 = n;
-        float _17 = angles.NdotL;
-        float _18 = ForwardPlus_Shadow(_15, _16, _17);
-        cond = _18;
-    } else {
-        cond = 1.0;
+    MaterialData _10 = d;
+    ShadingAngles _11 = angles;
+    ShadingVectors _12 = s;
+    float _13 = alpha;
+    vec3 _14 = ForwardPlus_Shade(_10, _11, _12, _13);
+    shaded = _14;
+    visibility = 1.0;
+    vec3 _16 = shaded;
+    float _17 = MaxComponent(_16);
+    bool _19 = (_17 > 0.0);
+    if (_19) {
+        vec3 _20 = n;
+        vec3 _21 = light.l;
+        float _22 = dot(_20, _21);
+        facing = _22;
+        ShadingPoint _23 = p;
+        float _24 = facing;
+        bool _26 = (_24 < 0.0);
+        vec3 _27 = n;
+        vec3 _28 = -_27;
+        vec3 _29 = n;
+        vec3 _30 = _26 ? _28 : _29;
+        float _31 = facing;
+        float _32 = abs(_31);
+        float _33 = ForwardPlus_Shadow(_23, _30, _32);
+        visibility = _33;
     }
-    float _20 = cond;
-    visibility = _20;
-    MaterialData _21 = d;
-    ShadingAngles _22 = angles;
-    ShadingVectors _23 = s;
-    float _24 = alpha;
-    vec3 _25 = ForwardPlus_Shade(_21, _22, _23, _24);
-    vec3 _26 = light.radiance;
-    vec3 _27 = (_25 * _26);
-    float _28 = visibility;
-    vec3 _29 = vec3(_28);
-    vec3 _30 = (_27 * _29);
-    return _30;
+    vec3 _34 = shaded;
+    vec3 _35 = light.radiance;
+    vec3 _36 = (_34 * _35);
+    float _37 = visibility;
+    vec3 _38 = vec3(_37);
+    vec3 _39 = (_36 * _38);
+    return _39;
 }
 
 vec3 ForwardPlus_Punctual(MaterialData d, ShadingPoint p, vec3 n, vec3 v, float alpha) {
@@ -15930,6 +15940,7 @@ vec3 ForwardPlus_Contribution(PunctualLight light, MaterialData d, ShadingPoint 
     ShadingAngles angles;
     bool and_;
     ShadingVectors s;
+    float facing;
     float visibility;
 
     vec3 _0 = v;
@@ -15969,23 +15980,33 @@ vec3 ForwardPlus_Contribution(PunctualLight light, MaterialData d, ShadingPoint 
     s.v = _25;
     vec3 _26 = sample_.l;
     s.l = _26;
-    PunctualLight _27 = light;
-    vec3 _28 = p.positionWS;
-    vec3 _29 = n;
-    float _30 = angles.NdotL;
-    float _31 = ForwardPlus_PunctualVisibility(_27, _28, _29, _30);
-    visibility = _31;
-    MaterialData _32 = d;
-    ShadingAngles _33 = angles;
-    ShadingVectors _34 = s;
-    float _35 = sample_.alphaPrime;
-    vec3 _36 = ForwardPlus_Shade(_32, _33, _34, _35);
-    vec3 _37 = sample_.radiance;
-    vec3 _38 = (_36 * _37);
-    float _39 = visibility;
-    vec3 _40 = vec3(_39);
-    vec3 _41 = (_38 * _40);
-    return _41;
+    vec3 _27 = n;
+    vec3 _28 = sample_.l;
+    float _29 = dot(_27, _28);
+    facing = _29;
+    PunctualLight _30 = light;
+    vec3 _31 = p.positionWS;
+    float _32 = facing;
+    bool _34 = (_32 < 0.0);
+    vec3 _35 = n;
+    vec3 _36 = -_35;
+    vec3 _37 = n;
+    vec3 _38 = _34 ? _36 : _37;
+    float _39 = facing;
+    float _40 = abs(_39);
+    float _41 = ForwardPlus_PunctualVisibility(_30, _31, _38, _40);
+    visibility = _41;
+    MaterialData _42 = d;
+    ShadingAngles _43 = angles;
+    ShadingVectors _44 = s;
+    float _45 = sample_.alphaPrime;
+    vec3 _46 = ForwardPlus_Shade(_42, _43, _44, _45);
+    vec3 _47 = sample_.radiance;
+    vec3 _48 = (_46 * _47);
+    float _49 = visibility;
+    vec3 _50 = vec3(_49);
+    vec3 _51 = (_48 * _50);
+    return _51;
 }
 
 int ForwardPlus_CascadeContaining(vec3 offset) {
@@ -29335,8 +29356,9 @@ vec3 VisibilityResolve_Direct(MaterialData d, ShadingPoint p, vec3 n, vec3 v, fl
     LightSample light;
     ShadingAngles angles;
     ShadingVectors s;
+    vec3 shaded;
     float visibility;
-    float cond;
+    float facing;
 
     vec3 _0 = lightDirection;
     vec3 _1 = lightColor;
@@ -29353,31 +29375,40 @@ vec3 VisibilityResolve_Direct(MaterialData d, ShadingPoint p, vec3 n, vec3 v, fl
     s.v = _8;
     vec3 _9 = light.l;
     s.l = _9;
-    float _11 = angles.NdotL;
-    bool _13 = (_11 > 0.0);
-    bool _14 = (true && _13);
-    if (_14) {
-        ShadingPoint _15 = p;
-        vec3 _16 = n;
-        float _17 = angles.NdotL;
-        float _18 = VisibilityResolve_Shadow(_15, _16, _17);
-        cond = _18;
-    } else {
-        cond = 1.0;
+    MaterialData _10 = d;
+    ShadingAngles _11 = angles;
+    ShadingVectors _12 = s;
+    float _13 = alpha;
+    vec3 _14 = VisibilityResolve_Shade(_10, _11, _12, _13);
+    shaded = _14;
+    visibility = 1.0;
+    vec3 _16 = shaded;
+    float _17 = MaxComponent(_16);
+    bool _19 = (_17 > 0.0);
+    if (_19) {
+        vec3 _20 = n;
+        vec3 _21 = light.l;
+        float _22 = dot(_20, _21);
+        facing = _22;
+        ShadingPoint _23 = p;
+        float _24 = facing;
+        bool _26 = (_24 < 0.0);
+        vec3 _27 = n;
+        vec3 _28 = -_27;
+        vec3 _29 = n;
+        vec3 _30 = _26 ? _28 : _29;
+        float _31 = facing;
+        float _32 = abs(_31);
+        float _33 = VisibilityResolve_Shadow(_23, _30, _32);
+        visibility = _33;
     }
-    float _20 = cond;
-    visibility = _20;
-    MaterialData _21 = d;
-    ShadingAngles _22 = angles;
-    ShadingVectors _23 = s;
-    float _24 = alpha;
-    vec3 _25 = VisibilityResolve_Shade(_21, _22, _23, _24);
-    vec3 _26 = light.radiance;
-    vec3 _27 = (_25 * _26);
-    float _28 = visibility;
-    vec3 _29 = vec3(_28);
-    vec3 _30 = (_27 * _29);
-    return _30;
+    vec3 _34 = shaded;
+    vec3 _35 = light.radiance;
+    vec3 _36 = (_34 * _35);
+    float _37 = visibility;
+    vec3 _38 = vec3(_37);
+    vec3 _39 = (_36 * _38);
+    return _39;
 }
 
 vec3 VisibilityResolve_Punctual(MaterialData d, ShadingPoint p, vec3 n, vec3 v, float alpha) {
@@ -29433,6 +29464,7 @@ vec3 VisibilityResolve_Contribution(PunctualLight light, MaterialData d, Shading
     ShadingAngles angles;
     bool and_;
     ShadingVectors s;
+    float facing;
     float visibility;
 
     vec3 _0 = v;
@@ -29472,23 +29504,33 @@ vec3 VisibilityResolve_Contribution(PunctualLight light, MaterialData d, Shading
     s.v = _25;
     vec3 _26 = sample_.l;
     s.l = _26;
-    PunctualLight _27 = light;
-    vec3 _28 = p.positionWS;
-    vec3 _29 = n;
-    float _30 = angles.NdotL;
-    float _31 = VisibilityResolve_PunctualVisibility(_27, _28, _29, _30);
-    visibility = _31;
-    MaterialData _32 = d;
-    ShadingAngles _33 = angles;
-    ShadingVectors _34 = s;
-    float _35 = sample_.alphaPrime;
-    vec3 _36 = VisibilityResolve_Shade(_32, _33, _34, _35);
-    vec3 _37 = sample_.radiance;
-    vec3 _38 = (_36 * _37);
-    float _39 = visibility;
-    vec3 _40 = vec3(_39);
-    vec3 _41 = (_38 * _40);
-    return _41;
+    vec3 _27 = n;
+    vec3 _28 = sample_.l;
+    float _29 = dot(_27, _28);
+    facing = _29;
+    PunctualLight _30 = light;
+    vec3 _31 = p.positionWS;
+    float _32 = facing;
+    bool _34 = (_32 < 0.0);
+    vec3 _35 = n;
+    vec3 _36 = -_35;
+    vec3 _37 = n;
+    vec3 _38 = _34 ? _36 : _37;
+    float _39 = facing;
+    float _40 = abs(_39);
+    float _41 = VisibilityResolve_PunctualVisibility(_30, _31, _38, _40);
+    visibility = _41;
+    MaterialData _42 = d;
+    ShadingAngles _43 = angles;
+    ShadingVectors _44 = s;
+    float _45 = sample_.alphaPrime;
+    vec3 _46 = VisibilityResolve_Shade(_42, _43, _44, _45);
+    vec3 _47 = sample_.radiance;
+    vec3 _48 = (_46 * _47);
+    float _49 = visibility;
+    vec3 _50 = vec3(_49);
+    vec3 _51 = (_48 * _50);
+    return _51;
 }
 
 int VisibilityResolve_CascadeContaining(vec3 offset) {

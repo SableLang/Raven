@@ -16515,8 +16515,9 @@ shader ClusteredShading
     local !light : LightSample
     local !angles : ShadingAngles
     local !s : ShadingVectors
+    local !shaded : vec<f32,3>
     local !visibility : f32
-    local !cond : f32
+    local !facing : f32
     %0 = load @lightDirection : vec<f32,3>
     %1 = load @lightColor : vec<f32,3>
     %2 = call Directional(%0, %1) : LightSample
@@ -16532,34 +16533,43 @@ shader ClusteredShading
     store !s.1, %8
     %9 = load !light.0 : vec<f32,3>
     store !s.2, %9
-    %10 = const true : bool
-    %11 = load !angles.0 : f32
-    %12 = const 0f : f32
-    %13 = greaterThan %11, %12 : bool
-    %14 = logicalAnd %10, %13 : bool
-    if %14
-      %15 = load $p : ShadingPoint
-      %16 = load $n : vec<f32,3>
-      %17 = load !angles.0 : f32
-      %18 = call Shadow(%15, %16, %17) : f32
-      store !cond, %18
-    else
-      %19 = const 1f : f32
-      store !cond, %19
+    %10 = load $d : MaterialData
+    %11 = load !angles : ShadingAngles
+    %12 = load !s : ShadingVectors
+    %13 = load $alpha : f32
+    %14 = call Shade(%10, %11, %12, %13) : vec<f32,3>
+    store !shaded, %14
+    %15 = const 1f : f32
+    store !visibility, %15
+    %16 = load !shaded : vec<f32,3>
+    %17 = call MaxComponent(%16) : f32
+    %18 = const 0f : f32
+    %19 = greaterThan %17, %18 : bool
+    if %19
+      %20 = load $n : vec<f32,3>
+      %21 = load !light.0 : vec<f32,3>
+      %22 = intrinsic.dot %20, %21 : f32
+      store !facing, %22
+      %23 = load $p : ShadingPoint
+      %24 = load !facing : f32
+      %25 = const 0f : f32
+      %26 = lessThan %24, %25 : bool
+      %27 = load $n : vec<f32,3>
+      %28 = negate %27 : vec<f32,3>
+      %29 = load $n : vec<f32,3>
+      %30 = select %26, %28, %29 : vec<f32,3>
+      %31 = load !facing : f32
+      %32 = intrinsic.abs %31 : f32
+      %33 = call Shadow(%23, %30, %32) : f32
+      store !visibility, %33
     end
-    %20 = load !cond : f32
-    store !visibility, %20
-    %21 = load $d : MaterialData
-    %22 = load !angles : ShadingAngles
-    %23 = load !s : ShadingVectors
-    %24 = load $alpha : f32
-    %25 = call Shade(%21, %22, %23, %24) : vec<f32,3>
-    %26 = load !light.1 : vec<f32,3>
-    %27 = multiply %25, %26 : vec<f32,3>
-    %28 = load !visibility : f32
-    %29 = convert.splat %28 : vec<f32,3>
-    %30 = multiply %27, %29 : vec<f32,3>
-    return %30
+    %34 = load !shaded : vec<f32,3>
+    %35 = load !light.1 : vec<f32,3>
+    %36 = multiply %34, %35 : vec<f32,3>
+    %37 = load !visibility : f32
+    %38 = convert.splat %37 : vec<f32,3>
+    %39 = multiply %36, %38 : vec<f32,3>
+    return %39
   end
 
   func Punctual($d : MaterialData, $p : ShadingPoint, $n : vec<f32,3>, $v : vec<f32,3>, $alpha : f32) : vec<f32,3>
@@ -16691,6 +16701,7 @@ shader ClusteredShading
     local !angles : ShadingAngles
     local !and : bool
     local !s : ShadingVectors
+    local !facing : f32
     local !visibility : f32
     %0 = load $v : vec<f32,3>
     %1 = negate %0 : vec<f32,3>
@@ -16732,23 +16743,34 @@ shader ClusteredShading
     store !s.1, %25
     %26 = load !sample.0 : vec<f32,3>
     store !s.2, %26
-    %27 = load $light : PunctualLight
-    %28 = load $p.0 : vec<f32,3>
-    %29 = load $n : vec<f32,3>
-    %30 = load !angles.0 : f32
-    %31 = call PunctualVisibility(%27, %28, %29, %30) : f32
-    store !visibility, %31
-    %32 = load $d : MaterialData
-    %33 = load !angles : ShadingAngles
-    %34 = load !s : ShadingVectors
-    %35 = load !sample.2 : f32
-    %36 = call Shade(%32, %33, %34, %35) : vec<f32,3>
-    %37 = load !sample.1 : vec<f32,3>
-    %38 = multiply %36, %37 : vec<f32,3>
-    %39 = load !visibility : f32
-    %40 = convert.splat %39 : vec<f32,3>
-    %41 = multiply %38, %40 : vec<f32,3>
-    return %41
+    %27 = load $n : vec<f32,3>
+    %28 = load !sample.0 : vec<f32,3>
+    %29 = intrinsic.dot %27, %28 : f32
+    store !facing, %29
+    %30 = load $light : PunctualLight
+    %31 = load $p.0 : vec<f32,3>
+    %32 = load !facing : f32
+    %33 = const 0f : f32
+    %34 = lessThan %32, %33 : bool
+    %35 = load $n : vec<f32,3>
+    %36 = negate %35 : vec<f32,3>
+    %37 = load $n : vec<f32,3>
+    %38 = select %34, %36, %37 : vec<f32,3>
+    %39 = load !facing : f32
+    %40 = intrinsic.abs %39 : f32
+    %41 = call PunctualVisibility(%30, %31, %38, %40) : f32
+    store !visibility, %41
+    %42 = load $d : MaterialData
+    %43 = load !angles : ShadingAngles
+    %44 = load !s : ShadingVectors
+    %45 = load !sample.2 : f32
+    %46 = call Shade(%42, %43, %44, %45) : vec<f32,3>
+    %47 = load !sample.1 : vec<f32,3>
+    %48 = multiply %46, %47 : vec<f32,3>
+    %49 = load !visibility : f32
+    %50 = convert.splat %49 : vec<f32,3>
+    %51 = multiply %48, %50 : vec<f32,3>
+    return %51
   end
 
   func CascadeContaining($offset : vec<f32,3>) : i32
@@ -19109,8 +19131,9 @@ shader ForwardPlus
     local !light : LightSample
     local !angles : ShadingAngles
     local !s : ShadingVectors
+    local !shaded : vec<f32,3>
     local !visibility : f32
-    local !cond : f32
+    local !facing : f32
     %0 = load @lightDirection : vec<f32,3>
     %1 = load @lightColor : vec<f32,3>
     %2 = call Directional(%0, %1) : LightSample
@@ -19126,34 +19149,43 @@ shader ForwardPlus
     store !s.1, %8
     %9 = load !light.0 : vec<f32,3>
     store !s.2, %9
-    %10 = const true : bool
-    %11 = load !angles.0 : f32
-    %12 = const 0f : f32
-    %13 = greaterThan %11, %12 : bool
-    %14 = logicalAnd %10, %13 : bool
-    if %14
-      %15 = load $p : ShadingPoint
-      %16 = load $n : vec<f32,3>
-      %17 = load !angles.0 : f32
-      %18 = call ForwardPlus_Shadow(%15, %16, %17) : f32
-      store !cond, %18
-    else
-      %19 = const 1f : f32
-      store !cond, %19
+    %10 = load $d : MaterialData
+    %11 = load !angles : ShadingAngles
+    %12 = load !s : ShadingVectors
+    %13 = load $alpha : f32
+    %14 = call ForwardPlus_Shade(%10, %11, %12, %13) : vec<f32,3>
+    store !shaded, %14
+    %15 = const 1f : f32
+    store !visibility, %15
+    %16 = load !shaded : vec<f32,3>
+    %17 = call MaxComponent(%16) : f32
+    %18 = const 0f : f32
+    %19 = greaterThan %17, %18 : bool
+    if %19
+      %20 = load $n : vec<f32,3>
+      %21 = load !light.0 : vec<f32,3>
+      %22 = intrinsic.dot %20, %21 : f32
+      store !facing, %22
+      %23 = load $p : ShadingPoint
+      %24 = load !facing : f32
+      %25 = const 0f : f32
+      %26 = lessThan %24, %25 : bool
+      %27 = load $n : vec<f32,3>
+      %28 = negate %27 : vec<f32,3>
+      %29 = load $n : vec<f32,3>
+      %30 = select %26, %28, %29 : vec<f32,3>
+      %31 = load !facing : f32
+      %32 = intrinsic.abs %31 : f32
+      %33 = call ForwardPlus_Shadow(%23, %30, %32) : f32
+      store !visibility, %33
     end
-    %20 = load !cond : f32
-    store !visibility, %20
-    %21 = load $d : MaterialData
-    %22 = load !angles : ShadingAngles
-    %23 = load !s : ShadingVectors
-    %24 = load $alpha : f32
-    %25 = call ForwardPlus_Shade(%21, %22, %23, %24) : vec<f32,3>
-    %26 = load !light.1 : vec<f32,3>
-    %27 = multiply %25, %26 : vec<f32,3>
-    %28 = load !visibility : f32
-    %29 = convert.splat %28 : vec<f32,3>
-    %30 = multiply %27, %29 : vec<f32,3>
-    return %30
+    %34 = load !shaded : vec<f32,3>
+    %35 = load !light.1 : vec<f32,3>
+    %36 = multiply %34, %35 : vec<f32,3>
+    %37 = load !visibility : f32
+    %38 = convert.splat %37 : vec<f32,3>
+    %39 = multiply %36, %38 : vec<f32,3>
+    return %39
   end
 
   func ForwardPlus_Punctual($d : MaterialData, $p : ShadingPoint, $n : vec<f32,3>, $v : vec<f32,3>, $alpha : f32) : vec<f32,3>
@@ -19285,6 +19317,7 @@ shader ForwardPlus
     local !angles : ShadingAngles
     local !and : bool
     local !s : ShadingVectors
+    local !facing : f32
     local !visibility : f32
     %0 = load $v : vec<f32,3>
     %1 = negate %0 : vec<f32,3>
@@ -19326,23 +19359,34 @@ shader ForwardPlus
     store !s.1, %25
     %26 = load !sample.0 : vec<f32,3>
     store !s.2, %26
-    %27 = load $light : PunctualLight
-    %28 = load $p.0 : vec<f32,3>
-    %29 = load $n : vec<f32,3>
-    %30 = load !angles.0 : f32
-    %31 = call ForwardPlus_PunctualVisibility(%27, %28, %29, %30) : f32
-    store !visibility, %31
-    %32 = load $d : MaterialData
-    %33 = load !angles : ShadingAngles
-    %34 = load !s : ShadingVectors
-    %35 = load !sample.2 : f32
-    %36 = call ForwardPlus_Shade(%32, %33, %34, %35) : vec<f32,3>
-    %37 = load !sample.1 : vec<f32,3>
-    %38 = multiply %36, %37 : vec<f32,3>
-    %39 = load !visibility : f32
-    %40 = convert.splat %39 : vec<f32,3>
-    %41 = multiply %38, %40 : vec<f32,3>
-    return %41
+    %27 = load $n : vec<f32,3>
+    %28 = load !sample.0 : vec<f32,3>
+    %29 = intrinsic.dot %27, %28 : f32
+    store !facing, %29
+    %30 = load $light : PunctualLight
+    %31 = load $p.0 : vec<f32,3>
+    %32 = load !facing : f32
+    %33 = const 0f : f32
+    %34 = lessThan %32, %33 : bool
+    %35 = load $n : vec<f32,3>
+    %36 = negate %35 : vec<f32,3>
+    %37 = load $n : vec<f32,3>
+    %38 = select %34, %36, %37 : vec<f32,3>
+    %39 = load !facing : f32
+    %40 = intrinsic.abs %39 : f32
+    %41 = call ForwardPlus_PunctualVisibility(%30, %31, %38, %40) : f32
+    store !visibility, %41
+    %42 = load $d : MaterialData
+    %43 = load !angles : ShadingAngles
+    %44 = load !s : ShadingVectors
+    %45 = load !sample.2 : f32
+    %46 = call ForwardPlus_Shade(%42, %43, %44, %45) : vec<f32,3>
+    %47 = load !sample.1 : vec<f32,3>
+    %48 = multiply %46, %47 : vec<f32,3>
+    %49 = load !visibility : f32
+    %50 = convert.splat %49 : vec<f32,3>
+    %51 = multiply %48, %50 : vec<f32,3>
+    return %51
   end
 
   func ForwardPlus_CascadeContaining($offset : vec<f32,3>) : i32
@@ -22075,8 +22119,9 @@ shader VisibilityResolve
     local !light : LightSample
     local !angles : ShadingAngles
     local !s : ShadingVectors
+    local !shaded : vec<f32,3>
     local !visibility : f32
-    local !cond : f32
+    local !facing : f32
     %0 = load @lightDirection : vec<f32,3>
     %1 = load @lightColor : vec<f32,3>
     %2 = call Directional(%0, %1) : LightSample
@@ -22092,34 +22137,43 @@ shader VisibilityResolve
     store !s.1, %8
     %9 = load !light.0 : vec<f32,3>
     store !s.2, %9
-    %10 = const true : bool
-    %11 = load !angles.0 : f32
-    %12 = const 0f : f32
-    %13 = greaterThan %11, %12 : bool
-    %14 = logicalAnd %10, %13 : bool
-    if %14
-      %15 = load $p : ShadingPoint
-      %16 = load $n : vec<f32,3>
-      %17 = load !angles.0 : f32
-      %18 = call VisibilityResolve_Shadow(%15, %16, %17) : f32
-      store !cond, %18
-    else
-      %19 = const 1f : f32
-      store !cond, %19
+    %10 = load $d : MaterialData
+    %11 = load !angles : ShadingAngles
+    %12 = load !s : ShadingVectors
+    %13 = load $alpha : f32
+    %14 = call VisibilityResolve_Shade(%10, %11, %12, %13) : vec<f32,3>
+    store !shaded, %14
+    %15 = const 1f : f32
+    store !visibility, %15
+    %16 = load !shaded : vec<f32,3>
+    %17 = call MaxComponent(%16) : f32
+    %18 = const 0f : f32
+    %19 = greaterThan %17, %18 : bool
+    if %19
+      %20 = load $n : vec<f32,3>
+      %21 = load !light.0 : vec<f32,3>
+      %22 = intrinsic.dot %20, %21 : f32
+      store !facing, %22
+      %23 = load $p : ShadingPoint
+      %24 = load !facing : f32
+      %25 = const 0f : f32
+      %26 = lessThan %24, %25 : bool
+      %27 = load $n : vec<f32,3>
+      %28 = negate %27 : vec<f32,3>
+      %29 = load $n : vec<f32,3>
+      %30 = select %26, %28, %29 : vec<f32,3>
+      %31 = load !facing : f32
+      %32 = intrinsic.abs %31 : f32
+      %33 = call VisibilityResolve_Shadow(%23, %30, %32) : f32
+      store !visibility, %33
     end
-    %20 = load !cond : f32
-    store !visibility, %20
-    %21 = load $d : MaterialData
-    %22 = load !angles : ShadingAngles
-    %23 = load !s : ShadingVectors
-    %24 = load $alpha : f32
-    %25 = call VisibilityResolve_Shade(%21, %22, %23, %24) : vec<f32,3>
-    %26 = load !light.1 : vec<f32,3>
-    %27 = multiply %25, %26 : vec<f32,3>
-    %28 = load !visibility : f32
-    %29 = convert.splat %28 : vec<f32,3>
-    %30 = multiply %27, %29 : vec<f32,3>
-    return %30
+    %34 = load !shaded : vec<f32,3>
+    %35 = load !light.1 : vec<f32,3>
+    %36 = multiply %34, %35 : vec<f32,3>
+    %37 = load !visibility : f32
+    %38 = convert.splat %37 : vec<f32,3>
+    %39 = multiply %36, %38 : vec<f32,3>
+    return %39
   end
 
   func VisibilityResolve_Punctual($d : MaterialData, $p : ShadingPoint, $n : vec<f32,3>, $v : vec<f32,3>, $alpha : f32) : vec<f32,3>
@@ -22251,6 +22305,7 @@ shader VisibilityResolve
     local !angles : ShadingAngles
     local !and : bool
     local !s : ShadingVectors
+    local !facing : f32
     local !visibility : f32
     %0 = load $v : vec<f32,3>
     %1 = negate %0 : vec<f32,3>
@@ -22292,23 +22347,34 @@ shader VisibilityResolve
     store !s.1, %25
     %26 = load !sample.0 : vec<f32,3>
     store !s.2, %26
-    %27 = load $light : PunctualLight
-    %28 = load $p.0 : vec<f32,3>
-    %29 = load $n : vec<f32,3>
-    %30 = load !angles.0 : f32
-    %31 = call VisibilityResolve_PunctualVisibility(%27, %28, %29, %30) : f32
-    store !visibility, %31
-    %32 = load $d : MaterialData
-    %33 = load !angles : ShadingAngles
-    %34 = load !s : ShadingVectors
-    %35 = load !sample.2 : f32
-    %36 = call VisibilityResolve_Shade(%32, %33, %34, %35) : vec<f32,3>
-    %37 = load !sample.1 : vec<f32,3>
-    %38 = multiply %36, %37 : vec<f32,3>
-    %39 = load !visibility : f32
-    %40 = convert.splat %39 : vec<f32,3>
-    %41 = multiply %38, %40 : vec<f32,3>
-    return %41
+    %27 = load $n : vec<f32,3>
+    %28 = load !sample.0 : vec<f32,3>
+    %29 = intrinsic.dot %27, %28 : f32
+    store !facing, %29
+    %30 = load $light : PunctualLight
+    %31 = load $p.0 : vec<f32,3>
+    %32 = load !facing : f32
+    %33 = const 0f : f32
+    %34 = lessThan %32, %33 : bool
+    %35 = load $n : vec<f32,3>
+    %36 = negate %35 : vec<f32,3>
+    %37 = load $n : vec<f32,3>
+    %38 = select %34, %36, %37 : vec<f32,3>
+    %39 = load !facing : f32
+    %40 = intrinsic.abs %39 : f32
+    %41 = call VisibilityResolve_PunctualVisibility(%30, %31, %38, %40) : f32
+    store !visibility, %41
+    %42 = load $d : MaterialData
+    %43 = load !angles : ShadingAngles
+    %44 = load !s : ShadingVectors
+    %45 = load !sample.2 : f32
+    %46 = call VisibilityResolve_Shade(%42, %43, %44, %45) : vec<f32,3>
+    %47 = load !sample.1 : vec<f32,3>
+    %48 = multiply %46, %47 : vec<f32,3>
+    %49 = load !visibility : f32
+    %50 = convert.splat %49 : vec<f32,3>
+    %51 = multiply %48, %50 : vec<f32,3>
+    return %51
   end
 
   func VisibilityResolve_CascadeContaining($offset : vec<f32,3>) : i32
