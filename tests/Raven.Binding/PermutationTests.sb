@@ -394,3 +394,21 @@ fn diagnosticsWith(_ source: String, _ values: PermutationValues) -> Diagnostic[
 fn permutationKey(_ compilation: Compilation, _ shader: String, _ name: String) -> FieldSymbol {
     return require(member(findType(compilation, shader), name) as? FieldSymbol)
 }
+
+/// #355: a value is read as a shader writes it, and one that is out of range is
+/// told what the key takes.
+@test
+fn aDefineIsReadAndRefusedInTheKeysTerms() {
+    for (text, expected) in [("0x10", ConstantValue.Int(16)), ("0b11", .Int(3)), ("4u", .UInt(4)), ("0xFFFFFFFF", .UInt(4294967295)), ("1_000", .Int(1000))] {
+        assertEqual(PermutationValues.tryParse(["N=\(text)"]).0.value(of: "N"), expected)
+    }
+
+    for text in ["0x", "0b2", "u", "4f", "0x1g", "5000000000", "1.5"] {
+        expect(PermutationValues.tryParse(["N=\(text)"]).1 != none, text)
+    }
+
+    for (type, text, message) in [("uint", "-1", "'-1', and takes a 'uint', from 0 to 4294967295"), ("int", "3000000000", "'3000000000', and takes an 'int', from -2147483648 to 2147483647"), ("bool", "3", "'3', and takes a 'bool', true or false")] {
+        let found = single(diagnosticsWith("package A\n\nshader S {\n    [Permutation] val N: \(type) = \(type == "bool" ? "false" : type == "uint" ? "1u" : "1")\n}\n", PermutationValues.parse(["N=\(text)"])))
+        assertEqual(found.message, "Permutation key 'N' was supplied \(message)")
+    }
+}
