@@ -744,3 +744,35 @@ fn aDirectoryMayHaveADotInItsName() {
     expect(File.exists(scratch.at("v1.2/math.rvnlib")))
     scratch.remove()
 }
+
+/// #114: no input is written over, however its path is spelled, and no output is
+/// called `.rvn`.
+@test
+fn anInputIsNotWrittenOver() {
+    let scratch = Scratch()
+    let source = "package A\n\nshader One {\n    [FragmentShader]\n    func Fragment(): float4 => float4(1f)\n}\n"
+    let one = scratch.write("one.rvn", source)
+    for output in [one, scratch.at("new.rvn"), scratch.at("NEW.RVN")] {
+        scratch.errors = ""
+        assertEqual(scratch.invoke(["compile", one, output]), 2)
+        expectContains(scratch.errors, "Give a second input with --source")
+    }
+
+    assertEqual(scratch.invoke(["compile", one, one, "--emit-library"]), 2)
+
+    // Files beside the output, and a source that is not called `.rvn`.
+    try! Directory.create(scratch.at("sub"))
+    for (name, output, options) in [("one.ir", "one.glsl", ["--emit-ir"]), ("one.reflect.json", "sub/../one.glsl", ["--emit-reflection"]), ("One.frag.glsl", ".", ["-v"]), ("one.rvnfx", "one.glsl", ["--emit-effect"])] {
+        scratch.errors = ""
+        let other = scratch.write(name, "package B\n\nstruct B {\n    var x: float\n}\n")
+        var line = ["compile", one, scratch.at(output), "-s", other]
+        line.append(contentsOf: options)
+        assertEqual(scratch.invoke(line), 2, name)
+        expectContains(scratch.errors, "\(name)' is an input of this compilation")
+        expect(scratch.read(name).hasPrefix("package B") && !File.exists(scratch.at("one.glsl")))
+        try! File.remove(other)
+    }
+
+    assertEqual(scratch.read("one.rvn"), source)
+    scratch.remove()
+}

@@ -55,6 +55,11 @@ public enum CompileDriver {
             }
         }
 
+        if CompileDriver.namesFile(request.output) && request.output.lowercased().hasSuffix(".rvn") {
+            errors.writeLine("error: the output '\(request.output)' is called as a shader source is, which no target writes. Give a second input with --source.")
+            return .UsageError
+        }
+
         var trees: RavenSyntaxTree[] = []
         var read: Set<String> = Set()
         for input in request.inputs {
@@ -223,19 +228,8 @@ public enum CompileDriver {
         // target; the file in it is named after the library.
         let path = CompileDriver.namesFile(request.output) ? request.output : Path.join(request.output, library.name + CompiledLibraryFormat.fileExtension)
 
-        do {
-            try CompileDriver.createDirectory(CompileDriver.directoryOf(path))
-            try CompileDriver.attempt({ try CompiledLibraryWriter.writeFile(path, library) })
-        } catch {
-            errors.writeLine("error: could not write output: \(error.message)")
-            return .UsageError
-        }
-
-        if request.verbose {
-            output.writeLine(path)
-        }
-
-        return .Success
+        let files = [PlannedFile(path, { try CompileDriver.attempt({ try CompiledLibraryWriter.writeFile(path, library) }) })]
+        return CompileDriver.write(files, request, &output, &errors)
     }
 
     static fn write<Output: TextWriter, Failure: TextWriter>(
@@ -258,8 +252,6 @@ public enum CompileDriver {
             return .UsageError
         }
 
-        let directory = single ? CompileDriver.directoryOf(request.output) : request.output
-
         // The shaders to describe: with one file to write to, the one whose
         // unit is in it.
         let shaders = irModule.shaders.filter({ shader in
@@ -271,76 +263,80 @@ public enum CompileDriver {
             return .UsageError
         }
 
-        do {
-            try CompileDriver.createDirectory(directory)
+        var files: PlannedFile[] = []
+        for unit in generated {
+            let path = single ? request.output : Path.join(request.output, unit.name + backend.fileExtension)
 
-            for unit in generated {
-                let path = single ? request.output : Path.join(request.output, unit.name + backend.fileExtension)
-
-                if let binary = unit.binary {
-                    try CompileDriver.writeBytes(path, binary)
-                } else {
-                    try CompileDriver.writeText(path, unit.code)
-                }
-
-                if request.verbose {
-                    output.writeLine(path)
-                }
+            if let binary = unit.binary {
+                files.append(PlannedFile(path, { try CompileDriver.writeBytes(path, binary) }))
 
                 // A binary target's readable form is worth keeping around;
                 // there is nothing to look at in the .spv itself.
-                if request.emitListing && unit.isBinary {
+                if request.emitListing {
                     let listing = CompileDriver.changeExtension(path, ".spvasm")
-                    try CompileDriver.writeText(listing, unit.code)
-
-                    if request.verbose {
-                        output.writeLine(listing)
-                    }
+                    files.append(PlannedFile(listing, { try CompileDriver.writeText(listing, unit.code) }))
                 }
+            } else {
+                files.append(PlannedFile(path, { try CompileDriver.writeText(path, unit.code) }))
             }
+        }
 
-            if request.emitEffect {
-                let sources = compilation.syntaxTrees.map({ $0.text?.text ?? "" })
+        if request.emitEffect {
+            let sources = compilation.syntaxTrees.map({ $0.text?.text ?? "" })
 
-                for shader in shaders {
-                    let path = single ? CompileDriver.changeExtension(request.output, ".rvnfx") : Path.join(request.output, shader.name + ".rvnfx")
+            for shader in shaders {
+                let path = single ? CompileDriver.changeExtension(request.output, ".rvnfx") : Path.join(request.output, shader.name + ".rvnfx")
+                let units = generated.filter({ $0.shader === shader })
 
-                    let units = generated.filter({ $0.shader === shader })
-
+                files.append(PlannedFile(path, {
                     let compiled = CompiledEffect.create(shader.name, request.target, units, ReflectionBuilder.describe(shader, compilation.usedPermutationKeys), permutations, sources, compositions: shader.compositions, references: compilation.references)
-
                     try CompileDriver.attempt({ try CompiledEffectWriter.writeFile(path, compiled) })
-
-                    if request.verbose {
-                        output.writeLine(path)
-                    }
-                }
+                }))
             }
+        }
 
-            if request.emitReflection {
-                for shader in shaders {
-                    let path = single ? CompileDriver.changeExtension(request.output, ".reflect.json") : Path.join(request.output, shader.name + ".reflect.json")
+        if request.emitReflection {
+            for shader in shaders {
+                let path = single ? CompileDriver.changeExtension(request.output, ".reflect.json") : Path.join(request.output, shader.name + ".reflect.json")
 
-                    // Indented, with enums as names, nulls written, and LF on
-                    // every host: C#'s options for this file. A `.reflect.json`
-                    // is committed and compared byte for byte, so the line
-                    // ending is load-bearing.
+                // Indented, with enums as names, nulls written, and LF on
+                // every host: C#'s options for this file. A `.reflect.json`
+                // is committed and compared byte for byte, so the line
+                // ending is load-bearing.
+                files.append(PlannedFile(path, {
                     let reflection = ReflectionBuilder.describe(shader, compilation.usedPermutationKeys)
                     try CompileDriver.writeText(path, ReflectionJson.text(reflection, indented: true))
-
-                    if request.verbose {
-                        output.writeLine(path)
-                    }
-                }
+                }))
             }
+        }
 
-            if request.emitIr {
-                let path = single ? CompileDriver.changeExtension(request.output, ".ir") : Path.join(request.output, CompileDriver.assemblyName(request) + ".ir")
+        if request.emitIr {
+            let path = single ? CompileDriver.changeExtension(request.output, ".ir") : Path.join(request.output, CompileDriver.assemblyName(request) + ".ir")
+            files.append(PlannedFile(path, { try CompileDriver.writeText(path, IrPrinter.print(irModule)) }))
+        }
 
-                try CompileDriver.writeText(path, IrPrinter.print(irModule))
+        return CompileDriver.write(files, request, &output, &errors)
+    }
+
+    // Writes the files, or none of them when one is a file that was read.
+    static fn write<Output: TextWriter, Failure: TextWriter>(_ files: PlannedFile[], _ request: CompileRequest, _ output: inout Output, _ errors: inout Failure) -> ExitCode {
+        var read: Set<String> = Set()
+        for path in [request.inputs, request.references].joined() {
+            _ = read.insert(CompileDriver.identity(path))
+        }
+
+        for file in files where read.contains(CompileDriver.identity(file.path)) {
+            errors.writeLine("error: '\(file.path)' is an input of this compilation, and would be written over. Nothing was written.")
+            return .UsageError
+        }
+
+        do {
+            for file in files {
+                try CompileDriver.createDirectory(CompileDriver.directoryOf(file.path))
+                try file.write()
 
                 if request.verbose {
-                    output.writeLine(path)
+                    output.writeLine(file.path)
                 }
             }
         } catch {
@@ -473,6 +469,17 @@ public enum CompileDriver {
         } catch {
             throw WriteFailure(error.message)
         }
+    }
+}
+
+// A file to write, and what writes it.
+struct PlannedFile {
+    let path: String
+    let write: () throws(WriteFailure) -> Void
+
+    init(_ path: String, _ write: @escaping () throws(WriteFailure) -> Void) {
+        self.path = path
+        self.write = write
     }
 }
 
