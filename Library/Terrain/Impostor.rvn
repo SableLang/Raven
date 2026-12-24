@@ -134,12 +134,26 @@ struct ImpostorMath {
         )
     }
 
-    /// Where a point of one cell's view lands in the atlas — `ImpostorAtlas.UvOf`.
-    static func AtlasUv(atlas: ImpostorAtlas, cell: float2, uv: float2): float2 {
+    /// Where a point of one cell's view lands in the atlas — `ImpostorAtlas.UvOf` — for a sample at `level`.
+    ///
+    /// ⚠ **Half a texel of that level inside the cell.** The gutter halves with each level, and once it is
+    /// narrower than that, a tap at the border would mix in the next view. A sample between two levels
+    /// reads the coarser one as well, so that is the one that counts.
+    static func AtlasUv(atlas: ImpostorAtlas, cell: float2, uv: float2, level: float): float2 {
         val draw = atlas.cellSize - atlas.padding * 2f
         val origin = cell * atlas.cellSize + float2(atlas.padding, atlas.padding)
+        val inside = clamp(exp2(ceil(level)) * 0.5f - atlas.padding, 0f, draw * 0.5f)
 
-        return (origin + saturate(uv) * draw) / atlas.resolution
+        return (origin + clamp(uv * draw, float2(inside), float2(draw - inside))) / atlas.resolution
+    }
+
+    /// The level at which a texel of a cell is a pixel, for how much `uv` changes from one pixel to the
+    /// next. At the last a cell is one texel.
+    static func LevelOf(atlas: ImpostorAtlas, across: float2, down: float2): float {
+        val draw = atlas.cellSize - atlas.padding * 2f
+        val texels = draw * sqrt(max(dot(across, across), dot(down, down)))
+
+        return clamp(log2(max(texels, 1f)), 0f, log2(max(atlas.cellSize, 1f)))
     }
 }
 
@@ -217,13 +231,14 @@ shader Impostor {
     /// One view out of the atlas, by its share of the blend. Premultiplied: a view with no tree at this
     /// texel adds nothing to the colour, and not black, and its normal is nobody's.
     func Sample(cell: float2, share: float): ImpostorView {
-        val at = ImpostorMath.AtlasUv(atlas, Clamped(cell), uv)
-        val texel = albedoAtlas.Sample(atlasSampler, at)
+        val level = ImpostorMath.LevelOf(atlas, ddx(uv), ddy(uv))
+        val at = ImpostorMath.AtlasUv(atlas, Clamped(cell), uv, level)
+        val texel = albedoAtlas.SampleLevel(atlasSampler, at, level)
         val covered = texel.a * share
 
         return ImpostorView(
             float4(texel.rgb * covered, covered),
-            Math.FromUnorm(normalAtlas.Sample(atlasSampler, at).rgb) * covered
+            Math.FromUnorm(normalAtlas.SampleLevel(atlasSampler, at, level).rgb) * covered
         )
     }
 

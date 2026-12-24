@@ -183,9 +183,9 @@ fn impostor(_ place: String, albedo: String, normal: String, permutations: Strin
         ("atlas.side - 1f", "4f"),
         ("colour.a < cutoff) {\n            discard", "colour.a < 0.25f) {\n            return float4(0f)"),
         ("RotateByQuaternion(rotation, seen.normal)", "RotateByQuaternion(float4(0f, 0f, 0f, 1f), seen.normal)"),
-        ("        val at = ImpostorMath.AtlasUv(atlas, Clamped(cell), uv)\n", ""),
-        ("albedoAtlas.Sample(atlasSampler, at)", albedo),
-        ("normalAtlas.Sample(atlasSampler, at)", normal),
+        ("        val level = ImpostorMath.LevelOf(atlas, ddx(uv), ddy(uv))\n        val at = ImpostorMath.AtlasUv(atlas, Clamped(cell), uv, level)\n", ""),
+        ("albedoAtlas.SampleLevel(atlasSampler, at, level)", albedo),
+        ("normalAtlas.SampleLevel(atlasSampler, at, level)", normal),
     ])[0]
 }
 
@@ -244,4 +244,23 @@ fn aTiltedImpostorLeans() throws {
             }
     """, results: 3, threads: 1)
     expect(found[0].abs() < 0.00001 && found[1].abs() < 0.00001 && (found[2] - 1).abs() < 0.00001, "\(found)")
+}
+
+/// #535: at no level does a bilinear tap at the border of a cell reach the cell
+/// beside it, for cells of 128 texels with a gutter of 4.
+@test
+fn anImpostorsSmallLevelsKeepToTheirView() throws {
+    let found = try worked("""
+            val atlas = ImpostorAtlas(8f, 128f, 4f, 1024f)
+            val level = float(id.x)
+            val size = 128f / exp2(level)
+            val low = ImpostorMath.AtlasUv(atlas, float2(3f), float2(0f), level).x * 1024f / exp2(level)
+            val high = ImpostorMath.AtlasUv(atlas, float2(3f), float2(1f), level).x * 1024f / exp2(level)
+            results[int(id.x) * 3] = low - 3f * size - 0.5f
+            results[int(id.x) * 3 + 1] = 4f * size - high - 0.5f
+            results[int(id.x) * 3 + 2] = ImpostorMath.LevelOf(atlas, float2(exp2(level) / 120f, 0f), float2(0f)) - level
+    """, results: 24, threads: 8)
+    for level in 0..<8 {
+        expect(found[level * 3] > -0.0001 && found[level * 3 + 1] > -0.0001 && found[level * 3 + 2].abs() < 0.001, "\(level): \(found)")
+    }
 }
