@@ -41288,10 +41288,12 @@ float InverseLerp(float a, float b, float value);
 vec3 SafeNormalize(vec3 v);
 vec2 UvToNdc(vec2 uv);
 vec3 UvDepthToWorld(mat4 inverseViewProjection1, vec2 uv, float deviceDepth);
+float Phase(float cosTheta, float g);
 vec4 Fragment();
+vec3 Analytic(vec3 color, vec3 world, float distance_);
 float Amount(float distance_);
 float HeightDensity(float height);
-float HenyeyGreenstein(float cosine, float g);
+float Glow(float cosine);
 
 float InverseLerp(float a, float b, float value) {
     float width;
@@ -41372,15 +41374,46 @@ vec3 UvDepthToWorld(mat4 inverseViewProjection1, vec2 uv, float deviceDepth) {
     return _14;
 }
 
+float Phase(float cosTheta, float g) {
+    float clamped;
+    float square;
+    float denominator;
+
+    float _0 = g;
+    float _2 = -0.99;
+    float _4 = clamp(_0, _2, 0.99);
+    clamped = _4;
+    float _5 = clamped;
+    float _6 = clamped;
+    float _7 = (_5 * _6);
+    square = _7;
+    float _9 = square;
+    float _10 = (1.0 + _9);
+    float _12 = clamped;
+    float _13 = (2.0 * _12);
+    float _14 = cosTheta;
+    float _15 = (_13 * _14);
+    float _16 = (_10 - _15);
+    denominator = _16;
+    float _18 = square;
+    float _19 = (1.0 - _18);
+    float _22 = (4.0 * 3.1415927);
+    float _23 = denominator;
+    float _24 = denominator;
+    float _26 = max(_24, 0.0001);
+    float _27 = sqrt(_26);
+    float _28 = (_23 * _27);
+    float _30 = max(_28, 0.0001);
+    float _31 = (_22 * _30);
+    float _32 = (_19 / _31);
+    return _32;
+}
+
 vec4 Fragment() {
     vec3 color;
     float deviceDepth;
     vec3 world;
-    vec3 toPixel;
     float distance_;
-    float amount;
-    vec3 tint;
-    float cosine;
 
     vec2 _3 = in_uv;
     vec4 _4 = texture(sampler2D(source, linearSampler), _3);
@@ -41405,43 +41438,54 @@ vec4 Fragment() {
     vec3 _20 = world;
     vec3 _21 = cameraPosition;
     vec3 _22 = (_20 - _21);
-    toPixel = _22;
-    vec3 _23 = toPixel;
-    float _24 = length(_23);
-    distance_ = _24;
-    float _25 = distance_;
-    float _26 = Amount(_25);
-    amount = _26;
-    float _27 = amount;
-    float _28 = world.y;
-    float _29 = HeightDensity(_28);
-    float _30 = (_27 * _29);
-    amount = _30;
-    vec3 _31 = fogColor;
-    tint = _31;
-    vec3 _32 = toPixel;
-    vec3 _33 = SafeNormalize(_32);
-    vec3 _34 = sunDirection;
-    vec3 _35 = -_34;
-    vec3 _36 = SafeNormalize(_35);
-    float _37 = dot(_33, _36);
-    cosine = _37;
-    vec3 _38 = fogColor;
-    vec3 _39 = sunColor;
-    float _40 = cosine;
-    float _41 = sunAnisotropy;
-    float _42 = HenyeyGreenstein(_40, _41);
-    vec3 _43 = vec3(_42);
-    vec3 _44 = mix(_38, _39, _43);
-    tint = _44;
-    vec3 _45 = color;
-    vec3 _46 = tint;
-    float _47 = amount;
-    float _48 = clamp(_47, float(0.0), float(1.0));
-    vec3 _49 = vec3(_48);
-    vec3 _50 = mix(_45, _46, _49);
-    vec4 _52 = vec4(_50, 1.0);
-    return _52;
+    float _23 = length(_22);
+    distance_ = _23;
+    vec3 _24 = color;
+    vec3 _25 = world;
+    float _26 = distance_;
+    vec3 _27 = Analytic(_24, _25, _26);
+    vec4 _29 = vec4(_27, 1.0);
+    return _29;
+}
+
+vec3 Analytic(vec3 color, vec3 world, float distance_) {
+    float amount;
+    vec3 tint;
+    float cosine;
+
+    float _0 = distance_;
+    float _1 = Amount(_0);
+    amount = _1;
+    float _2 = amount;
+    float _3 = world.y;
+    float _4 = HeightDensity(_3);
+    float _5 = (_2 * _4);
+    amount = _5;
+    vec3 _6 = fogColor;
+    tint = _6;
+    vec3 _7 = world;
+    vec3 _8 = cameraPosition;
+    vec3 _9 = (_7 - _8);
+    vec3 _10 = SafeNormalize(_9);
+    vec3 _11 = sunDirection;
+    vec3 _12 = -_11;
+    vec3 _13 = SafeNormalize(_12);
+    float _14 = dot(_10, _13);
+    cosine = _14;
+    vec3 _15 = fogColor;
+    vec3 _16 = sunColor;
+    float _17 = cosine;
+    float _18 = Glow(_17);
+    vec3 _19 = vec3(_18);
+    vec3 _20 = mix(_15, _16, _19);
+    tint = _20;
+    vec3 _21 = color;
+    vec3 _22 = tint;
+    float _23 = amount;
+    float _24 = clamp(_23, float(0.0), float(1.0));
+    vec3 _25 = vec3(_24);
+    vec3 _26 = mix(_21, _22, _25);
+    return _26;
 }
 
 float Amount(float distance_) {
@@ -41489,33 +41533,12 @@ float HeightDensity(float height) {
     return _8;
 }
 
-float HenyeyGreenstein(float cosine, float g) {
-    float g2;
-    float denominator;
-
-    float _0 = g;
-    float _1 = g;
-    float _2 = (_0 * _1);
-    g2 = _2;
-    float _4 = g2;
-    float _5 = (1.0 + _4);
-    float _7 = g;
-    float _8 = (2.0 * _7);
-    float _9 = cosine;
-    float _10 = (_8 * _9);
-    float _11 = (_5 - _10);
-    denominator = _11;
-    float _13 = g2;
-    float _14 = (1.0 - _13);
-    float _17 = (4.0 * 3.1415927);
-    float _18 = denominator;
-    float _20 = max(_18, 0.0001);
-    float _22 = pow(_20, 1.5);
-    float _23 = (_17 * _22);
-    float _25 = max(_23, 0.0001);
-    float _26 = (_14 / _25);
-    float _27 = clamp(_26, float(0.0), float(1.0));
-    return _27;
+float Glow(float cosine) {
+    float _0 = cosine;
+    float _1 = sunAnisotropy;
+    float _2 = Phase(_0, _1);
+    float _3 = clamp(_2, float(0.0), float(1.0));
+    return _3;
 }
 
 void main() {
@@ -68491,6 +68514,7 @@ vec3 NormalOffset(vec3 position, vec3 n, float NdotL, float texelWorldSize);
 float ShadowTap(texture2D shadowMap1, sampler shadowSampler1, vec2 uv, float depth);
 float ShadowPcf3x3(texture2D map, sampler s, vec2 uv, float depth, vec2 texel);
 float CascadeFade(float viewDepth, float cascadeEnd, float fadeRange);
+float Phase(float cosTheta, float g);
 float DepthOf1(vec3 positionVS);
 int SliceOf1(float viewDepth, float near, float far);
 vec2 UvOf(vec3 positionVS, vec2 tanHalfFov1);
@@ -68500,7 +68524,6 @@ int Containing(ShadowCascade cascades1[4], vec3 offset);
 float Sample(texture2D map, sampler s, ShadowCascade cascades1[4], int index, vec3 offset, float NdotL, vec2 texel, float constantBias, float slopeBias);
 float Edge(ShadowCascade cascades1[4], int index, vec3 offset);
 float Term(texture2D map, sampler s, ShadowCascade cascades1[4], vec3 positionWS, vec3 n, float NdotL, float viewDepth, vec2 texel, float constantBias, float slopeBias, float fadeRange);
-float Phase(float cosTheta, float g);
 void Main(uvec3 id);
 vec2 GridUv(int x, int y);
 vec2 CentreUv(int x, int y);
@@ -69274,6 +69297,41 @@ float CascadeFade(float viewDepth, float cascadeEnd, float fadeRange) {
     return _7;
 }
 
+float Phase(float cosTheta, float g) {
+    float clamped;
+    float square;
+    float denominator;
+
+    float _0 = g;
+    float _2 = -0.99;
+    float _4 = clamp(_0, _2, 0.99);
+    clamped = _4;
+    float _5 = clamped;
+    float _6 = clamped;
+    float _7 = (_5 * _6);
+    square = _7;
+    float _9 = square;
+    float _10 = (1.0 + _9);
+    float _12 = clamped;
+    float _13 = (2.0 * _12);
+    float _14 = cosTheta;
+    float _15 = (_13 * _14);
+    float _16 = (_10 - _15);
+    denominator = _16;
+    float _18 = square;
+    float _19 = (1.0 - _18);
+    float _22 = (4.0 * 3.1415927);
+    float _23 = denominator;
+    float _24 = denominator;
+    float _26 = max(_24, 0.0001);
+    float _27 = sqrt(_26);
+    float _28 = (_23 * _27);
+    float _30 = max(_28, 0.0001);
+    float _31 = (_22 * _30);
+    float _32 = (_19 / _31);
+    return _32;
+}
+
 float DepthOf1(vec3 positionVS) {
     float _0 = positionVS.z;
     float _1 = -_0;
@@ -69660,41 +69718,6 @@ float Term(texture2D map, sampler s, ShadowCascade cascades1[4], vec3 positionWS
     float _73 = fade;
     float _74 = mix(1.0, _72, _73);
     return _74;
-}
-
-float Phase(float cosTheta, float g) {
-    float clamped;
-    float square;
-    float denominator;
-
-    float _0 = g;
-    float _2 = -0.99;
-    float _4 = clamp(_0, _2, 0.99);
-    clamped = _4;
-    float _5 = clamped;
-    float _6 = clamped;
-    float _7 = (_5 * _6);
-    square = _7;
-    float _9 = square;
-    float _10 = (1.0 + _9);
-    float _12 = clamped;
-    float _13 = (2.0 * _12);
-    float _14 = cosTheta;
-    float _15 = (_13 * _14);
-    float _16 = (_10 - _15);
-    denominator = _16;
-    float _18 = square;
-    float _19 = (1.0 - _18);
-    float _22 = (4.0 * 3.1415927);
-    float _23 = denominator;
-    float _24 = denominator;
-    float _26 = max(_24, 0.0001);
-    float _27 = sqrt(_26);
-    float _28 = (_23 * _27);
-    float _30 = max(_28, 0.0001);
-    float _31 = (_22 * _30);
-    float _32 = (_19 / _31);
-    return _32;
 }
 
 void Main(uvec3 id) {

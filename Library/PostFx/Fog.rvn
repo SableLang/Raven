@@ -5,6 +5,7 @@ package Vixen.Shaders.PostFx
 
 import Vixen.Shaders.Core
 import Vixen.Shaders.Geometry
+import Vixen.Shaders.Shading
 
 // Linear, exponential and height fog, applied from depth.
 //
@@ -133,13 +134,17 @@ shader Fog {
         }
 
         val world = Transform.UvDepthToWorld(inverseViewProjection, uv, deviceDepth)
-        val toPixel = world - cameraPosition
-        val distance = length(toPixel)
+        val distance = length(world - cameraPosition)
 
         if (Volumetric) {
             return float4(Composite(color, uv, deviceDepth, world, distance), 1f)
         }
 
+        return float4(Analytic(color, world, distance), 1f)
+    }
+
+    /// The analytic fog that `distance` metres of the way to a surface put over a colour.
+    func Analytic(color: float3, world: float3, distance: float): float3 {
         var amount = Amount(distance)
 
         if (HeightFalloff) {
@@ -156,11 +161,11 @@ shader Fog {
             // add rather than merely blend — see `sunColor`. `lerp(fogColor, fogColor + E, p)` is
             // `fogColor + p·E`, the source function, and that identity is the only reason a lerp is
             // the right operator here.
-            val cosine = dot(Math.SafeNormalize(toPixel), Math.SafeNormalize(-sunDirection))
-            tint = lerp(fogColor, sunColor, HenyeyGreenstein(cosine, sunAnisotropy))
+            val cosine = dot(Math.SafeNormalize(world - cameraPosition), Math.SafeNormalize(-sunDirection))
+            tint = lerp(fogColor, sunColor, Glow(cosine))
         }
 
-        return float4(lerp(color, tint, saturate(amount)), 1f)
+        return lerp(color, tint, saturate(amount))
     }
 
     /// The volume over the frame, with the analytic falloff carrying on past its far plane.
@@ -175,15 +180,13 @@ shader Fog {
     /// analytically — and the seam would be a bright ring at exactly the swap-over distance, which is
     /// the artefact this arrangement exists to avoid.
     func Composite(color: float3, uv: float2, deviceDepth: float, world: float3, distance: float): float3 {
-        val toPixel = world - cameraPosition
         val viewDepth = Transform.LinearizeReverseZ(deviceDepth, cameraNear, cameraFar)
 
         // The grid's own Z distribution, inverted. Clamped to the last slice rather than left to run
         // off the end: a pixel beyond the volume reads the far face, which holds exactly what the
         // whole volume did to a ray that crossed all of it — which is the right answer to hand the
         // fallback below.
-        val ratio = log(max(viewDepth, volumeNear) / volumeNear) / max(log(volumeFar / volumeNear), Const.Epsilon)
-        val slice = clamp(ratio * volumeSlices, 0f, volumeSlices - 0.5f)
+        val slice = clamp(FroxelGrid.SliceOf(viewDepth, int(volumeSlices), volumeNear, volumeFar), 0f, volumeSlices - 0.5f)
 
         // ⚠ `uv.y` is *not* flipped back. `Fullscreen.Uv` already put y down the screen, and
         // `FroxelGrid.Ray` was built from a grid uv with the same sense — so the two agree, and
@@ -198,20 +201,7 @@ shader Fog {
             return marched
         }
 
-        var amount = Amount(beyond)
-
-        if (HeightFalloff) {
-            amount = amount * HeightDensity(world.y)
-        }
-
-        var tint = fogColor
-
-        if (SunScattering) {
-            val cosine = dot(Math.SafeNormalize(toPixel), Math.SafeNormalize(-sunDirection))
-            tint = lerp(fogColor, sunColor, HenyeyGreenstein(cosine, sunAnisotropy))
-        }
-
-        return lerp(marched, tint, saturate(amount))
+        return Analytic(marched, world, beyond)
     }
 
     func Amount(distance: float): float {
@@ -233,7 +223,7 @@ shader Fog {
         return exp(-max(height - fogHeight, 0f) * heightFalloffRate)
     }
 
-    /// The Henyey-Greenstein phase function, in sr⁻¹, clamped at 1.
+    /// How much of the sun is in the fog towards it: the phase function, in sr⁻¹, clamped at 1.
     ///
     /// ⚠ **The clamp is a highlight roll-off, not a normalisation.** The function's own peak at
     /// `g = 0.7` is 1.5 sr⁻¹, reached inside about eleven degrees of the sun; past 1 the blend stops
@@ -241,9 +231,5 @@ shader Fog {
     /// a narrow cone around the sun and buys a bound: `p(0)` runs to 62 sr⁻¹ at `g = 0.95`, and an
     /// unclamped multiply against an illuminance in the tens of thousands is a fireball wherever the
     /// sun happens to be behind the geometry.
-    func HenyeyGreenstein(cosine: float, g: float): float {
-        val g2 = g * g
-        val denominator = 1f + g2 - 2f * g * cosine
-        return saturate((1f - g2) / max(4f * Const.Pi * pow(max(denominator, Const.Epsilon), 1.5f), Const.Epsilon))
-    }
+    func Glow(cosine: float): float => saturate(Scattering.Phase(cosine, sunAnisotropy))
 }

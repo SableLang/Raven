@@ -1814,14 +1814,35 @@ vec3 SafeNormalize(vec3 v)
     return vec3(0.0);
 }
 
-float HenyeyGreenstein(float cosine, float g)
+float Phase(float cosTheta, float g)
+{
+    float cosTheta_1 = cosTheta;
+    float g_1 = g;
+    float _197 = -0.9900000095367431640625;
+    float clamped = clamp(g_1, _197, 0.9900000095367431640625);
+    float square = clamped * clamped;
+    float denominator = (1.0 + square) - ((2.0 * clamped) * cosTheta_1);
+    float _213 = 4.0 * 3.1415927410125732421875;
+    return (1.0 - square) / (_213 * max(denominator * sqrt(max(denominator, 9.9999997473787516355514526367188e-05)), 9.9999997473787516355514526367188e-05));
+}
+
+float Glow(float cosine)
 {
     float cosine_1 = cosine;
-    float g_1 = g;
-    float g2 = g_1 * g_1;
-    float denominator = (1.0 + g2) - ((2.0 * g_1) * cosine_1);
-    float _206 = 4.0 * 3.1415927410125732421875;
-    return clamp((1.0 - g2) / max(_206 * pow(max(denominator, 9.9999997473787516355514526367188e-05), 1.5), 9.9999997473787516355514526367188e-05), 0.0, 1.0);
+    return clamp(Phase(cosine_1, fogPerMaterialUniforms.sunAnisotropy), 0.0, 1.0);
+}
+
+vec3 Analytic(vec3 color, vec3 world, float _distance)
+{
+    vec3 color_1 = color;
+    vec3 world_1 = world;
+    float _distance_1 = _distance;
+    float amount = Amount(_distance_1);
+    amount *= HeightDensity(world_1.y);
+    vec3 tint = fogPerMaterialUniforms.fogColor;
+    float cosine = dot(SafeNormalize(world_1 - fogPerMaterialUniforms.cameraPosition), SafeNormalize(-fogPerMaterialUniforms.sunDirection));
+    tint = mix(fogPerMaterialUniforms.fogColor, fogPerMaterialUniforms.sunColor, vec3(Glow(cosine)));
+    return mix(color_1, tint, vec3(clamp(amount, 0.0, 1.0)));
 }
 
 vec4 Fragment()
@@ -1833,14 +1854,8 @@ vec4 Fragment()
         return vec4(color, 1.0);
     }
     vec3 world = UvDepthToWorld(fogPerMaterialUniforms.inverseViewProjection, vary_0, deviceDepth);
-    vec3 toPixel = world - fogPerMaterialUniforms.cameraPosition;
-    float _distance = length(toPixel);
-    float amount = Amount(_distance);
-    amount *= HeightDensity(world.y);
-    vec3 tint = fogPerMaterialUniforms.fogColor;
-    float cosine = dot(SafeNormalize(toPixel), SafeNormalize(-fogPerMaterialUniforms.sunDirection));
-    tint = mix(fogPerMaterialUniforms.fogColor, fogPerMaterialUniforms.sunColor, vec3(HenyeyGreenstein(cosine, fogPerMaterialUniforms.sunAnisotropy)));
-    return vec4(mix(color, tint, vec3(clamp(amount, 0.0, 1.0))), 1.0);
+    float _distance = length(world - fogPerMaterialUniforms.cameraPosition);
+    return vec4(Analytic(color, world, _distance), 1.0);
 }
 
 void main()
