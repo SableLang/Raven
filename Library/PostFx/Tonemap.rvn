@@ -11,7 +11,7 @@ import Vixen.Shaders.Geometry
 // The pass that turns scene-referred HDR radiance into display-referred colour, and the order of
 // operations in it is not arbitrary:
 //
-//   exposure → white balance → grade → tonemap → LUT → transfer function
+//   exposure → white balance → grade → tonemap → LUT (encoded and back) → transfer function
 //
 // Exposure first because everything downstream is authored against a nominal mid-grey, so 0.18 means
 // middle grey from here on and every constant below can say so.
@@ -23,13 +23,13 @@ import Vixen.Shaders.Geometry
 // What survives from the old order is the argument for the *table*: a LUT is authored against
 // display-referred values and stays where it was, as a final trim. See docs/plan/30.
 //
-// The transfer function is dead last, because every step before it is linear-light.
+// The transfer function is dead last, because every step before it takes linear light and gives it back.
 
 shader Tonemap {
     /// 0 Reinhard, 1 ACES, 2 AgX, 3 filmic (Hable), 4 none (clamp only).
     [Permutation] val Operator: int = 1
 
-    /// Whether to apply a 3D grading LUT after the curve.
+    /// Whether to apply a 3D grading LUT after the curve. It is a table of sRGB-encoded values: see `ApplyLut`.
     [Permutation] val UseLut: bool = false
 
     /// Whether to encode sRGB in the shader. Off is correct when the swapchain is an _SRGB format.
@@ -400,11 +400,16 @@ shader Tonemap {
 
     /// Samples a 3D grading LUT with the half-texel inset a linear-filtered LUT needs.
     ///
+    /// ⚠ **The table is of sRGB-encoded colour, in and out**, which is what a grading program writes. The
+    /// colour is linear on both sides of this, so it is encoded for the lookup and decoded after. Indexed
+    /// with linear light, a table of 32 steps would have one cell for the darkest fifth of the display.
+    ///
     /// Without the inset the first and last slices are sampled beyond their centres, so the darkest
     /// and brightest values are wrong — visible as a colour shift in exactly the regions people check.
     func ApplyLut(color: float3): float3 {
         val scale = (lutSize - 1f) / lutSize
         val offset = 0.5f / lutSize
-        return lut.Sample(lutSampler, saturate(color) * scale + offset).rgb
+        val at = ColorSpaces.LinearToSrgb(saturate(color)) * scale + offset
+        return ColorSpaces.SrgbToLinear(lut.Sample(lutSampler, at).rgb)
     }
 }
