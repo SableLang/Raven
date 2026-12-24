@@ -24,10 +24,10 @@ import Vixen.Shaders.Shading
 // `Lighting.CascadeFade` — are called rather than copied, so what is duplicated is only the
 // selection; `TerrainShaderParityTests` holds the load-bearing lines against drift.
 //
-// ⚠ **Four cascades, fixed.** `ClusteredShading` sizes its array by a permutation because a block's
-// size is per variant; a struct function's parameter cannot be, so the array is
-// `ShadowCascades.MaxCascades` and a frame that fitted fewer fills the tail with degenerate
-// matrices — `clip.w == 0` fails `Containing`'s depth test, so a padded slot can never be selected.
+// ⚠ **An array of four, and a count.** `ClusteredShading` sizes its array by a permutation because a
+// block's size is per variant; a struct function's parameter cannot be, so the array is
+// `ShadowCascades.MaxCascades`. How many of them the frame fitted is `count`, which also says how the
+// atlas is tiled; nothing past it is read.
 
 /// One cluster's light list, byte-for-byte `ClusterLights` in `Pipeline/ClusterCulling.rvn`.
 ///
@@ -94,10 +94,29 @@ struct FrameClusters {
 struct FrameShadow {
     /// Where cascade `index` sits in the atlas: offset in `xy`, size in `zw`.
     ///
-    /// `ClusteredShading.CascadeTile` at a count of four — the fold has always been two columns,
-    /// which is the arithmetic `ShadowCascades.AtlasTile` owns on the host.
-    static func Tile(index: int): float4 {
-        return float4(float(index % 2) * 0.5f, float(index / 2) * 0.5f, 0.5f, 0.5f)
+    /// `ClusteredShading.CascadeTile`, which is the arithmetic `ShadowCascades.AtlasTile` owns on the
+    /// host.
+    static func Tile(index: int, count: int): float4 {
+        val columns = count <= 1 ? 1 : 2
+        val rows = (max(count, 1) + columns - 1) / columns
+        val scale = float2(1f / float(columns), 1f / float(rows))
+
+        return float4(float(index % columns) * scale.x, float(index / columns) * scale.y, scale.x, scale.y)
+    }
+
+    /// Whether a point is inside one cascade: in its tile, and between its planes.
+    static func Contains(cascade: ShadowCascade, tile: float4, offset: float3): bool {
+        val clip = cascade.viewProjection * float4(offset, 1f)
+        val ndc = Math.ClipToNdc(clip)
+        val uv = Transform.NdcToUv(ndc)
+        val low = tile.xy
+        val high = tile.xy + tile.zw
+
+        val depthInside = clip.w > 0f && ndc.z >= 0f && ndc.z <= 1f
+        val horizontal = uv.x >= low.x && uv.x <= high.x
+        val vertical = uv.y >= low.y && uv.y <= high.y
+
+        return depthInside && horizontal && vertical
     }
 
     /// The finest cascade whose tile actually contains a point, or −1 when none does.
@@ -105,22 +124,11 @@ struct FrameShadow {
     /// ⚠ **Containment, not depth** — `ClusteredShading.CascadeContaining`'s hard-won distinction.
     /// A fragment at the right distance but off to the side is outside its cascade's box, and
     /// sampling anyway reads a *neighbouring* cascade's texels through the folded matrix.
-    static func Containing(cascades: ShadowCascade[4], offset: float3): int {
+    static func Containing(cascades: ShadowCascade[4], count: int, offset: float3): int {
         var found = -1
 
         for (i in 0 .. 3) {
-            val clip = cascades[i].viewProjection * float4(offset, 1f)
-            val ndc = Math.ClipToNdc(clip)
-            val uv = Transform.NdcToUv(ndc)
-            val tile = Tile(i)
-            val low = tile.xy
-            val high = tile.xy + tile.zw
-
-            val depthInside = clip.w > 0f && ndc.z >= 0f && ndc.z <= 1f
-            val horizontal = uv.x >= low.x && uv.x <= high.x
-            val vertical = uv.y >= low.y && uv.y <= high.y
-
-            if (found < 0 && depthInside && horizontal && vertical) {
+            if (found < 0 && i < count && Contains(cascades[i], Tile(i, count), offset)) {
                 found = i
             }
         }
@@ -138,6 +146,7 @@ struct FrameShadow {
         map: Texture2D,
         s: Sampler,
         cascades: ShadowCascade[4],
+        count: int,
         index: int,
         offset: float3,
         NdotL: float,
@@ -148,7 +157,7 @@ struct FrameShadow {
         val clip = cascades[index].viewProjection * float4(offset, 1f)
         val ndc = Math.ClipToNdc(clip)
         val uv = Transform.NdcToUv(ndc)
-        val tile = Tile(index)
+        val tile = Tile(index, count)
 
         val bias = Lighting.ShadowBias(NdotL, constantBias, slopeBias) * cascades[index].depthScale
 
@@ -160,10 +169,10 @@ struct FrameShadow {
     }
 
     /// How far into a cascade's outer band a point is: zero well inside, one at the very edge.
-    static func Edge(cascades: ShadowCascade[4], index: int, offset: float3): float {
+    static func Edge(cascades: ShadowCascade[4], count: int, index: int, offset: float3): float {
         val clip = cascades[index].viewProjection * float4(offset, 1f)
         val ndc = Math.ClipToNdc(clip)
-        val tile = Tile(index)
+        val tile = Tile(index, count)
         val local = (Transform.NdcToUv(ndc) - tile.xy) / max(tile.zw, float2(Const.Epsilon, Const.Epsilon))
         val fromCentre = abs(local - float2(0.5f, 0.5f)) * 2f
 
@@ -179,6 +188,7 @@ struct FrameShadow {
         map: Texture2D,
         s: Sampler,
         cascades: ShadowCascade[4],
+        count: int,
         positionWS: float3,
         n: float3,
         NdotL: float,
@@ -189,26 +199,29 @@ struct FrameShadow {
         fadeRange: float
     ): float {
         val offset = Lighting.NormalOffset(positionWS, n, NdotL, texel.x * 64f)
-        val index = Containing(cascades, offset)
+        val index = Containing(cascades, count, offset)
 
         var shadow = 1f
 
         if (index >= 0) {
-            shadow = Sample(map, s, cascades, index, offset, NdotL, texel, constantBias, slopeBias)
+            shadow = Sample(map, s, cascades, count, index, offset, NdotL, texel, constantBias, slopeBias)
 
-            val edge = Edge(cascades, index, offset)
+            val edge = Edge(cascades, count, index, offset)
 
-            if (edge > 0f && index + 1 < 4) {
-                val next = Sample(map, s, cascades, index + 1, offset, NdotL, texel, constantBias, slopeBias)
-                shadow = lerp(shadow, next, edge)
+            // Only where the next one has the point too, as in `ClusteredShading.Shadow`.
+            if (edge > 0f && index + 1 < count) {
+                if (Contains(cascades[index + 1], Tile(index + 1, count), offset)) {
+                    val next = Sample(map, s, cascades, count, index + 1, offset, NdotL, texel, constantBias, slopeBias)
+                    shadow = lerp(shadow, next, edge)
+                }
             }
 
-            if (edge > 0f && index + 1 >= 4) {
+            if (edge > 0f && index + 1 >= count) {
                 shadow = lerp(shadow, 1f, edge)
             }
         }
 
-        val fade = Lighting.CascadeFade(viewDepth, cascades[3].split, fadeRange)
+        val fade = Lighting.CascadeFade(viewDepth, cascades[clamp(count - 1, 0, 3)].split, fadeRange)
 
         return lerp(1f, shadow, fade)
     }

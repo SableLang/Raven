@@ -1,0 +1,52 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module ShadowValueTests
+
+// What the shadow lookups of the library answer, over maps that are formulas
+// instead of textures. The number is the issue's
+// (github.com/SableLang/Raven).
+
+import LibraryValues
+import Sable.Testing
+
+/// #483: the terrain's shadow has the tiles of the scene's for each number of
+/// cascades.
+@test(arguments: [1, 2, 3, 4])
+fn theGroundReadsTheScenesTiles(_ count: Int) throws {
+    let shader = "shader S : ClusteredShading {\n    var results: RWBuffer<float>\n\n    [ComputeShader(1)]\n    func Main([Semantic(\"SV_DispatchThreadID\")] id: uint3) {\n        val i = int(id.x)\n        val apart = abs(CascadeTile(i) - FrameShadow.Tile(i, CascadeCount))\n        results[i] = apart.x + apart.y + apart.z + apart.w\n    }\n}\n"
+    let packages = ["Core", "Shading", "Geometry", "Material", "IrradianceFields/IrradianceField.rvn", "VirtualShadows", "Pipeline/ClusteredShading.rvn", "Pipeline/ClusterCulling.rvn", "Terrain/FrameLit.rvn"]
+    assertEqual(try ran(packages, shader, results: count, threads: count, permutations: ["CascadeCount=\(count)"]), F32[](repeating: 0, count: count))
+}
+
+/// #483: at the edge of the second of two cascades the shadow fades out, though
+/// there is room for two more.
+@test
+fn theLastFittedCascadeFadesOut() throws {
+    let shader = """
+    shader S {
+        var results: RWBuffer<float>
+        var map: Texture2D
+        var s: Sampler
+
+        func Folded(x: float): mat4 => mat4(float4(0.25f, 0f, 0f, 0f), float4(0f, 0.5f, 0f, 0f), float4(0f, 0f, 0.1f, 0f), float4(x, 0f, 0.5f, 1f))
+
+        [ComputeShader(1)]
+        func Main([Semantic("SV_DispatchThreadID")] id: uint3) {
+            var cascades: ShadowCascade[4]
+            // Each is 4 wide about x = 0, folded into its half of the atlas.
+            cascades[0] = ShadowCascade(Folded(-2.5f), 100f, 0.1f)
+            cascades[1] = ShadowCascade(Folded(0.5f), 100f, 0.1f)
+            cascades[2] = ShadowCascade(mat4(float4(0f), float4(0f), float4(0f), float4(0f)), 100f, 0.1f)
+            cascades[3] = cascades[2]
+
+            val at = float3(float(id.x) * 0.2f, 0f, 0f)
+            results[int(id.x)] = FrameShadow.Term(map, s, cascades, 2, at, float3(0f, 0f, 1f), 1f, 1f, float2(0.001f), 0f, 0f, 10f)
+        }
+    }
+    """
+    let found = try ran(["Core", "Shading", "Geometry", "Terrain/FrameLit.rvn"], shader, results: 10, threads: 10, stubs: [("shadowMap.SampleLevel(shadowSampler, uv, 0f).r", "1f")])
+    for (i, lit) in found.enumerated() {
+        expect((lit - ((F32(i) * 0.1 - 0.8) / 0.2).clamped(to: 0...1)).abs() < 0.001, "\(found)")
+    }
+}
