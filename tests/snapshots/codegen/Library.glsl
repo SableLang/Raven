@@ -6246,13 +6246,14 @@ vec4 Weights(uint packed);
 uint64_t Key(float depth, uint identity);
 float Edge(vec2 a, vec2 b, vec2 p);
 bool TopLeft(vec2 a, vec2 b);
+bool Inside(float edge, vec2 a, vec2 b);
+bool Covers(vec2 p0, vec2 p1, vec2 p2, vec2 point);
 uint VisibleInstance(uint packed);
 uint VisibleCluster(uint packed);
 void Main(uvec3 id, uvec3 group, uint lane);
 void Rasterize(uint index, uint lane);
 void Triangle(uint slot, uint triangle, uint start, RasterCluster record, RasterMesh mesh, CullInstance instance, uint clusterIndex);
 void Cover(vec2 point, vec2 p0, vec2 p1, vec2 p2, float z0, float z1, float z2, float area, int x, int y, uint identity);
-bool Inside(float edge, vec2 a, vec2 b);
 vec3 Position(uint start, RasterCluster record, RasterMesh mesh, CullInstance instance, uint clusterIndex, uint local);
 MorphDelta Morphed(CullInstance instance, RasterMesh mesh, uint clusterIndex, uint local);
 mat4 Skin(uint at, CullInstance instance);
@@ -6443,10 +6444,67 @@ bool TopLeft(vec2 a, vec2 b) {
     float _9 = dy;
     bool _11 = (_9 == 0.0);
     float _12 = dx;
-    bool _14 = (_12 < 0.0);
+    bool _14 = (_12 > 0.0);
     bool _15 = (_11 && _14);
     bool _16 = (_8 || _15);
     return _16;
+}
+
+bool Inside(float edge, vec2 a, vec2 b) {
+    float _0 = edge;
+    bool _2 = (_0 > 0.0);
+    if (_2) {
+        return true;
+    }
+    float _4 = edge;
+    bool _6 = (_4 < 0.0);
+    if (_6) {
+        return false;
+    }
+    vec2 _8 = a;
+    vec2 _9 = b;
+    bool _10 = TopLeft(_8, _9);
+    return _10;
+}
+
+bool Covers(vec2 p0, vec2 p1, vec2 p2, vec2 point) {
+    bool and_;
+    bool and_1;
+
+    vec2 _0 = p1;
+    vec2 _1 = p2;
+    vec2 _2 = point;
+    float _3 = Edge(_0, _1, _2);
+    vec2 _4 = p1;
+    vec2 _5 = p2;
+    bool _6 = Inside(_3, _4, _5);
+    and_1 = _6;
+    bool _7 = and_1;
+    if (_7) {
+        vec2 _8 = p2;
+        vec2 _9 = p0;
+        vec2 _10 = point;
+        float _11 = Edge(_8, _9, _10);
+        vec2 _12 = p2;
+        vec2 _13 = p0;
+        bool _14 = Inside(_11, _12, _13);
+        and_1 = _14;
+    }
+    bool _15 = and_1;
+    and_ = _15;
+    bool _16 = and_;
+    if (_16) {
+        vec2 _17 = p0;
+        vec2 _18 = p1;
+        vec2 _19 = point;
+        float _20 = Edge(_17, _18, _19);
+        vec2 _21 = p0;
+        vec2 _22 = p1;
+        bool _23 = Inside(_20, _21, _22);
+        and_ = _23;
+    }
+    bool _24 = and_;
+    return _24;
 }
 
 uint VisibleInstance(uint packed) {
@@ -6865,8 +6923,6 @@ void Cover(vec2 point, vec2 p0, vec2 p1, vec2 p2, float z0, float z1, float z2, 
     float e0;
     float e1;
     float e2;
-    bool or_;
-    bool or_1;
     float depth;
     uint64_t previous;
 
@@ -6885,79 +6941,39 @@ void Cover(vec2 point, vec2 p0, vec2 p1, vec2 p2, float z0, float z1, float z2, 
     vec2 _10 = point;
     float _11 = Edge(_8, _9, _10);
     e2 = _11;
-    float _12 = e0;
+    vec2 _12 = p0;
     vec2 _13 = p1;
     vec2 _14 = p2;
-    bool _15 = Inside(_12, _13, _14);
-    bool _16 = !_15;
-    or_1 = _16;
-    bool _17 = or_1;
-    bool _18 = !_17;
-    if (_18) {
-        float _19 = e1;
-        vec2 _20 = p2;
-        vec2 _21 = p0;
-        bool _22 = Inside(_19, _20, _21);
-        bool _23 = !_22;
-        or_1 = _23;
-    }
-    bool _24 = or_1;
-    or_ = _24;
-    bool _25 = or_;
-    bool _26 = !_25;
-    if (_26) {
-        float _27 = e2;
-        vec2 _28 = p0;
-        vec2 _29 = p1;
-        bool _30 = Inside(_27, _28, _29);
-        bool _31 = !_30;
-        or_ = _31;
-    }
-    bool _32 = or_;
-    if (_32) {
+    vec2 _15 = point;
+    bool _16 = Covers(_12, _13, _14, _15);
+    bool _17 = !_16;
+    if (_17) {
         return;
     }
-    float _33 = e0;
-    float _34 = z0;
-    float _35 = (_33 * _34);
-    float _36 = e1;
-    float _37 = z1;
-    float _38 = (_36 * _37);
-    float _39 = (_35 + _38);
-    float _40 = e2;
-    float _41 = z2;
-    float _42 = (_40 * _41);
-    float _43 = (_39 + _42);
-    float _44 = area;
-    float _45 = (_43 / _44);
-    depth = _45;
-    int _46 = y;
-    int _47 = screen.x;
-    int _48 = (_46 * _47);
-    int _49 = x;
-    int _50 = (_48 + _49);
-    float _51 = depth;
-    uint _52 = identity;
-    uint64_t _53 = Key(_51, _52);
-    uint64_t _54 = atomicMax(depths[_50], _53);
-    previous = _54;
-}
-
-bool Inside(float edge, vec2 a, vec2 b) {
-    float _0 = edge;
-    bool _2 = (_0 > 0.0);
-    if (_2) {
-        return true;
-    }
-    float _4 = edge;
-    bool _6 = (_4 < 0.0);
-    if (_6) {
-        return false;
-    }
-    vec2 _8 = a;
-    vec2 _9 = b;
-    bool _10 = TopLeft(_8, _9);
-    return _10;
+    float _18 = e0;
+    float _19 = z0;
+    float _20 = (_18 * _19);
+    float _21 = e1;
+    float _22 = z1;
+    float _23 = (_21 * _22);
+    float _24 = (_20 + _23);
+    float _25 = e2;
+    float _26 = z2;
+    float _27 = (_25 * _26);
+    float _28 = (_24 + _27);
+    float _29 = area;
+    float _30 = (_28 / _29);
+    depth = _30;
+    int _31 = y;
+    int _32 = screen.x;
+    int _33 = (_31 * _32);
+    int _34 = x;
+    int _35 = (_33 + _34);
+    float _36 = depth;
+    uint _37 = identity;
+    uint64_t _38 = Key(_36, _37);
+    uint64_t _39 = atomicMax(depths[_35], _38);
+    previous = _39;
 }
 
 vec3 Position(uint start, RasterCluster record, RasterMesh mesh, CullInstance instance, uint clusterIndex, uint local) {

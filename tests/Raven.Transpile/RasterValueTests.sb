@@ -1,0 +1,50 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module RasterValueTests
+
+// What the software raster of Library/Pipeline covers, and at what depth. The
+// number is the issue's (github.com/SableLang/Raven).
+
+import LibraryValues
+import Sable.Testing
+
+let raster = ["Core", "Geometry", "Pipeline/Culling.rvn", "Pipeline/ClusterRaster.rvn", "Pipeline/ClusterSoftwareRaster.rvn"]
+
+/// Numbers from 0 to 1 that are the same in every run.
+struct Numbers {
+    var state: U32 = 12345
+
+    mutating fn next() -> F32 {
+        state = state &* 1664525 &+ 1013904223
+        return F32(state >> 8) / 16777216
+    }
+}
+
+/// #383: a square whose edges are on pixel centres covers those on its top and
+/// its left and not those on its bottom and its right.
+@test
+fn aPixelOnAnEdgeIsOfTheTriangleBelow() throws {
+    let found = try ran(raster, """
+        shader S {
+            var results: RWBuffer<float>
+
+            [ComputeShader(1)]
+            func Main([Semantic("SV_DispatchThreadID")] id: uint3) {
+                val at = int(id.x)
+                val point = float2(float(at % 4) + 0.5f, float(at / 4) + 0.5f)
+                val a = float2(0.5f, 0.5f)
+                val b = float2(2.5f, 0.5f)
+                val c = float2(2.5f, 2.5f)
+                val d = float2(0.5f, 2.5f)
+                results[at] = (Software.Covers(a, b, c, point) ? 1f : 0f) + (Software.Covers(a, c, d, point) ? 1f : 0f)
+            }
+        }
+        """, results: 16, threads: 16)
+    assertEqual(found, [
+        1, 1, 0, 0,
+        1, 1, 0, 0,
+        0, 0, 0, 0,
+        0, 0, 0, 0,
+    ])
+}

@@ -96,14 +96,32 @@ struct Software {
     ///
     /// **Two triangles sharing an edge must cover the pixels on it exactly once**, or a seam is drawn
     /// twice and blends, or drawn not at all and shows the background. The rule is the one every
-    /// hardware rasterizer implements: for a counter-clockwise triangle, an edge going strictly left
-    /// (a *top* edge) or downward (a *left* edge) owns the pixels exactly on it, and the other two do
-    /// not. Only reached when the edge function is exactly zero, so it costs nothing anywhere else.
+    /// hardware rasterizer implements. In pixels y points down, and a triangle of a positive area runs
+    /// clockwise on the screen: an edge going strictly right is a *top* edge and one going up is a *left*
+    /// edge. Those own the pixels exactly on them, and the others do not. Only reached when the edge function is exactly zero, so it costs nothing anywhere else.
     static func TopLeft(a: float2, b: float2): bool {
         val dx = b.x - a.x
         val dy = b.y - a.y
 
-        return dy < 0f || (dy == 0f && dx < 0f)
+        return dy < 0f || (dy == 0f && dx > 0f)
+    }
+
+    /// Whether a pixel is on the inner side of one edge, with the ties decided by the top-left rule.
+    static func Inside(edge: float, a: float2, b: float2): bool {
+        if (edge > 0f) {
+            return true
+        }
+
+        if (edge < 0f) {
+            return false
+        }
+
+        return TopLeft(a, b)
+    }
+
+    /// Whether a triangle of a positive area covers a point.
+    static func Covers(p0: float2, p1: float2, p2: float2, point: float2): bool {
+        return Inside(Edge(p1, p2, point), p1, p2) && Inside(Edge(p2, p0, point), p2, p0) && Inside(Edge(p0, p1, point), p0, p1)
     }
 }
 
@@ -384,7 +402,7 @@ shader ClusterSoftwareRaster {
         val e1 = Software.Edge(p2, p0, point)
         val e2 = Software.Edge(p0, p1, point)
 
-        if (!Inside(e0, p1, p2) || !Inside(e1, p2, p0) || !Inside(e2, p0, p1)) {
+        if (!Software.Covers(p0, p1, p2, point)) {
             return
         }
 
@@ -397,19 +415,6 @@ shader ClusterSoftwareRaster {
         // holds a depth or an identity, and the alternative is two passes over the same triangles: a
         // depth pass by `atomicMin` and an identity pass testing equality against it.
         val previous = atomicMax(depths[y * screen.x + x], Software.Key(depth, identity))
-    }
-
-    /// Whether a pixel is on the inner side of one edge, with the ties decided by the top-left rule.
-    func Inside(edge: float, a: float2, b: float2): bool {
-        if (edge > 0f) {
-            return true
-        }
-
-        if (edge < 0f) {
-            return false
-        }
-
-        return Software.TopLeft(a, b)
     }
 
     /// Merges one pixel of the packed buffer into the visibility buffer, and clears it.
