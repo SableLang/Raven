@@ -22,10 +22,15 @@ import Vixen.Shaders.Core
 
 /// The arithmetic both hosts agree on, to the last bit.
 ///
-/// ⚠ **Nothing here may be contracted into a fused multiply-add.** An FMA computes one rounding
-/// where the written expression computes two, so a host that contracts and a host that does not
-/// disagree in the last bit — which is the whole of what this file exists to prevent. The
-/// parenthesisation is load-bearing and not style.
+/// ⚠ **Nothing here may be contracted into a fused multiply-add**, and `[NoContraction]` says so of each
+/// function: it holds for the one it is on alone. An FMA computes one rounding where the written expression
+/// computes two, so a host that contracts and a host that does not disagree in the last bit — which is
+/// the whole of what this file exists to prevent. The parenthesisation is load-bearing and not style.
+///
+/// ⚠ **What it cannot fix.** Vulkan gives sums and products the one right rounding. It allows a division
+/// 2.5 units in the last place, a square root and a length what `inversesqrt` has, and lets the device
+/// choose which way `round` takes a half. The wave sums have one of each for a wave, so there a device may
+/// be off by a last bit or two, which no test here has seen.
 struct WaterMath {
     /// The first and largest piece of π: 201/64, which is nine significant bits.
     ///
@@ -60,6 +65,7 @@ struct WaterMath {
     /// ⚠ Four subtractions in this order, not one subtraction of a four-part sum. Adding the pieces
     /// together first rounds them back into a single float and throws away everything the split was
     /// for.
+    [NoContraction]
     static func Reduce(radians: float): float2 {
         val halfCycles = round(radians * (1f / Const.Pi))
 
@@ -81,6 +87,7 @@ struct WaterMath {
     ///
     /// Both at once because a Gerstner term needs both and the range reduction is the expensive half
     /// — and because reducing twice gives the two hosts two chances to disagree instead of one.
+    [NoContraction]
     static func SinCos(radians: float): float2 {
         val reduced = Reduce(radians)
         val x = reduced.x
@@ -101,6 +108,7 @@ struct WaterMath {
     /// driver's, and a shoreline whose ramp differs from the CPU's by a ULP is a swimming state that
     /// flickers along the whole beach. The degenerate case answers a step rather than a NaN, because a
     /// NaN here propagates into a rigid body's position and the boat vanishes.
+    [NoContraction]
     static func SmoothStep(edge0: float, edge1: float, value: float): float {
         if (edge1 <= edge0) {
             return value < edge0 ? 0f : 1f
@@ -213,6 +221,7 @@ shader BufferedWaterWaves : IWaterWaves {
     /// How far up the wave sum lifts a point, without the normal.
     ///
     /// The hot one for anything that wants a height and nothing else.
+    [NoContraction]
     func Lift(position: float2, waterTime: float, damping: float): float {
         var height = 0f
 
@@ -241,6 +250,7 @@ shader BufferedWaterWaves : IWaterWaves {
     /// ⚠ **Nine scalars accumulated in this order.** The C# side accumulates the same nine in the same
     /// order, which is what the seam's stated tolerance rests on: float addition is not associative,
     /// so a reordering that looks like a tidy-up is a different answer in the last bits.
+    [NoContraction]
     func Displace(position: float2, waterTime: float, damping: float): WaterDisplacement {
         var offsetX = 0f
         var offsetY = 0f
