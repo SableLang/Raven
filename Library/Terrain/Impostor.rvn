@@ -88,6 +88,11 @@ struct ImpostorMath {
         return Math.SafeNormalize(float3(x, 1f - abs(x) - abs(z), z))
     }
 
+    /// A direction of the world in the space of something with a rotation, a unit quaternion.
+    static func InSpaceOf(rotation: float4, direction: float3): float3 {
+        return Instancing.RotateByQuaternion(float4(-rotation.xyz, rotation.w), direction)
+    }
+
     /// One of the four corners of an instance's billboard, which faces the eye about `worldUp`.
     ///
     /// Its picture is as the bake's camera had it, which looked from the eye with the same axis up: `u`
@@ -162,7 +167,12 @@ shader Impostor {
     var cutoff: float
 
     stream var uv: float2
+
+    /// The way to the eye in the instance's own space, in which the views were taken.
     stream var toEye: float3
+
+    /// The instance's rotation, for the normals, which are in that space as well.
+    stream var rotation: float4
     stream var tint: float
 
     /// A billboard: two triangles facing the camera, sized by the baked radius.
@@ -171,6 +181,9 @@ shader Impostor {
     /// the camera would lean when the camera leans, which is the one thing a tree does not do — and
     /// the vertical axis is exactly the axis the hemi-octahedral grid is built around, so keeping it
     /// fixed is also what makes the view lookup mean anything.
+    ///
+    /// An instance that is tilted keeps the upright billboard. It shows the view from the eye's side of the
+    /// tilted tree, but the tree in it stands straight: a lean of a few degrees is lost in the far field.
     [VertexShader]
     [Semantic("SV_Position")]
     func Vertex(
@@ -182,7 +195,8 @@ shader Impostor {
         val corner = ImpostorMath.Billboard(record, viewPosition, worldUp, radius, vertex)
 
         uv = corner.uv
-        toEye = viewPosition - record.position
+        toEye = ImpostorMath.InSpaceOf(record.rotation, viewPosition - record.position)
+        rotation = record.rotation
         tint = 1f
 
         return viewProjection * float4(corner.world, 1f)
@@ -244,9 +258,8 @@ shader Impostor {
             discard
         }
 
-        val normal = Math.SafeNormalize(
-            Math.FromUnorm(normalAtlas.Sample(atlasSampler, ImpostorMath.AtlasUv(atlas, Clamped(corner), uv)).rgb)
-        )
+        val taken = Math.FromUnorm(normalAtlas.Sample(atlasSampler, ImpostorMath.AtlasUv(atlas, Clamped(corner), uv)).rgb)
+        val normal = Math.SafeNormalize(Instancing.RotateByQuaternion(rotation, taken))
 
         val light = saturate(dot(normal, Math.SafeNormalize(float3(0.4f, 0.8f, 0.3f))))
 
