@@ -141,12 +141,12 @@ public enum CompileDriver {
 
         if !request.shaders.isEmpty {
             let wanted = Set(request.shaders)
-            let kept = generated.filter({ wanted.contains($0.shader?.name ?? $0.name) })
+            let kept = generated.filter({ CompileDriver.isWanted($0.shader, wanted) })
 
             if kept.isEmpty {
                 var names: String[] = []
                 for unit in generated {
-                    let name = unit.shader?.name ?? unit.name
+                    let name = unit.shaderName
                     if !names.contains(name) {
                         names.append(name)
                     }
@@ -161,6 +161,32 @@ public enum CompileDriver {
         }
 
         return CompileDriver.write(request, backend, irModule, generated, compilation, permutations, &output, &errors)
+    }
+
+    // Whether `--shader` names a shader, with its package or without.
+    static fn isWanted(_ shader: IrShader?, _ wanted: Set<String>) -> Bool {
+        guard let shader = shader else {
+            return false
+        }
+
+        return wanted.contains(shader.name) || wanted.contains(shader.qualifiedName)
+    }
+
+    // Two shaders whose files would have one name, which is the shader's: in
+    // two packages, or on a file system that ignores case. None if there are
+    // none.
+    static fn clash(_ shaders: IrShader[]) -> (IrShader, IrShader)? {
+        var seen: [String: IrShader] = [:]
+        for shader in shaders {
+            let name = shader.name.lowercased()
+            if let other = seen[name] {
+                return (other, shader)
+            }
+
+            seen[name] = shader
+        }
+
+        return none
     }
 
     // Builds and writes the `.rvnlib` for a compilation. The export checks
@@ -232,8 +258,13 @@ public enum CompileDriver {
                 return generated.contains(where: { $0.shader === shader })
             }
 
-            return wanted.isEmpty || wanted.contains(shader.name)
+            return wanted.isEmpty || CompileDriver.isWanted(shader, wanted)
         })
+
+        if let (first, second) = CompileDriver.clash(shaders) {
+            errors.writeLine("error: '\(first.qualifiedName)' and '\(second.qualifiedName)' would be written to the same files, '\(Path.join(request.output, second.name)).*'. Pass --shader \(first.qualifiedName) and --shader \(second.qualifiedName) one at a time, with an output directory for each. Nothing was written.")
+            return .UsageError
+        }
 
         do {
             try CompileDriver.createDirectory(directory)

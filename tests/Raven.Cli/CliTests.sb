@@ -10,6 +10,7 @@ module CliTests
 // StringWriters. The last test runs the built `raven` executable itself.
 
 import CrossCompilerRequirement
+import Raven.Artefacts
 import Raven.Cli
 import Sable.CommandLine
 import Sable.IO
@@ -553,7 +554,7 @@ fn shaderPicksWhatIsWritten() {
     expect(File.exists(scratch.at("kept/Lambert.frag.glsl")))
 
     assertEqual(scratch.invoke(["compile", lambert, scratch.at("none"), "--shader", "Sky"]), 2)
-    expectContains(scratch.errors, "error: --shader named Sky, and this compilation generates Lambert. Nothing was written.")
+    expectContains(scratch.errors, "error: --shader named Sky, and this compilation generates Vixen.Shaders.Lambert. Nothing was written.")
     expect(!Directory.exists(scratch.at("none")))
     scratch.remove()
 }
@@ -624,5 +625,33 @@ fn theBuiltExecutableRunsTheCommand() async throws {
     let bad = try await Command(executable).arguments(["compile", "-t", "hlsl", fixture, scratch.at("out")]).output()
     assertEqual(bad.status.code, 2)
     expectContains(bad.errors, "Usage: raven compile")
+    scratch.remove()
+}
+
+/// #171: two shaders of one name, or of names that differ in case only, are not
+/// written over each other; `--shader` takes one with its package.
+@test
+fn twoShadersAreNotWrittenToOneFile() {
+    fn source(_ package: String, _ name: String, _ value: String) -> String {
+        return "package \(package)\n\nshader \(name) {\n    [FragmentShader]\n    func Fragment(): float4 => float4(\(value))\n}\n"
+    }
+
+    let scratch = Scratch()
+    let one = scratch.write("one.rvn", source("A", "One", "0.25f"))
+    let same = scratch.write("same.rvn", source("B", "One", "0.5f"))
+    let lower = scratch.write("lower.rvn", source("B", "one", "0.5f"))
+    for (other, name) in [(same, "B.One"), (lower, "B.one")] {
+        scratch.errors = ""
+        assertEqual(scratch.invoke(["compile", one, scratch.at("out"), "-s", other, "--emit-effect"]), 2)
+        expect(scratch.errors.contains("'A.One' and '\(name)'"), scratch.errors)
+        expect(!File.exists(scratch.at("out/One.frag.glsl")) && !File.exists(scratch.at("out/One.rvnfx")))
+    }
+
+    assertEqual(scratch.invoke(["compile", one, scratch.at("a"), "-s", same, "--shader", "A.One", "--emit-effect"]), 0)
+    assertEqual(scratch.invoke(["compile", one, scratch.at("b"), "-s", same, "--shader", "B.One", "--emit-effect"]), 0)
+    expect(scratch.read("a/One.frag.glsl").contains("vec4(0.25)") && scratch.read("b/One.frag.glsl").contains("vec4(0.5)"))
+    let effect = try! CompiledEffectReader.readFile(scratch.at("b/One.rvnfx"))
+    assertEqual(effect.modules.count, 1)
+    expect(effect.modules[0].asText().contains("vec4(0.5)"))
     scratch.remove()
 }
