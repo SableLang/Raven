@@ -97,3 +97,29 @@ fn basis(_ facing: Int, _ axis: String) throws -> F32[] {
 fn everyFacingShowsItsFront(_ facing: Int) throws {
     assertEqual(try basis(facing, "float3(0f, 2f, 0f)"), [1, 0, 0, 0, 1, 0, 0, 0, 1])
 }
+
+/// #494: a particle at rest has the camera's basis, and one that moves along the
+/// view has a width.
+@test
+fn aParticleAtRestIsStillDrawn() throws {
+    assertEqual(try basis(2, "float3(0f)"), [1, 0, 0, 0, 1, 0, 0, 0, 1])
+    for facing in 1...2 {
+        assertEqual(try basis(facing, "float3(0f, 0f, 3f)")[0..<6].toArray(), [1, 0, 0, 0, 0, 1])
+    }
+}
+
+/// #494: and a ribbon has its width where two points are one, and where it runs
+/// at the camera.
+@test
+fn aRibbonKeepsItsWidth() throws {
+    let found = try effect(["Vfx/ParticleRibbon.rvn"], "ParticleRibbon", """
+        val toCamera = normalize(float3(1f, 2f, 3f))
+        val along = id.x == 0u ? float3(0f) : (id.x == 1u ? toCamera : float3(1f, 0f, 0f))
+        val across = Across(along, toCamera)
+        results[int(id.x) * 2] = length(across)
+        results[int(id.x) * 2 + 1] = abs(dot(across, toCamera)) + abs(dot(across, along))
+    """, results: 6, threads: 3)
+    for i in 0..<3 {
+        expect((found[i * 2] - 1).abs() < 0.0001 && found[i * 2 + 1] < 0.0001, "\(found)")
+    }
+}
