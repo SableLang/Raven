@@ -1,0 +1,46 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module PipelineValueTests
+
+// What the shaders of Library/Pipeline work out. The number is the issue's
+// (github.com/SableLang/Raven).
+
+import LibraryValues
+import Sable.Testing
+
+/// What a shader `S` derived from ClusteredShading leaves in its results.
+/// `stubs` replace what the host would bind.
+fn shaded(_ members: String, results count: Int, uniforms: F32[] = [], permutations: String[] = [], stubs: (String, String)[] = []) throws -> F32[] {
+    let shader = "shader S : ClusteredShading {\n    var results: RWBuffer<float>\n\n\(members)\n}\n"
+    return try ran(["Core", "Shading", "Geometry", "Material", "IrradianceFields/IrradianceField.rvn", "VirtualShadows", "Pipeline/ClusteredShading.rvn", "Pipeline/ClusterCulling.rvn"], shader, results: count, uniforms: uniforms, permutations: permutations, stubs: stubs)
+}
+
+/// #156: where the reflections plane has the specular ambient, the split pass
+/// leaves it out. The whole `Ambient` keeps it.
+@test(arguments: [0.0, 0.25, 1.0])
+fn theSplitPassScalesItsSpecularAmbient(_ scale: F64) throws {
+    let found = try shaded("""
+            [ComputeShader(1)]
+            func Main() {
+                var d: MaterialData
+                MaterialDefaults.Reset(d)
+                d.diffuseColor = float3(0f)
+                d.f0 = float3(0.5f)
+                d.perceptualRoughness = 0.5f
+                var p: ShadingPoint
+                p.positionWS = float3(0f)
+                p.positionVS = float3(0f)
+                p.objectIndex = -1
+                val up = float3(0f, 0f, 1f)
+                results[0] = AmbientSpecular(d, p, up, up).x
+                results[1] = Ibl.Specular(float3(1f), d.f0, Ibl.EnvironmentDfg(1f, 0.5f), 1f).x
+            }
+        """, results: 2, stubs: [
+        ("[PerFrame] var ambientSpecularScale: float = 1f", "const val ambientSpecularScale = \(scale)f"),
+        ("[PerFrame] var ambientIntensity: float = 1f", "const val ambientIntensity = 1f"),
+        ("[PerFrame] var environmentMipCount: float = 7f", "const val environmentMipCount = 7f"),
+        ("environment.SampleLevel(environmentSampler, reflected, lod).rgb", "float3(1f)"),
+    ])
+    expect(found[1] > 0.4 && (found[0] - F32(scale) * found[1]).abs() < 0.0001, "\(found)")
+}
