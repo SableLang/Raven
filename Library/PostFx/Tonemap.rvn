@@ -137,7 +137,7 @@ shader Tonemap {
     /// Whether the four-range CDL grade runs. Off, none of its constants are read.
     [Permutation] val UseColorGrading: bool = false
 
-    /// Saturation, contrast, gamma, gain and offset — Unreal's decomposition, per tonal range.
+    /// Saturation, contrast, gamma, gain and offset, per tonal range.
     ///
     /// The American Society of Cinematographers' colour decision list, which is what a grading suite
     /// exports and therefore what a grade written anywhere else can be carried in as. Global applies
@@ -355,9 +355,10 @@ shader Tonemap {
 
     /// One range's five operations, in the order the decision list defines them.
     ///
-    /// ⚠ Saturation, then contrast, then the slope-offset-power triple — and that order is the
-    /// standard rather than a preference. Two suites applying the same numbers in different orders
-    /// produce different pictures, which is the whole thing an interchange format exists to prevent.
+    /// ⚠ Slope (`gain`), offset, power (`gamma`), and saturation last — and that order is the standard
+    /// rather than a preference. Two suites applying the same numbers in different orders produce
+    /// different pictures, which is the whole thing an interchange format exists to prevent. Contrast is
+    /// not in the list, and comes before all of it: at 1, a list from elsewhere is as it was written.
     func ApplyRange(
         color: float3,
         saturationAmount: float,
@@ -366,14 +367,13 @@ shader Tonemap {
         gain: float3,
         offset: float3
     ): float3 {
-        val luma = ColorSpaces.Luminance(color)
-        var result = max(lerp(float3(luma), color, max(saturationAmount, 0f)), float3(0f))
-
         val logGrey = log2(0.18f)
-        result = exp2((log2(max(result, float3(0.0001f))) - logGrey) * contrastAmount + logGrey)
+        var result = exp2((log2(max(color, float3(0.0001f))) - logGrey) * contrastAmount + logGrey)
 
         result = pow(max(result * gain + offset, float3(0f)), max(gamma, float3(0.0001f)))
-        return result
+
+        val luma = ColorSpaces.Luminance(result)
+        return max(lerp(float3(luma), result, max(saturationAmount, 0f)), float3(0f))
     }
 
     /// A hue rotation, as a matrix through YIQ.
