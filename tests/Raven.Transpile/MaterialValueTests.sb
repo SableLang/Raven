@@ -273,3 +273,35 @@ fn layersWithoutWeightChangeNothing() throws {
         assertEqual(try layered("TexturedMaterialLayersSurface", weights: (1, 1), splat: "float4(0f, 0f, 1f, 1f)", heights: "float4(1f)", blended: blended), before)
     }
 }
+
+/// #95: a point on top of a brick stays there, at any number of steps, and
+/// one in the groove still moves.
+@test(arguments: [8.0, 19.0, 32.0])
+fn theTopOfABrickDoesNotMove(_ steps: F64) throws {
+    let shader = """
+        shader S : ParallaxSurface {
+            var results: RWBuffer<float>
+
+            func At(u: float): float {
+                var d: MaterialData
+                MaterialDefaults.Reset(d)
+                d.viewTS = normalize(float3(1f, 0f, 1f))
+                d.uv = float2(u, 0.5f)
+                Compute(d)
+                return d.uv.x
+            }
+
+            [ComputeShader(1)]
+            func Main() {
+                results[0] = At(0.0505f)
+                results[1] = At(0.2f)
+                results[2] = At(0.04f)
+            }
+        }
+        """
+    let read = "materialTextures[int(index)].SampleGrad(materialSampler, uv, ddxUv, ddyUv)"
+    let found = try ran(["Core", "Shading", "Geometry", "Material"], shader, results: 3, uniforms: [0, 0.05, F32(steps), F32(steps)], permutations: ["UseAnalyticGradients=true"], stubs: [(read, "float4(frac(uv.x * 4f) < 0.2f ? 0f : 1f)")])
+    assertEqual(found[0], 0.0505)
+    assertEqual(found[1], 0.2)
+    expect(found[2] < 0.04, "\(found[2])")
+}
