@@ -538,6 +538,10 @@ shader Culling {
     /// **Written from both ends.** The clusters the hardware raster draws are a prefix, because that
     /// raster is one instanced draw over one; the ones the software raster draws are a suffix. Word
     /// zero is the first count, which is what an indirect draw reads.
+    ///
+    /// ⚠ **For one view.** An entry has no room to say which view accepted it, and the raster draws every
+    /// entry with its one matrix. So where several views share a stage with an instance, the first alone
+    /// is traversed: a second needs a dispatch with its own `views` and a list of its own.
     var visible: RWBuffer<uint>
 
     /// The pages the traversal wanted and did not have, appended the same way. Element zero counts.
@@ -788,7 +792,8 @@ shader Culling {
     /// is drawn: a coarser cut and never a hole, as a group's children go in together or not at all.
     groupshared var overflowed: uint
 
-    /// One workgroup per instance per view, walking the DAG from its roots.
+    /// One workgroup per instance per view, walking the DAG from its roots for the first view that draws
+    /// the instance — see `visible`.
     ///
     /// **A rejected subtree costs one test**, which is the whole point of the hierarchy and the whole
     /// difference from `Main`: a group that fails the frustum or the pyramid takes its children with it, and a mesh of a hundred thousand clusters behind the camera costs as many
@@ -830,6 +835,15 @@ shader Culling {
 
         if (!Cull.Shares(instance.stagesLow, instance.stagesHigh, view.stagesLow, view.stagesHigh)) {
             return
+        }
+
+        // One list, one view: see `visible`.
+        for (i in 0 .. viewIndex - 1) {
+            val earlier = views[i]
+
+            if (Cull.Shares(instance.stagesLow, instance.stagesHigh, earlier.stagesLow, earlier.stagesHigh)) {
+                return
+            }
         }
 
         // The roots, one per lane until they run out. Seeded before the loop rather than inside it so
