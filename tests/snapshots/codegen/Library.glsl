@@ -39374,6 +39374,7 @@ float ShadowField(vec3 origin, vec3 toLight, float lightDistance, float softness
 float Measured(vec3 world, float distance_);
 float OcclusionField(vec3 position, vec3 normal, float radius, int samples, float strength);
 vec4 Fragment();
+float SunVisibility(vec3 world, vec3 normal);
 
 vec3 SafeNormalize(vec3 v) {
     float lengthSquared;
@@ -39846,7 +39847,6 @@ vec4 Fragment() {
     vec3 normal;
     float occlusion;
     float sun;
-    vec3 sunward;
 
     vec2 _3 = in_uv;
     vec4 _4 = texture(sampler2D(depthBuffer, pointSampler), _3);
@@ -39876,23 +39876,34 @@ vec4 Fragment() {
     float _28 = OcclusionField(_23, _24, _25, _26, _27);
     occlusion = _28;
     sun = 1.0;
-    vec3 _30 = toSun;
-    vec3 _31 = SafeNormalize(_30);
-    sunward = _31;
-    vec3 _32 = world;
-    vec3 _33 = sunward;
-    float _34 = sunDistance;
-    float _35 = sunSoftness;
-    float _36 = shadowBias;
-    int _37 = shadowSteps;
-    float _38 = surfaceThreshold;
-    float _39 = stepScale;
-    float _40 = ShadowField(_32, _33, _34, _35, _36, _37, _38, _39);
-    sun = _40;
-    float _41 = occlusion;
-    float _42 = sun;
-    vec4 _45 = vec4(_41, _42, 0.0, 1.0);
-    return _45;
+    vec3 _30 = world;
+    vec3 _31 = normal;
+    float _32 = SunVisibility(_30, _31);
+    sun = _32;
+    float _33 = occlusion;
+    float _34 = sun;
+    vec4 _37 = vec4(_33, _34, 0.0, 1.0);
+    return _37;
+}
+
+float SunVisibility(vec3 world, vec3 normal) {
+    vec3 _0 = world;
+    vec3 _1 = normal;
+    float _3 = surfaceThreshold;
+    float _4 = (2.0 * _3);
+    vec3 _5 = vec3(_4);
+    vec3 _6 = (_1 * _5);
+    vec3 _7 = (_0 + _6);
+    vec3 _8 = toSun;
+    vec3 _9 = SafeNormalize(_8);
+    float _10 = sunDistance;
+    float _11 = sunSoftness;
+    float _12 = shadowBias;
+    int _13 = shadowSteps;
+    float _14 = surfaceThreshold;
+    float _15 = stepScale;
+    float _16 = ShadowField(_7, _9, _10, _11, _12, _13, _14, _15);
+    return _16;
 }
 
 void main() {

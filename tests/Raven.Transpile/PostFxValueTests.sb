@@ -444,3 +444,27 @@ fn theSkyHasNoEdge() throws {
         assertEqual(found, [edge], normal)
     }
 }
+
+/// #460: an open floor is lit at every angle of the sun, and a point under a
+/// roof is not.
+@test
+fn openGroundIsLitUnderALowSun() throws {
+    let shader = "shader S : DistanceFieldAo {\n    var results: RWBuffer<float>\n\n    override func SampleField(world: float3): float => min(world.y, abs(world.y - 20f) + max(world.x - 20f, 0f))\n\n    override func Measured(world: float3, distance: float): float => 1f\n\n    [ComputeShader(1)]\n    func Main() {\n        results[0] = SunVisibility(float3(100f, 0f, 0f), float3(0f, 1f, 0f))\n        results[1] = SunVisibility(float3(0f, 0f, 0f), float3(0f, 1f, 0f))\n    }\n}\n"
+    for degrees in [F32(1), 5, 10, 14, 30, 80] {
+        let angle = degrees / 180 * F32.pi
+        let found = try ran(["Core", "Geometry", "DistanceFields", "PostFx/Fullscreen.rvn", "PostFx/DistanceFieldAo.rvn"], shader, results: 2, stubs: [
+            ("shader DistanceFieldAo {", "shader DistanceFieldAo : GlobalDistanceField {"),
+            ("distanceField.ShadowField(", "ShadowField("),
+            ("    stream var uv: float2", "    groupshared var uv: float2"),
+            ("Math.SafeNormalize(toSun)", "float3(\(F32.cos(angle))f, \(F32.sin(angle))f, 0f)"),
+            ("    var sunDistance", "    const val sunDistance"),
+            ("    var sunSoftness", "    const val sunSoftness"),
+            ("    var shadowBias", "    const val shadowBias"),
+            ("    var shadowSteps", "    const val shadowSteps"),
+            ("    var surfaceThreshold", "    const val surfaceThreshold"),
+            ("    var stepScale", "    const val stepScale"),
+        ])
+        expect(found[0] > 0 && (degrees < 10 || found[0] == 1), "\(degrees): \(found)")
+        expect(degrees < 80 || found[1] == 0, "\(degrees): \(found)")
+    }
+}
