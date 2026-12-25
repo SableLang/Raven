@@ -518,9 +518,51 @@ extension Lowerer {
             return lowerShortCircuit(binary, type)
         }
 
+        if (kind == .Equal || kind == .NotEqual) && binary.left.type is TypeParameterSymbol {
+            return compare(binary)
+        }
+
         let left = lowerExpression(binary.left)
         let right = lowerExpression(binary.right)
         return operate(kind, left, right, type)
+    }
+
+    // Two values of a type parameter, as those of the type it is here: every
+    // lane of a vector, and what a struct declares.
+    fn compare(_ binary: BoundBinaryExpression) -> IrValue {
+        let kind = binary.operatorKind
+        let type = substitution?.substitute(binary.left.type) ?? binary.left.type
+        if type.typeKind == .Scalar || type.typeKind == .Enum || type.typeKind == .Vector {
+            let left = lowerExpression(binary.left)
+            let right = lowerExpression(binary.right)
+            guard case .Vector(_, let count) = left.type else {
+                return operate(kind, left, right, .bool)
+            }
+
+            let lanes = operate(kind, left, right, .Vector(.Bool, count))
+            var all: IrValue? = none
+            for lane in 0..<count {
+                let one = emit(.bool, { .Extract(IrExtractInstruction($0, lanes, [IrAccess.Swizzle([lane])])) })
+                if let before = all {
+                    let op: IrBinaryOp = kind == .Equal ? .LogicalAnd : .LogicalOr
+                    all = emit(.bool, { .Binary(IrBinaryInstruction($0, op, before, one)) })
+                } else {
+                    all = one
+                }
+            }
+
+            return all ?? constant(.bool, none)
+        }
+
+        let text = kind == .Equal ? "==" : "!="
+        for member in Binder.lookupMembers(type, "operator" + text) {
+            if let method = member as? MethodSymbol, method.parameters.count == 2 && method.parameters.allSatisfy({ $0.type.equals(type) }) {
+                return lowerInvocation(BoundInvocationExpression(binary.syntax, none, method, [binary.left, binary.right]), .bool)
+            }
+        }
+
+        diagnostics.add(LoweringDiagnostics.comparisonNotDefined, compilation.location(of: binary.syntax), [type.toDisplayString(), text])
+        return constant(.bool, none)
     }
 
     // A scalar beside a matrix, in every element of one, but for a product.

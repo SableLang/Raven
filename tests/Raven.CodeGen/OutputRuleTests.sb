@@ -1081,3 +1081,15 @@ fn aConstraintLetsAGenericBodyCallTheProtocol() async {
     let made = await both(program("bf[0] = Box<Sq>(Sq(f)).Twice() + Of<Sq>(Sq(1f)) + Of<Same>(Same(1f, 2f)) + Of<Held<int>>(Held<int>(k, 2f))", members: members, types: types))
     expectContains("7.0", made.glsl)
 }
+
+/// #192: two values of a type parameter, for each type it is.
+@test
+fn twoValuesOfATypeParameterAreCompared() async {
+    let members = "    func Same<T>(a: T, b: T): bool => a == b\n\n    func Differ<T>(a: T, b: T): bool => a != b\n"
+    let types = "enum E {\n    A,\n    B\n}\n\nstruct P {\n    var x: float\n\n    bool operator ==(a: P, b: P) => a.x == b.x\n}\n"
+    let made = await both(program("var n = 0\nif (Same<float2>(float2(f), float2(1f))) { n += 1 }\nif (Differ<int3>(int3(k), int3(1))) { n += 2 }\nif (Same<int>(k, 1)) { n += 4 }\nif (Same<E>(E.A, E.B)) { n += 8 }\nif (Same<P>(P(f), P(1f))) { n += 16 }\nbi[0] = n", members: members, types: types))
+    expectContains("OpLogicalAnd", made.spirv)
+    expectContains("OpLogicalOr", made.spirv)
+    let refused = generateWithLowering(program("bi[0] = Differ<P>(P(f), P(1f)) ? 1 : 0", members: members, types: types)).lowering
+    assertEqual(ids(refused), ["RVN3019"])
+}
