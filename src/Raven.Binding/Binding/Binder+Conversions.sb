@@ -356,6 +356,33 @@ extension Binder {
         return BinaryOperatorSignature(left, isNarrow ? right : BuiltInTypes.int, left)
     }
 
+    // Reports a constant count, or a lane of one, that no value of the type
+    // is shifted by.
+    fn checkShift(_ kind: BinaryOperatorKind, _ type: TypeSymbol, _ count: BoundExpression, _ syntax: SyntaxNode) {
+        guard ConstantEvaluator.isShift(kind), let value = type as? PrimitiveTypeSymbol, let given = ConstantEvaluator.evaluate(count) else {
+            return
+        }
+
+        var counts = [given]
+        if case .Vector(let lanes) = given {
+            counts = lanes
+        }
+
+        let bits = value.componentSpecialType == .Int64 || value.componentSpecialType == .UInt64 ? 64 : 32
+        for each in counts {
+            let isInside = match each {
+                case .Int(let n)  => n >= 0 && (n as Int) < bits
+                case .UInt(let n) => n < (bits as U32)
+                default           => true
+            }
+
+            if !isInside {
+                report(SemanticDiagnostics.shiftCountOutOfRange, syntax, [type.toDisplayString(), "\(bits - 1)", "\(each)"])
+                return
+            }
+        }
+    }
+
     static fn arithmetic(_ left: TypeSymbol, _ right: TypeSymbol) -> BinaryOperatorSignature? {
         guard let common = Conversions.findCommonType(left, right) else {
             return none
