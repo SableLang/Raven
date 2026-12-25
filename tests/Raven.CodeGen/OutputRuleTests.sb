@@ -1681,3 +1681,14 @@ fn anInitStartsFromZeros() async {
     let made = await both(program("val p = P(1f)\nbf[0] = p.y + p.q.z[1]", types: "struct Q {\n    var z: float[2]\n}\n\nstruct P {\n    var x: float\n    var y: float\n    var q: Q\n    init(a: float) {\n        x = a\n    }\n}\n"))
     expectContains("P(0.0, 0.0, ", made.glsl)
 }
+
+/// #429: a change that nothing can read.
+@test
+fn aChangeToACallsResultIsLost() {
+    let types = "struct Counter {\n    var n: int\n    func Inc() {\n        n += 1\n    }\n    func Next(): int {\n        n += 1\n        return n\n    }\n    func Read(): int => n\n    var value: int {\n        get => n\n        set {\n            n = value\n        }\n    }\n}\n"
+    for (body, code) in [("Get().Inc()", "RVN3015"), ("Get().value = 4", "RVN3015"), ("Get().Next()", "RVN3015"), ("Counter(1).Inc()", "RVN3015"), ("bi[0] = Counter(1).Next()", "RVN3024"), ("bi[0] = Get().Next() + 1", "RVN3024")] {
+        assertEqual(ids(generateWithLowering(program(body, members: "    func Get(): Counter => Counter(k)\n", types: types)).lowering), [code], body)
+    }
+
+    assertEqual(ids(generateWithLowering(program("bi[0] = Get().Read() + Get().value\nvar c = Get()\nc.Inc()\nc.Next()\nc.value = 3\nbi[1] = c.n", members: "    func Get(): Counter => Counter(k)\n", types: types)).lowering), [])
+}

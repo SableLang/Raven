@@ -764,7 +764,8 @@ An attribute of another name is ignored, with the warning `RVN2138`.
 - A struct or an array is copied whole between a buffer and a local. On `spirv`, `essl` and `metal` that is
   refused with RVN4001 for more than 16384 values: read the parts that are needed.
 - A method or a setter of a struct that writes a field changes the value it is called on. A receiver
-  nothing can write to, a uniform for one, is `RVN3015`.
+  nothing can write to, a uniform or the result of a call for one, is `RVN3015`. `Rng(seed).Next()`, where the
+  result is used and only the changed value is lost, is the warning `RVN3024`.
 - A `static func` and an operator have no `self`: neither reads a field, a uniform for one, or calls a method that is
   not static (`RVN2189`).
 - A call evaluates its receiver before its arguments, and those from left to right.

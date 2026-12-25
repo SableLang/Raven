@@ -144,8 +144,8 @@ extension Lowerer {
 
     // The arguments with the receiver before them. A member that changes it
     // takes it as an `inout` argument: a copy the call writes to, and copied
-    // back. What has no storage (a call's result) is changed and dropped;
-    // what may not be written is refused.
+    // back. What may not be written is refused, and so is what has no storage
+    // (a call's result), unless the member gives something that is used.
     fn with(_ receiver: CallReceiver?, _ given: LoweredArguments, _ target: IrFunction) -> LoweredArguments {
         guard let receiver = receiver else {
             return given
@@ -165,6 +165,10 @@ extension Lowerer {
         } else {
             if let written = receiver.unchecked, let name = Lowerer.readOnlyRoot(written) {
                 diagnostics.add(LoweringDiagnostics.receiverNotWritable, compilation.location(of: written.syntax), [name])
+                receiver.unchecked = none
+            } else if let written = receiver.unchecked, receiver.place == none {
+                let isUsed = !target.returnType.isVoid && !(discardedReceiver.map({ $0 === written }) ?? false)
+                diagnostics.add(isUsed ? LoweringDiagnostics.changeIsLost : LoweringDiagnostics.receiverNotWritable, compilation.location(of: written.syntax), [Lowerer.short(written.syntax.text)])
                 receiver.unchecked = none
             }
 
