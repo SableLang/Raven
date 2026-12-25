@@ -509,3 +509,19 @@ fn anUnboundedArrayBeforeAnotherHasRoomFor128() throws {
     assertEqual(said("    [Bindless] var cubes: TextureCube[4]\n    [Bindless] var textures: Texture2D[]\n"), [])
     assertEqual(said("    var textures: Texture2D[]\n    [Bindless] var cubes: TextureCube[]\n"), [])
 }
+
+/// #278: a function that writes to its image parameter, and one that only asks
+/// for the size, compiled by Metal.
+@test
+fn aFunctionTakesAStorageImage() throws {
+    try requireSpirvCross()
+    let device = try MetalDevice.required()
+    let put = "    func Put([Format(\"rgba16f\")] t: RWTexture2D<float4>, at: int2) {\n        t.Store(at, float4(1f))\n    }\n"
+    let size = "    func Size([Format(\"rgba16f\")] t: RWTexture2D<float4>): int2 => t.GetDimensions()\n"
+    for (function, body) in [(put, "Put(img, int2(id.xy))"), (size, "img.Store(Size(img) - 1, float4(1f))")] {
+        let made = metal("package A\n\nshader T1 {\n    [Format(\"rgba16f\")] var img: RWTexture2D<float4>\n\n\(function)\n    [ComputeShader(8)]\n    func Main([Semantic(\"SV_DispatchThreadID\")] id: uint3) {\n        \(body)\n    }\n}\n")
+        assertEqual(made.messages, [])
+        let refusal = device.refusal(made.code("T1.comp"))
+        expect(refusal == none, "\(refusal ?? "")\n\(made.code("T1.comp"))")
+    }
+}

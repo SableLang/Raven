@@ -157,6 +157,7 @@ public final class GlslEmitter {
     public init(_ irModule: IrModule, _ shader: IrShader, _ entryPoint: IrEntryPoint, _ options: GlslOptions, _ diagnostics: DiagnosticBag) {
         self.irModule = irModule
         self.shader = shader
+        let entryPoint = ImageParameters.resolved(entryPoint)
         self.entryPoint = entryPoint
         self.options = options
         self.diagnostics = diagnostics
@@ -675,7 +676,14 @@ public final class GlslEmitter {
             reached.insert(function)
         }
 
-        return irModule.allFunctions.filter({ reached.contains($0) })
+        var ordered = irModule.allFunctions.filter({ reached.contains($0) })
+        // The copies made for an image are not the module's.
+        if ordered.count < reached.count {
+            let known = Set(ordered)
+            ordered.append(contentsOf: CallGraph.inCallOrder(entryPoint.function).filter({ !known.contains($0) }))
+        }
+
+        return ordered
     }
 
     // Whether a body runs a ray query anywhere, however deeply nested.
@@ -726,6 +734,12 @@ public final class GlslEmitter {
     fn signature(_ function: IrFunction) -> String {
         var parameters: String[] = []
         for parameter in function.parameters {
+            // An image that is not known when compiling: no parameter has
+            // its format.
+            if ImageParameters.isImage(parameter) {
+                report(BackendDiagnostics.notExpressible, "The storage image parameter '\(parameter.name)' of '\(function.name)', which stands for more than one image,")
+            }
+
             parameters.append(GlslEmitter.direction(parameter) + declare(parameter.type, localName(function, parameter), parameter.name))
         }
 

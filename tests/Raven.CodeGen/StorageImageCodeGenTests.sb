@@ -196,20 +196,17 @@ fn spirvDecoratesAnImageByWhatTheStageDoesToIt() async throws {
     await validate(unit)
 }
 
-/// An image passed to a function is qualified in neither direction: what the
-/// callee does to its parameter is not followed, and a wrong qualifier is an
-/// error where a missing one is not.
+/// An image passed to a function is qualified by what the function does to it:
+/// it is written once for each image (#278).
 @test
-fn anImagePassedToAFunctionIsQualifiedInNeitherDirection() {
+fn anImagePassedToAFunctionIsQualifiedByWhatTheFunctionDoes() {
     let glsl = generateOne(cleared)
 
-    expectContains("uniform image2D target", glsl)
-    expectDoesNotContain("writeonly", glsl)
-    expectDoesNotContain("readonly", glsl)
+    expectContains("writeonly uniform image2D target", glsl)
 
     let unit = single(generateClean(cleared, "spirv"))
 
-    expectDoesNotContain("NonReadable", unit.code)
+    expectContains("NonReadable", unit.code)
     expectDoesNotContain("NonWritable", unit.code)
 }
 
@@ -270,4 +267,55 @@ fn es310TakesTheQualifiedImageAndRefusesTheUnqualifiedOne() async throws {
 
     expect(refusal.binary == none, "the unqualified ES image was accepted")
     expectContains("readonly or writeonly", refusal.log)
+}
+
+/// #278: a function with an image parameter compiles as GLSL, through a second
+/// function and for two images too.
+@test
+fn aFunctionThatTakesAnImageIsWrittenForEachImage() async throws {
+    let source = """
+        package A
+
+        shader S {
+            [Format("rgba16f")] var first: RWTexture2D<float4>
+            [Format("rgba16f")] var second: RWTexture2D<float4>
+            var o: RWBuffer<float4>
+
+            func Peek([Format("rgba16f")] image: RWTexture2D<float4>, at: int2): float4 {
+                return image.Load(at)
+            }
+
+            func Copy([Format("rgba16f")] to: RWTexture2D<float4>, [Format("rgba16f")] from: RWTexture2D<float4>, count: int) {
+                for (i in 0 .. count) {
+                    if (i % 2 == 0) {
+                        to.Store(int2(i, 0), Peek(from, int2(0, i)))
+                    } else {
+                        to.Store(int2(i, 1), float4(1f))
+                    }
+                }
+            }
+
+            [ComputeShader(1)]
+            func Main() {
+                Copy(first, second, 3)
+                o[0] = Peek(second, int2(1, 1))
+            }
+        }
+
+        """
+    let glsl = generateOne(source)
+    expectContains("Copy_first_second(int count", glsl)
+    expectContains("writeonly uniform image2D first", glsl)
+    expectContains("readonly uniform image2D second", glsl)
+    expectDoesNotContain("image2D image", glsl)
+    assertEqual(glsl.split("vec4 Peek_second(ivec2 at) {").count, 2)
+    if glslCompiler() != none {
+        for text in [glsl, generateOne(cleared)] {
+            let made = await tryGlslToSpirv(text, .Compute)
+            expect(made.binary != none, "\(made.log)\n\(text)")
+        }
+    }
+
+    try skip(if: !validatorAvailable, validatorMissing)
+    _ = await one(source)
 }
