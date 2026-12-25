@@ -569,3 +569,25 @@ fn oneNumberFillsAVectorOrAMatrix() async {
     expectContains("vec2(1.0)", made.glsl)
     expectContains("ivec2(1)", made.glsl)
 }
+
+/// #150: two packages with a struct of one name, in arrays of one length.
+@test
+fn arraysOfTwoStructsOfOneNameAreTwoTypes() async throws {
+    let other = "package Other\n\nstruct Light {\n    var power: float\n    var range: float\n}\n"
+    let source = "package T\n\nimport Other\n\nstruct Light {\n    var power: float\n}\n\nstruct Mine {\n    var lights: Light[4]\n}\n\nstruct Theirs {\n    var lights: Other.Light[4]\n}\n\nshader S {\n    var a: Buffer<Mine>\n    var b: Buffer<Theirs>\n    var o: RWBuffer<float>\n\n    [ComputeShader(1)]\n    func Main() {\n        o[0] = a[0].lights[2].power\n        o[1] = b[0].lights[2].power\n    }\n}\n"
+    let compilation = Compilation.create("Test", [.parse(other, path: "Other.rvn"), .parse(source, path: "Test.rvn")])
+    let bag = DiagnosticBag()
+    let units = SpirvBackend().generate(Lowerer.lower(compilation, bag), bag)
+    require(bag.toArray().isEmpty, "\(bag.toArray())")
+    let unit = single(units)
+    await validate(unit)
+    let strides = lines(unit.code).filter({ $0.contains("ArrayStride") }).map({ $0.split(separator: ' ')[3] })
+    // Mine, Light[4], Theirs, Other.Light[4] and the floats written.
+    assertEqual(strides.sorted(), ["16", "32", "4", "4", "8"])
+}
+
+/// #150: textures of two sampled types in arrays of one length.
+@test
+fn arraysOfTexturesOfTwoElementsAreTwoTypes() async {
+    _ = await both(program("b[0] = float4(a[1].Load(int3(0, 0, 0))) + c[1].Load(int3(0, 0, 0))", members: "    var a: Texture2D<int4>[4]\n    var c: Texture2D[4]\n    var b: RWBuffer<float4>"))
+}
