@@ -668,7 +668,34 @@ extension SourceNamedTypeSymbol {
         return "\(method.name)(\(parameters)): \(method.returnType.toDisplayString())"
     }
 
+    // A shader has its base's fields, each of which it can have once.
+    fn reportInheritedNames() {
+        var inherited: [String: FieldSymbol] = [:]
+        var seen = Set<NamedTypeSymbol>()
+        var current = baseType
+        while let base = current, seen.insert(base) {
+            // What a library's base declares is not linked (RVN5010).
+            for member in base.getMembers() where base.originalDefinition is SourceNamedTypeSymbol {
+                if let field = member as? FieldSymbol, inherited[field.name] == none {
+                    inherited[field.name] = field
+                }
+            }
+
+            current = base.baseType
+        }
+
+        for member in memberList! {
+            if let field = member as? FieldSymbol, let other = inherited[field.name], !(field.isShared && other.isShared) {
+                reportDuplicate(field)
+            }
+        }
+    }
+
     fn reportStructFieldIssues() {
+        if typeKind == .Shader {
+            reportInheritedNames()
+        }
+
         if typeKind != .Struct {
             return
         }
