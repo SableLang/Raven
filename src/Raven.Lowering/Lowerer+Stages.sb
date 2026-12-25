@@ -78,6 +78,8 @@ extension Lowerer {
     // from the quad as a colour sample does.
     fn reportImplicitLodOutsideFragmentStages() {
         var said = Set<IrFunction>()
+        // One written once is one mistake, in however many copies.
+        var places = Set<String>()
         for shader in irModule.shaders {
             for entryPoint in shader.entryPoints {
                 if entryPoint.stage == .Fragment {
@@ -89,10 +91,26 @@ extension Lowerer {
                         continue
                     }
 
-                    diagnostics.add(LoweringDiagnostics.implicitLodOutsideFragmentStage, locationOf(implicitSamples[reached]), [entryPoint.stage.name, entryPoint.function.name])
+                    // A library's function says no place, and is one.
+                    let known = implicitSamples[reached] ?? []
+                    if known.isEmpty {
+                        reportImplicitLod(.nowhere, Lowerer.containsIntrinsic(reached.body, [.SampleTexture]) ? .SampleTexture : .SampleTextureCompare, entryPoint)
+                    }
+
+                    for (syntax, intrinsic) in known {
+                        let place = locationOf(syntax)
+                        if places.insert("\(place)") {
+                            reportImplicitLod(place, intrinsic, entryPoint)
+                        }
+                    }
                 }
             }
         }
+    }
+
+    fn reportImplicitLod(_ place: SourceLocation, _ intrinsic: IrIntrinsic, _ entryPoint: IrEntryPoint) {
+        let compares = intrinsic == .SampleTextureCompare
+        diagnostics.add(LoweringDiagnostics.implicitLodOutsideFragmentStage, place, [compares ? "SampleCompare" : "Sample", entryPoint.stage.name, entryPoint.function.name, compares ? "SampleCompareLevelZero" : "SampleLevel"])
     }
 
     // Refuses a derivative a stage other than fragment reaches: only
