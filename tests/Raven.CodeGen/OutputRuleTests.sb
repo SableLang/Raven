@@ -1782,3 +1782,23 @@ fn aChangedReceiverIsPassedToItsCallers() {
     expect(changed.contains("F0") && changed.contains(where: { $0.hasPrefix("D_") && $0.hasSuffix("F0") }), "\(changed)")
     expect(!changed.contains(where: { $0.hasSuffix("Read") }))
 }
+
+/// Calls nest as deep as the compiler follows them, on every target, and no
+/// deeper.
+@test
+fn callsNestToALimit() {
+    fn chain(_ count: Int) -> String {
+        let types = "struct D {\n    var v: float\n\((0..<(count - 1)).map({ "    func F\($0)() {\n        F\($0 + 1)()\n    }\n" }).joined())    func F\(count - 1)() {\n        v += 1f\n    }\n}\n"
+        return program("var d = D(1f)\nd.F0()\nbf[0] = d.v", types: types)
+    }
+
+    for target in ["glsl", "spirv"] {
+        assertEqual(ids(generateWithLowering(chain(399), target).lowering), [])
+    }
+
+    for count in [400, 5000] {
+        let bag = DiagnosticBag()
+        _ = Lowerer.lower(Compilation.create("Test", [RavenSyntaxTree.parse(chain(count), path: "Test.rvn")]), bag)
+        assertEqual(ids(bag.toArray()), ["RVN3025"], "\(count)")
+    }
+}

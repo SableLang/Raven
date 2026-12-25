@@ -422,44 +422,69 @@ extension Lowerer {
 
     // Refuses functions that reach themselves again. RecursionCheck finds
     // those the source spells out; an override or what fills a slot is known
-    // here, and a library's functions are only here.
-    fn reportRecursion() {
-        var finished = Set<IrFunction>()
+    // here, and a library's functions are only here. What follows goes down
+    // the calls: true, with a diagnostic, when they nest too deep for that.
+    fn reportRecursion() -> Bool {
+        // How deep the calls of each function nest.
+        var finished: [IrFunction: Int] = [:]
         for root in irModule.allFunctions {
-            if finished.contains(root) {
+            if finished[root] != none {
                 continue
             }
 
             var path: IrFunction[] = [root]
             var pending: IrFunction[][] = [CallGraph.calls(root.body)]
+            var places: [IrFunction: Int] = [root: 0]
+            var depths = [1]
             while !path.isEmpty {
                 let last = path.count - 1
                 guard let callee = pending[last].popLast() else {
-                    finished.insert(path[last])
+                    let depth = depths.removeLast()
+                    if depth > Lowerer.deepestCall {
+                        diagnostics.add(LoweringDiagnostics.callsTooDeep, path[last].location, [path[last].name, "\(Lowerer.deepestCall)"])
+                        return true
+                    }
+
+                    finished[path[last]] = depth
+                    places.remove(path[last])
                     path.removeLast()
                     pending.removeLast()
+                    if last > 0 {
+                        depths[last - 1] = depths[last - 1].max(other: depth + 1)
+                    }
+
                     continue
                 }
 
-                if let start = path.firstIndex(where: { $0 === callee }) {
+                if let start = places[callee] {
                     var names = path[start...].map({ $0.name })
                     names.append(callee.name)
                     diagnostics.add(SemanticDiagnostics.recursiveCall, callee.location, [callee.name, names.joined(separator: " → ")])
                     // Once for a cycle: what is in it is not entered again.
                     for function in path {
-                        finished.insert(function)
+                        finished[function] = 1
                     }
 
                     break
                 }
 
-                if !finished.contains(callee) {
+                if let depth = finished[callee] {
+                    depths[last] = depths[last].max(other: depth + 1)
+                } else {
+                    places[callee] = path.count
+                    depths.append(1)
                     path.append(callee)
                     pending.append(CallGraph.calls(callee.body))
                 }
             }
         }
+
+        return false
     }
+
+    /// The most calls that may each be made in the one before: the stack of a
+    /// small thread holds them.
+    static var deepestCall: Int => 400
 
     // Refuses a `discard` a stage other than fragment reaches.
     fn reportDiscardsOutsideFragmentStages() {

@@ -785,6 +785,7 @@ An attribute of another name is ignored, with the warning `RVN2138`.
 - The default of a parameter is a constant.
 - The initial value of a binding is a constant scalar or vector (`RVN2154`): it is the host that writes it, from
   the reflection's `DefaultValue`.
+- Calls that nest more than 400 deep are `RVN3025`.
 - `ddx` and `ddy` need a fragment stage, however they are reached (`RVN3014`).
 - Nesting deeper than the parser reads is `RVN1003`, and the rest of the file is skipped. Each `else if`
   nests in the one before it, so a chain of more than about 250 is `RVN1004`: write a `switch`.
