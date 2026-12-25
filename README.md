@@ -611,9 +611,12 @@ shader Blur {
 }
 ```
 
-The formats are `rgba32f`, `rgba16f`, `r32f`, `rgba8`, `rgba8_snorm`, `rg32f`, `rg16f`, `r16f`,
-`rgba32i`, `rgba16i`, `rgba8i`, `r32i`, `rgba32ui`, `rgba16ui`, `rgba8ui` and `r32ui`. The lanes of the
-image's type are the format's: `RWTexture2D<float>` for `r32f`.
+The formats are GLSL's 39: of floats `rgba32f`, `rgba16f`, `rg32f`, `rg16f`, `r11f_g11f_b10f`, `r32f`,
+`r16f`, `rgba16`, `rgb10_a2`, `rgba8`, `rg16`, `rg8`, `r16`, `r8`, `rgba16_snorm`, `rgba8_snorm`,
+`rg16_snorm`, `rg8_snorm`, `r16_snorm` and `r8_snorm`; and `rgba32`, `rgba16`, `rgba8`, `rg32`, `rg16`,
+`rg8`, `r32`, `r16` and `r8` with `i` for `int` and with `ui` for `uint`, and `rgb10_a2ui`. The
+component type of the image is the format's, and it has four lanes whatever the format has:
+`RWTexture2D<float4>` for `r32f`.
 
 An attribute of another name is ignored, with the warning `RVN2138`.
 
