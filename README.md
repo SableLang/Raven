@@ -860,6 +860,9 @@ on its own. An integer literal too large for `int` is a `uint`, one too large fo
 the type it is given to cannot: `val x: int = 3000000000`. A literal written as bits is a pattern of them, so
 `val x: int = 0xFFFFFFFF` is -1, and a conversion that is written wraps: `int(3000000000)`.
 
+Arithmetic on integers wraps, signed or not and on every target: a sum, a difference, a product or a negation is
+the low bits of the true one.
+
 ## License
 
 Apache-2.0: see [LICENSE](LICENSE). Copyright (c) Rikarin.

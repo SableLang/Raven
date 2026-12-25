@@ -542,3 +542,42 @@ fn aMarkedPositionIsInvariantInMsl() throws {
     let made = metal("package A\n\nshader S {\n    var world: mat4\n\n    [VertexShader]\n    [Invariant]\n    func Vertex(position: float3): float4 => world * float4(position, 1f)\n}\n")
     expect(made.units[0].code.contains("[[position, invariant]]"), made.units[0].code)
 }
+
+/// #450: a signed number that overflows wraps, as on the other targets.
+@test
+fn signedIntegersWrap() throws {
+    try requireSpirvCross()
+    let source = compute("    var i: Buffer<int>\n    var o: RWBuffer<int>", """
+                val x = i[0]
+                o[0] = x * 15 % 15
+                o[1] = 15 * x >= 0 ? 1 : 0
+                val w = i[1] + 10
+                o[2] = w > 0 ? w : -w
+                o[3] = (i[1] + i[1]) / 2
+                o[4] = i[1] + 1 > i[1] ? 1 : 0
+                o[5] = -i[2] < 0 ? 1 : 0
+                val v = int3(i[1]) * int3(2, 3, 4) + int3(1)
+                o[6] = v.x < 0 ? v.y : v.z
+                var k = i[1]
+                k++
+                o[7] = k < i[1] ? 1 : 0
+                k = i[2]
+                k -= 1
+                o[8] = k > 0 ? 1 : 0
+                o[9] = i[1] << 1
+        """)
+    let code = metal(source).code("S.comp")
+    expect(code.contains("uint("), code)
+    let device = try MetalDevice.required()
+    let zeros = U32[](repeating: 0, count: 10)
+    let results = device.run(code, workgroup: size(1), groups: size(1), buffers: [(set: 2, id: 0, words: [536870921, 0x7FFF_FFFF, 0x8000_0000]), (set: 2, id: 1, words: zeros)])
+    assertEqual(results[1].toArray(), [0xFFFF_FFFE, 0, 2147483639, 0xFFFF_FFFF, 0, 1, 0x7FFF_FFFE, 1, 1, 0xFFFF_FFFE])
+}
+
+/// #450: 64-bit numbers and vectors too, in what is written.
+@test
+fn noSignedSumIsWritten() throws {
+    try requireSpirvCross()
+    let code = metal(compute("    var i: Buffer<int64>\n    var o: RWBuffer<int64>\n    var p: RWBuffer<int4>", "        o[0] = i[0] + i[1]\n        o[1] = -i[0]\n        p[0] = p[1] * p[2] - p[3]")).code("S.comp")
+    expect(code.contains("ulong(") && code.contains("uint4("), code)
+}

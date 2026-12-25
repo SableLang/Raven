@@ -326,6 +326,12 @@ extension SpirvEmitter {
             default      => .Not
         }
 
+        if unary.op == .Negate, let word = unsignedOf(unary.result.type) {
+            let wordType = types.of(word)
+            let bits = emit(.Bitcast, wordType, [operand])
+            return emit(.Bitcast, resultType, [SpirvOperand.id(emit(.ISub, wordType, [SpirvOperand.id(types.constantNull(word)), SpirvOperand.id(bits)]))])
+        }
+
         if case .Matrix(let scalar, let rows, let columns) = unary.result.type {
             let columnType = types.of(.Vector(scalar, rows))
             var parts: SpirvOperand[] = []
@@ -365,6 +371,7 @@ extension SpirvEmitter {
         // and undefined by Vulkan where an operand is negative.
         if binary.op == .Modulo && (component == .Int || component == .Int64) {
             let quotient = emit(.SDiv, resultType, [left, right])
+            // As large as the dividend at most, so neither overflows.
             let whole = emit(.IMul, resultType, [SpirvOperand.id(quotient), right])
             return emit(.ISub, resultType, [left, SpirvOperand.id(whole)])
         }
@@ -396,6 +403,10 @@ extension SpirvEmitter {
             default               => SpirvEmitter.comparison(component, .FOrdGreaterThanEqual, .SGreaterThanEqual, .UGreaterThanEqual)
         }
 
+        if binary.op == .Add || binary.op == .Subtract || binary.op == .Multiply || binary.op == .ShiftLeft, let word = unsignedOf(binary.result.type) {
+            return onUnsigned(op, word, resultType, left, right)
+        }
+
         // SPIR-V's arithmetic takes scalars and vectors, no matrices, where
         // GLSL spells a matrix sum with `+`: a matrix is taken column by
         // column.
@@ -422,6 +433,30 @@ extension SpirvEmitter {
         }
 
         return emit(op, resultType, [left, right])
+    }
+
+    // The unsigned type that arithmetic on a signed one is done on, where
+    // the options ask for it.
+    fn unsignedOf(_ type: IrType) -> IrType? {
+        let component = type.componentType
+        if !wrapsOnUnsigned || (component != .Int && component != .Int64) {
+            return none
+        }
+
+        let word: IrScalarType = component == .Int ? .UInt : .UInt64
+        if case .Vector(_, let size) = type {
+            return .Vector(word, size)
+        }
+
+        return .Scalar(word)
+    }
+
+    fn onUnsigned(_ op: SpirvOp, _ word: IrType, _ resultType: U32, _ left: SpirvOperand, _ right: SpirvOperand) -> U32 {
+        let type = types.of(word)
+        let a = emit(.Bitcast, type, [left])
+        // How far a shift goes is of either sign as it is.
+        let b = op == .ShiftLeftLogical ? right : SpirvOperand.id(emit(.Bitcast, type, [right]))
+        return emit(.Bitcast, resultType, [SpirvOperand.id(emit(op, type, [SpirvOperand.id(a), b]))])
     }
 
     // The same operation on each column of two matrices, whose result has
