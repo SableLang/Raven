@@ -32,6 +32,10 @@ extension Lowerer {
             return known
         }
 
+        if let own = implemented(expression) {
+            return lowerExpression(own)
+        }
+
         let type = lowerType(expression.type, expression.syntax)
         if let literal = expression as? BoundLiteralExpression {
             return constant(type, literal.constantValue)
@@ -186,6 +190,10 @@ extension Lowerer {
     fn tryGetPlace(_ expression: BoundExpression) -> IrPlace? {
         if !knownPlaces.isEmpty, let known = knownPlaces[expression] {
             return known
+        }
+
+        if let own = implemented(expression) {
+            return tryGetPlace(own)
         }
 
         if let local = expression as? BoundLocalExpression {
@@ -645,6 +653,41 @@ extension Lowerer {
             case .GreaterThan        => .GreaterThan
             case .GreaterThanOrEqual => .GreaterThanOrEqual
         }
+    }
+
+    // A protocol's field or property as the one of the type that is there, for
+    // a slot or a constraint; none for any other expression.
+    fn implemented(_ expression: BoundExpression) -> BoundExpression? {
+        var receiver: BoundExpression? = none
+        var declared: Symbol
+        if let field = expression as? BoundFieldExpression {
+            receiver = field.receiver
+            declared = field.field
+        } else if let property = expression as? BoundPropertyExpression {
+            receiver = property.receiver
+            declared = property.property
+        } else {
+            return none
+        }
+
+        guard declared.containingType?.typeKind == .Protocol, let owner = receiverType(receiver), owner.typeKind != .Protocol else {
+            return none
+        }
+
+        var candidates = [owner]
+        candidates.append(contentsOf: Lowerer.baseChain(owner))
+        for member in candidates.flatMap({ $0.getMembers(declared.name) }) {
+            if let field = member as? FieldSymbol {
+                // A shader's are globals.
+                return BoundFieldExpression(expression.syntax, owner.typeKind == .Shader ? none : receiver, field)
+            }
+
+            if let property = member as? PropertySymbol {
+                return BoundPropertyExpression(expression.syntax, receiver, property)
+            }
+        }
+
+        return none
     }
 
     // Whether an expression is the value the body is called on. `base` is it

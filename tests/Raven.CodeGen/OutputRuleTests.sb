@@ -1356,3 +1356,17 @@ fn baseIsTheValueItself() async {
     expectContains("void D_Bump(inout D self)", made.glsl)
     expectContains("= B(", made.glsl)
 }
+
+/// #247: what a protocol says a type has, as a field and as a property.
+@test
+fn aProtocolsFieldIsRead() async {
+    let types = "protocol P {\n    var scale: float\n    var tint: float4\n    func Eval(): float\n}\n\nshader Base : P {\n    var scale: float\n    func Eval(): float => 1f\n    func Shade(): float => 1f\n    var tint: float4 {\n        get => float4(Shade())\n    }\n}\n\nshader Impl : Base {\n    override func Shade(): float => 7f\n}\n\n"
+    let made = await both("package A\n\n\(types)shader S {\n    compose val m: P = Impl\n\n    [FragmentShader]\n    func Main(): float4 => float4(m.Eval() * m.scale) * m.tint.x\n}\n")
+    expectContains("scale;", made.glsl)
+    expectContains("return 7.0;", made.glsl)
+
+    let held = "protocol Q {\n    var size: float\n    var twice: float\n}\n\nstruct A1 : Q {\n    var pad: float\n    var size: float\n    var twice: float {\n        get => size * 2f\n    }\n}\n"
+    let through = await both(program("bf[0] = Sum<A1>(A1(1f, f))", members: "    func Sum<T>(x: T) where T: Q : float => x.size + x.twice\n", types: held))
+    expectContains("x.size", through.glsl)
+    expectContains("get_twice(", through.glsl)
+}
