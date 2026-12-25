@@ -492,3 +492,20 @@ fn cppsWordsAreAvoided() throws {
         expect(refusal == none, "\(refusal ?? "")\n\(made.code("S.comp"))")
     }
 }
+
+/// #471: an unbounded array runs into an array after it, which is said.
+@test
+fn anUnboundedArrayBeforeAnotherHasRoomFor128() throws {
+    try requireSpirvCross()
+    fn said(_ members: String) -> String[] {
+        let source = "package A\n\nshader B3 {\n\(members)    var s: Sampler\n\n    [FragmentShader]\n    func F(uv: float3, [Interpolation(\"flat\")] i: int): float4 => textures[i].Sample(s, uv.xy) + cubes[i].Sample(s, uv)\n}\n"
+        let bag = DiagnosticBag()
+        let units = MetalBackend().generate(Lowerer.lower(.create("Test", [.parse(source, path: "Test.rvn")]), bag), bag)
+        assertEqual(units.count, 1)
+        return bag.toArray().map({ "\($0.code) \($0.message)" })
+    }
+
+    assertEqual(said("    [Bindless] var textures: Texture2D[]\n    [Bindless] var cubes: TextureCube[]\n"), ["RVN4003 'B3.frag' reads 'textures', an unbounded array that has room for 128 elements on Metal: the array 'cubes' of the same set starts after them"])
+    assertEqual(said("    [Bindless] var cubes: TextureCube[4]\n    [Bindless] var textures: Texture2D[]\n"), [])
+    assertEqual(said("    var textures: Texture2D[]\n    [Bindless] var cubes: TextureCube[]\n"), [])
+}

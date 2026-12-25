@@ -62,6 +62,10 @@ public final class MetalBackend: TargetBackend {
                 continue
             }
 
+            for (table, next) in MetalBackend.boundedTables(shader, entryPoint) {
+                diagnostics.add(BackendDiagnostics.dropped, .nowhere, ["'\(unit.name)' reads '\(table)', an unbounded array that has room for \(MetalLayout.arrayStride) elements on Metal: the array '\(next)' of the same set starts after them"])
+            }
+
             do {
                 let source = try SpirvCrossTranspiler.transpileToMetal(binary, unit.stage, BindingPlan.of(shader), workgroupSize: entryPoint.workgroupSize)
                 generated.append(GeneratedSource(entryPoint, of: shader, MetalBackend.header(unit.name, entryPoint) + source))
@@ -82,6 +86,24 @@ public final class MetalBackend: TargetBackend {
     static fn header(_ name: String, _ entryPoint: IrEntryPoint) -> String {
         let workgroup = entryPoint.workgroupSize.map({ ", workgroup \($0.x) x \($0.y) x \($0.z)" }) ?? ""
         return "// \(name): \(MetalLayout.language), function \(MetalLayout.entryPoint)\(workgroup)\n"
+    }
+
+    // The unbounded arrays a stage reads that are not the last array of
+    // their set, each with the one after it. Of the shader's bindings and not
+    // of the stage's: a set's buffer is one for all of them.
+    static fn boundedTables(_ shader: IrShader, _ entryPoint: IrEntryPoint) -> (String, String)[] {
+        var tables: (String, String)[] = []
+        for binding in BindingPlan.of(shader, for: entryPoint) where MetalLayout.length(binding) == none {
+            let next = BindingPlan.of(shader).first(where: { other in
+                return other.resourceSet == binding.resourceSet && other.binding > binding.binding && MetalLayout.length(other) != 1
+            })
+
+            if let array = next {
+                tables.append((binding.name, array.name))
+            }
+        }
+
+        return tables
     }
 
     /// What Metal, or the layout, has no place for in a unit of a shader, as

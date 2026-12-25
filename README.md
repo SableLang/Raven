@@ -126,6 +126,9 @@ a buffer's `Length`, and is never read.
   from the reflection: `workgroupSize`, or `WorkgroupSize` in the `.reflect.json` and the `.rvnfx`.
 - **A dispatch from a base** gives it as `[[grid_origin]]`, in threads.
 - **Clip space** is as in the other targets: y up, depth from 0 to 1.
+- **An unbounded array** has room for 128 elements where another array of the same set comes after it, as
+  element 128 would be the first of that one. The compiler says so (`RVN4003`). Declare it last, or in a set
+  of its own, for more.
 - **Refused** with RVN4001: `double`, 64-bit atomics and geometry shaders, which Metal has not, and a
   shader with more bindings, elements or push constants than there is room for.
 
