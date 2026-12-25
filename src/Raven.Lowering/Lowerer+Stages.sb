@@ -170,8 +170,8 @@ extension Lowerer {
                 let uses = StreamUses(streams)
                 uses.walk(entryPoint.function.body)
                 // Declaration order, so a plan's locations ascend.
-                resolved.append(ResolvedStreams(entryPoint: entryPoint, inputs: shader.streams.filter({ uses.readFirst.contains($0.variable) }), outputs: shader.streams.filter({ uses.written.contains($0.variable) })))
-                for variable in uses.readFirst {
+                resolved.append(ResolvedStreams(entryPoint: entryPoint, inputs: shader.streams.filter({ uses.readFirst.contains($0.variable) }), outputs: shader.streams.filter({ uses.written.contains($0.variable) }), uses: uses))
+                for (variable, _) in uses.readFirst.masks {
                     readSomewhere.insert(variable)
                 }
             }
@@ -188,6 +188,7 @@ extension Lowerer {
 
                 entry.entryPoint.setStreams(entry.inputs, entry.outputs.filter({ !privates.contains($0) }), privates)
                 reportUnusableStreams(shader, entry.entryPoint)
+                reportPartlyWritten(entry)
                 reportUnconsumedStreams(shader, entry.entryPoint)
             }
         }
@@ -312,6 +313,28 @@ extension Lowerer {
         }
     }
 
+    // Warns about a stream of which a vertex stage writes some lanes and
+    // never the others: nothing comes before it that could have.
+    fn reportPartlyWritten(_ entry: ResolvedStreams) {
+        if entry.entryPoint.stage != .Vertex {
+            return
+        }
+
+        for stream in entry.entryPoint.streamOutputs where !entry.inputs.contains(stream) {
+            let missing = StreamLanes.all(stream.type) & ~entry.uses.written.of(stream.variable)
+            if missing == 0 {
+                continue
+            }
+
+            var names: String[] = []
+            for (lane, name) in ["x", "y", "z", "w"].enumerated() where (missing & (1 << lane)) != 0 {
+                names.append("'\(name)'")
+            }
+
+            diagnostics.add(LoweringDiagnostics.streamPartlyWritten, locationOf(syntaxOf(stream.variable)), [stream.name, entry.entryPoint.function.name, names.joined(separator: " and ")])
+        }
+    }
+
     // Refuses a stream a compute stage touches, either way; its privates
     // too, as every stream of a compute stage is private.
     fn reportUnusableStreams(_ _shader: IrShader, _ entryPoint: IrEntryPoint) {
@@ -424,38 +447,112 @@ struct ResolvedStreams {
     let entryPoint: IrEntryPoint
     let inputs: IrStream[]
     let outputs: IrStream[]
+    let uses: StreamUses
+}
+
+// Which lanes of which streams, a bit for each.
+struct StreamLanes {
+    var masks: [IrVariable: Int] = [:]
+
+    fn of(_ variable: IrVariable) -> Int {
+        return masks[variable] ?? 0
+    }
+
+    fn contains(_ variable: IrVariable) -> Bool {
+        return of(variable) != 0
+    }
+
+    mutating fn add(_ variable: IrVariable, _ lanes: Int) {
+        if lanes != 0 {
+            masks[variable] = of(variable) | lanes
+        }
+    }
+
+    mutating fn add(_ other: StreamLanes) {
+        for (variable, lanes) in other.masks {
+            add(variable, lanes)
+        }
+    }
+
+    // What both have.
+    fn shared(_ other: StreamLanes) -> StreamLanes {
+        var both = StreamLanes()
+        for (variable, lanes) in masks {
+            both.add(variable, lanes & other.of(variable))
+        }
+
+        return both
+    }
+
+    // Every lane of a value of the type.
+    static fn all(_ type: IrType) -> Int {
+        if case .Vector(_, let count) = type {
+            return (1 << count) - 1
+        }
+
+        return 1
+    }
 }
 
 // A walk of a body in execution order, recording which streams some path
-// reads before it has written them, and which are written at all. A call is
-// followed into the callee, as a stream is declared on the shader so that
-// any function the stage calls may use it.
+// reads before it has written them, and which are written at all, a lane at a
+// time. A call is followed into the callee, as a stream is declared on the
+// shader so that any function the stage calls may use it.
 final class StreamUses {
     let streams: Set<IrVariable>
 
     // What each function called so far does to them.
     var effects: [IrFunction: StreamEffect] = [:]
-    var readFirst: Set<IrVariable> = Set()
-    var written: Set<IrVariable> = Set()
+    var readFirst: StreamLanes = StreamLanes()
+    var written: StreamLanes = StreamLanes()
     var active: Set<IrFunction> = Set()
 
-    // The streams every path to here has written whole, and whether any path
-    // gets here.
-    var assigned: Set<IrVariable> = Set()
+    // The lanes every path to here has written, and whether any path gets
+    // here.
+    var assigned: StreamLanes = StreamLanes()
     var isReached: Bool = true
 
     // What was assigned at each `return` of the function being walked, or
     // none before the first.
-    var returned: Set<IrVariable>? = none
+    var returned: StreamLanes? = none
+
+    // The integer constants of the function being walked, for an index.
+    var constants: [Int: Int] = [:]
 
     init(_ streams: Set<IrVariable>) {
         self.streams = streams
     }
 
-    fn read(_ root: IrVariable) {
-        if isReached && !assigned.contains(root) {
-            readFirst.insert(root)
+    fn read(_ root: IrVariable, _ lanes: Int) {
+        if isReached {
+            readFirst.add(root, lanes & ~assigned.of(root))
         }
+    }
+
+    // The lanes a place names, or none for an index that is not known.
+    fn lanes(_ place: IrPlace) -> Int? {
+        guard let step = place.chain.first else {
+            return StreamLanes.all(place.root.type)
+        }
+
+        var lanes = 0
+        match step {
+            case .Swizzle(let components) => {
+                for component in components {
+                    lanes |= 1 << component
+                }
+            }
+            case .Index(let index) => {
+                guard let at = constants[index.id], at >= 0 && at < 4 else {
+                    return none
+                }
+
+                lanes = 1 << at
+            }
+            default => return none
+        }
+
+        return lanes
     }
 
     fn walk(_ block: IrBlock) {
@@ -466,12 +563,12 @@ final class StreamUses {
 
     // Both paths, joined: what is assigned after is what each assigned, but
     // for one that does not come out.
-    fn join(_ other: Set<IrVariable>, _ otherIsReached: Bool) {
+    fn join(_ other: StreamLanes, _ otherIsReached: Bool) {
         if !otherIsReached {
             return
         }
 
-        assigned = isReached ? assigned.filter({ other.contains($0) }) : other
+        assigned = isReached ? assigned.shared(other) : other
         isReached = true
     }
 
@@ -497,7 +594,7 @@ final class StreamUses {
             case .Return(_) => {
                 if isReached {
                     if let sofar = returned {
-                        returned = sofar.filter({ assigned.contains($0) })
+                        returned = sofar.shared(assigned)
                     } else {
                         returned = assigned
                     }
@@ -545,21 +642,24 @@ final class StreamUses {
     fn walk(_ instruction: IrInstruction) {
         match instruction {
             case .Load(let load) => {
-                if streams.contains(load.place.root) {
-                    read(load.place.root)
+                let root = load.place.root
+                if streams.contains(root) {
+                    read(root, lanes(load.place) ?? StreamLanes.all(root.type))
                 }
             }
             case .Store(let store) => {
                 let root = store.place.root
                 if streams.contains(root) {
-                    // A partial write (a lane, a column) keeps the rest, so it
-                    // reads before it writes.
-                    if !store.place.chain.isEmpty {
-                        read(root)
-                    }
-
-                    assigned.insert(root)
-                    written.insert(root)
+                    // A lane that is not known assigns none for certain, and
+                    // may have written any.
+                    let named = lanes(store.place)
+                    assigned.add(root, named ?? 0)
+                    written.add(root, named ?? StreamLanes.all(root.type))
+                }
+            }
+            case .Constant(let constant) => {
+                if case .Int(let value)? = constant.value {
+                    constants[constant.result.id] = value as Int
                 }
             }
             case .Call(let call) => walkCall(call.function)
@@ -572,19 +672,13 @@ final class StreamUses {
             return
         }
 
-        for stream in done.readFirst {
-            read(stream)
+        for (stream, lanes) in done.readFirst.masks {
+            read(stream, lanes)
         }
 
-        for stream in done.written {
-            written.insert(stream)
-        }
-
+        written.add(done.written)
         if isReached {
-            for stream in done.assigned {
-                assigned.insert(stream)
-            }
-
+            assigned.add(done.assigned)
             isReached = done.returns
         }
     }
@@ -602,9 +696,11 @@ final class StreamUses {
         }
 
         let caller = (readFirst, written, assigned, isReached, returned)
-        readFirst = Set()
-        written = Set()
-        assigned = Set()
+        let known = constants
+        readFirst = StreamLanes()
+        written = StreamLanes()
+        assigned = StreamLanes()
+        constants = [:]
         isReached = true
         returned = none
         walk(callee.body)
@@ -614,18 +710,19 @@ final class StreamUses {
 
         let made = StreamEffect(readFirst: readFirst, written: written, assigned: assigned, returns: isReached)
         (readFirst, written, assigned, isReached, returned) = caller
+        constants = known
         active.remove(callee)
         effects[callee] = made
         return made
     }
 }
 
-// What a function does to the streams: those some path reads before it has
-// written them, those written at all, those written whole on every path out,
+// What a function does to the streams: the lanes some path reads before it
+// has written them, those written at all, those written on every path out,
 // and whether there is one.
 struct StreamEffect {
-    let readFirst: Set<IrVariable>
-    let written: Set<IrVariable>
-    let assigned: Set<IrVariable>
+    let readFirst: StreamLanes
+    let written: StreamLanes
+    let assigned: StreamLanes
     let returns: Bool
 }

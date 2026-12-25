@@ -1172,3 +1172,31 @@ fn aSampleWithoutALevelIsNamed() {
     expect(found[0].message.hasPrefix("'SampleCompare' is") && found[0].message.contains("'SampleCompareLevelZero'"), found[0].message)
     expect(found[1].message.hasPrefix("'Sample' is") && found[1].message.contains("'SampleLevel'"), found[1].message)
 }
+
+// A shader with a stream, a vertex and a fragment stage.
+fn drawn(_ vertex: String, _ fragment: String = "return float4(uv, 0f, 1f)", members: String = "") -> String {
+    return "package A\n\nshader S {\n    stream var uv: float2\n    var i: int\n\(members)\n    [VertexShader]\n    func V(p: float3): float4 {\n\(vertex)\nreturn float4(p, 1f)\n    }\n\n    [FragmentShader]\n    func F(): float4 {\n\(fragment)\n    }\n}\n"
+}
+
+/// #244: a stream written lane by lane is written, and needs no attribute.
+@test
+fn aStreamWrittenByLanesIsNoInput() async {
+    let put = "    func Put(x: float) {\n        uv.y = x\n    }\n"
+    for body in ["uv.x = p.x\nuv.y = p.y", "uv[0] = p.x\nuv[1] = uv.x", "uv.y = p.x\nif (p.x > 0f) {\nuv.x = 1f\n} else {\nuv = p.xy\n}", "uv.x = 1f\nPut(p.x)\nuv.x += uv.y"] {
+        let made = generateWithLowering(drawn(body, members: put))
+        assertEqual(ids(made.lowering), [])
+        expectDoesNotContain("in vec2 in_uv", made.units[0].code)
+        _ = await both(drawn(body, members: put))
+    }
+
+    // One that it does read is an attribute, as ever.
+    expectContains("in vec2 in_uv", generateWithLowering(drawn("uv.x = uv.y")).units[0].code)
+    expectContains("in vec2 in_uv", generateWithLowering(drawn("uv[i] = 1f\nuv.x += uv.y")).units[0].code)
+
+    // And a lane that nothing writes is said.
+    let partly = generateWithLowering(drawn("uv.x = p.x"))
+    assertEqual(ids(partly.lowering), ["RVN3020"])
+    expectContains("but for its 'y'", partly.lowering[0].message)
+    expectDoesNotContain("in vec2 in_uv", partly.units[0].code)
+    assertEqual(ids(generateWithLowering(drawn("uv[i] = 1f")).lowering), [])
+}
