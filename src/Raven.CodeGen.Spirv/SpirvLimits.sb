@@ -3,9 +3,86 @@
 
 module Raven.CodeGen.Spirv
 
+import Sable.Text
+
 /// How large what the backend writes may be.
 enum SpirvLimits {
     /// The most values that are copied between a buffer and a local, each
     /// with an instruction or two of its own.
     static let copied: Int = 16384
+
+    // The specification's, in its section 2.17.
+    static let words: Int = 65535
+    static let parameters: Int = 255
+    static let members: Int = 16383
+    static let nesting: Int = 255
+
+    // The bytes that are kept of a debug name.
+    static let name: Int = 1024
+
+    /// What of a module is past a limit of the specification, or none.
+    static fn passed(_ spirvModule: SpirvModule) -> String? {
+        // How deep the structs in each type are nested, by the type's id: a
+        // type comes after those it is made of.
+        var depths: [U32: Int] = [:]
+        for instruction in spirvModule.declarations {
+            match instruction.op {
+                case .TypeFunction => {
+                    if instruction.operands.count - 1 > SpirvLimits.parameters {
+                        return "A function of \(instruction.operands.count - 1) parameters, where \(SpirvLimits.parameters) is the most,"
+                    }
+                }
+                case .TypeStruct => {
+                    if instruction.operands.count > SpirvLimits.members {
+                        return "A struct or a block of \(instruction.operands.count) members, where \(SpirvLimits.members) is the most,"
+                    }
+
+                    var deepest = 0
+                    for member in instruction.operands {
+                        let depth = depths[member.value] ?? 0
+                        deepest = depth > deepest ? depth : deepest
+                    }
+
+                    if deepest + 1 > SpirvLimits.nesting {
+                        return "Structs nested more than \(SpirvLimits.nesting) deep"
+                    }
+
+                    depths[instruction.result!] = deepest + 1
+                }
+                case .TypeArray, .TypeRuntimeArray => depths[instruction.result!] = depths[instruction.operands[0].value] ?? 0
+                default                            => { }
+            }
+        }
+
+        for section in [spirvModule.entryPoints, spirvModule.declarations, spirvModule.functions] {
+            for instruction in section {
+                if instruction.wordCount > SpirvLimits.words {
+                    return "A value of \(instruction.operands.count) parts made at once, where the longest instruction has \(SpirvLimits.words) words,"
+                }
+            }
+        }
+
+        return none
+    }
+
+    /// A debug name of a length that fits an instruction.
+    static fn shortened(_ name: String) -> String {
+        if name.utf8Count <= SpirvLimits.name {
+            return name
+        }
+
+        let kept = TextBuilder()
+        var size = 0
+        for character in name {
+            let text = "\(character)"
+            size += text.utf8Count
+            if size > SpirvLimits.name {
+                break
+            }
+
+            kept.append(text)
+        }
+
+        return kept.build()
+    }
 }

@@ -639,3 +639,38 @@ fn aCopyOutOfABufferHasALimit() async {
     let nested = doubled(20).replacing("bf[0] = p", with: "p = b[1]\nbf[0] = p").replacing("    [ComputeShader", with: "    var b: Buffer<S20>\n\n    [ComputeShader")
     expectContains(generate(nested, "spirv").diagnostics, { $0.code == "RVN4001" })
 }
+
+/// #159: what a module cannot hold is refused, and gives no bytes.
+@test
+fn aModuleKeepsToTheLimitsOfSpirv() {
+    let literal = (0..<70000).map({ _ in "f" }).joined(separator: ", ")
+    let parameters = (0..<300).map({ "p\($0): float" }).joined(separator: ", ")
+    let arguments = (0..<300).map({ _ in "f" }).joined(separator: ", ")
+    let uniforms = (0..<17000).map({ "    var u\($0): float\n" }).joined()
+    let cases = [
+        (program("val a = [\(literal)]\nbf[0] = a[k]"), "70000 parts"),
+        (program("bf[0] = Many(\(arguments))", members: "    static func Many(\(parameters)): float => p0 + p299"), "300 parameters"),
+        (program("bf[0] = u3", members: uniforms), "members"),
+    ]
+    for (source, expected) in cases {
+        let made = generate(source, "spirv")
+        let errors = made.diagnostics.filter({ $0.isError })
+        assertEqual(errors.map({ $0.code }), ["RVN4001"])
+        expectContains(expected, errors[0].message)
+        expect(made.units.isEmpty)
+    }
+
+    let levels = (1...300).map({ "struct S\($0) {\n    var a: S\($0 - 1)\n}\n" }).joined()
+    let path = (1...300).map({ _ in ".a" }).joined()
+    let deep = generate(program("var p = S300()\nbf[0] = p\(path).x", types: "struct S0 {\n    var x: float\n}\n\(levels)"), "spirv")
+    assertEqual(ids(deep.diagnostics.filter({ $0.isError })), ["RVN4001"])
+}
+
+/// #159: a name is for a reader, so a long one is cut.
+@test
+fn aLongNameIsCut() async {
+    let name = "x".repeated(300000)
+    let unit = single(generateClean(program("val \(name) = f\nbf[0] = \(name)"), "spirv"))
+    await validate(unit)
+    expect(unit.binary!.count < 20000)
+}
