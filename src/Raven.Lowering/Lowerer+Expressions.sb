@@ -601,6 +601,31 @@ extension Lowerer {
         }
     }
 
+    // The type a call's receiver has here, or that of the body with none.
+    fn receiverType(_ receiver: BoundExpression?) -> NamedTypeSymbol? {
+        guard let value = receiver, !(value is BoundSelfExpression) else {
+            return currentSelfType
+        }
+
+        return (substitution?.substitute(value.type) ?? value.type) as? NamedTypeSymbol
+    }
+
+    // A generic type's own method called on what is of it: `self` is typed as
+    // the definition, and what is called is the member of the instantiation.
+    fn instantiated(_ callee: MethodSymbol, _ receiver: BoundExpression?) -> MethodSymbol? {
+        guard !(callee is SubstitutedMethodSymbol), let owner = receiverType(receiver), owner.isConstructed else {
+            return none
+        }
+
+        for member in owner.getMembers(callee.name) {
+            if let made = member as? SubstitutedMethodSymbol, made.originalDefinition === callee {
+                return made
+            }
+        }
+
+        return none
+    }
+
     // The function a call reaches: the instantiation's, the override the
     // receiver's type has, an inherited copy, or the member's own.
     fn resolveFunction(_ callee: MethodSymbol, _ definition: MethodSymbol, _ receiver: BoundExpression?) -> IrFunction? {
@@ -776,6 +801,10 @@ extension Lowerer {
             definition = implementation
             callee = implementation
             receiver = none
+        }
+
+        if let member = instantiated(callee, receiver) {
+            callee = member
         }
 
         guard let target = resolveFunction(callee, definition, receiver) else {
