@@ -335,3 +335,19 @@ fn aCombinedNameIsTheSamePairInEveryStage() async throws {
         }
     }
 }
+
+/// #529: what `[NoContraction]` asks for is said to be lost, once for a stage
+/// that reaches the function, where the version has no `precise`.
+@test
+fn aDroppedNoContractionIsSaid() throws {
+    try requireSpirvCross()
+    let source = "package A\n\nshader NC {\n    var m: mat4\n\n    [NoContraction]\n    func Pos(p: float3): float4 => m * float4(p * 2f + 1f, 1f)\n\n    [VertexShader]\n    func V(p: float3): float4 => Pos(p)\n\n    [FragmentShader]\n    func F(): float4 => float4(1)\n}\n"
+    let irModule = Lowerer.lower(.create("Test", [.parse(source, path: "Test.rvn")]), DiagnosticBag())
+    let early = DiagnosticBag()
+    _ = EsslBackend().generate(irModule, early)
+    assertEqual(early.toArray().map({ "\($0.code) \($0.message)" }), ["RVN4003 'Pos' is [NoContraction], which ESSL 3.00 has no word for: 'NC.vert' may fuse its arithmetic"])
+    let late = DiagnosticBag()
+    let units = EsslBackend(.Essl320).generate(irModule, late)
+    expect(late.toArray().isEmpty, "\(late.toArray())")
+    expect(units[0].code.contains("precise"), units[0].code)
+}
