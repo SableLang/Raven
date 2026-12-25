@@ -461,3 +461,34 @@ fn aRepeatThatAlwaysLeavesHasNoCondition() throws {
     let kept = metal("package A\n\nshader S {\n    var i: Buffer<int>\n    var o: RWBuffer<int>\n\n    [ComputeShader(1)]\n    func Main() {\n        var k = i[0]\n        repeat {\n            k = k + 1\n            if (k < 9) {\n                continue\n            }\n            break\n        } while (k < 15)\n        o[0] = k\n    }\n}\n")
     expect(kept.code("S.comp").contains("15"), kept.code("S.comp"))
 }
+
+/// #470: the words of C++ and MSL, as a local, a field, a uniform and a
+/// function, compiled by Metal.
+@test
+fn cppsWordsAreAvoided() throws {
+    try requireSpirvCross()
+    let words = ["and", "xor", "alignof", "asm", "auto", "catch", "char", "char16_t", "char32_t", "concept", "const_cast", "constexpr", "decltype", "delete", "dynamic_cast", "explicit", "friend", "goto", "long", "mutable", "new", "nullptr", "register", "reinterpret_cast", "short", "signed", "sizeof", "static_assert", "static_cast", "template", "thread_local", "throw", "try", "typedef", "typeid", "typename", "union", "unsigned", "virtual", "wchar_t", "device", "constant", "thread", "threadgroup", "kernel", "vertex", "fragment", "as_type", "bfloat", "half", "ray_data", "object_data", "metal", "fmod", "powr", "rint", "dfdx", "dfdy", "main"]
+    let taken = words.filter({ word in
+        let tree = RavenSyntaxTree.parse("package A\n\nshader S {\n    func F() {\n        val \(word) = 1\n    }\n}\n", path: "Word.rvn")
+        return tree.diagnostics.isEmpty
+    })
+
+    expect(taken.count > 50, "\(taken.count)")
+    // What each of the functions stands for is in the body beside them.
+    let uses = "\n        o[1] = pow(s.auto, 2f) + round(s.auto) + s.auto % 3f"
+    let sum = taken.joined(separator: " + ")
+    let fields = taken.map({ "    var \($0): float\n" }).joined(separator: "")
+    let sources = [
+        "package A\n\nstruct T {\n    var auto: float\n}\n\nshader S {\n    var s: T\n    var o: RWBuffer<float>\n\n    [ComputeShader(1)]\n    func Main() {\n\(taken.map({ "        var \($0) = s.auto\n" }).joined(separator: ""))        o[0] = \(sum)\(uses)\n    }\n}\n",
+        "package A\n\nstruct T {\n\(fields)}\n\nshader S {\n    var s: T\n    var o: RWBuffer<float>\n\n    [ComputeShader(1)]\n    func Main() {\n        o[0] = s.\(taken.joined(separator: " + s."))\(uses)\n    }\n}\n",
+        "package A\n\nshader S {\n\(fields)    var o: RWBuffer<float>\n\n    [ComputeShader(1)]\n    func Main() {\n        o[0] = \(sum)\n    }\n}\n",
+        "package A\n\nshader S {\n    var o: RWBuffer<float>\n\(taken.map({ "\n    static func \($0)(x: float): float => x * 2f\n" }).joined(separator: ""))\n    [ComputeShader(1)]\n    func Main() {\n        o[0] = \(taken.map({ "\($0)(1f)" }).joined(separator: " + "))\n    }\n}\n",
+    ]
+    let device = try MetalDevice.required()
+    for source in sources {
+        let made = metal(source)
+        assertEqual(made.messages, [])
+        let refusal = device.refusal(made.code("S.comp"))
+        expect(refusal == none, "\(refusal ?? "")\n\(made.code("S.comp"))")
+    }
+}
