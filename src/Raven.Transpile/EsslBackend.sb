@@ -126,15 +126,16 @@ public final class EsslBackend: TargetBackend {
                 continue
             }
 
+            let slots = BindingSlot.of(unit.shader.map({ BindingPlan.of($0) }) ?? [])
             do {
-                let transpiled = try SpirvCrossTranspiler.transpile(binary, dialect, unit.stage, EsslBackend.interpolations(unit.shader, unit.stage), beside: beside)
+                let transpiled = try SpirvCrossTranspiler.transpile(binary, dialect, unit.stage, EsslBackend.interpolations(unit.shader, unit.stage), beside: beside, slots: slots)
                 // The one extension that SPIRV-Cross turns on for a shader of
                 // Raven's.
                 if transpiled.source.contains("GL_NV_shader_noperspective_interpolation") {
                     diagnostics.add(BackendDiagnostics.dropped, unit.location, ["'\(unit.name)' has a 'noperspective' value, for which GLSL ES needs GL_NV_shader_noperspective_interpolation: a device without it refuses the shader"])
                 }
 
-                generated.append(GeneratedSource(unit.name, unit.stage, EsslBackend.annotate(transpiled, unit), shader: unit.shader, entryPoint: unit.entryPoint))
+                generated.append(GeneratedSource(unit.name, unit.stage, EsslBackend.annotate(transpiled, unit), shader: unit.shader, entryPoint: unit.entryPoint, names: names(transpiled, unit, slots)))
             } catch {
                 if error.isMissing {
                     // The same for each unit, so said once.
@@ -326,6 +327,61 @@ public final class EsslBackend: TargetBackend {
         }
 
         return none
+    }
+
+    // What a host finds each thing of the unit by.
+    fn names(_ transpiled: TranspiledShader, _ unit: GeneratedSource, _ slots: BindingSlot[]) -> ProgramNameInfo[] {
+        guard let shader = unit.shader, let entryPoint = unit.entryPoint else {
+            return []
+        }
+
+        let stage = ShaderStages.of(unit.stage)
+        var names = transpiled.combinedSamplers.map({ ProgramNameInfo($0.name, .Texture, $0.image, sampler: $0.sampler, slot: none, stage) })
+        for planned in BindingPlan.of(shader, for: entryPoint) {
+            let set = Int(planned.resourceSet as U8)
+            var slot: Int? = none
+            // 3.00 has no `binding` in the text.
+            if dialect.version >= 310 {
+                slot = slots.first(where: { $0.set == set && $0.binding == planned.binding })?.slot
+            }
+
+            if planned.isRecord {
+                names.append(ProgramNameInfo(EsslBackend.written(planned.name + "Block"), .StorageBuffer, planned.name, slot: slot, stage))
+            } else if planned.kind == .StorageBuffer {
+                names.append(ProgramNameInfo(EsslBackend.written(planned.name + "Block"), .StorageBuffer, planned.name, slot: slot, stage))
+            } else if planned.kind == .StorageImage {
+                let name = transpiled.descriptors.first(where: { $0.set == set && $0.binding == planned.binding })?.name ?? planned.name
+                names.append(ProgramNameInfo(name, .StorageImage, planned.name, slot: slot, stage))
+            } else if planned.resource == none {
+                names.append(ProgramNameInfo(EsslBackend.written(planned.name), .UniformBlock, planned.name, slot: slot, stage))
+            }
+        }
+
+        if !BindingPlan.pushConstants(shader, usedBy: BindingPlan.used(shader, by: entryPoint)).isEmpty {
+            let block = BindingPlan.pushConstantBlockName(shader)
+            names.append(ProgramNameInfo(EsslBackend.written(lowerFirst(block)), .PushConstants, block, slot: none, stage))
+        }
+
+        let base = "SPIRV_Cross_BaseInstance"
+        if transpiled.source.contains("uniform int \(base);") {
+            names.append(ProgramNameInfo(base, .BaseInstance, "", slot: none, stage))
+        }
+
+        return names
+    }
+
+    // A block's name as SPIRV-Cross writes it: ASCII letters, digits and
+    // single underscores. No keyword ends as a block's name does.
+    static fn written(_ name: String) -> String {
+        var written = ""
+        for c in name {
+            let kept = c.isAscii && (c.isLetter || (c.isDigit && !written.isEmpty))
+            if kept || !written.hasSuffix("_") {
+                written += kept ? "\(c)" : "_"
+            }
+        }
+
+        return written
     }
 
     // The combined samplers written into the file as a comment after the

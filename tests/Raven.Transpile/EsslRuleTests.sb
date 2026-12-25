@@ -12,13 +12,16 @@ import EsslOracle
 import Raven.CodeGen.Spirv
 import Raven.CodeGen.Glsl
 import MetalOracle
+import Raven.Artefacts
 import Raven.Binding
 import Raven.CodeGen
 import Raven.CodeGen.Targets
 import Raven.Diagnostics
 import Raven.Lowering
 import Raven.Parsing
+import Raven.Reflection
 import Raven.Transpile
+import Sable.Serialize.Json
 import Sable.Syntax
 import Sable.Testing
 import Sable.Text
@@ -408,5 +411,47 @@ fn anImageThatEsslCannotTakeIsRefused() async throws {
             let verdict = await validate(made.code, .Compute)
             expect(verdict.accepted, "\(verdict.log)\n\(made.code)")
         }
+    }
+}
+
+/// #472: the reflection has the name of everything a host binds, and each is in
+/// the program's text.
+@test
+fn theReflectionHasTheNamesOfTheProgram() async throws {
+    try requireSpirvCross()
+    let source = "package A\n\nshader Tüte__X {\n    [PerFrame] var time: float\n    [PerMaterial] var tint: float4\n    [PushConstant] var off: float2\n    var größe: Texture2D\n    var a__b: Texture2D\n    var sample: Texture2D\n    var both: Texture2D\n    var s: Sampler\n    var p: Sampler\n\n    [VertexShader]\n    func V(at: float3, [Semantic(\"SV_InstanceID\")] i: int): float4 => float4(at.xy + off, float(i), time)\n\n    [FragmentShader]\n    func F(uv: float2): float4 => tint * time * größe.Sample(s, uv) + a__b.Sample(s, uv) + sample.Load(int3(0, 0, 0)) + both.Sample(s, uv) + both.Sample(p, uv)\n}\n"
+    let irModule = Lowerer.lower(.create("Test", [.parse(source, path: "Test.rvn")]), DiagnosticBag())
+    let units = EsslBackend().generate(irModule, DiagnosticBag())
+    var reflection = ReflectionBuilder.describe(irModule.shaders[0])
+    for unit in units {
+        reflection.add(names: unit.names)
+        for name in unit.names {
+            let declared = match name.kind {
+                case .UniformBlock => "uniform \(name.name)\n"
+                default            => " \(name.name);"
+            }
+
+            expect(unit.code.contains(declared), "\(name)\n\(unit.code)")
+        }
+    }
+
+    assertEqual(reflection.names.map({ "\($0.kind) \($0.name) = \($0.source) \($0.sampler) (\($0.stages.name))" }).sorted(), ["BaseInstance SPIRV_Cross_BaseInstance =   (Vertex)", "PushConstants t_te_XPushConstants = Tüte__XPushConstants  (Vertex)", "Texture _sample = sample  (Fragment)", "Texture a_b = a__b s (Fragment)", "Texture both_p = both p (Fragment)", "Texture both_s = both s (Fragment)", "Texture gr_e = größe s (Fragment)", "UniformBlock T_te_XPerFrameUniforms = Tüte__XPerFrameUniforms  (Vertex, Fragment)", "UniformBlock T_te_XPerMaterialUniforms = Tüte__XPerMaterialUniforms  (Fragment)"])
+    let text = ReflectionJson.text(reflection)
+    expect(try ReflectionJson.read(parse(text)) == reflection, text)
+}
+
+/// #472: ES has no sets, so bindings of two sets have two binding points.
+@test
+fn aBindingPointIsNotSharedBySets() async throws {
+    try requireSpirvCross()
+    let made = compute("package A\n\nshader T {\n    [PerFrame] var time: float\n    [PerMaterial] var tint: float4\n    [PerFrame] var a: RWBuffer<float>\n    [PerDraw] var b: RWBuffer<float>\n    [PerFrame] [Format(\"r32f\")] var x: RWTexture2D<float4>\n    [PerDraw] [Format(\"r32f\")] var sample: RWTexture2D<float4>\n\n    [ComputeShader(1)]\n    func C() {\n        a[0] = time + x.Load(int2(0, 0)).x\n        b[0] = tint.x + sample.Load(int2(0, 0)).x\n    }\n}\n", EsslBackend(.Essl310))
+    assertEqual(made.errors.count, 0)
+    for declared in ["layout(binding = 0, std140) uniform TPerFrameUniforms", "layout(binding = 1, std140) uniform TPerMaterialUniforms", "layout(binding = 0, std430) buffer aBlock", "layout(binding = 1, std430) buffer bBlock", "layout(binding = 0, r32f)", "layout(binding = 1, r32f)"] {
+        expect(made.code.contains(declared), "\(declared)\n\(made.code)")
+    }
+
+    if validator() != none {
+        let verdict = await validate(made.code, .Compute)
+        expect(verdict.accepted, "\(verdict.log)\n\(made.code)")
     }
 }

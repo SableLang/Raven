@@ -61,7 +61,22 @@ public enum ReflectionJson {
         reflection.usedPermutationKeys = try JsonFields.list(value, "UsedPermutationKeys", { try JsonFields.string($0) })
         reflection.stages = try JsonFields.list(value, "Stages", { try JsonFields.stage($0) })
         reflection.workgroupSize = try ReflectionJson.readWorkgroupSize(value)
+        reflection.names = try JsonFields.list(value, "Names", { try ReflectionJson.readName($0) })
         return reflection
+    }
+
+    static fn readName(_ value: JsonValue) throws(ArtefactError) -> ProgramNameInfo {
+        let kindName = try JsonFields.string(value, "Kind") ?? "Texture"
+        guard let kind = ProgramNameKind.named(kindName) else {
+            throw JsonFields.unknown(kindName, "ProgramNameKind")
+        }
+
+        var slot: Int? = none
+        if let given = field(value, "Slot"), !isNull(given) {
+            slot = try JsonFields.int(value, "Slot")
+        }
+
+        return ProgramNameInfo(try JsonFields.string(value, "Name") ?? "", kind, try JsonFields.string(value, "Source") ?? "", sampler: try JsonFields.string(value, "Sampler") ?? "", slot: slot, try JsonFields.stages(value, "Stages"))
     }
 
     static fn readWorkgroupSize(_ owner: JsonValue) throws(ArtefactError) -> WorkgroupSize? {
@@ -341,6 +356,36 @@ struct ReflectionWriter {
             json.endObject()
         } else {
             optionalString("WorkgroupSize", none)
+        }
+
+        // Only a GL program has any, so no other reflection says it.
+        if !reflection.names.isEmpty {
+            json.key("Names")
+            json.beginArray()
+            for name in reflection.names {
+                json.beginObject()
+                json.key("Name")
+                json.string(name.name)
+                json.key("Kind")
+                json.string("\(name.kind)")
+                json.key("Source")
+                json.string(name.source)
+                json.key("Sampler")
+                json.string(name.sampler)
+                if let slot = name.slot {
+                    json.key("Slot")
+                    json.int(slot)
+                } else if writingNulls {
+                    json.key("Slot")
+                    json.null()
+                }
+
+                json.key("Stages")
+                json.string(name.stages.name)
+                json.endObject()
+            }
+
+            json.endArray()
         }
 
         json.endObject()

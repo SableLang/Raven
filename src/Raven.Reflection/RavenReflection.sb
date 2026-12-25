@@ -598,6 +598,76 @@ public struct ParameterInfo {
     }
 }
 
+/// What a name of a GL program stands for.
+///
+/// ```sable
+/// assert(ProgramNameKind.named("Texture") == .Texture && ProgramNameKind.named("Sampler") == none)
+/// ```
+@derive(Equatable, Hashable, Debug)
+public enum ProgramNameKind {
+    /// A texture and the sampler it is read through, one uniform in GL.
+    Texture
+
+    /// A uniform block.
+    UniformBlock
+
+    /// The push constants: a uniform of a struct, set field by field.
+    PushConstants
+
+    /// A storage buffer.
+    StorageBuffer
+
+    /// A storage image.
+    StorageImage
+
+    /// An `int` uniform that the host sets to the first instance of a draw,
+    /// for a shader that reads `SV_InstanceID`.
+    BaseInstance
+
+    /// The case of that name, or none.
+    public static fn named(_ name: String) -> ProgramNameKind? {
+        let all: ProgramNameKind[] = [.Texture, .UniformBlock, .PushConstants, .StorageBuffer, .StorageImage, .BaseInstance]
+        return all.first(where: { "\($0)" == name })
+    }
+}
+
+/// A uniform or a block of a GL program as a host finds it: by its name after
+/// the link, or by its binding point where the version has them.
+///
+/// ```sable
+/// let name = ProgramNameInfo("albedo_linear", .Texture, "albedo", sampler: "linear", slot: none, .Fragment)
+/// assert(name.source == "albedo" && name.slot == none)
+/// ```
+@derive(Equatable, Hashable, Debug)
+public struct ProgramNameInfo {
+    /// The name in the program's text.
+    public let name: String
+    public let kind: ProgramNameKind
+
+    /// The name of the binding, or of the push constants, in this reflection;
+    /// "" for the base instance.
+    public let source: String
+
+    /// The sampler a texture is read through; "" for a fetch, which has none,
+    /// and for what is no texture.
+    public let sampler: String
+
+    /// The binding point the text gives it; none where the host gives it one.
+    public let slot: Int?
+
+    /// The stages that have it.
+    public let stages: ShaderStages
+
+    public init(_ name: String, _ kind: ProgramNameKind, _ source: String, sampler: String = "", slot: Int?, _ stages: ShaderStages) {
+        self.name = name
+        self.kind = kind
+        self.source = source
+        self.sampler = sampler
+        self.slot = slot
+        self.stages = stages
+    }
+}
+
 /// Everything the engine needs to bind and drive one compiled shader,
 /// without asking a driver anything at run time.
 ///
@@ -654,5 +724,22 @@ public struct RavenReflection {
     /// beside the code.
     public var workgroupSize: WorkgroupSize? = none
 
+    /// The names of the program an `essl` target wrote. Empty for the others,
+    /// which bind by number: the rest of the reflection is the same for all.
+    public var names: ProgramNameInfo[] = []
+
     public init() { }
+
+    /// Adds the names of one stage's unit: one that another stage has is the
+    /// program's, and one entry.
+    public mutating fn add(names: ProgramNameInfo[]) {
+        for name in names {
+            if let at = self.names.firstIndex(where: { $0.name == name.name && $0.kind == name.kind }) {
+                let known = self.names[at]
+                self.names[at] = ProgramNameInfo(known.name, known.kind, known.source, sampler: known.sampler, slot: known.slot, known.stages | name.stages)
+            } else {
+                self.names.append(name)
+            }
+        }
+    }
 }

@@ -96,6 +96,20 @@ effect is `<Shader>.rvnfx` for every one. Give each target an output directory o
 
 `--target essl` writes GLSL ES 3.00, `essl310` 3.10 and `essl320` 3.20.
 
+A host finds what it binds by name, after the link. The reflection of such a compilation (`--emit-reflection`,
+and the one in a `.rvnfx`) has them under `Names`, each with what it is of:
+
+- **A texture and its sampler** are one uniform, called as the texture. A texture read through two samplers is
+  two uniforms, `albedo_linear` and `albedo_point`, in every stage of the shader. `Sampler` is empty for a
+  texture that is only fetched from.
+- **Uniform blocks and storage buffers** are found by the block's name: `LitPerFrameUniforms`, `particlesBlock`.
+  From 3.10 on they have a binding point in the text, `Slot`: ES has no sets, so the blocks of a shader are
+  counted from 0 through all its sets, and so are its storage buffers, and its storage images.
+- **Push constants** are a uniform of a struct, `litPushConstants`, to be set field by field.
+- **`SV_InstanceID`** begins at the draw's first instance. The host sets `uniform int SPIRV_Cross_BaseInstance` to
+  it.
+- **A name can change** on the way: `größe` is `gr_e`, `a__b` is `a_b`, `sample` is `_sample`.
+
 - **`noperspective`** is in no version. The output requires `GL_NV_shader_noperspective_interpolation`, which
   not every device has; the compiler says so (`RVN4003`).
 - **Refused** with RVN4001: `double`, 64-bit integers, ray queries, bindless textures and arrays of samplers,

@@ -133,9 +133,17 @@ public enum SpirvCrossTranspiler {
     /// interpolated, by location: SPIR-V says it where a varying is read
     /// alone, and GLSL ES wants both ends to. `beside` are the pairs of all
     /// the program's stages (`pairs`): a uniform is the program's, so its
-    /// name has to mean one pair in each.
-    public static fn transpile(_ spirv: U8[:], _ dialect: GlslDialect, _ stage: ShaderStage, _ interpolations: [U32: InterpolationMode] = [:], beside: CombinedSampler[:] = []) throws(SpirvCrossError) -> TranspiledShader {
-        let words = try wordsOf(spirv)
+    /// name has to mean one pair in each. `slots` gives a binding, by its set
+    /// and number, the binding point it has in GL, which has no sets.
+    public static fn transpile(_ spirv: U8[:], _ dialect: GlslDialect, _ stage: ShaderStage, _ interpolations: [U32: InterpolationMode] = [:], beside: CombinedSampler[:] = [], slots: BindingSlot[:] = []) throws(SpirvCrossError) -> TranspiledShader {
+        var words = try wordsOf(spirv)
+        let bound = descriptors(words)
+        for variable in bound {
+            if let slot = slots.first(where: { $0.set == variable.set && $0.binding == variable.binding }) {
+                words[variable.word] = U32(slot.slot)
+            }
+        }
+
         let api = try SpirvCross.load()
         let context = try createContext(api)
         defer {
@@ -161,7 +169,7 @@ public enum SpirvCrossTranspiler {
             return (id: pair.id, sampler: CombinedSampler(name: nameOf(api, compiler, pair.id, "texture"), image: pair.sampler.image, sampler: pair.sampler.sampler))
         })
 
-        return TranspiledShader(source: text(compiled.value), combinedSamplers: combined.map({ $0.sampler }))
+        return TranspiledShader(source: text(compiled.value), combinedSamplers: combined.map({ $0.sampler }), descriptors: bound.map({ DescriptorName(set: $0.set, binding: $0.binding, name: nameOf(api, compiler, $0.id, "binding")) }))
     }
 
     /// The texture/sampler pairs that a module reads, each with the name it
@@ -212,6 +220,36 @@ public enum SpirvCrossTranspiler {
         }
 
         return words
+    }
+
+    // The variables with a set and a binding, and which word is the binding:
+    // the operand of the OpDecorate that says it.
+    static fn descriptors(_ words: U32[]) -> (id: U32, set: Int, binding: Int, word: Int)[] {
+        let decorate: U32 = 71
+        let binding: U32 = 33
+        let set: U32 = 34
+        var sets: [U32: Int] = [:]
+        var bindings: (U32, Int, Int)[] = []
+        var at = 5
+        while at < words.count {
+            let length = Int(words[at] >> 16)
+            // Not an instruction: SPIRV-Cross refuses the module.
+            if length == 0 || at + length > words.count {
+                break
+            }
+
+            if (words[at] & 0xFFFF) == decorate && length == 4 {
+                if words[at + 2] == set {
+                    sets[words[at + 1]] = Int(words[at + 3])
+                } else if words[at + 2] == binding {
+                    bindings.append((words[at + 1], Int(words[at + 3]), at + 3))
+                }
+            }
+
+            at += length
+        }
+
+        return bindings.map({ (id: $0.0, set: sets[$0.0] ?? 0, binding: $0.1, word: $0.2) })
     }
 
     // A context, which owns everything made in it; the caller destroys it.
