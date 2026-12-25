@@ -1186,3 +1186,18 @@ fn aBooleanIsFoundAtAnyDepth() {
     let long = (1...40).map({ "struct T\($0) {\n    var a: T\($0 - 1)\n}\n" }).joined(separator: "\n")
     assertEqual(ids(diagnose("package A\n\nstruct T0 {\n    var a: bool2\n}\n\n\(long)\nshader S {\n    var o: Buffer<T40>\n}\n")), ["RVN2137"])
 }
+
+/// #342: a struct that holds itself is found at its field, however deep in
+/// generics.
+@test
+fn aStructInItsOwnGenericIsReportedAtTheField() {
+    let types = "struct Box<T> {\n    var v: T\n}\n\nstruct Pair<T, U> {\n    var a: T\n    var b: U\n}\n\n"
+    for held in ["Box<Box<Node>>", "Pair<int, Box<Node>>", "Box<Pair<Box<Box<Node>>, int>>"] {
+        let found = diagnose("package A\n\n\(types)struct Node {\n    var i: int\n    var b: \(held)\n}\n")
+        assertEqual(ids(found), ["RVN2008"], held)
+        expect("\(found[0])".contains("(14,"), "\(found[0])")
+    }
+
+    // One that grows has no end of its own to find.
+    expect(!diagnose("package A\n\nstruct Grow<T> {\n    var v: T\n    var n: Grow<Grow<T>>\n}\n\nstruct Node {\n    var g: Grow<int>\n}\n").isEmpty)
+}
