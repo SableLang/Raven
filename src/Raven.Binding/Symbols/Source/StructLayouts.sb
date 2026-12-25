@@ -1,0 +1,138 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.Binding
+
+import Sable.Collections
+
+// What the checks of a compilation's structs have found, kept so that a chain
+// of them is walked once and not once for each of its links.
+package final class StructLayouts {
+    var storageByType: [NamedTypeSymbol: FieldSymbol[]] = [:]
+
+    // Whether the fields of a struct's declaration lead to no cycle, theirs
+    // included.
+    var free: [NamedTypeSymbol: Bool] = [:]
+
+    // How many structs were walked, for the tests.
+    package var visited: Int = 0
+
+    // The storage of a type: its bases' fields, the furthest first, then its
+    // own; not constants, slots or streams.
+    fn storage(_ type: NamedTypeSymbol) -> FieldSymbol[] {
+        if let known = storageByType[type] {
+            return known
+        }
+
+        var chain = [type]
+        var fields: FieldSymbol[] = []
+        // A base list that loops is RVN2007's; bounded here so this terminates.
+        var seen = Set([type])
+        var current = type.baseType
+        while let base = current, !base.isErrorType && base.typeKind != .Protocol && seen.insert(base) {
+            if let known = storageByType[base] {
+                fields = known
+                break
+            }
+
+            chain.append(base)
+            current = base.baseType
+        }
+
+        chain.reverse()
+        for owner in chain {
+            for member in owner.getMembers() {
+                if let field = member as? FieldSymbol, !field.isConst && !field.isCompose && !field.isStream {
+                    fields.append(field)
+                }
+            }
+
+            visited += 1
+            storageByType[owner] = fields
+        }
+
+        return fields
+    }
+
+    // Whether no struct in a type leads back to itself.
+    fn isFree(_ type: TypeSymbol) -> Bool {
+        var found: NamedTypeSymbol[] = []
+        StructLayouts.structs(type, &found)
+        return found.allSatisfy({ self.isDeclarationFree($0) })
+    }
+
+    // The declarations of the structs that a value of a type may hold: with
+    // those of its type arguments, as a field may be of a type parameter.
+    static fn structs(_ type: TypeSymbol, _ found: inout NamedTypeSymbol[]) {
+        if let array = type as? ArrayTypeSymbol {
+            structs(array.elementType, &found)
+        } else if let tuple = type as? TupleTypeSymbol {
+            for element in tuple.elementTypes {
+                structs(element, &found)
+            }
+        } else if let named = type as? NamedTypeSymbol, named.typeKind == .Struct && !named.isErrorType {
+            found.append(named.originalDefinition)
+            if let made = named as? ConstructedNamedTypeSymbol {
+                for argument in made.typeArguments {
+                    structs(argument, &found)
+                }
+            }
+        }
+    }
+
+    // Depth first, with a stack of its own: a chain may be of any length.
+    fn isDeclarationFree(_ root: NamedTypeSymbol) -> Bool {
+        if let known = free[root] {
+            return known
+        }
+
+        var open = Set([root])
+        var path = [Visit(root, held(by: root))]
+        while let visit = path.last {
+            if visit.next < visit.held.count {
+                let inner = visit.held[visit.next]
+                visit.next += 1
+                if let known = free[inner] {
+                    visit.isFree = visit.isFree && known
+                } else if !open.insert(inner) {
+                    visit.isFree = false
+                } else {
+                    path.append(Visit(inner, held(by: inner)))
+                }
+
+                continue
+            }
+
+            path.removeLast()
+            free[visit.type] = visit.isFree
+            if let outer = path.last {
+                outer.isFree = outer.isFree && visit.isFree
+            }
+        }
+
+        return free[root]!
+    }
+
+    fn held(by type: NamedTypeSymbol) -> NamedTypeSymbol[] {
+        visited += 1
+        var found: NamedTypeSymbol[] = []
+        for field in storage(type) where !field.type.isErrorType {
+            StructLayouts.structs(field.type, &found)
+        }
+
+        return found
+    }
+}
+
+// A struct on the way of the walk, and how far through what it holds it is.
+final class Visit {
+    let type: NamedTypeSymbol
+    let held: NamedTypeSymbol[]
+    var next: Int = 0
+    var isFree: Bool = true
+
+    init(_ type: NamedTypeSymbol, _ held: NamedTypeSymbol[]) {
+        self.type = type
+        self.held = held
+    }
+}

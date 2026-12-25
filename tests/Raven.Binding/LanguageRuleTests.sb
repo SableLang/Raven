@@ -1147,3 +1147,22 @@ fn aSlotsShaderIsFoundInATable() {
         assertEqual(compilation.typesNamed, 52)
     }
 }
+
+/// #339: each struct of a chain is walked once, and what leads to itself is
+/// found through arrays, tuples, bases and type arguments.
+@test
+fn aChainOfStructsIsWalkedOnce() {
+    for link in ["    var a: T", " : T"] {
+        let chain = (1..<300).map({ i in link.hasPrefix(" :") ? "struct T\(i) : T\(i - 1) {\n}\n" : "struct T\(i) {\n    var a: T\(i - 1)\n}\n" }).joined(separator: "\n")
+        let compilation = Compilation.create("Test", [RavenSyntaxTree.parse("package A\n\nstruct T0 {\n    var x: float\n}\n\n\(chain)", path: "Test.rvn")])
+        assertEqual(ids(compilation.getDiagnostics()), [])
+        assertEqual(compilation.layouts.visited, 600, link)
+    }
+
+    let box = "package A\n\nstruct Box<T> {\n    var v: T\n}\n\nstruct Tag<T> {\n    var v: int\n}\n\n"
+    for field in ["var a: Box<S>", "var a: S[2]", "var a: Box<Box<S>>", "var a: Box<Tag<int>>\n    var b: Box<S>"] {
+        assertEqual(ids(diagnose("\(box)struct S {\n    \(field)\n}\n")), ["RVN2008"], field)
+    }
+
+    assertNoDiagnostics("\(box)struct S {\n    var a: Box<Tag<int>>\n    var b: Tag<S>\n}\n")
+}

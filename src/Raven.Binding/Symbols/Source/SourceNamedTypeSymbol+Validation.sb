@@ -525,13 +525,13 @@ extension SourceNamedTypeSymbol {
                 continue
             }
 
-            if SourceNamedTypeSymbol.containsBoolean(field.type, 0) {
+            if containsBoolean(field.type, 0) {
                 add(SemanticDiagnostics.bindingCannotBeBoolean, locationOf(field), [field.name, field.type.toDisplayString()])
             }
         }
     }
 
-    static fn containsBoolean(_ type: TypeSymbol, _ depth: Int) -> Bool {
+    fn containsBoolean(_ type: TypeSymbol, _ depth: Int) -> Bool {
         if depth > 16 {
             return false
         }
@@ -560,7 +560,7 @@ extension SourceNamedTypeSymbol {
             }
 
             // With those of its bases.
-            for field in SourceNamedTypeSymbol.layoutStorage(structure) {
+            for field in layoutStorage(structure) {
                 if !field.isStatic && !field.type.isErrorType && containsBoolean(field.type, depth + 1) {
                     return true
                 }
@@ -580,8 +580,6 @@ extension SourceNamedTypeSymbol {
         }
     }
 
-    // A struct's own fields: an initializer nothing would run, and a name one
-    // of its bases has, which is a field of the same struct on the targets.
     // What a protocol that the type names asks for, and those that protocol
     // inherits, and the type has not.
     fn reportMissingMembers() {
@@ -740,6 +738,8 @@ extension SourceNamedTypeSymbol {
         }
     }
 
+    // A struct's own fields: an initializer nothing would run, and a name one
+    // of its bases has, which is a field of the same struct on the targets.
     fn reportStructFieldIssues() {
         if typeKind == .Shader {
             reportInheritedNames()
@@ -750,7 +750,7 @@ extension SourceNamedTypeSymbol {
         }
 
         var inherited = Set<String>()
-        for field in SourceNamedTypeSymbol.layoutStorage(self) {
+        for field in layoutStorage(self) {
             if field.containingSymbol !== self {
                 inherited.insert(field.name)
             }
@@ -780,7 +780,11 @@ extension SourceNamedTypeSymbol {
             return
         }
 
-        for field in SourceNamedTypeSymbol.layoutStorage(self) {
+        if outerBinder.compilation.layouts.isFree(self) {
+            return
+        }
+
+        for field in layoutStorage(self) {
             if field.type.isErrorType {
                 continue
             }
@@ -834,11 +838,11 @@ extension SourceNamedTypeSymbol {
             return true
         }
 
-        if !visited.insert(definition) {
+        if outerBinder.compilation.layouts.isFree(named) || visited.count > 256 || !visited.insert(named) {
             return false
         }
 
-        for field in SourceNamedTypeSymbol.layoutStorage(named) {
+        for field in layoutStorage(named) {
             if field.type.isErrorType {
                 continue
             }
@@ -856,38 +860,8 @@ extension SourceNamedTypeSymbol {
 
     // The storage of a type: its bases' fields, the furthest first, then its
     // own; not constants, slots or streams.
-    static fn layoutStorage(_ type: NamedTypeSymbol) -> FieldSymbol[] {
-        var chain: NamedTypeSymbol[] = []
-        var seen = Set<NamedTypeSymbol>()
-        // A base list that loops is RVN2007's; bounded here so this terminates.
-        var current = type.baseType
-        while let base = current {
-            if !seen.insert(base) {
-                break
-            }
-
-            if base.isErrorType || base.typeKind == .Protocol {
-                break
-            }
-
-            chain.append(base)
-            current = base.baseType
-        }
-
-        chain.reverse()
-        chain.append(type)
-        var fields: FieldSymbol[] = []
-        for owner in chain {
-            for member in owner.getMembers() {
-                if let field = member as? FieldSymbol {
-                    if !field.isConst && !field.isCompose && !field.isStream {
-                        fields.append(field)
-                    }
-                }
-            }
-        }
-
-        return fields
+    fn layoutStorage(_ type: NamedTypeSymbol) -> FieldSymbol[] {
+        return outerBinder.compilation.layouts.storage(type)
     }
 
     fn reportImageFormatIssues(_ field: SourceFieldSymbol, _ location: SourceLocation) {
