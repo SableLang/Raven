@@ -353,6 +353,9 @@ struct ResolvedStreams {
 // any function the stage calls may use it.
 final class StreamUses {
     let streams: Set<IrVariable>
+
+    // What each function called so far does to them.
+    var effects: [IrFunction: StreamEffect] = [:]
     var readFirst: Set<IrVariable> = Set()
     var written: Set<IrVariable> = Set()
     var active: Set<IrFunction> = Set()
@@ -486,20 +489,64 @@ final class StreamUses {
     }
 
     fn walkCall(_ callee: IrFunction) {
-        if !active.insert(callee) {
+        guard let effect = effect(of: callee) else {
             return
         }
 
-        let outer = returned
-        let reachedBefore = isReached
+        for stream in effect.readFirst {
+            read(stream)
+        }
+
+        for stream in effect.written {
+            written.insert(stream)
+        }
+
+        if isReached {
+            for stream in effect.assigned {
+                assigned.insert(stream)
+            }
+
+            isReached = effect.returns
+        }
+    }
+
+    // A function walked by itself, as if nothing were assigned before it: what
+    // is assigned at a call only takes away from what it reads first, and is
+    // assigned after it too. None for one that is being walked.
+    fn effect(of callee: IrFunction) -> StreamEffect? {
+        if let known = effects[callee] {
+            return known
+        }
+
+        if !active.insert(callee) {
+            return none
+        }
+
+        let caller = (readFirst, written, assigned, isReached, returned)
+        readFirst = Set()
+        written = Set()
+        assigned = Set()
+        isReached = true
         returned = none
         walk(callee.body)
         if let atReturn = returned {
             join(atReturn, true)
         }
 
-        returned = outer
-        isReached = isReached && reachedBefore
+        let made = StreamEffect(readFirst: readFirst, written: written, assigned: assigned, returns: isReached)
+        (readFirst, written, assigned, isReached, returned) = caller
         active.remove(callee)
+        effects[callee] = made
+        return made
     }
+}
+
+// What a function does to the streams: those some path reads before it has
+// written them, those written at all, those written whole on every path out,
+// and whether there is one.
+struct StreamEffect {
+    let readFirst: Set<IrVariable>
+    let written: Set<IrVariable>
+    let assigned: Set<IrVariable>
+    let returns: Bool
 }

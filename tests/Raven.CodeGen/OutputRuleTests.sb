@@ -796,3 +796,31 @@ fn aBlockOfTooManyMembersIsRefused() {
         expectContains("'s'", found[0].message)
     }
 }
+
+/// #152: a chain of functions that each call the one before twice. Followed at
+/// every call it would be 2^40 walks, so that this ends is the test.
+@test
+fn aFunctionIsWalkedOnceHoweverOftenItIsCalled() {
+    let chain = (1...40).map({ "    func F\($0)(x: float): float => F\($0 - 1)(x) + F\($0 - 1)(x)\n" }).joined()
+    let source = "package A\n\nshader S {\n    stream var shade: float\n\n    func F0(x: float): float => x + shade\n\n\(chain)\n    [VertexShader]\n    func V(p: float3): float4 {\n        shade = p.x\n        return float4(p, F40(1f))\n    }\n\n    [FragmentShader]\n    func P(): float4 => float4(F40(2f))\n}\n"
+    for target in ["glsl", "spirv"] {
+        assertEqual(generateClean(source, target).count, 2)
+    }
+}
+
+/// #152: what a call reads and writes of the streams, on each path through it.
+@test
+fn aCallsStreamsAreThoseOfItsPaths() {
+    let head = "package A\n\nshader S {\n    var k: int\n    stream var a: float\n    stream var b: float\n\n    func Some() {\n        if (k > 0) {\n            a = 1f\n            return\n        }\n\n        a = 2f\n        b = 3f\n    }\n\n    [VertexShader]\n    func V(p: float3): float4 {\n        a = p.x\n        b = p.y\n        return float4(p, 1f)\n    }\n\n    [FragmentShader]\n    func P(): float4 {\n"
+    let inputs = { (body: String) -> String in
+        let units = generateWithLowering("\(head)\(body)\n    }\n}\n").units
+        return lines(units.first(where: { $0.stage == .Fragment })!.code).filter({ $0.contains(") in ") }).joined()
+    }
+
+    // `a` is written on each path, and `b` on one.
+    let after = inputs("        Some()\n        return float4(a, b, 0f, 0f)")
+    expectDoesNotContain("in_a", after)
+    expectContains("in_b", after)
+    // What is written before the call is not an input.
+    expectDoesNotContain("in_b", inputs("        b = 0f\n        Some()\n        return float4(a, b, 0f, 0f)"))
+}
