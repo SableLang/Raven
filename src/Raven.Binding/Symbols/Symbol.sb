@@ -242,30 +242,57 @@ public open class TypeSymbol: Symbol {
     }
 
     /// It, then its base types and protocols, nearest first. Member lookup
-    /// walks these and stops at the first type with a match.
+    /// walks these and stops at the first type with a match. It ends for any
+    /// types: an instantiation of a generic that is reached from within another
+    /// of it is left out.
     public fn typeAndBases() -> TypeSymbol[] {
         var seen = Set<TypeSymbol>()
-        var queue: TypeSymbol[] = [self]
+        var queue: (TypeSymbol, Int)[] = [(self, -1)]
         var result: TypeSymbol[] = []
         var next = 0
         while next < queue.count {
-            let current = queue[next]
+            let (current, _) = queue[next]
             next += 1
             if !seen.insert(current) {
                 continue
             }
 
             result.append(current)
+            var above: TypeSymbol[] = []
             if let base = current.baseType {
-                queue.append(base)
+                above.append(base)
             }
 
             for proto in current.interfaces {
-                queue.append(proto)
+                above.append(proto)
+            }
+
+            for type in above where !TypeSymbol.isWithin(type, queue, next - 1) {
+                queue.append((type, next - 1))
             }
         }
 
         return result
+    }
+
+    // Whether the walk came to an entry through another instantiation of the
+    // type.
+    static fn isWithin(_ type: TypeSymbol, _ queue: (TypeSymbol, Int)[], _ entry: Int) -> Bool {
+        guard let named = type as? NamedTypeSymbol, named.isConstructed else {
+            return false
+        }
+
+        var at = entry
+        while at >= 0 {
+            let (passed, parent) = queue[at]
+            if let before = passed as? NamedTypeSymbol, before.isConstructed && before.originalDefinition === named.originalDefinition {
+                return true
+            }
+
+            at = parent
+        }
+
+        return false
     }
 
     /// Whether the other is it or one of its bases or protocols.

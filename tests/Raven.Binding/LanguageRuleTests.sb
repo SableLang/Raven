@@ -873,3 +873,37 @@ fn aCircularConstraintIsRefused() {
     // One that constrains two is no circle.
     assertNoDiagnostics("package A\n\nprotocol P {\n    func Get(): float\n}\n\nstruct Box<T, U, V> where T: U where U: P where V: U {\n    var item: T\n    var other: V\n    func A(): float => item.Get() + other.Get()\n}\n")
 }
+
+/// #133: a circle of protocols, generic or not.
+@test
+fn protocolsThatInheritEachOtherAreCyclic() {
+    let used = "struct X: P<int> {\n    var a: float\n}\n\nshader S {\n    [FragmentShader]\n    func F(uv: float2): float4 {\n        val x = X(uv.x)\n        return float4(x.b)\n    }\n}\n"
+    assertEqual(ids(diagnose("package A\n\nprotocol P<T>: Q<P<T>> {\n}\n\nprotocol Q<T>: P<T> {\n}\n\n\(used)")), ["RVN2007", "RVN2011"])
+    assertEqual(ids(diagnose("package A\n\nprotocol P: Q {\n    func X(): float\n}\n\nprotocol Q: P {\n    func Y(): float\n}\n\nprotocol R {\n    func Z(): float\n}\n\nshader Impl: P {\n    func X(): float => 1f\n    func Y(): float => 1f\n}\n\nshader S {\n    compose var c: R = Impl\n}\n")).filter({ $0 != "RVN2076" }), ["RVN2007"])
+
+    // A protocol that is reached twice is none.
+    assertNoDiagnostics("package A\n\nprotocol P<T> {\n}\n\nprotocol Q: P<int>, P<float> {\n}\n\nprotocol R: P<int> {\n}\n\nstruct X: Q, R {\n    var a: float\n}\n")
+}
+
+/// #133: the walk over bases ends where the types themselves have no end.
+@test
+fn aWalkOverBasesEnds() {
+    let endless = Endless()
+    let made = ConstructedNamedTypeSymbol(endless, [BuiltInTypes.float])
+    assertEqual(made.typeAndBases().count, 1)
+    expect(made.isSubtypeOf(made) && !made.isSubtypeOf(BuiltInTypes.float))
+}
+
+// `A<T>` whose base is `A<A<T>>`, as no source or library gives any more.
+final class Endless: NamedTypeSymbol {
+    var parameters: TypeParameterSymbol[] = []
+
+    init() {
+        super.init(name: "Endless", containingSymbol: none, typeKind: .Struct)
+        parameters = [TypeParameterSymbol(self, "T", 0)]
+    }
+
+    public override var typeParameters: TypeParameterSymbol[] => parameters
+
+    public override var baseType: NamedTypeSymbol? => ConstructedNamedTypeSymbol(self, [ConstructedNamedTypeSymbol(self, [parameters[0]])])
+}

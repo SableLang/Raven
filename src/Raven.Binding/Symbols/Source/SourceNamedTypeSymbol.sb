@@ -6,6 +6,7 @@ module Raven.Binding
 import Raven.Diagnostics
 import Raven.Parsing
 import Raven.Syntax
+import Sable.Collections
 import Sable.Syntax
 
 /// A type a source file declares: a shader, struct, protocol or enum.
@@ -182,14 +183,19 @@ public final class SourceNamedTypeSymbol: NamedTypeSymbol {
             }
         }
 
-        protocols = found
         // A base list that ends up pointing back here would make lookup loop;
         // drop it and report once.
-        if let base = resolvedBase {
-            if containsSelf(base) {
-                outerBinder.diagnostics.add(SemanticDiagnostics.cyclicBaseType, outerBinder.location(declaration.identifier), [name])
-                resolvedBase = none
-            }
+        let count = found.count
+        found = found.filter({ !containsSelf($0) })
+        var isCyclic = found.count < count
+        protocols = found
+        if let base = resolvedBase, containsSelf(base) {
+            isCyclic = true
+            resolvedBase = none
+        }
+
+        if isCyclic {
+            outerBinder.diagnostics.add(SemanticDiagnostics.cyclicBaseType, outerBinder.location(declaration.identifier), [name])
         }
 
         resolvingBases = false
@@ -230,14 +236,28 @@ public final class SourceNamedTypeSymbol: NamedTypeSymbol {
         return resolvedBase.map({ "it has the base '\($0.toDisplayString())', and a \(kind) has one" })
     }
 
+    // Whether a type leads to this one through bases and protocols. Of a
+    // generic one it is the definition that is asked: there is a finite number
+    // of those.
     fn containsSelf(_ candidate: NamedTypeSymbol) -> Bool {
-        var current: NamedTypeSymbol? = candidate
-        while let type = current {
-            if type.originalDefinition === self {
+        var pending = [candidate.originalDefinition]
+        var seen = Set<NamedTypeSymbol>()
+        while let type = pending.popLast() {
+            if type === self {
                 return true
             }
 
-            current = type.baseType
+            if !seen.insert(type) {
+                continue
+            }
+
+            if let base = type.baseType {
+                pending.append(base.originalDefinition)
+            }
+
+            for proto in type.interfaces {
+                pending.append(proto.originalDefinition)
+            }
         }
 
         return false
