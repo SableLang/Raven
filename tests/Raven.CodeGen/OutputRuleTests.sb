@@ -1071,3 +1071,13 @@ fn selfOfAGenericStructIsOfItsType() async {
     let types = "struct Ax<T> {\n    var v: T\n\n    func Me(): Ax<T> => self\n\n    func Two(other: Ax<T>): T => other.v\n\n    func Mine(): T => Two(self)\n\n    func Kept(): T {\n        var a: Ax<T> = self\n        a = self\n        a = Ax<T>(v)\n        return a.v\n    }\n}\n"
     _ = await both(program("val a = Ax<float>(f)\nval b = Ax<int2>(int2(k))\nbf[0] = a.Me().v + a.Mine() + a.Kept() + a.Two(Ax<float>(1f))\nbi[0] = b.Me().Kept().x + b.Mine().y", types: types))
 }
+
+/// #234: a call through the constraint, for two types that answer it
+/// differently, one by its base and one generic itself.
+@test
+fn aConstraintLetsAGenericBodyCallTheProtocol() async {
+    let types = "protocol Shape {\n    func Area(): float\n}\n\nstruct Sq: Shape {\n    var s: float\n\n    func Area(): float => s * s\n}\n\nstruct Same: Sq {\n    var pad: float\n}\n\nstruct Held<U>: Shape {\n    var u: U\n    var a: float\n\n    func Area(): float => a + 7f\n}\n\nstruct Box<T> where T: Shape {\n    var item: T\n\n    func Twice(): float => item.Area() * 2f\n}\n"
+    let members = "    func Of<T>(item: T) where T: Shape : float => item.Area()\n"
+    let made = await both(program("bf[0] = Box<Sq>(Sq(f)).Twice() + Of<Sq>(Sq(1f)) + Of<Same>(Same(1f, 2f)) + Of<Held<int>>(Held<int>(k, 2f))", members: members, types: types))
+    expectContains("7.0", made.glsl)
+}
