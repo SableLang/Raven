@@ -37,7 +37,8 @@ public final class PlannedBinding {
     /// texture table, and they are one binding, but each feature's body
     /// refers to its own variable. The plan hands out one (set, binding)
     /// pair and lists the rest here; each backend points every listed
-    /// variable at the one declaration it emitted.
+    /// variable at the one declaration it emitted. For a block, the other
+    /// declarations of its `[Shared]` members (`aliases(of:)`).
     public let aliases: IrBinding[]
 
     /// The index of the record to read, when this block is one element of
@@ -67,6 +68,12 @@ public final class PlannedBinding {
     /// block is one thing: a stage has all of it or nothing.
     public fn isUsed(by used: Set<IrVariable>) -> Bool {
         return members.contains(where: { used.contains($0.variable) }) || declarations.contains(where: { used.contains($0.variable) })
+    }
+
+    /// The other declarations of a `[Shared]` member of this block, each of
+    /// which a body may name.
+    public fn aliases(of member: IrBinding) -> IrBinding[] {
+        return BindingPlan.aliases(of: member, in: aliases)
     }
 
     /// Every declaration this covers: the resource, then its aliases.
@@ -123,7 +130,8 @@ public enum BindingPlan {
                 // the shader declared a [MaterialIndex]: still binding 0 of
                 // the same set, so nothing else renumbers.
                 let record = resourceSet == .PerMaterial ? BindingPlan.materialIndex(shader) : none
-                plan.append(PlannedBinding(resourceSet, binding, .Uniform, BindingPlan.blockName(shader, resourceSet), uniforms, none, recordIndex: record))
+                let (members, aliases) = BindingPlan.merged(uniforms)
+                plan.append(PlannedBinding(resourceSet, binding, .Uniform, BindingPlan.blockName(shader, resourceSet), members, none, aliases: aliases, recordIndex: record))
                 binding += 1
             }
 
@@ -193,7 +201,33 @@ public enum BindingPlan {
     /// its one push-constant block (Vulkan gives a pipeline one range, so
     /// several marked fields are several members of one block).
     public static fn pushConstants(_ shader: IrShader) -> IrBinding[] {
-        return shader.bindings.filter({ $0.kind == .PushConstant })
+        return merged(shader.bindings.filter({ $0.kind == .PushConstant })).0
+    }
+
+    /// The other declarations of a `[Shared]` push constant.
+    public static fn pushConstantAliases(_ shader: IrShader, of constant: IrBinding) -> IrBinding[] {
+        return aliases(of: constant, in: merged(shader.bindings.filter({ $0.kind == .PushConstant })).1)
+    }
+
+    // The members of a block, a `[Shared]` one of a name once, and the
+    // declarations left out.
+    static fn merged(_ members: IrBinding[]) -> (IrBinding[], IrBinding[]) {
+        var names = Set<String>()
+        var kept: IrBinding[] = []
+        var aliases: IrBinding[] = []
+        for member in members {
+            if member.isShared && !names.insert(member.name) {
+                aliases.append(member)
+            } else {
+                kept.append(member)
+            }
+        }
+
+        return (kept, aliases)
+    }
+
+    static fn aliases(of member: IrBinding, in aliases: IrBinding[]) -> IrBinding[] {
+        return member.isShared ? aliases.filter({ $0.name == member.name }) : []
     }
 
     /// The shader's variables that a stage uses (`BindingUse`), with the index
@@ -232,8 +266,8 @@ public enum BindingPlan {
     /// The push constants a stage that uses these variables has: all of them,
     /// as they are one block, or none.
     public static fn pushConstants(_ shader: IrShader, usedBy used: Set<IrVariable>) -> IrBinding[] {
-        let constants = pushConstants(shader)
-        return constants.contains(where: { used.contains($0.variable) }) ? constants : []
+        let isUsed = shader.bindings.contains(where: { $0.kind == .PushConstant && used.contains($0.variable) })
+        return isUsed ? pushConstants(shader) : []
     }
 
     /// The name of a shader's push-constant block.

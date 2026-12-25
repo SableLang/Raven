@@ -12,10 +12,12 @@ import CodeGenTestSupport
 import Raven.Binding
 import Raven.CodeGen
 import Raven.IR
+import Raven.Lowering
 import Raven.Reflection
 import LoweringTestSupport
 import ReflectionTestSupport
 import ReferenceTools
+import Sable.Syntax
 import SemanticTestSupport
 import Sable.Testing
 
@@ -185,4 +187,24 @@ fn aSharedStorageBufferIsOne(_ name: String) async {
             _ = await glslToSpirv(unit.code, unit.stage)
         }
     }
+}
+
+/// #174: a shared uniform and a shared push constant are one member, that each
+/// shader reads and a host finds once.
+@test(arguments: ["", "[PushConstant] ", "[PerDraw] "])
+fn aSharedUniformIsOneMember(_ marker: String) async {
+    let source = "package A\n\nprotocol P {\n    func G(): float4\n}\n\nshader PA : P {\n    [Shared] \(marker)var k: float4\n\n    func G(): float4 => k\n}\n\nshader PB : P {\n    [Shared] \(marker)var k: float4\n    var other: float4\n\n    func G(): float4 => k * other\n}\n\nshader Top {\n    compose var x: P\n    compose var y: P\n\n    [FragmentShader]\n    func F(): float4 => x.G() + y.G()\n}\n"
+    let compose = ComposeBindings.parse(["x=PA", "y=PB"])
+    let glsl = single(generateClean(source, "glsl", PermutationValues.empty, compose).filter({ $0.name == "Top.frag" }))
+    assertEqual(lines(glsl.code).filter({ $0.trimmed().hasPrefix("vec4 k") }).count, 1)
+    if glslCompiler() != none {
+        _ = await glslToSpirv(glsl.code, glsl.stage)
+    }
+
+    let spirv = single(generateClean(source, "spirv", PermutationValues.empty, compose).filter({ $0.name == "Top.frag" }))
+    await validate(spirv)
+    let irModule = Lowerer.lower(compileCleanly(source, PermutationValues.empty, compose), DiagnosticBag())
+    let reflection = ReflectionBuilder.describe(findShader(irModule, "Top"))
+    let members = [reflection.parameters.map({ $0.name }), reflection.pushConstants.flatMap({ $0.members }).map({ $0.name })].joined()
+    assertEqual(members.filter({ $0 == "k" }).count, 1)
 }
