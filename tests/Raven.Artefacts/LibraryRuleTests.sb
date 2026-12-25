@@ -15,6 +15,7 @@ import Raven.Diagnostics
 import Raven.IR
 import Raven.Lowering
 import Raven.Parsing
+import Sable.Collections
 import Sable.Syntax
 import SemanticTestSupport
 import Sable.Testing
@@ -383,4 +384,33 @@ fn twoLibrariesOfOneNameAreBothLoaded() {
     let twice = Compilation.create("Consumer", references: [throughTheContainer(first), throughTheContainer(second), throughTheContainer(first)], [tree])
     assertEqual(ids(twice.getDiagnostics()), ["RVN5005"])
     assertEqual(twice.metadata!.libraries.count, 2)
+}
+
+/// #257: every name the codec has is one the reader takes, and no other is.
+@test
+fn everyNameOfTheIrIsKnown() {
+    let kinds = IrNames.typeKinds.map({ "\($0)" })
+    expect(kinds.allSatisfy({ LibraryIrNames.scalars.contains($0) || LibraryIrNames.compounds.contains($0) }))
+    assertEqual(kinds.count, LibraryIrNames.scalars.count + LibraryIrNames.compounds.count)
+    let tables: (String[], Set<String>)[] = [
+        (IrNames.dimensions.map({ "\($0)" }), LibraryIrNames.dimensions),
+        (IrNames.unaryOps.map({ "\($0)" }), LibraryIrNames.unaryOps),
+        (IrNames.binaryOps.map({ "\($0)" }), LibraryIrNames.binaryOps),
+        (IrNames.conversionKinds.map({ "\($0)" }), LibraryIrNames.conversionKinds),
+    ]
+    for (names, known) in tables {
+        assertEqual(names.count, known.count)
+        expect(names.allSatisfy({ known.contains($0) }), names.joined(separator: " "))
+    }
+
+    let intrinsics = IrNames.intrinsics.map({ "\($0)" })
+    assertEqual(intrinsics.count, LibraryIrNames.intrinsics.count)
+    expect(intrinsics.allSatisfy({ LibraryIrNames.intrinsics[$0] != none }))
+
+    let bytes = CompiledLibraryWriter.write(buildLibrary("Lib", "package Lib\n\nstruct H {\n    static func F(x: float, v: float3): float {\n        val i = int(-x)\n        return dot(v, v) + x + float(i)\n    }\n}\n"))
+    for (old, new, said) in [("\"Op\":\"Add\"", "\"Op\":\"Frobnicate\"", "the operator 'Frobnicate'"), ("\"Op\":\"Negate\"", "\"Op\":\"Tangle\"", "the operator 'Tangle'"), ("\"Intrinsic\":\"Dot\"", "\"Intrinsic\":\"Dott\"", "the intrinsic 'Dott'"), ("\"ConversionKind\":\"Numeric\"", "\"ConversionKind\":\"Odd\"", "the conversion 'Odd'"), ("\"Kind\":\"Vector\",\"Component\":\"Float\"", "\"Kind\":\"Vector\",\"Component\":\"Half\"", "the component type 'Half'")] {
+        let error = expectThrows(ArtefactError.self) { _ = try CompiledLibraryReader.read(changed(bytes, old, new)) }
+        expectContains("the function 'F'", error?.message ?? "")
+        expectContains(said, error?.message ?? "")
+    }
 }

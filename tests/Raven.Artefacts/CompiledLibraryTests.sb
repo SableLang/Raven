@@ -960,12 +960,15 @@ fn aMissingFileIsRefusedAsDotNetSaysIt() {
 /// An IR enum name the decoder does not know reads as the enum's first
 /// case, the value C# gave a property the JSON did not set: the model
 /// carries names (it cannot name Raven.IR's enums), so a name is checked
-/// where it is decoded, where C#'s reader refused the file.
+/// against a list of them (#257).
 @test
-fn anUnknownIrNameDecodesAsTheFirstCase() {
-    let decoder = LibraryIrDecoder({ $0 })
-    decoder.decodeStructs(LibraryIr(structs: [LibraryIrStruct(key: "Lib::S", name: "S", fields: [LibraryIrField("x", LibraryIrTypeReference(kind: "Sideways")), LibraryIrField("v", LibraryIrTypeReference(kind: "Vector", component: "Float", size: 2))])]))
-    let fields = decoder.structOf("Lib::S")!.fields
-    expect(fields[0].type == IrType.void)
-    expect(fields[1].type == IrType.Vector(.Float, 2))
+fn anUnknownIrNameIsRefused() {
+    let ir = LibraryIr(structs: [LibraryIrStruct(key: "Lib.S", name: "S", fields: [LibraryIrField("x", LibraryIrTypeReference(kind: "Sideways"))])])
+    let library = CompiledLibrary(name: "Lib", ir: ir)
+    let error = expectThrows(ArtefactError.self) { _ = try CompiledLibraryReader.read(CompiledLibraryWriter.write(library)) }
+    assertEqual(error?.message ?? "", "Compiled library is damaged: the struct 'S' names the type 'Sideways', which there is not.")
+    // One made in the program is checked when it is loaded.
+    let compilation = Compilation.create("Consumer", references: [RavenReference.fromLibrary(library)], [])
+    _ = compilation.metadata
+    assertEqual(compilation.getDiagnostics().map({ $0.code }), ["RVN5011"])
 }

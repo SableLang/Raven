@@ -3,6 +3,8 @@
 
 module Raven.Binding
 
+import Sable.Collections
+
 // Whether the numbers in a library's bodies name what is there: every root is
 // a parameter or a local, every argument is a value or a root. The linker
 // indexes by them, so a damaged artefact is refused where it is read, which
@@ -13,13 +15,63 @@ struct LibraryIrCheck {
     let rootCount: Int
 
     static fn check(_ ir: LibraryIr) throws(ArtefactError) {
+        for structType in ir.structs {
+            for field in structType.fields {
+                try LibraryIrCheck.type(field.type, "the struct '\(structType.name)'")
+            }
+        }
+
         for function in ir.functions {
             let check = LibraryIrCheck(function: function, rootCount: function.parameters.count + function.locals.count)
             if function.valueCount < 0 {
                 throw check.damaged("a count of \(function.valueCount) values")
             }
 
+            let subject = "the function '\(function.name)'"
+            try LibraryIrCheck.type(function.returnType, subject)
+            for variable in [function.parameters, function.locals].joined() {
+                try LibraryIrCheck.type(variable.type, subject)
+            }
+
+            for value in function.values {
+                try LibraryIrCheck.type(value.type, subject)
+            }
+
             try check.block(function.body)
+        }
+    }
+
+    // Refuses a type with a name Raven does not have.
+    static fn type(_ type: LibraryIrTypeReference, _ subject: String) throws(ArtefactError) {
+        fn known(_ name: String, _ names: Set<String>, _ what: String) throws(ArtefactError) {
+            if !names.contains(name) {
+                throw ArtefactError("Compiled library is damaged: \(subject) names the \(what) '\(name)', which there is not.")
+            }
+        }
+
+        if LibraryIrNames.scalars.contains(type.kind) {
+            return
+        }
+
+        try known(type.kind, LibraryIrNames.compounds, "type")
+        if type.kind == "Vector" || type.kind == "Matrix" {
+            try known(type.component, LibraryIrNames.scalars, "component type")
+        }
+
+        if type.kind == "Texture" || type.kind == "StorageImage" || type.kind == "DepthTexture" {
+            try known(type.dimension, LibraryIrNames.dimensions, "dimension")
+        }
+
+        for inner in [type.element, type.sampled] {
+            if let held = inner {
+                try LibraryIrCheck.type(held, subject)
+            }
+        }
+    }
+
+    fn known(_ name: String, _ isKnown: Bool, _ what: String) throws(ArtefactError) {
+        if !isKnown {
+            throw damaged("the \(what) '\(name)', which there is not")
         }
     }
 
@@ -46,6 +98,14 @@ struct LibraryIrCheck {
             try self.place(place)
         } else if case .Extract(_, _, let chain) = statement {
             try accesses(chain)
+        } else if case .Unary(_, let op, _) = statement {
+            try known(op, LibraryIrNames.unaryOps.contains(op), "operator")
+        } else if case .Binary(_, let op, _, _) = statement {
+            try known(op, LibraryIrNames.binaryOps.contains(op), "operator")
+        } else if case .Convert(_, let kind, _) = statement {
+            try known(kind, LibraryIrNames.conversionKinds.contains(kind), "conversion")
+        } else if case .Intrinsic(_, let name, _) = statement {
+            try known(name, LibraryIrNames.intrinsics[name] != none, "intrinsic")
         } else if case .Call(_, _, let arguments) = statement {
             for argument in arguments {
                 try self.argument(argument)

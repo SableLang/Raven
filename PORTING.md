@@ -467,9 +467,9 @@ Deliberate, and each tested:
 - **Phase 5.** `LibraryIr` (in Raven.Binding, by the cycle above) holds Raven.IR's
   `IrTypeKind`, `IrTextureDimension`, `IrUnaryOp`, `IrBinaryOp`, `IrConversionKind` and
   `IrIntrinsic` as their C# names, which is what the JSON carries; `LibraryIrCodec`'s `IrNames`
-  maps them with tables of the cases (Sable cannot list an enum's cases). An unknown name decodes
-  as the enum's first case, C#'s default, where C#'s reader refused the file
-  (`CompiledLibraryTests.anUnknownIrNameDecodesAsTheFirstCase`).
+  maps them with tables of the cases (Sable cannot list an enum's cases). An unknown name is
+  refused where the file is read, as in C#, against `LibraryIrNames`, the same names once more in
+  Raven.Binding.
 - C#'s statement and access record classes of `LibraryIr` are the cases of two unions
   (`LibraryIrStatement`, `LibraryIrAccess`); an if's `Else` is `otherwise`, a loop's `Continue`
   `step`, as in `IrStatement`. The JSON is the same (the snapshots).
