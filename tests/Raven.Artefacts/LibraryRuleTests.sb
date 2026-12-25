@@ -210,3 +210,25 @@ fn nestedTypesAreMadeInOnePass() {
     let second = LibraryType(name: "B", containingType: "B.A", kind: .Struct)
     _ = against([first, second]).getDiagnostics()
 }
+
+/// #136: types that are each other's base, one alone, two, and a protocol.
+@test
+fn aCycleOfBaseTypesIsReportedAndCut() {
+    fn type(_ name: String, _ base: String, _ kind: TypeKind = .Struct) -> LibraryType {
+        let reference = LibraryTypeReference(kind: .Named, name: "Lib.\(base)")
+        return LibraryType(namespace: "Lib", name: name, kind: kind, baseType: kind == .Protocol ? none : reference, interfaces: kind == .Protocol ? [reference] : [])
+    }
+
+    let sources = [
+        ([type("A", "A")], "struct X: A {\n    var c: float\n}\n"),
+        ([type("A", "B"), type("B", "A")], "struct X: A {\n    var c: float\n}\n"),
+        ([type("A", "A", .Shader)], "shader X: A {\n    var c: float\n}\n"),
+        ([type("P", "Q", .Protocol), type("Q", "P", .Protocol)], "shader X: P {\n    compose val c: Q = X\n}\n"),
+    ]
+    for (types, body) in sources {
+        let tree = RavenSyntaxTree.parse("package A\n\nimport Lib\n\n\(body)", path: "Consumer.rvn")
+        let compilation = Compilation.create("Consumer", references: [throughTheContainer(CompiledLibrary(name: "Lib", types: types))], [tree])
+        assertEqual(ids(compilation.getDiagnostics()).filter({ $0 == "RVN5011" }).count, 1)
+        _ = Lowerer.lower(compilation, DiagnosticBag())
+    }
+}

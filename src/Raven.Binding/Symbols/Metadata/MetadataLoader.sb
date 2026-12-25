@@ -145,6 +145,63 @@ public final class MetadataLoader {
         return contributed
     }
 
+    // Reports and cuts every base or protocol that leads back to the type
+    // it is of, over all the libraries. The walk keeps its own stack: a
+    // library can have a chain of any length.
+    fn cutCycles() {
+        // Absent: not seen. False: on the way here. True: done.
+        var done: [String: Bool] = [:]
+        var names: String[] = []
+        for (name, _) in byQualifiedName {
+            names.append(name)
+        }
+
+        names.sort(by: { $0 < $1 })
+        for name in names {
+            if done[name] != none {
+                continue
+            }
+
+            done[name] = false
+            var path: (String, String[], Int)[] = [(name, parents(name), 0)]
+            while let (type, above, next) = path.last {
+                if next == above.count {
+                    done[type] = true
+                    path.removeLast()
+                    continue
+                }
+
+                path[path.count - 1] = (type, above, next + 1)
+                let parent = above[next]
+                if done[parent] == .Some(false) {
+                    let symbol = byQualifiedName[type]!
+                    symbol.cutBases.insert(parent)
+                    diagnostics.add(LibraryDiagnostics.libraryDamaged, .nowhere, [symbol.libraryName, "the type '\(type)' is its own base"])
+                } else if done[parent] == none {
+                    done[parent] = false
+                    path.append((parent, parents(parent), 0))
+                }
+            }
+        }
+    }
+
+    // The loaded types that a type names as its base or as a protocol.
+    fn parents(_ name: String) -> String[] {
+        let declaration = byQualifiedName[name]!.declaration
+        var found: String[] = []
+        if let base = declaration.baseType?.name, byQualifiedName[base] != none {
+            found.append(base)
+        }
+
+        for proto in declaration.interfaces {
+            if let given = proto.name, byQualifiedName[given] != none {
+                found.append(given)
+            }
+        }
+
+        return found
+    }
+
     fn letGo() {
         byQualifiedName = [:]
         topLevel = []
