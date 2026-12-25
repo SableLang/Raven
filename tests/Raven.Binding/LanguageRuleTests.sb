@@ -762,3 +762,24 @@ fn aMissingValueIsReportedOnce() {
         assertEqual(ids(Compilation.create("Test", values, [.parse(source, path: "Test.rvn")]).getDiagnostics()), [code])
     }
 }
+
+/// #118: a semantic that the stage has not, and two outputs at one target.
+@test
+fn aStageHasTheSemanticsOfItsKind() {
+    fn stage(_ kind: String, _ head: String, _ types: String = "") -> String {
+        return "package A\n\n\(types)\nshader S {\n    [\(kind)Shader]\n    \(head)\n}\n"
+    }
+
+    for (kind, head) in [("Fragment", "func F([Semantic(\"SV_Positon\")] p: float4): float4 => p"), ("Fragment", "func F([Semantic(\"SV_Target\")] p: float4): float4 => p"), ("Vertex", "func F([Semantic(\"SV_Position\")] p: float4): float4 => p"), ("Fragment", "[Semantic(\"SV_Target8\")]\n    func F(p: float4): float4 => p"), ("Fragment", "[Semantic(\"SV_Position\")]\n    func F(p: float4): float4 => p"), ("Vertex", "[Semantic(\"SV_Target\")]\n    func F(p: float4): float4 => p")] {
+        assertDiagnostics(stage(kind, head), ["RVN2180"])
+    }
+
+    assertDiagnostics(stage("Fragment", "[Semantic(\"SV_Depth\")]\n    func F(p: float4): float4 => p"), ["RVN2109"])
+    let give = "func F(p: float4): T => T(p, p)"
+    let clean: String[] = []
+    for (first, second, codes) in [("", "", clean), ("[Semantic(\"SV_Target1\")] ", "", clean), ("", "[Semantic(\"SV_Target0\")] ", ["RVN2181"]), ("[Semantic(\"SV_Target7\")] ", "[Semantic(\"SV_Target7\")] ", ["RVN2181"]), ("[Semantic(\"SV_Color\")] ", "", ["RVN2180"]), ("[Semantic(\"SV_Depth\")] ", "", ["RVN2109"])] {
+        assertEqual(ids(diagnose(stage("Fragment", give, "struct T {\n    \(first)var a: float4\n    \(second)var b: float4\n}\n"))), codes)
+    }
+
+    assertDiagnostics(stage("Fragment", "func F(p: float): T => T(p, p)", "struct T {\n    [Semantic(\"SV_Depth\")] var a: float\n    [Semantic(\"SV_Depth\")] var b: float\n}\n"), ["RVN2178"])
+}

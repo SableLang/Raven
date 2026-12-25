@@ -80,6 +80,37 @@ public enum StreamPlan {
         return locations
     }
 
+    /// What an output of a stage is written to in place of a location: the
+    /// position of a vertex stage, which one that says nothing means too, or
+    /// a fragment stage's depth.
+    public static fn outputBuiltIn(_ entryPoint: IrEntryPoint, _ output: IrStageIo) -> StageBuiltInInfo? {
+        if entryPoint.stage == .Vertex {
+            let semantic = output.semantic?.lowercased() ?? "sv_position"
+            let isPosition = semantic == "sv_position" || semantic == "position"
+            return isPosition && output.type == .Vector(.Float, 4) ? StageBuiltIns.output("SV_Position", .Vertex) : none
+        }
+
+        return StageBuiltIns.output(output.semantic, entryPoint.stage)
+    }
+
+    /// The location of each of a stage's outputs, in order: none for one
+    /// that goes to a built-in. A fragment stage's is its render target, so
+    /// one that lowering pruned leaves a hole.
+    public static fn outputLocations(_ shader: IrShader, _ entryPoint: IrEntryPoint) -> Int?[] {
+        let base = StreamPlan.outputBase(shader, entryPoint.stage)
+        var locations: Int?[] = []
+        for (i, output) in entryPoint.outputs.enumerated() {
+            if outputBuiltIn(entryPoint, output) != none {
+                locations.append(none)
+            } else {
+                let target = entryPoint.stage == .Fragment ? StageBuiltIns.target(output.semantic) : none
+                locations.append(base + (target ?? output.member ?? i))
+            }
+        }
+
+        return locations
+    }
+
     /// The location of one stream, or -1 when the shader does not declare it.
     public static fn locationOf(_ shader: IrShader, _ stream: IrStream) -> Int {
         for (i, declared) in shader.streams.enumerated() {

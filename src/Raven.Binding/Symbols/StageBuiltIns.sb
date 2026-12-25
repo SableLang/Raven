@@ -4,7 +4,7 @@
 module Raven.Binding
 
 /// A value a stage receives from the pipeline rather than from the stage
-/// before it.
+/// before it, or gives to it rather than to the stage after.
 @derive(Equatable, Hashable, Debug)
 public enum StageBuiltIn {
     None
@@ -16,6 +16,8 @@ public enum StageBuiltIn {
     InstanceId
     FragmentPosition
     IsFrontFace
+    VertexPosition
+    FragmentDepth
 }
 
 /// A built-in's semantic, the stage it is read in, its type and GLSL's name
@@ -27,7 +29,11 @@ public struct StageBuiltInInfo {
     public let type: PrimitiveTypeSymbol
     public let glslName: String
 
-    public init(_ semantic: String, _ builtIn: StageBuiltIn, _ stage: ShaderStage, _ type: PrimitiveTypeSymbol, _ glslName: String) {
+    /// Whether the stage writes it.
+    public let isOutput: Bool
+
+    public init(_ semantic: String, _ builtIn: StageBuiltIn, _ stage: ShaderStage, _ type: PrimitiveTypeSymbol, _ glslName: String, isOutput: Bool = false) {
+        self.isOutput = isOutput
         self.semantic = semantic
         self.builtIn = builtIn
         self.stage = stage
@@ -44,6 +50,8 @@ public struct StageBuiltInInfo {
 /// assert(id.builtIn == .DispatchThreadId && id.type === BuiltInTypes.uint3)
 /// assert(StageBuiltIns.of("SV_Position", .Vertex) == none)
 /// assert(StageBuiltIns.names(.Vertex) == "SV_VertexID, SV_InstanceID")
+/// assert(StageBuiltIns.output("SV_Depth", .Fragment)!.type === BuiltInTypes.float)
+/// assert(StageBuiltIns.target("SV_Target3") == 3 && StageBuiltIns.target("SV_Target") == 0)
 /// ```
 public enum StageBuiltIns {
     static var known: StageBuiltInInfo[] => unsafe { madeKnown }
@@ -62,13 +70,43 @@ public enum StageBuiltIns {
         StageBuiltInInfo("SV_Position", .FragmentPosition, .Fragment, BuiltInTypes.float4, "gl_FragCoord"),
         // The one bool a stage interface has; the target declares it.
         StageBuiltInInfo("SV_IsFrontFace", .IsFrontFace, .Fragment, BuiltInTypes.bool, "gl_FrontFacing"),
+        StageBuiltInInfo("SV_Position", .VertexPosition, .Vertex, BuiltInTypes.float4, "gl_Position", isOutput: true),
+        StageBuiltInInfo("SV_Depth", .FragmentDepth, .Fragment, BuiltInTypes.float, "gl_FragDepth", isOutput: true),
     ]
 
-    /// The semantics of a stage, as a message lists them.
+    /// How many render targets a stage may write.
+    public static let targetCount: Int = 8
+
+    /// The render target that a semantic names: `SV_Target` is the first and
+    /// `SV_Target<n>` the one at `n`.
+    public static fn target(_ semantic: String?) -> Int? {
+        guard let name = semantic?.lowercased(), name.hasPrefix("sv_target") else {
+            return none
+        }
+
+        let digits = String(name.dropFirst(9))
+        if digits.isEmpty {
+            return 0
+        }
+
+        guard digits.utf8.count == 1, let number = try? Int.parse(digits), number >= 0 && number < targetCount else {
+            return none
+        }
+
+        return number
+    }
+
+    /// The semantics of what a stage gives, as a message lists them.
+    public static fn outputNames(_ stage: ShaderStage) -> String {
+        let names = known.filter({ $0.stage == stage && $0.isOutput }).map({ $0.semantic }).joined(separator: ", ")
+        return stage == .Fragment ? "SV_Target0 to SV_Target\(targetCount - 1), \(names)" : names
+    }
+
+    /// The semantics of what a stage takes, as a message lists them.
     public static fn names(_ stage: ShaderStage) -> String {
         var found: String[] = []
         for builtIn in StageBuiltIns.known {
-            if builtIn.stage == stage {
+            if builtIn.stage == stage && !builtIn.isOutput {
                 found.append(builtIn.semantic)
             }
         }
@@ -76,15 +114,24 @@ public enum StageBuiltIns {
         return found.joined(separator: ", ")
     }
 
-    /// The built-in of that semantic in that stage, or none.
+    /// The built-in of that semantic that a stage takes, or none.
     public static fn of(_ semantic: String?, _ stage: ShaderStage) -> StageBuiltInInfo? {
+        return find(semantic, stage, false)
+    }
+
+    /// The built-in of that semantic that a stage gives, or none.
+    public static fn output(_ semantic: String?, _ stage: ShaderStage) -> StageBuiltInInfo? {
+        return find(semantic, stage, true)
+    }
+
+    static fn find(_ semantic: String?, _ stage: ShaderStage, _ isOutput: Bool) -> StageBuiltInInfo? {
         guard let name = semantic else {
             return none
         }
 
         let lower = name.lowercased()
         for builtIn in StageBuiltIns.known {
-            if builtIn.stage == stage && builtIn.semantic.lowercased() == lower {
+            if builtIn.stage == stage && builtIn.isOutput == isOutput && builtIn.semantic.lowercased() == lower {
                 return builtIn
             }
         }

@@ -1004,10 +1004,71 @@ extension SourceNamedTypeSymbol {
         }
     }
 
+    // What a graphics stage gives: its result, or each field of a fragment
+    // stage's struct, at a target or as a built-in.
+    fn reportStageOutputs(_ method: MethodSymbol) {
+        var outputs: (name: String, semantic: String?, type: TypeSymbol, location: SourceLocation)[] = []
+        if method.stage == .Fragment && method.returnType.typeKind == .Struct, let targets = method.returnType as? NamedTypeSymbol {
+            // The base's first, as they are laid out.
+            var chain: NamedTypeSymbol[] = []
+            var type: NamedTypeSymbol? = targets
+            while let current = type, chain.count < 400 {
+                chain.insert(current, at: 0)
+                type = current.baseType
+            }
+
+            for member in chain.flatMap({ $0.getMembers() }) {
+                if let field = member as? FieldSymbol, !field.isStatic && !field.isConst {
+                    // A library's is said at the method.
+                    let place = field.declaringSyntax == none ? locationOf(method) : locationOf(field)
+                    outputs.append((name: field.name, semantic: field.semanticName, type: field.type, location: place))
+                }
+            }
+        } else {
+            outputs.append((name: method.name, semantic: method.semanticName, type: method.returnType, location: locationOf(method)))
+        }
+
+        var taken: (String, String)[] = []
+        var next = 0
+        for output in outputs {
+            if let builtIn = StageBuiltIns.output(output.semantic, method.stage) {
+                if !output.type.isErrorType && !(output.type === builtIn.type) {
+                    add(SemanticDiagnostics.computeSemanticTypeMismatch, output.location, [builtIn.semantic, builtIn.type.toDisplayString(), output.name, output.type.toDisplayString()])
+                }
+
+                if let first = taken.first(where: { $0.0 == builtIn.semantic }) {
+                    add(SemanticDiagnostics.builtInTwice, output.location, [first.1, builtIn.semantic])
+                }
+
+                taken.append((builtIn.semantic, output.name))
+                continue
+            }
+
+            let target = method.stage == .Fragment ? StageBuiltIns.target(output.semantic) : none
+            if target == none, let semantic = output.semantic, semantic.lowercased().hasPrefix("sv_") {
+                add(SemanticDiagnostics.unknownStageSemantic, output.location, [semantic, method.stage.name, "gives", StageBuiltIns.outputNames(method.stage)])
+                continue
+            }
+
+            let at = target ?? next
+            next = at + 1
+            if let first = taken.first(where: { $0.0 == "\(at)" }) {
+                add(SemanticDiagnostics.outputsShareTarget, output.location, [first.1, output.name, "\(at)"])
+            }
+
+            taken.append(("\(at)", output.name))
+        }
+    }
+
     fn reportStageBuiltInIssues(_ method: MethodSymbol) {
         reportRepeatedBuiltIns(method)
+        reportStageOutputs(method)
         for parameter in method.parameters {
             guard let builtIn = StageBuiltIns.of(parameter.semanticName, method.stage) else {
+                if let semantic = parameter.semanticName, semantic.lowercased().hasPrefix("sv_") {
+                    add(SemanticDiagnostics.unknownStageSemantic, locationOf(parameter), [semantic, method.stage.name, "takes", StageBuiltIns.names(method.stage)])
+                }
+
                 continue
             }
 

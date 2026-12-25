@@ -391,16 +391,15 @@ final class SpirvEmitter {
             inputs.append(SpirvStageVariable(io: input, variable: variable))
         }
 
-        let outputBase = StreamPlan.outputBase(shader, entryPoint.stage)
+        let outputLocations = StreamPlan.outputLocations(shader, entryPoint)
         for (i, output) in entryPoint.outputs.enumerated() {
-            let variable = declareStageVariable(output, .Output, "out_" + output.name, !outputGoesToBuiltIn())
+            let builtIn = StreamPlan.outputBuiltIn(entryPoint, output)
+            let variable = declareStageVariable(output, .Output, "out_" + output.name, builtIn == none)
             outputs.append(SpirvStageVariable(io: output, variable: variable))
-            if outputGoesToBuiltIn() {
-                spirvModule.decorate(variable, .BuiltIn, [SpirvBuiltIn.Position.operand])
+            if let given = builtIn {
+                spirvModule.decorate(variable, .BuiltIn, [SpirvBuiltIn.of(given.builtIn).operand])
             } else {
-                // The member index, not the list position: a target lowering
-                // pruned leaves a hole rather than renumbering.
-                spirvModule.decorate(variable, .Location, [SpirvOperand.literal(outputBase + (output.member ?? i))])
+                spirvModule.decorate(variable, .Location, [SpirvOperand.literal(outputLocations[i]!)])
             }
         }
     }
@@ -487,23 +486,6 @@ final class SpirvEmitter {
         }
 
         return variable
-    }
-
-    // Whether the stage result belongs in `Position` rather than a located
-    // output.
-    fn outputGoesToBuiltIn() -> Bool {
-        guard entryPoint.stage == .Vertex, let output = entryPoint.output else {
-            return false
-        }
-
-        if let semantic = output.semantic {
-            let lower = semantic.lowercased()
-            if lower != "sv_position" && lower != "position" {
-                return false
-            }
-        }
-
-        return output.type == .Vector(.Float, 4)
     }
 
     // --- Functions --------------------------------------------------------
@@ -673,6 +655,9 @@ final class SpirvEmitter {
         if entryPoint.stage == .Fragment {
             // Vulkan takes only the upper-left origin.
             spirvModule.addExecutionMode(main, .OriginUpperLeft)
+            if outputs.contains(where: { StreamPlan.outputBuiltIn(entryPoint, $0.io)?.builtIn == .FragmentDepth }) {
+                spirvModule.addExecutionMode(main, .DepthReplacing)
+            }
         }
 
         if let size = entryPoint.workgroupSize {

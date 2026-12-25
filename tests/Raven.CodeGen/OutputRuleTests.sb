@@ -483,10 +483,10 @@ fn everyFunctionTheEmitterCallsIsAvoided() {
 /// #170: a semantic's text stays in the comment it is written in.
 @test
 fn aSemanticIsNoCode() async {
-    let made = await both("package A\n\nshader S {\n    [FragmentShader]\n    [Semantic(\"SV_Target\\\\\")]\n    func F([Semantic(\"UV\\n#error injected\")] uv: float2, [Semantic(\"A\\r#error too\")] a: float): float4 => float4(uv, a, 1f)\n}\n")
+    let made = await both("package A\n\nshader S {\n    [FragmentShader]\n    [Semantic(\"COLOR\\\\\")]\n    func F([Semantic(\"UV\\n#error injected\")] uv: float2, [Semantic(\"A\\r#error too\")] a: float): float4 => float4(uv, a, 1f)\n}\n")
     expectContains("in_uv;  // \"UV\\n#error injected\"\n", made.glsl)
     expectContains("in_a;  // \"A\\r#error too\"\n", made.glsl)
-    expectContains("out_result;  // \"SV_Target\\\\\"\n", made.glsl)
+    expectContains("out_result;  // \"COLOR\\\\\"\n", made.glsl)
 }
 
 /// #199: a constant that folds to an infinity or to no number.
@@ -1223,4 +1223,21 @@ fn aStreamThatNothingWritesIsSaid() {
     assertEqual(ids(generateWithLowering(drawn("")).lowering), ["RVN3021"])
     assertEqual(ids(generateWithLowering(drawn("uv = p.xy")).lowering), [])
     assertEqual(ids(generateWithLowering("package A\n\nshader S {\n    stream var uv: float2\n\n    [FragmentShader]\n    func F(): float4 => float4(uv, 0f, 1f)\n}\n").lowering), [])
+}
+
+/// #118: a fragment stage's outputs go where their semantics say.
+@test
+fn anOutputGoesWhereItsSemanticSays() async {
+    let types = "struct Targets {\n    [Semantic(\"SV_Depth\")] var depth: float\n    var color: float4\n    [Semantic(\"SV_Target3\")] var normal: float4\n    var more: float2\n}\n"
+    let made = await both("package A\n\n\(types)\nshader S {\n    [FragmentShader]\n    func F(uv: float2): Targets => Targets(uv.x, float4(uv, 0f, 1f), float4(1f), uv)\n}\n")
+    for line in ["layout(location = 0) out vec4 out_color;", "layout(location = 3) out vec4 out_normal;", "layout(location = 4) out vec2 out_more;", "gl_FragDepth = _targets.depth;"] {
+        expectContains(line, made.glsl)
+    }
+
+    expectDoesNotContain("out_depth", made.glsl)
+    expectContains("DepthReplacing", made.spirv)
+    expectContains("BuiltIn FragDepth", made.spirv)
+    for (semantic, type, line) in [("SV_Depth", "float", "gl_FragDepth = F("), ("sv_target2", "float4", "layout(location = 2) out vec4 out_result;"), ("SV_Target", "float4", "layout(location = 0) out vec4 out_result;"), ("Albedo", "float4", "layout(location = 0) out vec4 out_result;")] {
+        expectContains(line, (await both("package A\n\nshader S {\n    [FragmentShader]\n    [Semantic(\"\(semantic)\")]\n    func F(uv: float2): \(type) => \(type)(uv.x)\n}\n")).glsl)
+    }
 }

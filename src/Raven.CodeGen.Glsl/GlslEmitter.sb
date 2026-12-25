@@ -534,12 +534,14 @@ public final class GlslEmitter {
             writer.blank()
         }
 
-        if outputGoesToBuiltIn() {
-            return
-        }
-
-        let outputBase = StreamPlan.outputBase(shader, entryPoint.stage)
+        let outputLocations = StreamPlan.outputLocations(shader, entryPoint)
         for (i, output) in entryPoint.outputs.enumerated() {
+            // One GLSL declares: `main` assigns it.
+            guard let location = outputLocations[i] else {
+                outputNames.append(StreamPlan.outputBuiltIn(entryPoint, output)!.glslName)
+                continue
+            }
+
             requireCarryable(output, false)
             let name = reserve("out_" + output.name)
             outputNames.append(name)
@@ -547,13 +549,10 @@ public final class GlslEmitter {
             // qualifier; anything else is a varying a fragment stage declares
             // `flat`, and a linked GL program's halves must agree.
             let flat = entryPoint.stage != .Fragment ? GlslEmitter.qualifier(output.type, output.interpolation) : ""
-            // The member index, not the position: a target lowering pruned
-            // leaves a hole rather than renumbering its neighbours.
-            let location = outputBase + (output.member ?? i)
             writer.line("layout(location = \(location)) \(flat)out \(declare(output.type, name, output.name));" + GlslEmitter.comment(output.semantic))
         }
 
-        if !entryPoint.outputs.isEmpty {
+        if outputLocations.contains(where: { $0 != none }) {
             writer.blank()
         }
     }
@@ -646,27 +645,6 @@ public final class GlslEmitter {
         }
 
         writer.blank()
-    }
-
-    // Whether the stage's result is a built-in rather than an `out`: a vertex
-    // position, in practice.
-    fn outputGoesToBuiltIn() -> Bool {
-        if entryPoint.stage != .Vertex {
-            return false
-        }
-
-        guard let output = entryPoint.output else {
-            return false
-        }
-
-        if let semantic = output.semantic {
-            let lower = semantic.lowercased()
-            if lower != "sv_position" && lower != "position" {
-                return false
-            }
-        }
-
-        return output.type == .Vector(.Float, 4)
     }
 
     // --- Functions ---
@@ -827,8 +805,6 @@ public final class GlslEmitter {
         let outputs = entryPoint.outputs
         if outputs.isEmpty {
             writer.line(call + ";")
-        } else if outputGoesToBuiltIn() {
-            writer.line("gl_Position = \(call);")
         } else if outputs.count == 1 && outputs[0].member == none {
             writer.line("\(outputNames[0]) = \(call);")
         } else {

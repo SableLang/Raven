@@ -522,6 +522,33 @@ A stream is a scalar or vector of 32-bit components.
 A stream is not a binding — no descriptor, nothing the host writes — and it does not cross a `.rvnlib`
 boundary, because its location belongs to the shader that declares it.
 
+### What a stage takes and gives
+
+A parameter of a vertex stage is a vertex attribute, and one of a fragment stage a value from the stage
+before. Each is a scalar or a vector of 32-bit components: a struct is not taken apart, so give its parts
+as parameters, or as streams between the stages. A `[Semantic]` that starts with `SV_` names what the
+pipeline supplies or takes instead, and one that the stage has not is an error (`RVN2180`):
+
+| Stage | `[Semantic(…)]` | Type | |
+|---|---|---|---|
+| vertex, parameter | `SV_VertexID`, `SV_InstanceID` | `int` | |
+| vertex, result | `SV_Position` | `float4` | what a `float4` without a semantic is too |
+| fragment, parameter | `SV_Position` | `float4` | the pixel, its depth and 1/w |
+| fragment, parameter | `SV_IsFrontFace` | `bool` | |
+| fragment, result | `SV_Target0` to `SV_Target7` | a scalar or vector | `SV_Target` is the first |
+| fragment, result | `SV_Depth` | `float` | in place of the depth of the triangle |
+
+A fragment stage gives one value, or a struct with one in each field. A field without a semantic is the
+render target after the one before it, and two at one target are `RVN2181`.
+
+```typescript
+struct Targets {
+    var color: float4
+    [Semantic("SV_Target2")] var normal: float4
+    [Semantic("SV_Depth")] var depth: float
+}
+```
+
 ### Textures
 
 `Texture2D`, `Texture3D`, `TextureCube`, `Texture2DArray` and `TextureCubeArray` are sampled through a
@@ -580,7 +607,7 @@ differ.
 | `[FragmentShader]` | a shader's method | makes it the fragment stage's |
 | `[ComputeShader(x, y, z)]` | a shader's method | the same, with the [workgroup's size](#compute) |
 | `[GeometryShader]` | a shader's method | recognised, but no target can write one yet |
-| `[Semantic("SV_…")]` | an entry point's parameter, or the method for its result | binds it to the pipeline: `SV_Position`, `SV_VertexID`, `SV_InstanceID`, `SV_IsFrontFace` and those of [Compute](#compute) |
+| `[Semantic("SV_…")]` | an entry point's parameter, the method for its result, or a field of the struct a fragment stage returns | binds it to the pipeline: see [What a stage takes and gives](#what-a-stage-takes-and-gives), and [Compute](#compute) |
 | `[Interpolation("…")]` | a stream, or a fragment stage's parameter | `smooth` (without it), `flat`, `noperspective` or `centroid`; integers are `flat` |
 | `[PerFrame]` | a binding | puts it in descriptor set 0 |
 | `[PerView]` | a binding | set 1 |
