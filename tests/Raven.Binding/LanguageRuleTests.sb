@@ -10,6 +10,7 @@ module LanguageRuleTests
 import Raven.Binding
 import Raven.Parsing
 import Raven.Syntax
+import Sable.Collections
 import SemanticTestSupport
 import Sable.Syntax
 import Sable.Testing
@@ -1101,4 +1102,22 @@ fn aNameIsOfAFieldOrRefused() {
     accepts("bf[0] = P(b: 1f, a: 2f).a + P(1f, b: 2f).b", types: types)
     reports(["RVN2190"], "val p = P(b: 1f, c: 2f)", types: types)
     reports(["RVN2034"], "val p = P(1f, a: 2f)", types: types)
+}
+
+/// #350: symbols of one name are not in one bucket, and equal types are.
+@test
+fn aSymbolHashesWhatItIsEqualBy() {
+    fn hash(_ symbol: Symbol) -> Int {
+        var hasher = Hasher(seed: 7)
+        symbol.hash(into: &hasher)
+        return hasher.finalize()
+    }
+
+    let source = "package A\n\nstruct Box<T> {\n    var v: T\n}\n\nstruct Two {\n    var a: Box<float>\n    var b: Box<float>\n}\n\n\((0..<200).map({ "struct T\($0) {\n    static func Get(): float => 1f\n}\n" }).joined(separator: "\n"))"
+    let types = Compilation.create("Test", [RavenSyntaxTree.parse(source, path: "Test.rvn")]).getAllTypes()
+    let methods = types.flatMap({ $0.getMembers("Get") })
+    assertEqual(methods.count, 200)
+    assertEqual(Set(methods.map({ hash($0) })).count, 200)
+    let boxes = types.first(where: { $0.name == "Two" })!.getMembers().compactMap({ ($0 as? FieldSymbol)?.type })
+    expect(boxes[0] !== boxes[1] && boxes[0].equals(boxes[1]) && hash(boxes[0]) == hash(boxes[1]))
 }
