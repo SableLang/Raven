@@ -31,8 +31,45 @@ extension Lowerer {
         }
     }
 
+    // The most members of a block, each of which the reflection has an entry
+    // for: hundreds of times what a real shader has.
+    static var mostMembers: Int => 65536
+
+    // How many entries the reflection makes of a member: itself, and those of
+    // its struct, which are listed once for an array of them. Counted no
+    // further than just past the limit.
+    static fn entries(_ type: IrType) -> Int {
+        var element = type
+        while case .Array(let inner, _) = element {
+            element = inner
+        }
+
+        guard let structType = element.structType else {
+            return 1
+        }
+
+        var count = 1
+        for field in structType.fields {
+            count += entries(field.type)
+            if count > mostMembers {
+                break
+            }
+        }
+
+        return count
+    }
+
     // One report for a block, at the first member that goes past the end.
     fn reportLayout(_ members: IrBinding[], _ rule: LayoutRule, _ place: String) {
+        var count = 0
+        for member in members {
+            count += Lowerer.entries(member.type)
+            if count > Lowerer.mostMembers {
+                diagnostics.add(LoweringDiagnostics.tooManyMembers, member.variable.location, [member.name, place, "\(Lowerer.mostMembers)"])
+                return
+            }
+        }
+
         let (offsets, _) = ShaderLayout.members(members.map({ $0.type }), rule)
         for (i, member) in members.enumerated() {
             if offsets[i] + ShaderLayout.size(member.type, rule) > ShaderLayout.largest {
