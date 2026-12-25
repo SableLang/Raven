@@ -856,6 +856,7 @@ extension SourceNamedTypeSymbol {
                 reportComputeInterfaceIssues(method, location)
             } else {
                 reportStageBuiltInIssues(method)
+                reportStageTypeIssues(method)
             }
 
             if stages.contains(method.stage) {
@@ -896,6 +897,38 @@ extension SourceNamedTypeSymbol {
                 add(SemanticDiagnostics.computeSemanticTypeMismatch, locationOf(parameter), [builtIn.semantic, builtIn.type.toDisplayString(), parameter.name, parameter.type.toDisplayString()])
             }
         }
+    }
+
+    // A graphics stage's parameters and result each take one location, but
+    // for what the pipeline supplies. A fragment stage may return a struct:
+    // each field is a render target.
+    fn reportStageTypeIssues(_ method: MethodSymbol) {
+        fn canCross(_ type: TypeSymbol) -> Bool {
+            return type.isErrorType || type.typeKind == .Enum || SourceNamedTypeSymbol.isStageInterfaceType(type)
+        }
+
+        for parameter in method.parameters where StageBuiltIns.of(parameter.semanticName, method.stage) == none {
+            if !canCross(parameter.type) {
+                add(SemanticDiagnostics.stageTypeNotSupported, locationOf(parameter), ["The parameter '\(parameter.name)'", "\(method.stage)".lowercased(), method.name, parameter.type.toDisplayString()])
+            }
+        }
+
+        let result = method.returnType
+        if result === BuiltInTypes.void || canCross(result) {
+            return
+        }
+
+        if method.stage == .Fragment && result.typeKind == .Struct, let targets = result as? NamedTypeSymbol {
+            for member in targets.getMembers() {
+                if let field = member as? FieldSymbol, !field.isStatic, !field.isConst, !canCross(field.type) {
+                    add(SemanticDiagnostics.stageTypeNotSupported, locationOf(method), ["The field '\(field.name)' of the result", "fragment", method.name, field.type.toDisplayString()])
+                }
+            }
+
+            return
+        }
+
+        add(SemanticDiagnostics.stageTypeNotSupported, locationOf(method), ["The result", "\(method.stage)".lowercased(), method.name, result.toDisplayString()])
     }
 
     fn reportComputeInterfaceIssues(_ method: MethodSymbol, _ location: SourceLocation) {

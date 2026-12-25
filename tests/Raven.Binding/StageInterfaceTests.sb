@@ -1,0 +1,49 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module StageInterfaceTests
+
+import Raven.Binding
+import Raven.Parsing
+import Sable.Syntax
+import Sable.Testing
+
+// What the binder says of a shader of one stage, with its place.
+fn said(_ stage: String, _ signature: String, _ types: String = "") -> String[] {
+    let source = "package A\n\n\(types)shader S {\n    [\(stage)Shader]\n    func Main\(signature)\n}\n"
+    return Compilation.create("Test", [RavenSyntaxTree.parse(source, path: "Test.rvn")]).getDiagnostics().map({ "\($0.location) \($0.code) \($0.message)" })
+}
+
+/// #219: a parameter that no location carries is refused where it is written,
+/// with its type as it is written.
+@test
+fn aParameterOfAWrongTypeIsRefusedAtTheParameter() {
+    let types = [("mat4", ""), ("bool", ""), ("double", ""), ("int64", ""), ("float[2]", ""), ("T", "struct T { var a: float }\n"), ("(float, float2)", ""), ("Texture2D", "")]
+    for (type, declared) in types {
+        let messages = said("Vertex", "(p: float3, m: \(type)): float4 => float4(p, 1f)", declared)
+        assertEqual(messages.count, 1)
+        expect(messages[0].hasPrefix("Test.rvn(\(declared.isEmpty ? 5 : 6),26) RVN2155 The parameter 'm' of the vertex stage 'Main' is of type '\(type == "T" ? "A.T" : type)', which a stage cannot take or give"), messages[0])
+    }
+}
+
+/// #219: so is a result, at the method, and a render target of one.
+@test
+fn aResultOfAWrongTypeIsRefusedAtTheMethod() {
+    let matrix = said("Fragment", "(uv: float2): mat2 => mat2(1f)")
+    assertEqual(matrix.count, 1)
+    expect(matrix[0].contains("RVN2155 The result of the fragment stage 'Main' is of type 'mat2'") && matrix[0].hasPrefix("Test.rvn("), matrix[0])
+    let field = said("Fragment", "(uv: float2): T => T()", "struct T {\n    var colour: float4\n    var seen: bool\n}\n")
+    assertEqual(field.count, 1)
+    expect(field[0].contains("RVN2155 The field 'seen' of the result of the fragment stage 'Main' is of type 'bool'"), field[0])
+    let varyings = said("Vertex", "(p: float3): T => T()", "struct T {\n    var position: float4\n}\n")
+    assertEqual(varyings.count, 1)
+    expect(varyings[0].contains("The result of the vertex stage 'Main' is of type 'A.T'"), varyings[0])
+}
+
+/// What a stage can take stays: scalars, vectors, an enum, and what the
+/// pipeline supplies.
+@test
+fn whatALocationCarriesIsAccepted() {
+    assertEqual(said("Vertex", "(a: float, b: int3, c: uint2, k: Kind, [Semantic(\"SV_VertexID\")] id: int): float4 => float4(a)", "enum Kind { One, Two }\n"), [])
+    assertEqual(said("Fragment", "(uv: float2) { }"), [])
+}
