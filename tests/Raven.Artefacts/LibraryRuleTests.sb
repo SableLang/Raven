@@ -116,3 +116,17 @@ fn aLayeredTextureAndABitIntrinsicGoThroughALibrary() {
         assertEqualCs(printFunction(together, name), printed)
     }
 }
+
+/// #151: a struct of a damaged library that holds itself is refused as a push
+/// constant too, whose size is worked out while lowering.
+@test
+fn aStructThatHoldsItselfIsRefusedAsAPushConstant() {
+    let library = buildLibrary("Lib", "package Lib\n\nstruct Dark {\n    var x: float3\n}\n\nstruct Light {\n    var tint: Dark\n    var power: float\n}\n")
+    let damaged: CompiledLibrary = try! CompiledLibraryReader.read(changed(CompiledLibraryWriter.write(library), "\"Struct\":\"Lib::Dark\"", "\"Struct\":\"Lib::Light\""))
+    let source = consumer("bf[0] = l.power", members: "    [PushConstant] var l: Light")
+    let tree = RavenSyntaxTree.parse(source, path: "Consumer.rvn")
+    let compilation = Compilation.create("Consumer", references: [throughTheContainer(damaged)], [tree])
+    let bag = DiagnosticBag()
+    _ = IrVerifier.verify(Lowerer.lower(compilation, bag), bag)
+    expectContains("RVN3010", ids(bag.toArray()))
+}
