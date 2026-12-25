@@ -680,8 +680,7 @@ fn aLongNameIsCut() async {
 fn aHalfIsRoundedToEven() async {
     let made = await both(program("bf[0] = round(f) + round(float2(f, 1.5f)).y"))
     expectContains("roundEven(", made.glsl)
-    // GLSL.std.450's RoundEven, not its Round.
-    expect(lines(made.spirv).contains(where: { $0.contains("OpExtInst ") && ($0.split(separator: ' ')[5] == "2" || $0.contains("RoundEven")) }))
+    expectContains(" RoundEven ", made.spirv)
 }
 
 // How often a listing was made.
@@ -742,5 +741,28 @@ fn aStageMayWriteOnlyToWhatItWritesTo() async {
     expectDoesNotContain("readonly buffer cBlock", glsl)
     for unit in units {
         await validate(unit)
+    }
+}
+
+/// #379: a listing is the module, so it can be edited and assembled again.
+@test
+fn aListingAssemblesToTheModule() async throws {
+    try skip(if: findTool("spirv-as") == none, "spirv-as (brew install spirv-tools) is not on PATH")
+    let head = "package A\n\nshader S {\n    var smp: Sampler\n    var k: int\n    var f: float\n"
+    let sources = [
+        "\(head)    var a: Texture2D\n    var c: TextureCube\n    var d: Texture3D\n    var t: Texture2D[]\n\n    [FragmentShader]\n    func F(uv: float2): float4 => a.Sample(smp, uv) + c.SampleLevel(smp, float3(f), 1f) + d.Sample(smp, float3(f)) + t[k].SampleGrad(smp, uv, uv, uv)\n}\n",
+        "\(head)    [Format(\"rgba8\")] var i: RWTexture2D<float4>\n    [Format(\"rgba8_snorm\")] var j: RWTexture2D<float4>\n    [Format(\"r16f\")] var h: RWTexture2D<float4>\n    var o: RWBuffer<float>\n    var l: RWBuffer<int>\n\n    [ComputeShader(8, 8, 1)]\n    func C([Semantic(\"SV_DispatchThreadID\")] id: uint3) {\n        i.Store(int2(id.xy), j.Load(int2(0, 0)))\n        h.Store(int2(id.xy), float4(clamp(f, -1.5f, 1e20f)))\n        o[0] = asfloat(-7) + 1f / 0f - (-1f / 0f) + 0.1f\n        l[0] = k - 2147483647 + firstbithigh(k)\n        atomicMax(l[1], -5)\n    }\n}\n",
+        "\(head)    var scene: AccelerationStructure\n\n    [FragmentShader]\n    func F(uv: float2): float4 => scene.Trace(float3(f), 0f, float3(0f, 0f, 1f), 100f)\n}\n",
+    ]
+    for source in sources {
+        for unit in generateClean(source, "spirv") {
+            await validate(unit)
+            let made = (await assembled(unit)) ?? []
+            assertEqual(made.count, unit.binary!.count)
+            // The third word is the tool's own number.
+            for i in 0..<made.count where i / 4 != 2 {
+                require(made[i] == unit.binary![i], "\(unit.name) differs at word \(i / 4)")
+            }
+        }
     }
 }

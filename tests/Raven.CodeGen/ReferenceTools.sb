@@ -127,6 +127,27 @@ public fn validate(_ unit: GeneratedSource) async {
     expect(result.exitCode == 0, "spirv-val rejected \(unit.name):\n\(result.log)\n\n\(unit.code)")
 }
 
+/// The bytes `spirv-as` makes of a unit's listing, with the ids it has; none
+/// when it refuses, which fails the test.
+public fn assembled(_ unit: GeneratedSource) async -> U8[]? {
+    guard let assembler = findTool("spirv-as") else {
+        require(false, "spirv-as (brew install spirv-tools) is not on PATH")
+        return none
+    }
+
+    let directory = scratch()
+    let source = directory.path.appending("module.spvasm")
+    let target = directory.path.appending("module.spv")
+    let listing = unit.code
+    try! File.write(source, listing)
+    let environment = versionWord(unit.binary!) >= 0x00010400 ? "vulkan1.1spv1.4" : "vulkan1.0"
+    let result = await run(assembler, ["--preserve-numeric-ids", "--target-env", environment, "\(source)", "-o", "\(target)"])
+    let made = result.exitCode == 0 ? try? File.readBytes(target) : none
+    _ = try? directory.remove()
+    expect(made != none, "spirv-as refused \(unit.name):\n\(result.log)\n\n\(listing)")
+    return made
+}
+
 /// The stage name glslc's `-fshader-stage` and glslangValidator's `-S`
 /// take.
 public fn stageFlag(_ stage: ShaderStage) -> String {

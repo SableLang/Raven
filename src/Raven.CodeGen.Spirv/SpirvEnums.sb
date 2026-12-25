@@ -4,9 +4,10 @@
 module Raven.CodeGen.Spirv
 
 import Raven.Binding
+import Sable.Text
 
 // The spec's enumerations this backend uses, with their numbers. Each case's
-// name is its spelling in a listing (`"\(case)"`), as C#'s enum names were.
+// name is its spelling in a listing (`"\(case)"`), which `spirv-as` reads.
 
 /// Values a module declares support for.
 @derive(Equatable, Hashable, Debug)
@@ -50,7 +51,7 @@ enum SpirvCapability: U32 {
     /// and the layers accept a module without it. Declaring it did not change
     /// llvmpipe's bindless result either, so it is correctness for its own
     /// sake, not that failure's fix.
-    ShaderSampledImageArrayNonUniformIndexing = 5307
+    SampledImageArrayNonUniformIndexing = 5307
 }
 
 extension SpirvCapability {
@@ -159,7 +160,18 @@ enum SpirvDim: U32 {
 }
 
 extension SpirvDim {
-    var operand: SpirvOperand => .enumerant(self as U32, "\(self)")
+    /// The specification's spelling, which no name of a case can be.
+    var operand: SpirvOperand {
+        get {
+            let name = match self {
+                case .Dim2D => "2D"
+                case .Dim3D => "3D"
+                case .Cube  => "Cube"
+            }
+
+            return .enumerant(self as U32, name)
+        }
+    }
 }
 
 @derive(Equatable, Hashable, Debug)
@@ -168,6 +180,38 @@ enum SpirvImageFormat: U32 {
 }
 
 extension SpirvImageFormat {
+    var operand: SpirvOperand => .enumerant(self as U32, "\(self)")
+
+    /// A storage image's format: SPIR-V has GLSL's names, each part with a
+    /// capital (`rgba8_snorm` is `Rgba8Snorm`).
+    static fn of(_ format: ImageFormat) -> SpirvOperand {
+        let name = TextBuilder()
+        var starts = true
+        for character in format.name {
+            if character == '_' {
+                starts = true
+                continue
+            }
+
+            name.append(starts ? "\(character)".uppercased() : "\(character)")
+            starts = false
+        }
+
+        return .enumerant(format.spirvValue, name.build())
+    }
+}
+
+/// What an image instruction takes beside its image and coordinate.
+@derive(Equatable, Hashable, Debug)
+enum SpirvImageOperands: U32 {
+    /// A level follows.
+    Lod = 2
+
+    /// Two gradients follow, x then y.
+    Grad = 4
+}
+
+extension SpirvImageOperands {
     var operand: SpirvOperand => .enumerant(self as U32, "\(self)")
 }
 
@@ -328,4 +372,8 @@ enum GlslStd450: U32 {
     FindILsb = 73
     FindSMsb = 74
     FindUMsb = 75
+}
+
+extension GlslStd450 {
+    var operand: SpirvOperand => .enumerant(self as U32, "\(self)")
 }
