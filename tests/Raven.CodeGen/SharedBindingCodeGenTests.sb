@@ -169,3 +169,20 @@ fn plan(_ source: String) -> PlannedBinding[] {
 fn lines(_ text: String) -> String[] {
     return text.split("\n", omittingEmpty: false)
 }
+
+/// #173: a storage buffer is shared as a texture is, under any name.
+@test(arguments: ["k", "input"])
+fn aSharedStorageBufferIsOne(_ name: String) async {
+    let source = "package A\n\nprotocol P {\n    func G(): float4\n}\n\nshader PA : P {\n    [Shared] var \(name): Buffer<float>\n\n    func G(): float4 => float4(\(name)[0])\n}\n\nshader PB : P {\n    [Shared] var \(name): Buffer<float>\n\n    func G(): float4 => float4(\(name)[1])\n}\n\nshader Top {\n    compose var x: P\n    compose var y: P\n\n    [FragmentShader]\n    func F(): float4 => x.G() + y.G()\n}\n"
+    let compose = ComposeBindings.parse(["x=PA", "y=PB"])
+    for target in ["glsl", "spirv"] {
+        let units = generateClean(source, target, PermutationValues.empty, compose).filter({ $0.name == "Top.frag" })
+        let unit = single(units)
+        if target == "spirv" {
+            await validate(unit)
+            assertEqual(unit.code.split("OpTypeRuntimeArray").count, 2)
+        } else if glslCompiler() != none {
+            _ = await glslToSpirv(unit.code, unit.stage)
+        }
+    }
+}
