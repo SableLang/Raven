@@ -236,6 +236,8 @@ extension Binder {
     fn bindSwitch(_ syntax: SwitchStatementSyntax) -> BoundStatement {
         let governing = bindValue(syntax.expression)
         var sections: BoundSwitchSection[] = []
+        var seen: ConstantValue[] = []
+        var hasDefault = false
         for section in syntax.sections {
             // Each section is its own scope: a local declared in one case is not
             // in scope in the next.
@@ -246,8 +248,22 @@ extension Binder {
                 if let value = label.asCaseSwitchLabel {
                     // Converted to the governing type, so the comparison lowering
                     // makes is well typed.
-                    labels.append(binder.convert(binder.bindValue(value.value), governing.type, value.value.node))
+                    let bound = binder.convert(binder.bindValue(value.value), governing.type, value.value.node)
+                    labels.append(bound)
+                    // One that is no constant is compared when it runs.
+                    if let known = ConstantEvaluator.evaluate(bound) {
+                        if seen.contains(where: { $0 == known }) {
+                            report(SemanticDiagnostics.duplicateCase, value.value.node, ["case \(value.value.node.text)"])
+                        }
+
+                        seen.append(known)
+                    }
                 } else if label.asDefaultSwitchLabel != none {
+                    if hasDefault {
+                        report(SemanticDiagnostics.duplicateCase, label.node, ["default"])
+                    }
+
+                    hasDefault = true
                     isDefault = true
                 }
             }

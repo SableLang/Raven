@@ -656,6 +656,8 @@ An attribute of another name is ignored, with the warning `RVN2138`.
 - `ddx` and `ddy` need a fragment stage, however they are reached (`RVN3014`).
 - Nesting deeper than the parser reads is `RVN1003`, and the rest of the file is skipped. Each `else if`
   nests in the one before it, so a chain of more than about 250 is `RVN1004`: write a `switch`.
+- The label of a `case` need not be a constant: the labels are compared in order. Two that are the same constant are
+  `RVN2164`.
 - No name is taken by a target, with one exception: for `essl`, a texture, a storage image or a storage
   buffer may not be called as a built-in function of GLSL is, `mix` or `average` for one (`RVN2142`), as a
   host finds it by that name. A function or a type of such a name is written with a `_` after it.
