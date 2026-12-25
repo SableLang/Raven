@@ -788,6 +788,8 @@ An attribute of another name is ignored, with the warning `RVN2138`.
 - The default of a parameter is a constant.
 - The initial value of a binding is a constant scalar or vector (`RVN2154`): it is the host that writes it, from
   the reflection's `DefaultValue`.
+- A struct without fields is a place for static functions and constants. A shader with a value of one, as a
+  uniform, a field, an element or a local, is `RVN3026`.
 - Calls that nest more than 400 deep are `RVN3025`.
 - `ddx` and `ddy` need a fragment stage, however they are reached (`RVN3014`).
 - Nesting deeper than the parser reads is `RVN1003`, and the rest of the file is skipped. Each `else if`

@@ -6,6 +6,8 @@ module Raven.Lowering
 import Raven.Diagnostics
 import Raven.IR
 import Raven.Reflection
+import Sable.Collections
+import Sable.Syntax
 
 // What a host has to fill, once every shader has all of its bindings.
 extension Lowerer {
@@ -16,8 +18,13 @@ extension Lowerer {
             return
         }
 
+        let empty = irModule.structs.contains(where: { $0.fields.isEmpty })
         for shader in irModule.shaders {
             reportMaterialIndexes(shader)
+            if empty {
+                reportEmptyStructs(shader)
+            }
+
             for planned in BindingPlan.of(shader) {
                 if planned.isBlock {
                     reportLayout(planned.members, planned.isRecord ? .Std430 : .Std140, "its uniform block")
@@ -29,6 +36,46 @@ extension Lowerer {
             }
 
             reportLayout(BindingPlan.pushConstants(shader), .Std430, "the push constants")
+        }
+    }
+
+    // A struct without fields in what the shader's stages are made of, each
+    // struct once.
+    fn reportEmptyStructs(_ shader: IrShader) {
+        let found = EmptyStructs()
+        for binding in shader.bindings {
+            found.look(binding.type, binding.variable.location)
+        }
+
+        for stream in shader.streams {
+            found.look(stream.type, stream.variable.location)
+        }
+
+        for shared in shader.sharedVariables {
+            found.look(shared.type, shared.variable.location)
+        }
+
+        for entryPoint in shader.entryPoints {
+            for function in CallGraph.reachable(entryPoint.function) {
+                found.look(function.returnType, function.location)
+                for variable in function.parameters {
+                    found.look(variable.type, variable.location)
+                }
+
+                for variable in function.locals {
+                    found.look(variable.type, variable.location)
+                }
+
+                for instruction in function.body.instructions() {
+                    if let result = instruction.result {
+                        found.look(result.type, function.location)
+                    }
+                }
+            }
+        }
+
+        for (structType, location) in found.empty {
+            diagnostics.add(LoweringDiagnostics.structHasNoFields, location.isNone ? shader.location : location, [shader.name, structType.name])
         }
     }
 
@@ -93,6 +140,32 @@ extension Lowerer {
                 diagnostics.add(LoweringDiagnostics.layoutTooLarge, member.variable.location, [member.name, place])
                 return
             }
+        }
+    }
+}
+
+// The structs without fields that a type leads to, with where they were met.
+final class EmptyStructs {
+    var empty: (IrStructType, SourceLocation)[] = []
+    var seen: Set<IrStructType> = Set()
+
+    init() { }
+
+    fn look(_ type: IrType, _ location: SourceLocation) {
+        match type {
+            case .Struct(let structType) => {
+                if seen.insert(structType) {
+                    if structType.fields.isEmpty {
+                        empty.append((structType, location))
+                    }
+
+                    for field in structType.fields {
+                        look(field.type, location)
+                    }
+                }
+            }
+            case .Array(let element, _) => look(element, location)
+            default                     => { }
         }
     }
 }
