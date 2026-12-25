@@ -156,3 +156,20 @@ fn aConstantVectorHasTwoToFourScalars() {
         expect(value.toObject() == none)
     }
 }
+
+/// #135: a type that is no primitive, named as one, or the other way round.
+@test
+fn aPrimitiveThatIsNoneIsRefused() {
+    let bytes = CompiledLibraryWriter.write(buildLibrary("Lib", "package Lib\n\nstruct H {\n    var x: float\n}\n"))
+    for special in ["Texture2D", "Sampler", "ComparisonSampler", "None"] {
+        let error = expectThrows(ArtefactError.self) { _ = try CompiledLibraryReader.read(changed(bytes, "\"Kind\":\"Primitive\",\"Special\":\"Float\"", "\"Kind\":\"Primitive\",\"Special\":\"\(special)\"")) }
+        expectContains("'\(special)' is not a primitive type", error?.message ?? "")
+    }
+
+    let error = expectThrows(ArtefactError.self) { _ = try CompiledLibraryReader.read(changed(bytes, "\"Kind\":\"Primitive\"", "\"Kind\":\"BuiltIn\"")) }
+    expectContains("'Float' is not a built-in resource type", error?.message ?? "")
+    // One made in the program is not read, and is the error type.
+    let made = CompiledLibrary(name: "Lib", types: [LibraryType(namespace: "Lib", name: "A", kind: .Struct, fields: [LibraryField(name: "x", type: LibraryTypeReference(kind: .Primitive, special: .Texture2D))])])
+    let compilation = Compilation.create("Consumer", references: [RavenReference.fromLibrary(made)], [])
+    expect((compilation.metadata!.find("Lib.A")!.getMembers("x")[0] as! FieldSymbol).type.isErrorType)
+}
