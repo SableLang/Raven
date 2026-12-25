@@ -30,7 +30,6 @@ extension Binder {
             statements.append(binder.bindStatement(statement))
         }
 
-        checkRemainderFolds(statements)
         let bound = BoundBlockStatement(syntax.node, statements)
         context.record(syntax.node, bound)
         return bound
@@ -282,77 +281,4 @@ extension Binder {
             binder = current.next
         }
     }
-
-    // ---- Remainders -----------------------------------------------------------
-
-    // A signed remainder of a value the block made negative, across
-    // statements: `var r = a % b; r -= 1; r %= b`. What a local holds, by
-    // what was last written to it; anything else forgets everything.
-    fn checkRemainderFolds(_ statements: BoundStatement[]) {
-        var held: [LocalSymbol: Dividend] = [:]
-        for statement in statements {
-            if let declaration = statement as? BoundLocalDeclarationStatement {
-                if let initializer = declaration.initializer {
-                    Binder.hold(&held, declaration.local, Binder.written(initializer))
-                    continue
-                }
-            }
-
-            if let expression = statement as? BoundExpressionStatement {
-                if let assignment = expression.expression as? BoundAssignmentExpression {
-                    if let target = assignment.target as? BoundLocalExpression {
-                        let after = self.after(held, target.local, assignment)
-                        Binder.hold(&held, target.local, after)
-                        continue
-                    }
-                }
-            }
-
-            held = [:]
-        }
-    }
-
-    fn after(_ held: [LocalSymbol: Dividend], _ local: LocalSymbol, _ assignment: BoundAssignmentExpression) -> Dividend? {
-        let before = held[local]
-        guard let kind = assignment.operatorKind else {
-            return Binder.written(assignment.value)
-        }
-
-        if kind == .Add || kind == .Subtract {
-            return before != none || Binder.isSignedRemainder(assignment.value) ? .Negative : none
-        }
-
-        if kind == .Modulo && Binder.isSigned(local.type) {
-            if before == .Negative {
-                report(SemanticDiagnostics.signedRemainderOfNegative, assignment.syntax, [local.type.toDisplayString()])
-            }
-
-            return .Remainder
-        }
-
-        return none
-    }
-
-    static fn written(_ value: BoundExpression) -> Dividend? {
-        if Binder.writtenNegative(value) {
-            return .Negative
-        }
-
-        return Binder.isSignedRemainder(value) ? .Remainder : none
-    }
-
-    static fn hold(_ held: inout [LocalSymbol: Dividend], _ local: LocalSymbol, _ dividend: Dividend?) {
-        if let known = dividend {
-            held[local] = known
-        } else {
-            held.remove(local)
-        }
-    }
-}
-
-/// What a local was last given, as far as a signed remainder cares.
-@derive(Equatable, Hashable, Debug)
-enum Dividend {
-    Remainder
-    Negative
 }
