@@ -627,9 +627,9 @@ differ.
 | `log10`, `fma(a, b, c)`, `mad(a, b, c)`, `ldexp(x, n)` | `fma` is `a * b + c` rounded once, and GLSL ES has it from 3.20; `mad` is the plain sum; `ldexp` is `x * 2^n` for an `int` `n` |
 | `isnan`, `isinf`, `isfinite` | a `bool` for each lane |
 | `sinh`, `cosh`, `tanh`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2(y, x)`, `radians`, `degrees` | angles are in radians |
-| `mod(a, b)` | `a - b * floor(a / b)`, with the sign of `b`; `%` has the sign of `a` |
+| `mod(a, b)` | of a `T` or an `I`: `a - b * floor(a / b)`, with the sign of `b`; `%` has the sign of `a`. Of integers it is an integer, worked out as one, and undefined for a `b` of 0 |
 | `lerp(a, b, t)` or `mix`, `step(edge, x)`, `smoothstep(edge0, edge1, x)` | `t` is a `T` as `a` and `b` are; `smoothstep` wants `edge0` below `edge1` |
-| `length`, `distance`, `dot`, `normalize`, `cross`, `reflect(incident, normal)`, `refract(incident, normal, eta)`, `faceforward(normal, incident, reference)` | `cross` takes `float3`s; `normalize` of a zero vector is undefined |
+| `length`, `distance`, `dot`, `normalize`, `cross`, `reflect(incident, normal)`, `refract(incident, normal, eta)`, `faceforward(normal, incident, reference)` | `cross` takes `float3`s; `normalize` of a zero vector is undefined; `dot` takes integers too and gives one, which wraps |
 | `float(b)`, `int3(b)`, `bool(x)`, `bool3(x)` | a truth as 1 or 0, and whether a number is not 0, lane by lane; never without being asked for |
 | `mat3(m)`, `(mat2x3)m` | the upper left part of a larger matrix; there is no conversion to a larger one |
 | `mul(a, b)`, `transpose(m)` | a matrix with a matrix, a vector or a `float`, as `*` |

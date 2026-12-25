@@ -1046,6 +1046,46 @@ extension Lowerer {
                 let tested = emit(truth, { .Convert(IrConvertInstruction($0, .Numeric, given)) })
                 return given.type.isScalar ? tested : call(name == "any" ? .Any : .All, type, [tested])
             }
+            // The targets have these of reals alone.
+            case "mod" => {
+                let component = type.componentType
+                if component == .Float || component == .Double {
+                    return none
+                }
+
+                let (left, right) = (arguments[0], arguments[1])
+                let rest = binary(.Modulo, type, left, right)
+                if component == .UInt || component == .UInt64 {
+                    return rest
+                }
+
+                // `%` has the sign of `a`: where that is not `b`'s, and there
+                // is a rest, it is one `b` short. All bits are set in such a
+                // lane: the first bit of `rest | -rest` is set but for 0.
+                let differs = binary(.BitwiseXor, type, rest, right)
+                let isSome = binary(.BitwiseOr, type, rest, emit(type, { .Unary(IrUnaryInstruction($0, .Negate, rest)) }))
+                let places = constant(type, component == .Int ? .Int(31) : .Int64(63))
+                let short = binary(.ShiftRight, type, binary(.BitwiseAnd, type, differs, isSome), places)
+                return binary(.Add, type, rest, binary(.BitwiseAnd, type, right, short))
+            }
+            case "dot" => {
+                if type.componentType == .Float || type.componentType == .Double {
+                    return none
+                }
+
+                let products = binary(.Multiply, arguments[0].type, arguments[0], arguments[1])
+                if products.type.isScalar {
+                    return products
+                }
+
+                var sum: IrValue? = none
+                for i in 0..<Lowerer.laneCount(products.type) {
+                    let lane = emit(type, { .Extract(IrExtractInstruction($0, products, [IrAccess.Swizzle([i])])) })
+                    sum = sum.map({ binary(.Add, type, $0, lane) }) ?? lane
+                }
+
+                return sum
+            }
             // A choice for each lane: no target has one for every type.
             case "select" => return laneByLane(arguments, type, { lanes in
                 self.emit(lanes[1].type, { .Select(IrSelectInstruction($0, lanes[0], lanes[1], lanes[2])) })
