@@ -42,7 +42,35 @@ extension Lowerer {
             return AssignTarget(place: none, property: property, receiver: prepareReceiver(property.receiver, property.property), temp: none)
         }
 
-        return tryGetPlace(expression).map({ AssignTarget(place: $0, property: none, receiver: none, temp: none) })
+        if let place = tryGetPlace(expression) {
+            return AssignTarget(place: place, property: none, receiver: none, temp: none)
+        }
+
+        // A part of a property's value.
+        guard let property = Lowerer.propertyUnder(expression), let whole = assignTarget(property) else {
+            return none
+        }
+
+        let type = lowerType(property.type, property.syntax)
+        let temp = function.addLocal(property.property.name, type)
+        emit(.Store(IrStoreInstruction(IrPlace(temp), read(whole, type))))
+        knownPlaces[property] = IrPlace(temp)
+        let place = tryGetPlace(expression)
+        knownPlaces.remove(property)
+        return place.map({ AssignTarget(place: $0, property: property, receiver: whole.receiver, temp: temp) })
+    }
+
+    // The property that a field, a lane or an element is part of the value of.
+    static fn propertyUnder(_ expression: BoundExpression) -> BoundPropertyExpression? {
+        if let field = expression as? BoundFieldExpression, let receiver = field.receiver {
+            return (receiver as? BoundPropertyExpression) ?? propertyUnder(receiver)
+        }
+
+        if let access = expression as? BoundArrayAccessExpression {
+            return (access.receiver as? BoundPropertyExpression) ?? propertyUnder(access.receiver)
+        }
+
+        return none
     }
 
     fn read(_ target: AssignTarget, _ type: IrType) -> IrValue {

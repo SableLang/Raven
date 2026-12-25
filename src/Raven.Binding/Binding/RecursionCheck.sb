@@ -141,6 +141,12 @@ public enum RecursionCheck {
         // or the setter is decided by the node above it.
         for node in all {
             if let assignment = node as? BoundAssignmentExpression {
+                // A part of a property's value is read, changed and set.
+                if let part = propertyUnder(assignment.target) {
+                    written.insert(part)
+                    read.insert(part)
+                }
+
                 if let target = assignment.target as? BoundPropertyExpression {
                     written.insert(target)
                     // `P += 1` reads P and writes it back; `P = 1` never runs the
@@ -152,7 +158,7 @@ public enum RecursionCheck {
             } else if let unary = node as? BoundUnaryExpression {
                 // `P++` is both, whichever side the tokens are on.
                 if unary.operatorKind.changesOperand {
-                    if let operand = unary.operand as? BoundPropertyExpression {
+                    if let operand = (unary.operand as? BoundPropertyExpression) ?? propertyUnder(unary.operand) {
                         written.insert(operand)
                         read.insert(operand)
                     }
@@ -180,6 +186,14 @@ public enum RecursionCheck {
         }
 
         return edges
+    }
+
+    static fn propertyUnder(_ expression: BoundExpression) -> BoundPropertyExpression? {
+        guard let outer = Binder.container(expression) else {
+            return none
+        }
+
+        return (outer as? BoundPropertyExpression) ?? propertyUnder(outer)
     }
 
     static fn nodeFor(_ method: MethodSymbol) -> CallNode {
