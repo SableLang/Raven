@@ -191,6 +191,10 @@ extension Binder {
         }
 
         let first = candidates[0]
+        if refuseTypeArguments(typeArguments, first, node) {
+            return BoundErrorExpression(node)
+        }
+
         if let local = first as? LocalSymbol {
             return BoundLocalExpression(node, local)
         }
@@ -218,6 +222,15 @@ extension Binder {
 
         report(SemanticDiagnostics.wrongTypeArgumentCount, node, [name, "\(lookupAnyArity(name)?.arity ?? 0)", "\(typeArguments.count)"])
         return BoundErrorExpression(node)
+    }
+
+    fn refuseTypeArguments(_ typeArguments: TypeSymbol[], _ symbol: Symbol, _ syntax: SyntaxNode) -> Bool {
+        if typeArguments.isEmpty || symbol is TypeSymbol || symbol is NamespaceSymbol {
+            return false
+        }
+
+        report(SemanticDiagnostics.notGeneric, syntax, [symbol.name])
+        return true
     }
 
     // Only a member of the enclosing type or one of its bases gets an implicit
@@ -257,8 +270,9 @@ extension Binder {
         }
 
         if let ns = receiver as? BoundNamespaceExpression {
+            var mismatched: NamedTypeSymbol? = none
             for member in ns.namespace.getMembers(name) {
-                if let nested = member as? NamespaceSymbol {
+                if let nested = member as? NamespaceSymbol, typeArguments.isEmpty {
                     return BoundNamespaceExpression(syntax, nested)
                 }
 
@@ -267,7 +281,14 @@ extension Binder {
                         let referenced: TypeSymbol = typeArguments.isEmpty ? type : ConstructedNamedTypeSymbol(type, typeArguments)
                         return BoundTypeExpression(syntax, referenced)
                     }
+
+                    mismatched = type
                 }
+            }
+
+            if let other = mismatched {
+                report(SemanticDiagnostics.wrongTypeArgumentCount, syntax, [name, "\(other.arity)", "\(typeArguments.count)"])
+                return BoundErrorExpression(syntax)
             }
 
             report(SemanticDiagnostics.memberNotFound, syntax, [ns.namespace.toDisplayString(), name])
@@ -323,6 +344,10 @@ extension Binder {
         }
 
         let first = members[0]
+        if refuseTypeArguments(typeArguments, first, syntax) {
+            return BoundErrorExpression(syntax)
+        }
+
         if let field = first as? FieldSymbol {
             return BoundFieldExpression(syntax, field.isStatic ? none : receiver, field)
         }
@@ -331,7 +356,12 @@ extension Binder {
             return BoundPropertyExpression(syntax, property.isStatic ? none : receiver, property, [])
         }
 
-        if let nested = first as? NamedTypeSymbol {
+        if let any = first as? NamedTypeSymbol {
+            guard let nested = Binder.nestedType(type, name, typeArguments.count) else {
+                report(SemanticDiagnostics.wrongTypeArgumentCount, syntax, [name, "\(any.arity)", "\(typeArguments.count)"])
+                return BoundErrorExpression(syntax)
+            }
+
             let referenced: TypeSymbol = typeArguments.isEmpty ? nested : ConstructedNamedTypeSymbol(nested, typeArguments)
             return BoundTypeExpression(syntax, referenced)
         }
