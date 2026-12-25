@@ -19,7 +19,8 @@ import Sable.Serialize.Json
 /// identity (its key) from its name; 4 did the same for a struct; 5 added
 /// 64-bit and vector values and wrote the values of an enum's members; 6
 /// added the textures of several layers and the bit intrinsics; 7 made a
-/// struct's key its whole name. A reader refuses any other version rather than misread it.
+/// struct's key its whole name and added what the library was built with. A
+/// reader refuses any other version rather than misread it.
 ///
 /// ```sable
 /// assert(CompiledLibraryFormat.magic == [0x52, 0x56, 0x4E, 0x4C, 0x49, 0x42, 0x1A])
@@ -192,7 +193,39 @@ enum LibraryJson {
         write(&json, library.ir)
         json.key("SourceHash")
         json.string(library.sourceHash)
+        write(&json, "Permutations", library.permutations)
+        write(&json, "Compositions", library.compositions)
         json.endObject()
+    }
+
+    // Left out when there is none.
+    static fn write(_ json: inout DotNetJson, _ key: String, _ settings: LibrarySetting[]) {
+        if settings.isEmpty {
+            return
+        }
+
+        json.key(key)
+        json.beginArray()
+        for setting in settings {
+            json.beginObject()
+            json.key("Name")
+            json.string(setting.name)
+            json.key("Value")
+            json.string(setting.value)
+            json.endObject()
+        }
+
+        json.endArray()
+    }
+
+    static fn settings(_ object: Member[:], _ key: String) throws(ArtefactError) -> LibrarySetting[] {
+        var result: LibrarySetting[] = []
+        for item in try items(object, key) {
+            let setting = try members(item, "a setting")
+            result.append(LibrarySetting(try requiredText(setting, "Name"), try requiredText(setting, "Value")))
+        }
+
+        return result
     }
 
     static fn write(_ json: inout DotNetJson, _ type: LibraryType) {
@@ -953,7 +986,7 @@ enum LibraryJson {
             ir = try libraryIr(irValue)
         }
 
-        return CompiledLibrary(name: try requiredText(object, "Name"), types: types, ir: ir, sourceHash: try textOr(object, "SourceHash", ""))
+        return CompiledLibrary(name: try requiredText(object, "Name"), types: types, ir: ir, sourceHash: try textOr(object, "SourceHash", ""), permutations: try settings(object, "Permutations"), compositions: try settings(object, "Compositions"))
     }
 
     static fn type(_ value: JsonValue) throws(ArtefactError) -> LibraryType {

@@ -512,3 +512,50 @@ fn aGenericOfALibraryHasTheInstantiationsUsedThere() {
         expect(!said[0].location.path.isEmpty)
     }
 }
+
+// A library built with values and bindings.
+fn builtWith(_ source: String, _ values: PermutationValues, _ compose: ComposeBindings = ComposeBindings.empty, _ references: RavenReference[] = []) -> BuiltLibrary {
+    let compilation = Compilation.create("Lib", values, compose, references: references, [RavenSyntaxTree.parse(source, path: "Lib.rvn")])
+    require(!compilation.getDiagnostics().contains(where: { $0.isError }), "the library does not bind")
+    let bag = DiagnosticBag()
+    let library = LibraryBuilder.build(compilation, Lowerer.lowerWithLinks(compilation, bag), bag)
+    return BuiltLibrary(library: library, diagnostics: bag.toArray())
+}
+
+fn values(_ given: String[]) -> PermutationValues {
+    return try! PermutationValues.parse(given)
+}
+
+fn bindings(_ given: String[]) -> ComposeBindings {
+    return try! ComposeBindings.parse(given)
+}
+
+let keyed = "package Lib\n\nshader L {\n    [Permutation]\n    val Fast: bool = false\n\n    [Permutation]\n    val Unread: bool = false\n\n    func Get(x: float): float => Fast ? x : x * 2f\n}\n"
+let slotted = "package Lib\n\nprotocol ILight {\n    func Get(x: float): float\n}\n\nshader One : ILight {\n    func Get(x: float): float => x + 1f\n}\n\nshader Two : ILight {\n    func Get(x: float): float => x + 2f\n}\n\nshader Lit : ILight {\n    compose val inner: ILight\n\n    func Get(x: float): float => inner.Get(x)\n}\n"
+
+/// #303: the hash of a library changes with what else it was built with.
+@test
+fn aLibrarysHashHasWhatItWasBuiltWith() {
+    let slow = builtWith(keyed, PermutationValues.empty).library
+    let fast = builtWith(keyed, values(["Fast=true"])).library
+    assertEqual(slow.permutations, [LibrarySetting("L.Fast", "false")])
+    assertEqual(fast.permutations, [LibrarySetting("L.Fast", "true")])
+    expect(slow.sourceHash != fast.sourceHash)
+    // A key that nothing read, and the same again, change nothing.
+    assertEqual(builtWith(keyed, values(["Fast=true", "Unread=true"])).library.sourceHash, fast.sourceHash)
+
+    let one = builtWith(slotted, PermutationValues.empty, bindings(["Lit.inner=One"])).library
+    let two = builtWith(slotted, PermutationValues.empty, bindings(["Lit.inner=Two"])).library
+    assertEqual(one.compositions, [LibrarySetting("Lit.inner", "Lib.One")])
+    expect(one.sourceHash != two.sourceHash)
+
+    let plain = "package Lib\n\nstruct H {\n    static func F(x: float): float => x\n}\n"
+    let alone = builtWith(plain, PermutationValues.empty).library
+    let first = builtWith(plain, PermutationValues.empty, ComposeBindings.empty, [throughTheContainer(giving("One", "1f"))]).library
+    let second = builtWith(plain, PermutationValues.empty, ComposeBindings.empty, [throughTheContainer(giving("One", "2f"))]).library
+    expect(alone.sourceHash != first.sourceHash && first.sourceHash != second.sourceHash)
+
+    let read = try! CompiledLibraryReader.read(CompiledLibraryWriter.write(one))
+    assertEqual(read.compositions, one.compositions)
+    assertEqual(try! CompiledLibraryReader.read(CompiledLibraryWriter.write(fast)).permutations, fast.permutations)
+}

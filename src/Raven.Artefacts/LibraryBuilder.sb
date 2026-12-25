@@ -65,7 +65,42 @@ public enum LibraryBuilder {
         }
 
         let ir = LibraryIrEncoder.encode(ownStructs, builder.functions, { lowered.artefactKey($0) }, { $0.name }, { builder.key($0) })
-        return CompiledLibrary(name: compilation.assemblyName, types: exported, ir: ir, sourceHash: LibraryBuilder.hashSources(compilation))
+        let permutations = LibraryBuilder.permutations(compilation, types)
+        let compositions = LibraryBuilder.compositions(types)
+        return CompiledLibrary(name: compilation.assemblyName, types: exported, ir: ir, sourceHash: LibraryBuilder.hash(compilation, permutations, compositions), permutations: permutations, compositions: compositions)
+    }
+
+    // The keys that were read, each with the value it had.
+    static fn permutations(_ compilation: Compilation, _ types: NamedTypeSymbol[]) -> LibrarySetting[] {
+        let used = Set(compilation.usedPermutationKeys)
+        var found: LibrarySetting[] = []
+        for type in types {
+            for member in type.getMembers() {
+                guard let field = member as? FieldSymbol, field.isPermutation || field.isValueParameter else {
+                    continue
+                }
+
+                let define = compilation.permutationDefine(field.name, of: type)
+                if used.contains(define), let value = LibraryValue.from(compilation.permutationValues.value(of: define) ?? field.declaredValue) {
+                    found.append(LibrarySetting("\(type.name).\(field.name)", value.text))
+                }
+            }
+        }
+
+        return found
+    }
+
+    static fn compositions(_ types: NamedTypeSymbol[]) -> LibrarySetting[] {
+        var found: LibrarySetting[] = []
+        for type in types {
+            for member in type.getMembers() {
+                if let slot = member as? FieldSymbol, slot.isCompose, let bound = slot.composedType {
+                    found.append(LibrarySetting("\(type.name).\(slot.name)", bound.toDisplayString()))
+                }
+            }
+        }
+
+        return found
     }
 
     // The functions that cannot be exported: those that touch shader-level
@@ -196,8 +231,10 @@ public enum LibraryBuilder {
 
     // SHA-256 over the compilation's sources joined by a line feed, so a
     // stale library is found without recompiling: `CompiledEffect`'s
-    // construction. Empty when there is no source text.
-    static fn hashSources(_ compilation: Compilation) -> String {
+    // construction. After them, when there is any, what its keys and slots
+    // were given and the libraries it was built against. Empty when there is
+    // no source text.
+    static fn hash(_ compilation: Compilation, _ permutations: LibrarySetting[], _ compositions: LibrarySetting[]) -> String {
         var texts: String[] = []
         for tree in compilation.syntaxTrees {
             texts.append(tree.text?.text ?? "")
@@ -208,7 +245,18 @@ public enum LibraryBuilder {
             return ""
         }
 
-        return "\(Sha256.hash(utf8: joined))"
+        var parts = [joined]
+        for (what, settings) in [("-D", permutations), ("-C", compositions)] {
+            for setting in settings {
+                parts.append("\(what) \(setting.name)=\(setting.value)")
+            }
+        }
+
+        for library in compilation.metadata?.libraries ?? [] {
+            parts.append("-r \(library.name) \(library.sourceHash)")
+        }
+
+        return "\(Sha256.hash(utf8: parts.joined(separator: "\n\0")))"
     }
 }
 
