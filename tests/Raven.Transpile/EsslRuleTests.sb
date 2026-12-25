@@ -480,3 +480,20 @@ fn theBuiltInsOfAFragmentStageHaveAVersion() async throws {
         }
     }
 }
+
+/// #393: and so has GLSL ES.
+@test
+fn aMarkedPositionIsInvariantInEssl() async throws {
+    try requireSpirvCross()
+    let made = await stages("package A\n\nshader S {\n    var world: mat4\n\n    [VertexShader]\n    [Invariant]\n    func Vertex(position: float3): float4 => world * float4(position, 1f)\n\n    [FragmentShader]\n    [Semantic(\"SV_Target\")]\n    func Fragment(): float4 => float4(1f)\n}\n")
+    expect(made.vertex.contains("invariant gl_Position;"), made.vertex)
+}
+
+/// #271: an index that differs between pixels is undefined in GLSL ES.
+@test
+fn anIndexThatVariesIsRefused() throws {
+    try requireSpirvCross()
+    let made = compute("package A\n\nshader S {\n    var maps: Texture2D[4]\n    var o: RWBuffer<float>\n\n    [ComputeShader(1)]\n    func Main([Semantic(\"SV_DispatchThreadID\")] id: uint3) {\n        o[0] = maps[int(id.x)].Load(int3(0, 0, 0)).x\n    }\n}\n", EsslBackend(.Essl320))
+    require(made.errors.count == 1, "\(made.errors)")
+    expect("\(made.errors[0])".contains("RVN4001") && "\(made.errors[0])".contains("differs between invocations"), "\(made.errors[0])")
+}
