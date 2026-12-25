@@ -321,6 +321,11 @@ final class FunctionVerifier {
 
                 requireSame(.int, length.result.type, "array length result")
             }
+            case .Constant(let constant) => {
+                if let value = constant.value, !FunctionVerifier.holds(constant.result.type, value) {
+                    report("\(constant.result) is a constant that no \(constant.result.type.name) can be")
+                }
+            }
             case .Binary(let binary) => verifyBinary(binary)
             case .Unary(let unary)   => requireSame(unary.result.type, unary.operand.type, "'\(unary.op)'")
             case .Convert(let convert) => {
@@ -360,6 +365,22 @@ final class FunctionVerifier {
 
     // Scalar integers only, of either width: neither target has an atomic on
     // a float without an extension, nor on a vector at all.
+    // Whether a constant is one of the type: a number of that very kind, or
+    // one for each lane.
+    static fn holds(_ type: IrType, _ value: ConstantValue) -> Bool {
+        return match value {
+            case .Bool(_)           => type == .bool
+            case .Int(_)            => type == .int
+            case .UInt(_)           => type == .Scalar(.UInt)
+            case .Int64(_)          => type == .Scalar(.Int64)
+            case .UInt64(_)         => type == .Scalar(.UInt64)
+            case .Float(_)          => type == .Scalar(.Float)
+            case .Double(_)         => type == .Scalar(.Double)
+            case .Vector(let lanes) => type.kind == .Vector && type == .Vector(type.componentType, lanes.count) && lanes.allSatisfy({ FunctionVerifier.holds(.Scalar(type.componentType), $0) })
+            default                 => false
+        }
+    }
+
     fn verifyAtomic(_ atomic: IrAtomicInstruction) {
         verifyPlace(atomic.place)
         let placeType = atomic.place.type

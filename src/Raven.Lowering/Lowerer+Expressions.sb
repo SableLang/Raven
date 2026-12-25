@@ -1161,12 +1161,24 @@ extension Lowerer {
     }
 
     fn constant(_ type: IrType, _ value: ConstantValue?) -> IrValue {
+        // One number at a vector or matrix type is in every lane of it.
+        if let known = value, type.kind == .Vector || type.kind == .Matrix {
+            var isScalar = true
+            if case .Vector(_) = known {
+                isScalar = false
+            }
+
+            if isScalar {
+                let lane = constant(.Scalar(type.componentType), known)
+                return emit(type, { .Convert(IrConvertInstruction($0, .Splat, lane)) })
+            }
+        }
+
         let coerced = Lowerer.coerce(value, type)
         return emit(type, { .Constant(IrConstantInstruction($0, coerced)) })
     }
 
-    // The constant as a value of the type, as a conversion to it makes it. A scalar at a vector or matrix
-    // type is a broadcast of it.
+    // The constant as a value of the type, as a conversion to it makes it.
     static fn coerce(_ value: ConstantValue?, _ type: IrType) -> ConstantValue? {
         guard let constant = value else {
             return none
@@ -1178,15 +1190,14 @@ extension Lowerer {
 
         var special = SpecialType.None
         match type.kind {
-            case .Bool            => special = .Bool
-            case .Int             => special = .Int
-            case .UInt            => special = .UInt
-            case .Float           => special = .Float
-            case .Double          => special = .Double
-            case .Int64           => special = .Int64
-            case .UInt64          => special = .UInt64
-            case .Vector, .Matrix => return coerce(constant, .Scalar(type.componentType))
-            default               => return constant
+            case .Bool   => special = .Bool
+            case .Int    => special = .Int
+            case .UInt   => special = .UInt
+            case .Float  => special = .Float
+            case .Double => special = .Double
+            case .Int64  => special = .Int64
+            case .UInt64 => special = .UInt64
+            default      => return constant
         }
 
         return ConstantEvaluator.cast(constant, BuiltInTypes.fromSpecialType(special)) ?? constant
