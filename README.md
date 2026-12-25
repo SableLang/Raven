@@ -587,6 +587,13 @@ The reflection gives each texture and storage image the `Dimension` of its view 
 `int` for each lane. Where there is no such bit the first two give -1. For a negative `int`,
 `firstbithigh` is the highest bit that is **clear**, as in HLSL and GLSL.
 
+### Ranges
+
+`for (i in a .. b)` takes `i` through each number from `a` to `b`, the end too. `a ..< b` leaves out the end, which is
+what a count wants: `0u ..< count` has no turn for a `count` of 0, where `0u .. count - 1u` has all of them, as the
+subtraction wraps. A range whose end is below its start has no turn, and one that ends at the largest value of its type
+ends there.
+
 ### Functions
 
 Beside those of the sections above and below, these are built in. `T` is a `float` or a vector of 2 to 4,

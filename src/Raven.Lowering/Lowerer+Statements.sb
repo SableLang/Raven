@@ -196,16 +196,73 @@ extension Lowerer {
         let limit = function.addLocal("\(iteration.name)#limit", elementType)
         let end = range.right == none ? constant(elementType, .Int(0)) : lowerExpression(range.right!)
         emit(.Store(IrStoreInstruction(IrPlace(limit), end)))
-        emitLoop({
-            let current = self.load(IrPlace(iteration))
-            let bound = self.load(IrPlace(limit))
-            return self.emit(.bool, { .Binary(IrBinaryInstruction($0, .LessThanOrEqual, current, bound)) })
-        }, { self.lowerStatement(loop.body) }, {
+        let step = {
             let current = self.load(IrPlace(iteration))
             let one = self.constant(elementType, .Int(1))
-            let next = self.emit(elementType, { .Binary(IrBinaryInstruction($0, .Add, current, one)) })
-            self.emit(.Store(IrStoreInstruction(IrPlace(iteration), next)))
+            return self.emit(elementType, { .Binary(IrBinaryInstruction($0, .Add, current, one)) })
+        }
+
+        let test: IrBinaryOp = range.includesEnd ? .LessThanOrEqual : .LessThan
+        // Without its end a range of integers cannot step past the last one.
+        let isInteger = elementType.isInteger
+        if (isInteger && !range.includesEnd) || Lowerer.endsBelowTheLast(range) {
+            emitLoop({
+                let current = self.load(IrPlace(iteration))
+                let bound = self.load(IrPlace(limit))
+                return self.emit(.bool, { .Binary(IrBinaryInstruction($0, test, current, bound)) })
+            }, { self.lowerStatement(loop.body) }, {
+                self.emit(.Store(IrStoreInstruction(IrPlace(iteration), step())))
+            }, true)
+
+            return
+        }
+
+        // Whether there is another turn is asked before the step, which may
+        // wrap; for a real, whether the step got anywhere.
+        let more = function.addLocal("\(iteration.name)#more", .bool)
+        let first = load(IrPlace(iteration))
+        let last = load(IrPlace(limit))
+        emit(.Store(IrStoreInstruction(IrPlace(more), emit(.bool, { .Binary(IrBinaryInstruction($0, test, first, last)) }))))
+        emitLoop({ self.load(IrPlace(more)) }, { self.lowerStatement(loop.body) }, {
+            let current = self.load(IrPlace(iteration))
+            let bound = self.load(IrPlace(limit))
+            let next = isInteger ? none : step()
+            var goesOn = self.emit(.bool, { .Binary(IrBinaryInstruction($0, isInteger ? .LessThan : test, next ?? current, bound)) })
+            if let reached = next {
+                let moves = self.emit(.bool, { .Binary(IrBinaryInstruction($0, .GreaterThan, reached, current)) })
+                let both = goesOn
+                goesOn = self.emit(.bool, { .Binary(IrBinaryInstruction($0, .LogicalAnd, both, moves)) })
+            }
+
+            self.emit(.Store(IrStoreInstruction(IrPlace(more), goesOn)))
+            self.emit(.Store(IrStoreInstruction(IrPlace(iteration), next ?? step())))
         }, true)
+    }
+
+    // Whether the end of a range is a constant that one more can be added to,
+    // for a real one that says it is another number.
+    static fn endsBelowTheLast(_ range: BoundRangeExpression) -> Bool {
+        guard let end = range.right else {
+            return true
+        }
+
+        return match ConstantEvaluator.use(end) {
+            case .Some(.Int(let v))    => v < .max
+            case .Some(.UInt(let v))   => v < .max
+            case .Some(.Int64(let v))  => v < .max
+            case .Some(.UInt64(let v)) => v < .max
+            case .Some(.Float(let v))  => v < 16777216 && startsAbove(range, -16777216)
+            case .Some(.Double(let v)) => v < 9007199254740992 && startsAbove(range, -9007199254740992)
+            default                    => false
+        }
+    }
+
+    static fn startsAbove(_ range: BoundRangeExpression, _ low: F64) -> Bool {
+        guard let start = range.left else {
+            return true
+        }
+
+        return ConstantEvaluator.use(start).map({ (ConstantEvaluator.toDouble($0) ?? low) > low }) ?? false
     }
 
     fn lowerArrayFor(_ iteration: IrVariable, _ loop: BoundForStatement) {
