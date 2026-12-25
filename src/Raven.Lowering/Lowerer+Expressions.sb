@@ -936,7 +936,7 @@ extension Lowerer {
             return none
         }
 
-        let arguments = buildArguments(receiver, callee, given, parameters, target)
+        let arguments = buildArguments(receiver, callee, given, parameters, target, invocation.written)
         if target.returnType.isVoid {
             emit(.Call(IrCallInstruction(none, target, arguments.arguments)))
             emitCopyOut(arguments)
@@ -963,9 +963,7 @@ extension Lowerer {
             arguments.append(lowerExpression(receiver))
         }
 
-        for argument in invocation.arguments {
-            arguments.append(lowerExpression(argument))
-        }
+        arguments.append(contentsOf: lowerValues(invocation.arguments, invocation.written))
 
         // `mul` is a matrix product, which the IR has as an operator.
         if method.name == "mul" && arguments.count == 2 {
@@ -1274,7 +1272,12 @@ extension Lowerer {
 
     // The arguments themselves, lowered: an `inout` one is copied into a
     // temporary passed by reference, and copied back after the call.
-    fn lowerArguments(_ arguments: BoundExpression[:], _ parameters: ParameterSymbol[]?) -> LoweredArguments {
+    // They are evaluated as `written` has them, where that is not empty.
+    fn lowerArguments(_ arguments: BoundExpression[:], _ parameters: ParameterSymbol[]?, _ written: BoundExpression[]) -> LoweredArguments {
+        if !written.isEmpty {
+            return lowerInOrder(arguments, parameters, written)
+        }
+
         var lowered: IrArgument[] = []
         var copyOut: CopyOut[] = []
         for (i, argument) in arguments.enumerated() {
@@ -1306,10 +1309,46 @@ extension Lowerer {
         return LoweredArguments(arguments: lowered, copyOut: copyOut)
     }
 
+    // One argument after the other as they were written, then what defaults
+    // give, and all of them in the parameters' order.
+    fn lowerInOrder(_ arguments: BoundExpression[:], _ parameters: ParameterSymbol[]?, _ written: BoundExpression[]) -> LoweredArguments {
+        var order: Int[] = []
+        for argument in written {
+            if let i = arguments.firstIndex(where: { $0 === argument }) {
+                order.append(i)
+            }
+        }
+
+        for i in 0..<arguments.count where !order.contains(i) {
+            order.append(i)
+        }
+
+        var made: [Int: IrArgument] = [:]
+        var copyOut: CopyOut[] = []
+        for i in order {
+            let one = lowerArguments([arguments[i]], parameters.map({ i < $0.count ? [$0[i]] : [] }), [])
+            made[i] = one.arguments[0]
+            copyOut.append(contentsOf: one.copyOut)
+        }
+
+        return LoweredArguments(arguments: (0..<arguments.count).map({ made[$0]! }), copyOut: copyOut)
+    }
+
+    // The values of a construction or an intrinsic, each evaluated where it was
+    // written.
+    fn lowerValues(_ arguments: BoundExpression[], _ written: BoundExpression[]) -> IrValue[] {
+        var made: [BoundExpression: IrValue] = [:]
+        for argument in written {
+            made[argument] = lowerExpression(argument)
+        }
+
+        return arguments.map({ made[$0] ?? self.lowerExpression($0) })
+    }
+
     // A call's arguments, with the receiver first when the target takes one.
-    fn buildArguments(_ receiver: BoundExpression?, _ member: Symbol, _ arguments: BoundExpression[:], _ parameters: ParameterSymbol[]?, _ target: IrFunction) -> LoweredArguments {
+    fn buildArguments(_ receiver: BoundExpression?, _ member: Symbol, _ arguments: BoundExpression[:], _ parameters: ParameterSymbol[]?, _ target: IrFunction, _ written: BoundExpression[]) -> LoweredArguments {
         let prepared = prepareReceiver(receiver, member)
-        let lowered = lowerArguments(arguments, parameters)
+        let lowered = lowerArguments(arguments, parameters, written)
         return with(prepared, lowered, target)
     }
 
@@ -1362,7 +1401,7 @@ extension Lowerer {
                 return constant(type, none)
             }
 
-            let lowered = lowerArguments(given, parameters)
+            let lowered = lowerArguments(given, parameters, creation.written)
             let made = emit(target.returnType, { .Call(IrCallInstruction($0, target, lowered.arguments)) })
             emitCopyOut(lowered)
             return made
@@ -1379,10 +1418,7 @@ extension Lowerer {
             return constant(type, none)
         }
 
-        var parts: IrValue[] = []
-        for argument in creation.arguments {
-            parts.append(lowerExpression(argument))
-        }
+        let parts = lowerValues(creation.arguments, creation.written)
 
         // `float3(0)` broadcasts rather than builds from parts.
         if parts.count == 1 && parts[0].type.isScalar && (kind == .Vector || kind == .Matrix) {

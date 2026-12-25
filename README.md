@@ -768,7 +768,7 @@ An attribute of another name is ignored, with the warning `RVN2138`.
   result is used and only the changed value is lost, is the warning `RVN3024`.
 - A `static func` and an operator have no `self`: neither reads a field, a uniform for one, or calls a method that is
   not static (`RVN2189`).
-- A call evaluates its receiver before its arguments, and those from left to right.
+- A call evaluates its receiver before its arguments, and those from left to right as they are written, named or not.
 - An `inout` argument is copied in and copied back, and so is a receiver that the call changes: the receiver
   first, then the arguments from left to right. Of two that are the same storage, or part of one another, the
   later one stays.

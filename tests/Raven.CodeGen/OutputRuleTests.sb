@@ -1702,3 +1702,17 @@ fn anOverloadWithoutDefaultsWins() async {
     expectContains("a = 6.0;", made.glsl)
     expectDoesNotContain("a = 8.0;", made.glsl)
 }
+
+/// #308: named arguments are evaluated from left to right.
+@test
+fn namedArgumentsAreEvaluatedAsWritten() async {
+    let members = "    func One(inout x: float): float {\n        x += 1f\n        return x\n    }\n    func Two(inout x: float): float {\n        x += 2f\n        return x\n    }\n    func F(a: float, b: float, c: float = 3f): float => a - b\n"
+    let types = "struct P {\n    var a: float\n    var b: float\n}\n\nstruct Q {\n    var a: float\n    init(a: float, b: float) {\n        self.a = a\n    }\n}\n"
+    for (call, piece) in [("F(b: Two(x), a: One(x))", "F("), ("P(b: Two(x), a: One(x)).a", " = P("), ("Q(b: Two(x), a: One(x)).a", "Q_init("), ("step(b: Two(x), a: One(x))", "step(")] {
+        let main = await both(program("var x = 1f\nbf[0] = \(call)", members: members, types: types)).glsl.split("void Main() {").toArray().last!
+        let two = main.split("Two(").toArray()[0].count
+        let one = main.split("One(").toArray()[0].count
+        expect(two < one, "\(call)\n\(main)")
+        expectContains(piece, main)
+    }
+}

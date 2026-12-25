@@ -28,6 +28,9 @@ public struct Candidate {
     public let arguments: BoundExpression[]
     public let cost: Int
 
+    /// The arguments as they were written, where that is another order.
+    public var written: BoundExpression[] = []
+
     /// How many of its parameters no argument is for.
     public let defaults: Int
 
@@ -148,7 +151,9 @@ extension Binder {
 
         checkInOutArguments(best.method, best.arguments, arguments)
         checkAtomicTarget(best.method, best.arguments, arguments)
-        return BoundInvocationExpression(syntax, group.receiver, best.method, best.arguments)
+        let call = BoundInvocationExpression(syntax, group.receiver, best.method, best.arguments)
+        call.written = best.written
+        return call
     }
 
     // Whether another candidate costs as little as the best, reported if so.
@@ -294,6 +299,25 @@ extension Binder {
         report(SemanticDiagnostics.noApplicableOverload, syntax, [name, signature])
     }
 
+    // The arguments in the order they were written, when names made it another
+    // than that of their places.
+    static fn written(_ arguments: BoundArgument[], _ slots: BoundArgument?[], _ converted: BoundExpression[]) -> BoundExpression[] {
+        var places: Int[] = []
+        for argument in arguments {
+            if let place = slots.firstIndex(where: { slot in
+                slot.map({ $0.expression === argument.expression }) ?? false
+            }) {
+                places.append(place)
+            }
+        }
+
+        for i in 1..<places.count.max(other: 1) where places[i] < places[i - 1] {
+            return places.map({ converted[$0] })
+        }
+
+        return []
+    }
+
     // The argument for each of the names, or none for one that has none;
     // nothing when an argument has no place.
     static fn arranged(_ names: String[], _ arguments: BoundArgument[]) -> BoundArgument?[]? {
@@ -362,7 +386,9 @@ extension Binder {
             result.append(Binder.defaultArgument(parameter, syntax))
         }
 
-        return Candidate(method, result, cost, defaults: parameters.count - arguments.count)
+        var made = Candidate(method, result, cost, defaults: parameters.count - arguments.count)
+        made.written = written(arguments, slots, result)
+        return made
     }
 
     // The argument a parameter's default stands for: a literal, or for a
@@ -439,7 +465,9 @@ extension Binder {
         }
 
         checkInOutArguments(best.method, best.arguments, arguments)
-        return BoundObjectCreationExpression(syntax, named, best.method, best.arguments)
+        let made = BoundObjectCreationExpression(syntax, named, best.method, best.arguments)
+        made.written = best.written
+        return made
     }
 
     // Only a struct is data: a shader is a pipeline, a protocol has no
@@ -484,7 +512,9 @@ extension Binder {
             converted.append(convert(argument.expression, fields[i].type, argument.syntax))
         }
 
-        return BoundObjectCreationExpression(syntax, type, none, converted)
+        let made = BoundObjectCreationExpression(syntax, type, none, converted)
+        made.written = Binder.written(arguments, slots, converted)
+        return made
     }
 
     // Reports a name where arguments go by their position.
