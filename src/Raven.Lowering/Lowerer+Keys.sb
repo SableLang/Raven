@@ -8,12 +8,50 @@ module Raven.Lowering
 
 import Raven.Binding
 import Raven.IR
+import Sable.Crypto
 
 extension Lowerer {
+    // A type as it is in the key of a tuple or an instantiation. A tuple is
+    // its elements' types, as its names do not tell it from another; an
+    // instantiation its definition and its arguments. The key of one inside
+    // another is written once and then hashed when it is long, or a type of
+    // pairs of pairs would double at each level.
+    fn key(of type: TypeSymbol) -> String {
+        if let known = typeKeys[type] {
+            return known
+        }
+
+        var made = ""
+        if let constructed = type as? ConstructedNamedTypeSymbol {
+            made = "\(key(of: constructed.originalDefinition))<\(keys(of: constructed.typeArguments))>"
+        } else if let named = type as? NamedTypeSymbol {
+            return key(declared: named)
+        } else if let tuple = type as? TupleTypeSymbol {
+            made = "(\(keys(of: tuple.elementTypes)))"
+        } else if let array = type as? ArrayTypeSymbol {
+            made = "\(key(of: array.elementType))[\(array.length.map({ "\($0)" }) ?? "")]"
+        } else if let buffer = type as? BufferTypeSymbol {
+            made = "\(buffer.name)<\(key(of: buffer.elementType))>"
+        } else {
+            return type.toDisplayString()
+        }
+
+        if made.utf8.count > 200 {
+            made = "#\(Sha256.hash(utf8: made))"
+        }
+
+        typeKeys[type] = made
+        return made
+    }
+
+    fn keys(of types: TypeSymbol[]) -> String {
+        return types.map({ self.key(of: $0) }).joined(separator: ", ")
+    }
+
     // A declared struct is its package, the types it is in and its name. A
     // source type that hides a library's (RVN5003) is another type of that
     // name, so the compilation is in its key.
-    fn key(of type: NamedTypeSymbol) -> String {
+    fn key(declared type: NamedTypeSymbol) -> String {
         let name = type.toDisplayString()
         if type is MetadataNamedTypeSymbol || compilation.metadata?.find(name) == none {
             return name

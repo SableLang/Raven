@@ -265,3 +265,30 @@ fn structsOfOneNameKeepTheirFields() {
     let error = expectThrows(ArtefactError.self) { _ = try CompiledLibraryReader.read(changed(bytes, "\"Key\":\"A.Pair\"", "\"Key\":\"B.Pair\"")) }
     expectContains("'B.Pair' is there twice", error?.message ?? "")
 }
+
+/// #254: tuples and instantiations that only share the name made for them.
+@test
+fn structuralTypesAreToldApartByTheirShape() {
+    // Two libraries' own `Box<T>`.
+    let one = buildLibrary("One", "package One\n\nstruct Box<T> {\n    var v: T\n}\n\nstruct Lib1 {\n    static func Make(a: float): float {\n        val b = Box<float>(a)\n        return b.v\n    }\n}\n")
+    let two = buildLibrary("Two", "package Two\n\nstruct Box<T> {\n    var pad: int\n    var v: T\n}\n\nstruct Lib2 {\n    static func Make(a: float): float {\n        val b = Box<float>(7, a)\n        return b.v\n    }\n}\n")
+    fn shaderWith(_ imports: String[], _ body: String, _ types: String = "") -> String {
+        return "package Main\n\n\(imports.map({ "import \($0)\n" }).joined(separator: ""))\n\(types)shader S {\n    var bf: RWBuffer<float>\n\n    [ComputeShader(1)]\n    func Main() {\n\(body)\n    }\n}\n"
+    }
+
+    _ = consume(shaderWith(["One", "Two"], "bf[0] = Lib1.Make(1f) + Lib2.Make(2f)"), [one, two])
+
+    // Tuples nested otherwise.
+    let nested = buildLibrary("Nested", "package N\n\nstruct L {\n    static func F(x: float): ((float, float), float, float) => ((x, x), x, x)\n    static func G(x: float): ((float, float, float), float) => ((x, x, x), x)\n}\n")
+    _ = consume(shaderWith(["N"], "val f = L.F(1f)\nval g = L.G(2f)\nbf[0] = f.Item1.Item2 + g.Item1.Item3"), [nested])
+
+    // A struct that is called what a tuple is.
+    let named = buildLibrary("Named", "package N\n\nstruct Tuple_f32_f32 {\n    var a: int\n    var b: float\n\n    static func F(x: float): float {\n        val t = Tuple_f32_f32(1, x)\n        return t.b\n    }\n}\n")
+    _ = consume(shaderWith(["N"], "val t = (1f, 2f)\nbf[0] = t.Item1 + Tuple_f32_f32.F(1f)"), [named])
+
+    // Tuples of two libraries' `Pt`, and of a library's and the shader's own.
+    let p = buildLibrary("P", "package P\n\nstruct Pt {\n    var a: float\n}\n\nstruct PL {\n    static func F(x: float): (Pt, float) => (Pt(x), x)\n}\n")
+    let q = buildLibrary("Q", "package Q\n\nstruct Pt {\n    var b: float2\n}\n\nstruct QL {\n    static func F(x: float): (Pt, float) => (Pt(float2(x)), x)\n}\n")
+    _ = consume(shaderWith(["P", "Q"], "val f = PL.F(1f)\nval g = QL.F(2f)\nbf[0] = f.Item2 + g.Item1.b.x"), [p, q])
+    _ = consume(shaderWith([], "val m = (Pt(float4(1f)), 2f)\nbf[0] = m.Item1.tint.x", "struct Pt {\n    var tint: float4\n}\n\n"), [p])
+}
