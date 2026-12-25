@@ -1841,32 +1841,39 @@ vec3 Face(int index) {
     vec3 step_;
 
     int _2 = index;
-    float _3 = float(_2);
-    float _5 = mod(_3, 2.0);
-    float _6 = (2.0 * _5);
-    float _7 = (1.0 - _6);
-    sign_ = _7;
-    float _10 = sign_;
-    vec3 _11 = vec3(0.0, 0.0, _10);
-    step_ = _11;
-    int _12 = index;
-    int _14 = (_12 / 2);
-    bool _16 = (_14 == 0);
-    if (_16) {
-        float _17 = sign_;
-        vec3 _20 = vec3(_17, 0.0, 0.0);
-        step_ = _20;
+    int _4 = (_2 - 2 * (_2 / 2));
+    int _5 = (_4 ^ 2);
+    int _6 = -_4;
+    int _7 = (_4 | _6);
+    int _9 = (_5 & _7);
+    int _10 = (_9 >> 31);
+    int _11 = (2 & _10);
+    int _12 = (_4 + _11);
+    float _13 = float(_12);
+    float _14 = (2.0 * _13);
+    float _15 = (1.0 - _14);
+    sign_ = _15;
+    float _18 = sign_;
+    vec3 _19 = vec3(0.0, 0.0, _18);
+    step_ = _19;
+    int _20 = index;
+    int _22 = (_20 / 2);
+    bool _24 = (_22 == 0);
+    if (_24) {
+        float _25 = sign_;
+        vec3 _28 = vec3(_25, 0.0, 0.0);
+        step_ = _28;
     }
-    int _21 = index;
-    int _23 = (_21 / 2);
-    bool _25 = (_23 == 1);
-    if (_25) {
-        float _27 = sign_;
-        vec3 _29 = vec3(0.0, _27, 0.0);
-        step_ = _29;
+    int _29 = index;
+    int _31 = (_29 / 2);
+    bool _33 = (_31 == 1);
+    if (_33) {
+        float _35 = sign_;
+        vec3 _37 = vec3(0.0, _35, 0.0);
+        step_ = _37;
     }
-    vec3 _30 = step_;
-    return _30;
+    vec3 _38 = step_;
+    return _38;
 }
 
 IrradianceProbe Borrowed(ivec3 texel, vec3 position, vec3 spacing) {
