@@ -2091,3 +2091,31 @@ fn anIntegerStaysOneInModAndDot() async {
     expectContains("mod(", real.glsl)
     expectContains("OpDot", real.spirv)
 }
+
+/// #588: each type of a chain gets what it inherits, and no more is asked for
+/// that than there are members for it to get: a chain twice as long asks four
+/// times as often, and not eight.
+@test
+fn aChainOfTypesIsNotWalkedForEachMember() {
+    fn asked(_ count: Int, _ kind: String) -> Int {
+        var text = "package A\n\n"
+        for i in 0..<count {
+            text += "\(kind) T\(i)\(i > 0 ? " : T\(i - 1)" : "") {\n    var v\(i): float\n    func F\(i)(): float => \(i > 0 ? "F0()" : "1f")\n    var p\(i): float => F0()\n}\n\n"
+        }
+
+        let bag = DiagnosticBag()
+        let lowered = Lowerer.lowerWithLinks(Compilation.create("Test", [.parse(text, path: "Test.rvn")]), bag)
+        expect(!bag.toArray().contains(where: { $0.isError }))
+        if kind == "struct" {
+            let last = lowered.irModule.structs[count - 1]
+            assertEqual(last.fields.map({ $0.name }), (0..<count).map({ "v\($0)" }))
+        }
+
+        return lowered.typesAsked
+    }
+
+    for kind in ["struct", "shader"] {
+        let (short, long) = (asked(20, kind), asked(40, kind))
+        expect(short > 0 && long < short * 5, "\(kind): \(short), then \(long)")
+    }
+}

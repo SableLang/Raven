@@ -155,6 +155,18 @@ public final class Lowerer {
     var bodiesWalked: Int = 0
     var bodiesDecoded: Int = 0
 
+    // The type last asked for a member it may inherit (`known`), and it and its
+    // bases by their definitions.
+    var ancestry: (type: NamedTypeSymbol, declaring: [NamedTypeSymbol: NamedTypeSymbol])? = none
+
+    // The bodies of each type, once asked for by one that inherits them.
+    var declaredBodies: [NamedTypeSymbol: MemberBody[]] = [:]
+
+    // What each type has for a member (`implementation`), and how many types
+    // were asked what they declare for one.
+    var implementations: [InheritedKey: Symbol] = [:]
+    var typesAsked: Int = 0
+
     // Whether a library is built of the module, and what gives its consts
     // that have no folded value.
     var isExporting: Bool = false
@@ -219,6 +231,7 @@ public final class Lowerer {
         result.bodiesWalked = lowerer.bodiesWalked
         result.bodiesDecoded = lowerer.bodiesDecoded
         result.constants = lowerer.constants
+        result.typesAsked = lowerer.typesAsked
         return result
     }
 
@@ -1012,10 +1025,19 @@ public final class Lowerer {
     // ---- Structs ------------------------------------------------------------
 
     fn declareStructFields(_ type: NamedTypeSymbol) {
-        var fields: IrField[] = []
         // A base's fields first, so a derived value's prefix is the base's
-        // layout; a field access is by index, from this list.
-        for field in Lowerer.layoutFields(type) {
+        // layout; a field access is by index, from this list. The base's own
+        // list where it was made already.
+        var fields: IrField[] = []
+        var declared: FieldSymbol[] = []
+        if let base = Lowerer.base(of: type), let made = structs[base], !made.fields.isEmpty {
+            fields = made.fields
+            declared = Lowerer.declaredStorage(type)
+        } else {
+            declared = Lowerer.layoutFields(type)
+        }
+
+        for field in declared {
             let irType = lowerType(field.type, field.declaringSyntax)
             if !irType.isVoid {
                 fields.append(IrField(field.name, irType))
@@ -1247,7 +1269,7 @@ public final class Lowerer {
         if method.methodKind != .Operator {
             // Qualified when the type inherits: a derived type's override and
             // the base member it replaces are two functions.
-            return instantiation == none && Lowerer.baseChain(type).isEmpty ? method.name : "\(typeName)_\(method.name)"
+            return instantiation == none && Lowerer.base(of: type) == none ? method.name : "\(typeName)_\(method.name)"
         }
 
         let symbol = method.name.hasPrefix("operator") ? method.name.slice(from: 8, to: method.name.count) : method.name

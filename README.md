@@ -65,7 +65,7 @@ created if it is missing.
 | `-C`, `--compose <slot=Shader>` | fill a `compose` slot; `Lit.diffuse=Lambert` names the shader too |
 | `-r`, `--reference <file.rvnlib>` | bind against a compiled library, linking in only what is reached |
 | `-s`, `--source <file.rvn>` | another source file of the same compilation |
-| `--shader <Name>` | write only this shader (the compilation is still every input); `Package.Name` where two have one name |
+| `--shader <Name>` | write only this shader (the compilation is still every input, and each shader in it is lowered, as what is wrong in one is reported); `Package.Name` where two have one name |
 | `--emit-library` | write a `.rvnlib` of the inputs instead of generating for a target; of the options below, only `--emit-ir` goes with it |
 | `--emit-ir` | also write the IR dump |
 | `--emit-listing` | for SPIR-V, also write the readable listing (`.spvasm`) |

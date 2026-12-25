@@ -17,17 +17,21 @@ extension Lowerer {
     // The bases of a type, nearest first, up to a protocol or an error.
     package static fn baseChain(_ type: NamedTypeSymbol) -> NamedTypeSymbol[] {
         var chain: NamedTypeSymbol[] = []
-        var current = type.baseType
-        while let base = current {
-            if base.isErrorType || base.typeKind == .Protocol {
-                break
-            }
-
-            chain.append(base)
-            current = base.baseType
+        var current = base(of: type)
+        while let next = current {
+            chain.append(next)
+            current = base(of: next)
         }
 
         return chain
+    }
+
+    static fn base(of type: NamedTypeSymbol) -> NamedTypeSymbol? {
+        guard let base = type.baseType, !base.isErrorType && base.typeKind != .Protocol else {
+            return none
+        }
+
+        return base
     }
 
     static fn isSelfOrBase(_ candidate: NamedTypeSymbol?, _ type: NamedTypeSymbol) -> Bool {
@@ -91,7 +95,11 @@ extension Lowerer {
 
         var seen = Set<String>()
         for baseType in bases {
-            for entry in memberBodies(baseType, false) {
+            if declaredBodies[baseType] == none {
+                declaredBodies[baseType] = memberBodies(baseType, false)
+            }
+
+            for entry in declaredBodies[baseType]! {
                 // By signature, not name: two overloads are two members, and
                 // the derived type may override one.
                 let isNearest = seen.insert(Lowerer.signature(entry.member, entry.body.kind))
@@ -153,15 +161,35 @@ extension Lowerer {
     // type that does not.
     static fn member(_ member: Symbol, of type: NamedTypeSymbol) -> Symbol? {
         let wanted = definition(of: member)
-        guard let candidate = declaring(wanted, in: type) else {
-            return none
-        }
+        return declaring(wanted, in: type).map({ Lowerer.member(wanted, declaredBy: $0) }) ?? none
+    }
 
+    static fn member(_ wanted: Symbol, declaredBy candidate: NamedTypeSymbol) -> Symbol? {
         if !candidate.isConstructed {
             return wanted
         }
 
         return candidate.getMembers(wanted.name).first(where: { definition(of: $0) === wanted })
+    }
+
+    // The same, for the many calls of the bodies of one type: its chain is
+    // walked once for all of them.
+    fn known(_ member: Symbol, of type: NamedTypeSymbol) -> Symbol? {
+        if ancestry == none || !(ancestry!.type === type) {
+            var types: [NamedTypeSymbol: NamedTypeSymbol] = [type.originalDefinition: type]
+            for base in Lowerer.baseChain(type) where types[base.originalDefinition] == none {
+                types[base.originalDefinition] = base
+            }
+
+            ancestry = (type: type, declaring: types)
+        }
+
+        let wanted = Lowerer.definition(of: member)
+        guard let owner = wanted.containingType?.originalDefinition, let candidate = ancestry!.declaring[owner] else {
+            return none
+        }
+
+        return Lowerer.member(wanted, declaredBy: candidate)
     }
 
     // A member that a generic body names, of the instantiation that the body
@@ -178,18 +206,44 @@ extension Lowerer {
     // to it, or the member. An accessor that an overriding property leaves out
     // is still the base's.
     fn implementation(of member: Symbol, in type: NamedTypeSymbol, _ kind: BoundBodyKind) -> Symbol {
-        if let method = member as? MethodSymbol {
-            return Lowerer.findImplementation(type, method) ?? method
+        // What a type does not declare it has from its base, so what was
+        // found for that one answers: a chain is not walked to its end for
+        // each member of each type in it.
+        var found = member
+        var passed: InheritedKey[] = []
+        var current: NamedTypeSymbol? = type
+        while let candidate = current {
+            let key = InheritedKey(candidate, member, kind)
+            if let known = implementations[key] {
+                found = known
+                break
+            }
+
+            passed.append(key)
+            typesAsked += 1
+            if let own = ownImplementation(of: member, in: candidate, kind) {
+                found = own
+                break
+            }
+
+            current = candidate.baseType
         }
 
-        var candidates = [type]
-        candidates.append(contentsOf: Lowerer.baseChain(type))
-        for candidate in candidates {
-            for own in candidate.getMembers(member.name) {
-                guard let property = own as? PropertySymbol else {
-                    continue
-                }
+        for key in passed {
+            implementations[key] = found
+        }
 
+        return found
+    }
+
+    // What a type itself declares for a member.
+    fn ownImplementation(of member: Symbol, in type: NamedTypeSymbol, _ kind: BoundBodyKind) -> Symbol? {
+        for own in type.getMembers(member.name) {
+            if let method = member as? MethodSymbol {
+                if let candidate = own as? MethodSymbol, candidate.takesTheSame(as: method) {
+                    return candidate
+                }
+            } else if let property = own as? PropertySymbol, type.typeKind != .Protocol {
                 let isLinked = Lowerer.definition(of: property) is MetadataPropertySymbol && (kind == .PropertyGetter ? property.hasGetter : property.hasSetter)
                 if isLinked || findBody(property, kind) != none {
                     return property
@@ -197,7 +251,7 @@ extension Lowerer {
             }
         }
 
-        return member
+        return none
     }
 
     // The function that a type has for a member: the copy emitted for it, or
@@ -216,7 +270,7 @@ extension Lowerer {
         }
 
         let known = concrete(member)
-        guard let owner = receiverType(receiver), let own = Lowerer.member(known, of: owner) else {
+        guard let owner = receiverType(receiver), let own = self.known(known, of: owner) else {
             return functions[FunctionKey(canonical(known), kind)] ?? functions[FunctionKey(Lowerer.definition(of: known), kind)]
         }
 
