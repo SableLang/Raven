@@ -13,8 +13,8 @@ import Sable.Collections
 
 extension Lowerer {
     // Fills `changesReceiver`: a member changes `self` when it writes to a
-    // part of it, or calls a member that does on a part of it. Worked out to
-    // a fixed point, as a body may call one declared later.
+    // part of it, or calls a member that does on a part of it. Each body is
+    // walked once; what it calls is kept, as that may be declared later.
     fn findChangedReceivers() {
         var imported = Set<String>()
         if let loader = compilation.metadata {
@@ -40,39 +40,75 @@ extension Lowerer {
             }
         }
 
-        var isSettled = false
-        while !isSettled {
-            isSettled = true
-            for body in candidates {
-                let key = FunctionKey(body.member, body.kind)
-                if !changesReceiver.contains(key) && changesSelf(body.body, imported) {
-                    changesReceiver.insert(key)
-                    isSettled = false
+        // Those that call each member on a part of `self`.
+        var callers: [FunctionKey: FunctionKey[]] = [:]
+        var pending: FunctionKey[] = []
+        for body in candidates {
+            let key = FunctionKey(body.member, body.kind)
+            var called: FunctionKey[] = []
+            bodiesWalked += 1
+            if changesSelf(body.body, imported, &called) {
+                if changesReceiver.insert(key) {
+                    pending.append(key)
+                }
+
+                continue
+            }
+
+            for member in called {
+                callers[member, default: []].append(key)
+            }
+        }
+
+        while let found = pending.popLast() {
+            for member in Lowerer.replaced(by: found) {
+                for caller in callers[member] ?? [] {
+                    if changesReceiver.insert(caller) {
+                        pending.append(caller)
+                    }
                 }
             }
         }
     }
 
-    fn changesSelf(_ body: BoundNode, _ imported: Set<String>) -> Bool {
+    // A member, and those of its type's bases that a call of may reach it.
+    static fn replaced(by found: FunctionKey) -> FunctionKey[] {
+        var result = [found]
+        guard let type = found.member.containingType else {
+            return result
+        }
+
+        for base in baseChain(type) {
+            for member in base.getMembers(found.member.name) {
+                result.append(FunctionKey(definition(of: member), found.kind))
+            }
+        }
+
+        return result
+    }
+
+    // Whether a body writes to `self`; if not, `called` has the members whose
+    // changes would be its own.
+    fn changesSelf(_ body: BoundNode, _ imported: Set<String>, _ called: inout FunctionKey[]) -> Bool {
         for node in body.descendantsAndSelf() {
             if let assignment = node as? BoundAssignmentExpression {
                 if let property = assignment.target as? BoundPropertyExpression {
-                    if Lowerer.isPartOfSelf(property.receiver) && changes(property.property, .PropertySetter, imported) {
+                    if Lowerer.isPartOfSelf(property.receiver) && changes(property.property, .PropertySetter, imported, &called) {
                         return true
                     }
                 } else if Lowerer.isPartOfSelf(assignment.target) {
                     return true
-                } else if let property = Lowerer.propertyUnder(assignment.target), Lowerer.isPartOfSelf(property.receiver) && changes(property.property, .PropertySetter, imported) {
+                } else if let property = Lowerer.propertyUnder(assignment.target), Lowerer.isPartOfSelf(property.receiver) && changes(property.property, .PropertySetter, imported, &called) {
                     return true
                 }
             } else if let property = node as? BoundPropertyExpression {
-                if Lowerer.isPartOfSelf(property.receiver) && changes(property.property, .PropertyGetter, imported) {
+                if Lowerer.isPartOfSelf(property.receiver) && changes(property.property, .PropertyGetter, imported, &called) {
                     return true
                 }
             } else if let unary = node as? BoundUnaryExpression {
                 if unary.operatorKind.changesOperand {
                     let property = (unary.operand as? BoundPropertyExpression) ?? Lowerer.propertyUnder(unary.operand)
-                    if Lowerer.isPartOfSelf(unary.operand) || (property != none && Lowerer.isPartOfSelf(property!.receiver) && changes(property!.property, .PropertySetter, imported)) {
+                    if Lowerer.isPartOfSelf(unary.operand) || (property != none && Lowerer.isPartOfSelf(property!.receiver) && changes(property!.property, .PropertySetter, imported, &called)) {
                         return true
                     }
                 }
@@ -81,7 +117,7 @@ extension Lowerer {
                     return true
                 }
 
-                if !invocation.method.isStatic && Lowerer.isPartOfSelf(invocation.receiver) && changes(invocation.method, .Method, imported) {
+                if !invocation.method.isStatic && Lowerer.isPartOfSelf(invocation.receiver) && changes(invocation.method, .Method, imported, &called) {
                     return true
                 }
             } else if let creation = node as? BoundObjectCreationExpression {
@@ -127,9 +163,9 @@ extension Lowerer {
         return false
     }
 
-    // Whether a call of the member may change its receiver: it does, or an
-    // override of it that a derived type's copy of the caller reaches does.
-    fn changes(_ member: Symbol, _ kind: BoundBodyKind, _ imported: Set<String>) -> Bool {
+    // Whether a call of the member changes its receiver, when it is a
+    // library's; any other is added to `called`.
+    fn changes(_ member: Symbol, _ kind: BoundBodyKind, _ imported: Set<String>, _ called: inout FunctionKey[]) -> Bool {
         var definition = member
         if let method = member as? MethodSymbol {
             definition = Lowerer.definition(method)
@@ -143,22 +179,7 @@ extension Lowerer {
             return name != none && imported.contains(name!)
         }
 
-        if changesReceiver.contains(FunctionKey(definition, kind)) {
-            return true
-        }
-
-        guard let owner = definition.containingType else {
-            return false
-        }
-
-        for key in changesReceiver {
-            if key.kind == kind && key.member.name == definition.name {
-                if let type = key.member.containingType, Lowerer.isSelfOrBase(owner, type) {
-                    return true
-                }
-            }
-        }
-
+        called.append(FunctionKey(definition, kind))
         return false
     }
 }

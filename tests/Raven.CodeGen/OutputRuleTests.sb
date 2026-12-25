@@ -1766,3 +1766,19 @@ fn theIrHashesByIdentity() {
     assertEqual(Set(structs.map({ hash($0) })).count, 200)
     assertEqual(Set(functions.map({ hash($0) })).count, 200)
 }
+
+/// #361: a chain of calls to a member that changes `self`, each body walked
+/// once, through an override and a property too.
+@test
+fn aChangedReceiverIsPassedToItsCallers() {
+    let chain = (0..<100).map({ "    func F\($0)() {\n        F\($0 + 1)()\n    }\n" }).joined()
+    let types = "struct B {\n    var v: float\n\(chain)    func F100() {\n        p = 1f\n    }\n    var p: float {\n        get => v\n        set {\n            Put(value)\n        }\n    }\n    func Put(x: float) {\n    }\n    func Read(): float => v\n}\n\nstruct D : B {\n    override func Put(x: float) {\n        v = x\n    }\n}\n"
+    let compilation = Compilation.create("Test", [RavenSyntaxTree.parse(program("var d = D()\nd.F0()\nbf[0] = d.Read()", types: types), path: "Test.rvn")])
+    let bag = DiagnosticBag()
+    let lowered = Lowerer.lowerWithLinks(compilation, bag)
+    expect(bag.toArray().isEmpty)
+    assertEqual(lowered.bodiesWalked, 106)
+    let changed = lowered.irModule.functions.filter({ $0.parameters.first?.isByReference ?? false }).map({ $0.name })
+    expect(changed.contains("F0") && changed.contains(where: { $0.hasPrefix("D_") && $0.hasSuffix("F0") }), "\(changed)")
+    expect(!changed.contains(where: { $0.hasSuffix("Read") }))
+}
