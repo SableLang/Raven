@@ -204,3 +204,33 @@ fn theTwoRulesDifferOnlyWhereTheRoundUpApplies() {
     assertEqual(std430Offsets, [0, 4, 32])
     assertEqual(std430Size, 48)
 }
+
+// Structs that each hold two of the one before; the last of them.
+fn doubled(_ levels: Int) -> IrType {
+    var made = IrStructType("S0")
+    made.setFields([IrField("a", vec(4))])
+    for i in 1...levels {
+        let next = IrStructType("S\(i)")
+        next.setFields([IrField("a", .Struct(made)), IrField("b", .Struct(made))])
+        made = next
+    }
+
+    return .Struct(made)
+}
+
+/// #116: each struct is measured once. Walked at every use, the last would be
+/// 2^26 of them for each rule, and four times that for the alignment.
+@test
+fn aStructHeldInManyPlacesIsMeasuredOnce() {
+    for rule in [LayoutRule.Std140, .Std430] {
+        assertEqual(ShaderLayout.size(doubled(26), rule), 1 << 30)
+        assertEqual(ShaderLayout.alignment(doubled(26), rule), 16)
+    }
+
+    // One that gets other fields is measured again.
+    let changing = IrStructType("C")
+    changing.setFields([IrField("a", vec(4))])
+    assertEqual(ShaderLayout.size(.Struct(changing)), 16)
+    changing.setFields([IrField("a", vec(4)), IrField("b", vec(4))])
+    assertEqual(ShaderLayout.size(.Struct(changing)), 32)
+}

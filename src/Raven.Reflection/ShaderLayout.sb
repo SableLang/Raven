@@ -41,12 +41,19 @@ public enum ShaderLayout {
             case .Matrix(_, _, _)                 => matrixStride(type, rule)
             // The round-up to 16 here is what std430 drops.
             case .Array(let element, _)  => round(alignment(element, rule), rule)
-            case .Struct(let structType) => structAlignment(structType, rule)
+            case .Struct(let structType) => measure(structType, rule).1
             default                      => 4
         }
     }
 
-    static fn structAlignment(_ structType: IrStructType, _ rule: LayoutRule) -> Int {
+    // The size and the alignment of a struct, worked out once: it may be held
+    // in more places than anything could walk.
+    static fn measure(_ structType: IrStructType, _ rule: LayoutRule) -> (Int, Int) {
+        let key = rule == .Std140 ? 0 : 1
+        if let known = structType.measured[key] {
+            return known
+        }
+
         var widest = 0
         for field in structType.fields {
             let a = alignment(field.type, rule)
@@ -55,7 +62,9 @@ public enum ShaderLayout {
             }
         }
 
-        return round(structType.fields.isEmpty ? 4 : widest, rule)
+        let made = (members(structType.fields.map({ $0.type }), rule).1, round(structType.fields.isEmpty ? 4 : widest, rule))
+        structType.measured[key] = made
+        return made
     }
 
     public static fn size(_ type: IrType, _ rule: LayoutRule = .Std140) -> Int {
@@ -64,7 +73,7 @@ public enum ShaderLayout {
             case .Vector(let component, let size) => scalarSize(component) * size
             case .Matrix(_, _, let columns)       => matrixStride(type, rule) * columns
             case .Array(_, let length)            => arrayStride(type, rule) * (length ?? 0)
-            case .Struct(let structType)          => members(structType.fields.map({ $0.type }), rule).1
+            case .Struct(let structType)          => measure(structType, rule).0
             default                               => 4
         }
     }
