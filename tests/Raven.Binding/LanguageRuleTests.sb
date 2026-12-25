@@ -859,3 +859,17 @@ fn aFieldThroughAConstructedTypeKeepsWhatItIs() {
     // Each of them is told from the others by some answer.
     expect(told.count >= 11, "\(told.count)")
 }
+
+/// #132: a parameter that is constrained by itself, straight or by another.
+@test
+fn aCircularConstraintIsRefused() {
+    let within = "protocol P {\n}\n\nstruct In<T> where T: P {\n    var i: T\n}\n\n"
+    for head in ["T> where T: T", "T, U> where T: U where U: T", "T, U, V> where T: U where U: V where V: T"] {
+        assertEqual(ids(diagnose("package A\n\nstruct Box<\(head) {\n    var item: T\n}\n")), ["RVN2005"], head)
+        assertEqual(ids(diagnose("package A\n\nstruct Box<\(head) {\n    var item: T\n    func A(): float => item.foo\n}\n")), ["RVN2005", "RVN2011"], head)
+        assertEqual(ids(diagnose("package A\n\n\(within)struct Box<\(head) {\n    var item: In<T>\n}\n")), ["RVN2005", "RVN2096"], head)
+    }
+
+    // One that constrains two is no circle.
+    assertNoDiagnostics("package A\n\nprotocol P {\n    func Get(): float\n}\n\nstruct Box<T, U, V> where T: U where U: P where V: U {\n    var item: T\n    var other: V\n    func A(): float => item.Get() + other.Get()\n}\n")
+}
