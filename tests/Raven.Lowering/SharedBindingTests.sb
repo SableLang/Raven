@@ -15,6 +15,7 @@ module SharedBindingTests
 // An_unshared_binding_is_still_one_per_feature (BindingPlan) and
 // The_reflection_reports_one.
 
+import LoweringTestSupport
 import Raven.Binding
 import Raven.Diagnostics
 import Raven.IR
@@ -88,4 +89,17 @@ fn declarationsThatDisagreeAreRefused(_ first: String, _ second: String) {
     _ = IrVerifier.verify(irModule, bag)
 
     expectContains(bag.toArray(), { $0.code == "RVN3011" && $0.isError })
+}
+
+/// #358: the push constants of a base and of a slot are pushed too.
+@test
+fn inheritedAndComposedPushConstantsAreCounted() {
+    let base = "package A\n\nshader B {\n    [PushConstant] var a: mat4\n    [PushConstant] var b: mat4\n\n    func K(): float4 => a[0] + b[0]\n}\n"
+    let derived = "\(base)\nshader S : B {\n    [PushConstant] var c: mat4\n\n    [FragmentShader]\n    func F(): float4 => K() + c[0]\n}\n"
+    let found = loweringDiagnosticsOf(derived).filter({ $0.code == "RVN3007" })
+    assertEqual(found.count, 1)
+    expectContains("'S' pushes 192 bytes", found[0].message)
+    let composed = "\(base.replacing("shader B", with: "protocol P {\n    func K(): float4\n}\n\nshader B : P"))\nshader S {\n    [PushConstant] var c: mat4\n    compose var p: P\n\n    [FragmentShader]\n    func F(): float4 => p.K() + c[0]\n}\n"
+    let through = loweringDiagnosticsOf(composed, ComposeBindings.parse(["p=B"])).filter({ $0.code == "RVN3007" })
+    assertEqual(through.count, 1)
 }
