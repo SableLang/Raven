@@ -60,7 +60,7 @@ Raven.Json  ←  Raven.Binding                               Raven.Lowering, Rav
 | `Raven.CodeGen.Spirv` | `SpirvBackend`, `SpirvOptions`, `SpirvEmitter` (and `+Instructions`), `SpirvModule`, `SpirvInstruction`, `SpirvOp`, `SpirvEnums`, `SpirvIntrinsics`, `SpirvNames`, `SpirvTypes` | `CodeGen/Spirv/` |
 | `Raven.CodeGen.Targets` | `TargetBackends`, the table of backends by name: a module of its own, as it names both backends and each imports `Raven.CodeGen` | `ITargetBackend.cs`'s `TargetBackends` |
 | `Raven.Transpile` | `EsslBackend` (the `essl` target, registered into `TargetBackends` by `EsslBackend.register()`), `MetalBackend` (the `metal` target, the same way) and `MetalLayout`, `SpirvCrossTranspiler` (SPIRV-Cross's C API bound at run time with Sable.Interop's `DynamicLibrary`) and `SpirvCrossError`, `GlslDialect`, `CombinedSampler`, `TranspiledShader` (phase 6). No module before it names it, as no C# project before `Vixen.Raven.Transpile` did | `Vixen.Raven.Transpile` |
-| `Raven.Lowering` | `Lowerer` (in parts: `+Types`, `+Statements`, `+Expressions`, `+Inheritance`, `+Stages`, `+Linking`), `Monomorphiser`, `ImportPruner`, `LoweringResult`, `LibraryIrCodec` (`LibraryIrEncoder`, `LibraryIrDecoder`, `IrNames`), and the compilation's entry points (`Compilation+Lowering.sb`) | `Lowering/`, `Artefacts/LibraryIrCodec.cs` |
+| `Raven.Lowering` | `Lowerer` (in parts: `+Types`, `+Statements`, `+Expressions`, `+Inheritance`, `+Stages`, `+Linking`), `Monomorphiser`, `ImportPruner`, `LoweringResult`, `LibraryIrCodec` (`LibraryIrEncoder`, `LibraryIrDecoder`), and the compilation's entry points (`Compilation+Lowering.sb`) | `Lowering/`, `Artefacts/LibraryIrCodec.cs` |
 | `Raven.Cli` | `ExitCode`, `CompileRequest`, `CompileDriver` (console-free: it writes to two `TextWriter`s), `RavenCommand` (the `raven compile` command line on Sable.CommandLine's `ArgumentParser`) (phase 6) | `Vixen.Raven.Cli` |
 | `Raven.Binding` | The symbols (`Symbols/`: the hierarchy, built-in types, intrinsics, conversions, source symbols and their checks in `Symbols/Source/`, the symbols read from a library in `Symbols/Metadata/`), the binder and bound trees (`Binding/`), `Compilation` (with its references), `RavenReference`, `SemanticModel`, `SymbolInfo`/`TypeInfo`, `PermutationValues`, `ComposeBindings`, `GlslBuiltIns`'s names, and the library artefact's model and format (`Artefacts/`: `CompiledLibrary`, `LibraryIr`, `CompiledLibraryFormat`, `ArtefactError`) | `Vixen.Raven/Symbols`, `Binding`, `Compilation.cs`, `SemanticModel.cs`, `SymbolInfo.cs`, `PermutationValues.cs`, `ComposeBindings.cs`, `CodeGen/Glsl/GlslBuiltIns.cs` (the set) |
 
@@ -467,7 +467,7 @@ Deliberate, and each tested:
 - **Phase 5.** `LibraryIr` (in Raven.Binding, by the cycle above) holds Raven.IR's
   `IrTypeKind`, `IrTextureDimension`, `IrUnaryOp`, `IrBinaryOp`, `IrConversionKind` and
   `IrIntrinsic` as their C# names, which is what the JSON carries; `LibraryIrCodec`'s `IrNames`
-  maps them with tables of the cases (Sable cannot list an enum's cases). An unknown name is
+  maps them by the enums' own `cases` and `parse`. An unknown name is
   refused where the file is read, as in C#, against `LibraryIrNames`, the same names once more in
   Raven.Binding.
 - C#'s statement and access record classes of `LibraryIr` are the cases of two unions

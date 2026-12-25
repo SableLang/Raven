@@ -390,21 +390,21 @@ fn twoLibrariesOfOneNameAreBothLoaded() {
 /// #257: every name the codec has is one the reader takes, and no other is.
 @test
 fn everyNameOfTheIrIsKnown() {
-    let kinds = IrNames.typeKinds.map({ "\($0)" })
+    let kinds = IrTypeKind.cases().map({ "\($0)" })
     expect(kinds.allSatisfy({ LibraryIrNames.scalars.contains($0) || LibraryIrNames.compounds.contains($0) }))
     assertEqual(kinds.count, LibraryIrNames.scalars.count + LibraryIrNames.compounds.count)
     let tables: (String[], Set<String>)[] = [
-        (IrNames.dimensions.map({ "\($0)" }), LibraryIrNames.dimensions),
-        (IrNames.unaryOps.map({ "\($0)" }), LibraryIrNames.unaryOps),
-        (IrNames.binaryOps.map({ "\($0)" }), LibraryIrNames.binaryOps),
-        (IrNames.conversionKinds.map({ "\($0)" }), LibraryIrNames.conversionKinds),
+        (IrTextureDimension.cases().map({ "\($0)" }), LibraryIrNames.dimensions),
+        (IrUnaryOp.cases().map({ "\($0)" }), LibraryIrNames.unaryOps),
+        (IrBinaryOp.cases().map({ "\($0)" }), LibraryIrNames.binaryOps),
+        (IrConversionKind.cases().map({ "\($0)" }), LibraryIrNames.conversionKinds),
     ]
     for (names, known) in tables {
         assertEqual(names.count, known.count)
         expect(names.allSatisfy({ known.contains($0) }), names.joined(separator: " "))
     }
 
-    let intrinsics = IrNames.intrinsics.map({ "\($0)" })
+    let intrinsics = IrIntrinsic.cases().map({ "\($0)" })
     assertEqual(intrinsics.count, LibraryIrNames.intrinsics.count)
     expect(intrinsics.allSatisfy({ LibraryIrNames.intrinsics[$0] != none }))
 
@@ -685,4 +685,39 @@ fn anOverrideOfALibrarysMethodIsNotIgnored() {
     expect(!said[0].location.path.isEmpty)
     let used = consume(consumer("bf[0] = Flat(1f) * Scale()", members: members, base: " : BaseModel"), [library])
     expectContains("0.75", printFunction(used.irModule, "S_Scale"))
+}
+
+/// #569: every intrinsic and every operator goes through a library and comes
+/// back as itself.
+@test
+fn everyCaseGoesThroughTheCodec() {
+    let function = IrFunction("F", IrType.float)
+    let value = function.newValue(IrType.float)
+    function.body.add(IrInstruction.Constant(IrConstantInstruction(value, .Float(1.0))))
+    for intrinsic in IrIntrinsic.cases() {
+        function.body.add(IrInstruction.Intrinsic(IrIntrinsicInstruction(function.newValue(IrType.float), intrinsic, [value])))
+    }
+
+    for op in IrBinaryOp.cases() {
+        function.body.add(IrInstruction.Binary(IrBinaryInstruction(function.newValue(IrType.float), op, value, value)))
+    }
+
+    function.body.add(.Return(value))
+    let ir = LibraryIrEncoder.encode([], [function], { $0.name }, { $0.name }, { $0.name })
+    let decoder = LibraryIrDecoder({ $0 })
+    decoder.decodeStructs(ir)
+    decoder.decodeFunctions()
+    let read = decoder.functionOf("F")!
+    var intrinsics: IrIntrinsic[] = []
+    var ops: IrBinaryOp[] = []
+    for instruction in read.body.instructions() {
+        if case .Intrinsic(let made) = instruction {
+            intrinsics.append(made.intrinsic)
+        } else if case .Binary(let made) = instruction {
+            ops.append(made.op)
+        }
+    }
+
+    assertEqual(intrinsics, IrIntrinsic.cases())
+    assertEqual(ops, IrBinaryOp.cases())
 }

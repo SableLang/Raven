@@ -939,45 +939,33 @@ enum LibraryJson {
 
     // An enum by its case's name (ignoring case, as JsonStringEnumConverter
     // reads it) or its number.
-    static fn caseIndex(_ members: Member[:], _ key: String, _ names: String[:], _ fallback: Int) throws(ArtefactError) -> Int {
+    static fn oneOf<T: CaseIterable & Parsable & Debug>(_ members: Member[:], _ key: String, _ fallback: T) throws(ArtefactError) -> T {
         guard let value = lookup(members, key) else {
             return fallback
         }
 
+        let cases = T.cases()
         if case .Number(_) = value {
             let index = try int(value, key)
-            if index >= 0 && index < names.count {
-                return index
+            if index >= 0 && index < cases.count {
+                return cases[index]
             }
 
             throw unreadable("'\(key)' is no case of its enum")
         }
 
         let name = try text(value, key)
-        for (i, candidate) in names.enumerated() {
-            if candidate == name {
-                return i
-            }
+        if let exact = try? T.parse(name) {
+            return exact
         }
 
         let lower = name.lowercased()
-        for (i, candidate) in names.enumerated() {
-            if candidate.lowercased() == lower {
-                return i
-            }
+        if let close = cases.first(where: { "\($0)".lowercased() == lower }) {
+            return close
         }
 
         throw unreadable("'\(name)' is no case of '\(key)'")
     }
-
-    static let typeKinds: TypeKind[] = [.Error, .Void, .Scalar, .Vector, .Matrix, .Resource, .Struct, .Shader, .Protocol, .Enum, .Array, .Tuple, .TypeParameter]
-    static let specialTypes: SpecialType[] = [.None, .Void, .Bool, .Int, .UInt, .Float, .Double, .Int64, .UInt64, .Bool2, .Bool3, .Bool4, .Int2, .Int3, .Int4, .UInt2, .UInt3, .UInt4, .Float2, .Float3, .Float4, .Double2, .Double3, .Double4, .Mat2, .Mat2x3, .Mat2x4, .Mat3, .Mat3x2, .Mat3x4, .Mat4, .Mat4x2, .Mat4x3, .Texture2D, .Texture3D, .TextureCube, .Sampler, .AccelerationStructure, .DepthTexture2D, .ComparisonSampler, .Texture2DArray, .TextureCubeArray, .DepthTexture2DArray]
-    static let methodKinds: MethodKind[] = [.Ordinary, .Constructor, .PropertyGet, .PropertySet, .PropertyObserver, .Operator, .Conversion, .LocalFunction, .Intrinsic]
-    static let stages: ShaderStage[] = [.None, .Vertex, .Fragment, .Geometry, .Compute]
-    static let resourceKinds: ResourceKind[] = [.None, .Uniform, .Texture, .Sampler, .StorageBuffer, .StorageImage, .AccelerationStructure]
-    static let resourceSets: ResourceSet[] = [.PerFrame, .PerView, .PerMaterial, .PerDraw, .Bindless]
-    static let refKinds: RefKind[] = [.None, .InOut]
-    static let referenceKinds: LibraryTypeKind[] = [.Error, .Primitive, .BuiltIn, .Named, .Array, .Tuple, .TypeParameter, .Buffer, .SampledTexture, .StorageImage]
 
     static fn library(_ value: JsonValue) throws(ArtefactError) -> CompiledLibrary {
         let object = try members(value, "the library")
@@ -1016,7 +1004,7 @@ enum LibraryJson {
             properties.append(try property(item))
         }
 
-        let kind = typeKinds[try caseIndex(object, "Kind", typeKinds.map({ "\($0)" }), 0)]
+        let kind = try oneOf(object, "Kind", TypeKind.Error)
         return LibraryType(namespace: try textOr(object, "Namespace", ""), name: try requiredText(object, "Name"), containingType: try optionalText(object, "ContainingType"), kind: kind, baseType: base, interfaces: try references(object, "Interfaces"), typeParameters: try typeParameters(object), fields: fields, methods: methods, properties: properties, irStruct: try optionalText(object, "IrStruct"))
     }
 
@@ -1062,8 +1050,8 @@ enum LibraryJson {
 
     static fn field(_ value: JsonValue) throws(ArtefactError) -> LibraryField {
         let object = try members(value, "a field")
-        let resourceKind = resourceKinds[try caseIndex(object, "ResourceKind", resourceKinds.map({ "\($0)" }), 0)]
-        let resourceSet = resourceSets[try caseIndex(object, "ResourceSet", resourceSets.map({ "\($0)" }), 2)]
+        let resourceKind = try oneOf(object, "ResourceKind", ResourceKind.None)
+        let resourceSet = try oneOf(object, "ResourceSet", ResourceSet.PerMaterial)
         return LibraryField(name: try requiredText(object, "Name"), type: try requiredReference(object, "Type"), isStatic: try bool(object, "IsStatic"), isReadOnly: try bool(object, "IsReadOnly"), isConst: try bool(object, "IsConst"), isPermutation: try bool(object, "IsPermutation"), isValueParameter: try bool(object, "IsValueParameter"), isCompose: try bool(object, "IsCompose"), isStream: try bool(object, "IsStream"), isGroupShared: try bool(object, "IsGroupShared"), declaredValue: try optionalValue(object, "DeclaredValue"), resourceKind: resourceKind, resourceSet: resourceSet, semanticName: try optionalText(object, "SemanticName"))
     }
 
@@ -1072,12 +1060,12 @@ enum LibraryJson {
         var parameters: LibraryParameter[] = []
         for item in try items(object, "Parameters") {
             let parameter = try members(item, "a parameter")
-            let refKind = refKinds[try caseIndex(parameter, "RefKind", refKinds.map({ "\($0)" }), 0)]
+            let refKind = try oneOf(parameter, "RefKind", RefKind.None)
             parameters.append(LibraryParameter(name: try requiredText(parameter, "Name"), type: try requiredReference(parameter, "Type"), ordinal: try intOr(parameter, "Ordinal", 0), hasDefaultValue: try bool(parameter, "HasDefaultValue"), defaultValue: try optionalValue(parameter, "DefaultValue"), semanticName: try optionalText(parameter, "SemanticName"), refKind: refKind))
         }
 
-        let methodKind = methodKinds[try caseIndex(object, "MethodKind", methodKinds.map({ "\($0)" }), 0)]
-        let stage = stages[try caseIndex(object, "Stage", stages.map({ "\($0)" }), 0)]
+        let methodKind = try oneOf(object, "MethodKind", MethodKind.Ordinary)
+        let stage = try oneOf(object, "Stage", ShaderStage.None)
         return LibraryMethod(name: try requiredText(object, "Name"), methodKind: methodKind, returnType: try requiredReference(object, "ReturnType"), parameters: parameters, typeParameters: try typeParameters(object), isStatic: try bool(object, "IsStatic"), stage: stage, semanticName: try optionalText(object, "SemanticName"), irFunction: try optionalText(object, "IrFunction"))
     }
 
@@ -1102,8 +1090,8 @@ enum LibraryJson {
             }
         }
 
-        let kind = referenceKinds[try caseIndex(object, "Kind", referenceKinds.map({ "\($0)" }), 0)]
-        let special = specialTypes[try caseIndex(object, "Special", specialTypes.map({ "\($0)" }), 0)]
+        let kind = try oneOf(object, "Kind", LibraryTypeKind.Error)
+        let special = try oneOf(object, "Special", SpecialType.None)
         if kind == .Primitive && !special.isPrimitive {
             throw unreadable("'\(special)' is not a primitive type")
         }

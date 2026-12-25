@@ -11,79 +11,7 @@ import Sable.Collections
 // as they are the two directions of one mapping and a case added to one
 // without the other is a silent loss. Here in Raven.Lowering, as the model
 // (in Raven.Binding) cannot name Raven.IR's enums: it carries their case
-// names, which this file maps, with a table of each enum's cases (Sable has
-// no way to list them).
-
-package enum IrNames {
-    package static let typeKinds: IrTypeKind[] = [.Void, .Bool, .Int, .UInt, .Float, .Double, .Int64, .UInt64, .Vector, .Matrix, .Array, .Struct, .Texture, .Sampler, .StorageImage, .AccelerationStructure, .DepthTexture, .ComparisonSampler]
-    package static let dimensions: IrTextureDimension[] = [.Texture2D, .Texture3D, .Cube, .Texture2DArray, .CubeArray]
-    package static let unaryOps: IrUnaryOp[] = [.Negate, .Not, .BitwiseNot]
-    package static let binaryOps: IrBinaryOp[] = [.Add, .Subtract, .Multiply, .Divide, .Modulo, .MatrixMultiply, .ShiftLeft, .ShiftRight, .UnsignedShiftRight, .BitwiseAnd, .BitwiseOr, .BitwiseXor, .LogicalAnd, .LogicalOr, .Equal, .NotEqual, .LessThan, .LessThanOrEqual, .GreaterThan, .GreaterThanOrEqual]
-    package static let conversionKinds: IrConversionKind[] = [.Numeric, .Splat]
-    package static let intrinsics: IrIntrinsic[] = [.Abs, .Sign, .Floor, .Ceil, .Round, .Truncate, .Fract, .Saturate, .Sqrt, .InverseSqrt, .Exp, .Exp2, .Log, .Log2, .Sin, .Cos, .Tan, .Asin, .Acos, .Atan, .Atan2, .Radians, .Degrees, .DdX, .DdY, .Min, .Max, .Pow, .Mod, .Step, .Clamp, .Lerp, .SmoothStep, .Length, .Distance, .Dot, .Cross, .Normalize, .Reflect, .Refract, .Transpose, .All, .Any, .SampleTexture, .SampleTextureLevel, .SampleTextureGrad, .SampleTextureCompare, .SampleTextureCompareLevelZero, .LoadTexture, .TextureSize, .LoadImage, .StoreImage, .ImageSize, .BitCast, .ControlBarrier, .MemoryBarrierShared, .TraceRayQuery, .FirstBitLow, .FirstBitHigh, .CountBits, .ReverseBits, .BitFieldExtract, .BitFieldInsert, .PackHalf2x16, .UnpackHalf2x16, .PackUnorm2x16, .UnpackUnorm2x16, .PackSnorm2x16, .UnpackSnorm2x16, .PackUnorm4x8, .UnpackUnorm4x8, .PackSnorm4x8, .UnpackSnorm4x8, .IsNan, .IsInf, .Fma, .Ldexp, .Sinh, .Cosh, .Tanh, .FaceForward, .DdXFine, .DdXCoarse, .DdYFine, .DdYCoarse, .FWidth, .Determinant, .Inverse, .OuterProduct, .MemoryBarrierBuffer, .MemoryBarrierImage]
-
-    // A name the artefact carries, as its case. `LibraryIrCheck` refused an
-    // unknown one; here it is the first case.
-    static fn typeKind(_ name: String) -> IrTypeKind {
-        for kind in typeKinds {
-            if "\(kind)" == name {
-                return kind
-            }
-        }
-
-        return .Void
-    }
-
-    static fn dimension(_ name: String) -> IrTextureDimension {
-        for dimension in dimensions {
-            if "\(dimension)" == name {
-                return dimension
-            }
-        }
-
-        return .Texture2D
-    }
-
-    static fn unaryOp(_ name: String) -> IrUnaryOp {
-        for op in unaryOps {
-            if "\(op)" == name {
-                return op
-            }
-        }
-
-        return .Negate
-    }
-
-    static fn binaryOp(_ name: String) -> IrBinaryOp {
-        for op in binaryOps {
-            if "\(op)" == name {
-                return op
-            }
-        }
-
-        return .Add
-    }
-
-    static fn conversionKind(_ name: String) -> IrConversionKind {
-        for kind in conversionKinds {
-            if "\(kind)" == name {
-                return kind
-            }
-        }
-
-        return .Numeric
-    }
-
-    static fn intrinsic(_ name: String) -> IrIntrinsic {
-        for intrinsic in intrinsics {
-            if "\(intrinsic)" == name {
-                return intrinsic
-            }
-        }
-
-        return .Abs
-    }
-}
+// names, which this file maps.
 
 /// Turns lowered IR into the `LibraryIr` a `.rvnlib` carries. It is given
 /// the labels to write rather than reading the IR's names: an entity linked
@@ -348,6 +276,12 @@ struct AbsentFunction {
 /// assert(decoder.structKeys == ["Lib::A"] && decoder.structOf("Lib::A")!.fields[0].type == IrType.float)
 /// ```
 public final class LibraryIrDecoder {
+    // A name the artefact carries, as its case: `LibraryIrCheck` refused one
+    // that is none.
+    static fn named<T: CaseIterable & Parsable>(_ _type: T.Type, _ name: String) -> T {
+        return (try? T.parse(name)) ?? T.cases()[0]
+    }
+
     var functionTable: [String: IrFunction] = [:]
     var structTable: [String: IrStructType] = [:]
     var loaded: (LibraryIr, String)[] = []
@@ -439,19 +373,19 @@ public final class LibraryIrDecoder {
     }
 
     fn decodeType(_ type: LibraryIrTypeReference) -> IrType {
-        let kind = IrNames.typeKind(type.kind)
+        let kind = LibraryIrDecoder.named(IrTypeKind.self, type.kind)
         return match kind {
-            case .Vector       => .Vector(LibraryIrDecoder.scalar(IrNames.typeKind(type.component)), type.size)
-            case .Matrix       => .Matrix(LibraryIrDecoder.scalar(IrNames.typeKind(type.component)), type.rows, type.columns)
+            case .Vector       => .Vector(LibraryIrDecoder.scalar(LibraryIrDecoder.named(IrTypeKind.self, type.component)), type.size)
+            case .Matrix       => .Matrix(LibraryIrDecoder.scalar(LibraryIrDecoder.named(IrTypeKind.self, type.component)), type.rows, type.columns)
             case .Array        => .Array(decodeOptional(type.element), type.length)
             case .Struct       => decodeStruct(type.`struct`)
-            case .Texture      => .Texture(IrNames.dimension(type.dimension), decodeOptional(type.sampled))
-            case .StorageImage => .StorageImage(IrNames.dimension(type.dimension), decodeOptional(type.sampled), type.format ?? "")
+            case .Texture      => .Texture(LibraryIrDecoder.named(IrTextureDimension.self, type.dimension), decodeOptional(type.sampled))
+            case .StorageImage => .StorageImage(LibraryIrDecoder.named(IrTextureDimension.self, type.dimension), decodeOptional(type.sampled), type.format ?? "")
             case .Sampler      => .Sampler
             // Kind-only, as a sampler is: without these a library function
             // taking a scene or a shadow map would decode it as void.
             case .AccelerationStructure => .AccelerationStructure
-            case .DepthTexture          => .DepthTexture(IrNames.dimension(type.dimension))
+            case .DepthTexture          => .DepthTexture(LibraryIrDecoder.named(IrTextureDimension.self, type.dimension))
             case .ComparisonSampler     => .ComparisonSampler
             default                     => .Scalar(LibraryIrDecoder.scalar(kind))
         }
@@ -586,10 +520,10 @@ final class LibraryIrBodyDecoder {
             case .Constant(let result, let constant)                                              => .Instruction(.Constant(IrConstantInstruction(value(result), constant?.toObject())))
             case .Load(let result, let place)                                                     => .Instruction(.Load(IrLoadInstruction(value(result), decodePlace(place))))
             case .Store(let place, let stored)                                                    => .Instruction(.Store(IrStoreInstruction(decodePlace(place), value(stored))))
-            case .Unary(let result, let op, let operand)                                          => .Instruction(.Unary(IrUnaryInstruction(value(result), IrNames.unaryOp(op), value(operand))))
-            case .Binary(let result, let op, let left, let right)                                 => .Instruction(.Binary(IrBinaryInstruction(value(result), IrNames.binaryOp(op), value(left), value(right))))
-            case .Convert(let result, let kind, let operand)                                      => .Instruction(.Convert(IrConvertInstruction(value(result), IrNames.conversionKind(kind), value(operand))))
-            case .Intrinsic(let result, let intrinsic, let arguments)                             => .Instruction(.Intrinsic(IrIntrinsicInstruction(optionalValue(result), IrNames.intrinsic(intrinsic), arguments.map({ self.value($0) }))))
+            case .Unary(let result, let op, let operand)                                          => .Instruction(.Unary(IrUnaryInstruction(value(result), LibraryIrDecoder.named(IrUnaryOp.self, op), value(operand))))
+            case .Binary(let result, let op, let left, let right)                                 => .Instruction(.Binary(IrBinaryInstruction(value(result), LibraryIrDecoder.named(IrBinaryOp.self, op), value(left), value(right))))
+            case .Convert(let result, let kind, let operand)                                      => .Instruction(.Convert(IrConvertInstruction(value(result), LibraryIrDecoder.named(IrConversionKind.self, kind), value(operand))))
+            case .Intrinsic(let result, let intrinsic, let arguments)                             => .Instruction(.Intrinsic(IrIntrinsicInstruction(optionalValue(result), LibraryIrDecoder.named(IrIntrinsic.self, intrinsic), arguments.map({ self.value($0) }))))
             case .Call(let result, let function, let arguments)                                   => call(result, function, arguments)
             case .Construct(let result, let arguments)                                            => .Instruction(.Construct(IrConstructInstruction(value(result), arguments.map({ self.value($0) }))))
             case .Extract(let result, let source, let chain)                                      => .Instruction(.Extract(IrExtractInstruction(value(result), value(source), chain.map({ self.access($0) }))))
