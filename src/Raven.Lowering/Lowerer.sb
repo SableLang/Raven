@@ -155,6 +155,14 @@ public final class Lowerer {
     var bodiesWalked: Int = 0
     var bodiesDecoded: Int = 0
 
+    // Whether a library is built of the module, and what gives its consts
+    // that have no folded value.
+    var isExporting: Bool = false
+    var constants: [FieldSymbol: IrFunction] = [:]
+
+    // What the referenced libraries hold, when there are any.
+    var libraryDecoder: LibraryIrDecoder? = none
+
     // The functions that take a buffer, and what was made of them
     // (Lowerer+Buffers.sb).
     var templates: [IrFunction: BufferTemplate] = [:]
@@ -189,16 +197,18 @@ public final class Lowerer {
     /// The compilation, lowered; what the target cannot take goes in the
     /// bag. It is not verified (`IrVerifier.verify` does that).
     public static fn lower(_ compilation: Compilation, _ diagnostics: DiagnosticBag) -> IrModule {
-        return lowerWithLinks(compilation, diagnostics).irModule
+        return lowerWithLinks(compilation, diagnostics, exporting: false).irModule
     }
 
     /// The compilation, lowered, with the links from its symbols to what they
-    /// lowered to (what a library artefact is built from).
-    public static fn lowerWithLinks(_ compilation: Compilation, _ diagnostics: DiagnosticBag) -> LoweringResult {
+    /// lowered to (what a library artefact is built from). What only a library
+    /// has a use for is left out where it is not `exporting`.
+    public static fn lowerWithLinks(_ compilation: Compilation, _ diagnostics: DiagnosticBag, exporting: Bool = true) -> LoweringResult {
         // A body is lowered for each type that has it, and what is wrong in it
         // is one mistake.
         let found = DiagnosticBag()
         let lowerer = Lowerer(compilation, found)
+        lowerer.isExporting = exporting
         let lowered = lowerer.lowerModule()
         var said = Set<String>()
         for diagnostic in found.toArray() where said.insert("\(diagnostic)") {
@@ -208,6 +218,7 @@ public final class Lowerer {
         let result = LoweringResult(lowered, lowerer.functions, lowerer.structs, lowerer.importedFunctions, lowerer.importedStructs, lowerer.importedFunctionNames, lowerer.importedStructKeys, lowerer.structKeys, lowerer.generatedFunctionKeys())
         result.bodiesWalked = lowerer.bodiesWalked
         result.bodiesDecoded = lowerer.bodiesDecoded
+        result.constants = lowerer.constants
         return result
     }
 
@@ -241,6 +252,7 @@ public final class Lowerer {
         }
 
         let link = linkReferences(types)
+        libraryDecoder = link?.decoder
         defer {
             bodiesDecoded = link?.decoder.bodiesDecoded ?? 0
         }
@@ -334,6 +346,10 @@ public final class Lowerer {
         }
 
         lowerBufferCopies()
+        if isExporting {
+            lowerConstants(types)
+        }
+
         link?.linkBodies()
 
         // After every shader exists, as a slot's implementation may come
@@ -959,6 +975,25 @@ public final class Lowerer {
 
         endFunction()
         shader.initializer.add(contentsOf: initializer.body.statements)
+    }
+
+    // The consts of a library that have no folded value, each as a function
+    // that makes it: a consumer writes what is in it where it reads the const.
+    fn lowerConstants(_ types: NamedTypeSymbol[]) {
+        for type in types {
+            for member in type.getMembers() {
+                guard let field = member as? FieldSymbol, field.isConst, field.declaredValue == none, let body = findBody(field, .FieldInitializer) else {
+                    continue
+                }
+
+                // The name is no identifier, so it takes none from a function.
+                let made = IrFunction("const \(type.name).\(field.name)", lowerType(field.type, field.declaringSyntax), at: locationOf(field.declaringSyntax))
+                beginFunction(made)
+                lowerStatement(body.body)
+                endFunction()
+                constants[field] = made
+            }
+        }
     }
 
     static fn singleReturnValue(_ body: BoundBody) -> BoundExpression? {

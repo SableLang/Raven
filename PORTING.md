@@ -405,7 +405,7 @@ Deliberate, and each tested:
   number.
 - So the snapshots of the library are no longer C#'s but this compiler's: its shaders were changed
   here, and with them the trees, the IR, the GLSL, the SPIR-V, the essl, the reflection (effect
-  format 4) and every `.rvnlib` (format 7).
+  format 4) and every `.rvnlib` (format 8).
   `make-snapshots.sh` writes C#'s beside them, in `target/snapshots/`, and over them only with `--replace-all`.
 - **A real converted to an integer is truncated** when it is folded, as every target does at run
   time (#128). C# rounded half to even, as `System.Convert` does, so `int(2.7f)` was 3 as a constant

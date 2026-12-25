@@ -474,6 +474,46 @@ public final class LibraryIrDecoder {
         return made
     }
 
+    // Writes what makes a const at the end of a block of a function that reads
+    // it, and gives the value: none for what no library has, or for a function
+    // that is not the making of one value of that type.
+    fn decodeConstant(_ key: String, _ type: IrType, into function: IrFunction, _ block: IrBlock) -> IrValue? {
+        guard let made = functionTable[key], let (source, library) = sources[made], made.parameters.isEmpty && made.returnType == type else {
+            return none
+        }
+
+        bodiesDecoded += 1
+        var code = LibraryIrCode()
+        do {
+            code = try source.code()
+        } catch {
+            damaged.append((library: library, message: error.message))
+            return none
+        }
+
+        var statements = code.body.statements
+        guard case .Some(.Return(let returned)) = statements.popLast(), let result = returned, code.locals.isEmpty else {
+            return none
+        }
+
+        for statement in statements {
+            match statement {
+                case .Constant(_, _), .Unary(_, _, _), .Binary(_, _, _, _), .Convert(_, _, _), .Construct(_, _), .Extract(_, _, _), .Select(_, _, _, _), .Intrinsic(_, _, _) => continue
+                default                                                                                                                                                      => return none
+            }
+        }
+
+        // Numbered as they would be if the source were here.
+        var values: [Int: IrValue] = [:]
+        for value in code.values.sorted(by: { $0.id < $1.id }) {
+            values[value.id] = function.newValue(decodeType(value.type))
+        }
+
+        let body = LibraryIrBodyDecoder(self, source, library, [], values)
+        body.fill(LibraryIrBlock(statements: statements), block)
+        return values[result]
+    }
+
     /// Fills a function that was declared, once. One that is damaged stays
     /// empty.
     public fn decodeBody(of function: IrFunction) {

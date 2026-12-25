@@ -807,3 +807,34 @@ fn onlyWhatIsReachedIsRead() {
     assertEqual(read("H.F3(1f)", damaged).1, [])
     expectContains("RVN5011", read("H.F9(1f)", damaged).1)
 }
+
+/// #586: a const that is no one value is read from a library as from its
+/// source: an array, a matrix, a struct, a tuple, and one made of others.
+@test(arguments: ["Consts.W[1]", "Consts.W[k]", "Consts.Turn[1].x", "Consts.One.b.y", "Consts.Two[1].a", "Consts.Pair.Item2", "Derived.W[2] + Consts.Up.y", "Consts.Sum()"])
+fn aConstOfManyValuesGoesThroughALibrary(_ read: String) {
+    let library = "package Lib\n\nstruct P {\n    var a: float\n    var b: float2\n}\n\nstruct Consts {\n    const val Up = float3(0f, 1f, 0f)\n    const val W: float[3] = [0.25f, 0.5f, 0.25f]\n    const val Turn = mat2(1f, 2f, 3f, 4f)\n    const val One: P = P(1f, float2(2f, 3f))\n    const val Two: P[2] = [One, P(W[1], float2(4f))]\n    const val Pair: (float, float) = (5f, 6f)\n\n    static func Sum(): float => W[0] + One.a\n}\n\nstruct Derived : Consts {\n}\n"
+    let made = mains(library, consumer("var k = bi[1]\nbf[0] = \(read)"))
+    assertEqualCs(made.source, made.library)
+}
+
+/// #586: and through a library that is built on another.
+@test
+fn aConstOfManyValuesGoesThroughTwoLibraries() {
+    let first = buildLibrary("Lib", "package Lib\n\nstruct Consts {\n    const val W: float[2] = [7f, 8f]\n}\n")
+    let second = buildLibrary("Mid", "package Mid\n\nimport Lib\n\nstruct M {\n    const val Both: float[2] = [Consts.W[1], 9f]\n\n    static func First(): float => Consts.W[0]\n}\n", [throughTheContainer(first)])
+    let linked = consume("package A\n\nimport Mid\n\nshader S {\n    var bf: RWBuffer<float>\n\n    [ComputeShader(1)]\n    func Main() {\n        bf[0] = M.Both[0] + M.Both[1] + M.First()\n    }\n}\n", [first, second])
+    let text = printFunction(linked.irModule, "Main")
+    expectContains("8", text)
+    expectContains("9", text)
+}
+
+/// #586: a library whose const is not what it says is refused, not believed.
+@test
+fn aDamagedConstIsRefused() {
+    let bytes = CompiledLibraryWriter.write(buildLibrary("Lib", "package Lib\n\nstruct Consts {\n    const val W: float[2] = [7f, 8f]\n}\n"))
+    let other = changed(bytes, "\"IrConstant\":\"", "\"IrConstant\":\"no ")
+    let library = try! CompiledLibraryReader.read(other)
+    let bag = DiagnosticBag()
+    _ = Lowerer.lower(Compilation.create("A", references: [RavenReference.fromLibrary(library)], [RavenSyntaxTree.parse(consumer("bf[0] = Consts.W[1]"), path: "A.rvn")]), bag)
+    assertEqual(ids(bag.toArray()), ["RVN3002"])
+}
