@@ -104,7 +104,7 @@ public final class Lowerer {
     var currentFunction: IrFunction? = none
     var monomorphiser: Monomorphiser? = none
     var instantiationNames: [ConstructedNamedTypeSymbol: String] = [:]
-    var instantiationNamesUsed: Set<String> = Set()
+    let instantiationNamesUsed: UniqueNames = UniqueNames()
 
     // The substitution in force while an instantiation's bodies are lowered.
     var substitution: TypeMap? = none
@@ -155,7 +155,7 @@ public final class Lowerer {
     var templates: [IrFunction: BufferTemplate] = [:]
     var bufferCopies: [BufferCopy: IrFunction] = [:]
     var pendingCopies: PendingCopy[] = []
-    var copyNames: Set<String> = Set()
+    let copyNames: UniqueNames = UniqueNames()
 
     // The binding that each buffer parameter of the body being lowered is.
     var bufferParameters: [Symbol: IrVariable] = [:]
@@ -511,7 +511,7 @@ public final class Lowerer {
             return existing
         }
 
-        let name = Lowerer.unique(&instantiationNamesUsed, Lowerer.mangle(flatten(type)))
+        let name = instantiationNamesUsed.unique(Lowerer.mangle(flatten(type)))
         instantiationNames[type] = name
         return name
     }
@@ -522,7 +522,7 @@ public final class Lowerer {
             name = "\((container as? ConstructedNamedTypeSymbol).map({ mangledName($0) }) ?? container.name)_\(name)"
         }
 
-        return Lowerer.unique(&instantiationNamesUsed, Lowerer.mangle(name))
+        return instantiationNamesUsed.unique(Lowerer.mangle(name))
     }
 
     fn flatten(_ type: ConstructedNamedTypeSymbol) -> String {
@@ -984,7 +984,7 @@ public final class Lowerer {
     // Every method and property accessor of a type that has a body, with the
     // IR name it gets.
     fn memberBodies(_ type: NamedTypeSymbol, _ report: Bool) -> MemberBody[] {
-        var used = Set<String>()
+        let used = UniqueNames()
         var result: MemberBody[] = []
         for member in type.getMembers() {
             if let method = member as? MethodSymbol {
@@ -1007,17 +1007,17 @@ public final class Lowerer {
                         continue
                     }
 
-                    result.append(MemberBody(name: Lowerer.unique(&used, functionName(type, method)), member: method, body: body))
+                    result.append(MemberBody(name: used.unique(functionName(type, method)), member: method, body: body))
                 } else if report {
                     diagnostics.add(LoweringDiagnostics.constructNotSupported, locationOf(method.declaringSyntax), ["A \(Lowerer.describe(kind)) declaration"])
                 }
             } else if let property = member as? PropertySymbol {
                 if let getter = findBody(property, .PropertyGetter) {
-                    result.append(MemberBody(name: Lowerer.unique(&used, "get_" + property.name), member: property, body: getter))
+                    result.append(MemberBody(name: used.unique("get_" + property.name), member: property, body: getter))
                 }
 
                 if let setter = findBody(property, .PropertySetter) {
-                    result.append(MemberBody(name: Lowerer.unique(&used, "set_" + property.name), member: property, body: setter))
+                    result.append(MemberBody(name: used.unique("set_" + property.name), member: property, body: setter))
                 }
             }
         }
@@ -1230,17 +1230,6 @@ public final class Lowerer {
             case "false" => "False"
             default      => "Operator"
         }
-    }
-
-    static fn unique(_ used: inout Set<String>, _ name: String) -> String {
-        var candidate = name
-        var suffix = 1
-        while !used.insert(candidate) {
-            candidate = "\(name)#\(suffix)"
-            suffix += 1
-        }
-
-        return candidate
     }
 
     static fn describe(_ kind: MethodKind) -> String {

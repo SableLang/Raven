@@ -116,7 +116,7 @@ public final class GlslEmitter {
     let functions: IrFunction[]
 
     var functionNames: [IrFunction: String] = [:]
-    var globalNames: Set<String> = Set()
+    package let globalNames: UniqueNames = UniqueNames(separator: "")
     var inputNames: String[] = []
 
     // The declared `out` variables, in the order of the entry point's
@@ -125,7 +125,7 @@ public final class GlslEmitter {
     var variableNames: [IrVariable: String] = [:]
 
     // The names each function's parameters and locals have taken.
-    var localNames: [IrFunction: LocalNames] = [:]
+    var localNames: [IrFunction: UniqueNames] = [:]
     var fieldNames: [IrStructType: String[]] = [:]
 
     // What each struct is called: two packages may each have one of a name.
@@ -1283,15 +1283,7 @@ public final class GlslEmitter {
     // function's: a front end may refuse an overload of one (`isnan`).
     fn reserve(_ name: String) -> String {
         let safe = GlslTypes.declared(name)
-        let base = GlslBuiltIns.isFunctionName(safe) ? safe + "_" : safe
-        var candidate = base
-        var suffix = 1
-        while !globalNames.insert(candidate) {
-            candidate = base + "\(suffix)"
-            suffix += 1
-        }
-
-        return candidate
+        return globalNames.unique(GlslBuiltIns.isFunctionName(safe) ? safe + "_" : safe)
     }
 
     fn reserveVariable(_ variable: IrVariable) -> String {
@@ -1314,18 +1306,9 @@ public final class GlslEmitter {
 
     // The same for a name the emitter makes up inside the function.
     fn localName(_ function: IrFunction, _ name: String) -> String {
-        let base = GlslTypes.declared(name)
-        var candidate = base
-        let names = localNames[function] ?? LocalNames()
+        let names = localNames[function] ?? UniqueNames(separator: "")
         localNames[function] = names
-        var suffix = names.suffixes[base] ?? 1
-        while globalNames.contains(candidate) || !names.taken.insert(candidate) {
-            candidate = base + "\(suffix)"
-            suffix += 1
-        }
-
-        names.suffixes[base] = suffix
-        return candidate
+        return names.unique(GlslTypes.declared(name), besides: globalNames)
     }
 
     // --- Types and constants ---
@@ -1572,12 +1555,4 @@ public final class GlslEmitter {
         prologue.blank()
         return prologue.text()
     }
-}
-
-// The names one function's parameters and locals have, and the next number
-// to try for each name asked for twice, so many locals of one name do not
-// each try every number before theirs.
-final class LocalNames {
-    var taken: Set<String> = Set()
-    var suffixes: [String: Int] = [:]
 }
