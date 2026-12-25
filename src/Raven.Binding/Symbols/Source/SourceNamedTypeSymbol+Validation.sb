@@ -467,7 +467,7 @@ extension SourceNamedTypeSymbol {
 
             let markers = DeclarationFacts.resourceSets(field.attributeLists)
             let location = locationOf(field)
-            reportImageFormatIssues(field, location)
+            reportImageFormatIssues(field.attributeLists, field.type, field.name, location)
             if field.isPushConstant {
                 reportPushConstantIssues(field, markers, location)
                 continue
@@ -825,38 +825,38 @@ extension SourceNamedTypeSymbol {
         return outerBinder.compilation.layouts.storage(type)
     }
 
-    fn reportImageFormatIssues(_ field: SourceFieldSymbol, _ location: SourceLocation) {
-        var element = field.type
+    fn reportImageFormatIssues(_ attributeLists: SyntaxList<AttributeListSyntax>, _ type: TypeSymbol, _ name: String, _ location: SourceLocation) {
+        var element = type
         while let array = element as? ArrayTypeSymbol {
             element = array.elementType
         }
 
-        if element is StorageImageTypeSymbol && !(field.type is StorageImageTypeSymbol) {
-            add(SemanticDiagnostics.arrayOfStorageImages, location, [field.name, element.toDisplayString()])
+        if element is StorageImageTypeSymbol && !(type is StorageImageTypeSymbol) {
+            add(SemanticDiagnostics.arrayOfStorageImages, location, [name, element.toDisplayString()])
             return
         }
 
-        guard let image = field.type as? StorageImageTypeSymbol else {
-            if DeclarationFacts.hasFormat(field.attributeLists) {
-                add(SemanticDiagnostics.formatOnNonImage, location, [field.name])
+        guard let image = type as? StorageImageTypeSymbol else {
+            if DeclarationFacts.hasFormat(attributeLists) {
+                add(SemanticDiagnostics.formatOnNonImage, location, [name])
             }
 
             return
         }
 
-        guard let declared = DeclarationFacts.imageFormat(field.attributeLists) else {
-            add(SemanticDiagnostics.storageImageNeedsFormat, location, [field.name, ImageFormats.names])
+        guard let declared = DeclarationFacts.imageFormat(attributeLists) else {
+            add(SemanticDiagnostics.storageImageNeedsFormat, location, [name, ImageFormats.names])
             return
         }
 
         guard let format = ImageFormats.lookup(declared) else {
-            add(SemanticDiagnostics.storageImageFormatMismatch, location, [field.name, declared, "is not a format Raven admits. One of: \(ImageFormats.names)"])
+            add(SemanticDiagnostics.storageImageFormatMismatch, location, [name, declared, "is not a format Raven admits. One of: \(ImageFormats.names)"])
             return
         }
 
         let texel = ImageFormats.elementType(format)
         if !texel.equals(image.elementType) {
-            add(SemanticDiagnostics.storageImageFormatMismatch, location, [field.name, declared, "is read as '\(texel.toDisplayString())' rather than the '\(image.elementType.toDisplayString())' it is declared with"])
+            add(SemanticDiagnostics.storageImageFormatMismatch, location, [name, declared, "is read as '\(texel.toDisplayString())' rather than the '\(image.elementType.toDisplayString())' it is declared with"])
         }
     }
 
@@ -985,6 +985,10 @@ extension SourceNamedTypeSymbol {
             }
 
             for parameter in method.parameters {
+                if let source = parameter as? SourceParameterSymbol {
+                    reportImageFormatIssues(source.attributeLists, source.type, source.name, locationOf(source))
+                }
+
                 if let syntax = parameter.declaringSyntax {
                     if let declared = ParameterSyntax.cast(syntax) {
                         reportUnknownAttributes(declared.attributeLists)
