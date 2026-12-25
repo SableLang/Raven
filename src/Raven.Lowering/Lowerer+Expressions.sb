@@ -523,6 +523,35 @@ extension Lowerer {
 
         let left = lowerExpression(binary.left)
         let right = lowerExpression(binary.right)
+        return operate(kind, left, right, type)
+    }
+
+    // An operator on two values, both worked out.
+    fn operate(_ kind: BinaryOperatorKind, _ left: IrValue, _ right: IrValue, _ type: IrType) -> IrValue {
+        // `&`, `|` and `^` of bools are the logical operators, which GLSL has
+        // for one bool and not for a vector.
+        let logical: IrBinaryOp? = match kind {
+            case .BitwiseAnd => .LogicalAnd
+            case .BitwiseOr  => .LogicalOr
+            case .BitwiseXor => .NotEqual
+            default          => none
+        }
+
+        if let op = logical, (type.isScalar || type.kind == .Vector) && type.componentType == .Bool {
+            guard case .Vector(_, let count) = type else {
+                return emit(type, { .Binary(IrBinaryInstruction($0, op, left, right)) })
+            }
+
+            var lanes: IrValue[] = []
+            for lane in 0..<count {
+                let a = emit(.bool, { .Extract(IrExtractInstruction($0, left, [IrAccess.Swizzle([lane])])) })
+                let b = emit(.bool, { .Extract(IrExtractInstruction($0, right, [IrAccess.Swizzle([lane])])) })
+                lanes.append(emit(.bool, { .Binary(IrBinaryInstruction($0, op, a, b)) }))
+            }
+
+            return emit(type, { .Construct(IrConstructInstruction($0, lanes)) })
+        }
+
         let op = Lowerer.operation(kind, left, right)
         return emit(type, { .Binary(IrBinaryInstruction($0, op, left, right)) })
     }
@@ -687,8 +716,7 @@ extension Lowerer {
                 value = lower(applied, with: current, for: assignment.target)
             } else {
                 let operand = lowerExpression(assignment.value)
-                let binaryOp = Lowerer.operation(op, current, operand)
-                value = emit(type, { .Binary(IrBinaryInstruction($0, binaryOp, current, operand)) })
+                value = operate(op, current, operand, type)
             }
         } else {
             value = lowerExpression(assignment.value)
