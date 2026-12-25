@@ -691,6 +691,55 @@ extension SourceNamedTypeSymbol {
         }
     }
 
+    // Whether a member replaces what it says it does, or does without saying.
+    fn reportOverrideIssues(_ member: Symbol, _ isOverride: Bool) {
+        let method = member as? MethodSymbol
+        if (method == none && !(member is PropertySymbol)) || (method != none && method!.methodKind != .Ordinary) {
+            return
+        }
+
+        if member.isStatic {
+            if isOverride {
+                add(SemanticDiagnostics.nothingToOverride, locationOf(member), [member.name, "a static member is not replaced"])
+            }
+
+            return
+        }
+
+        fn replaces(_ other: Symbol) -> Bool {
+            if let own = method {
+                return !other.isStatic && ((other as? MethodSymbol).map({ own.takesTheSame(as: $0) }) ?? false)
+            }
+
+            return !other.isStatic && other is PropertySymbol
+        }
+
+        var seen = Set<NamedTypeSymbol>()
+        var current = baseType
+        while let base = current, !base.isErrorType, seen.insert(base) {
+            if let found = base.getMembers(member.name).first(where: { replaces($0) }) {
+                let type = method?.returnType ?? SourceNamedTypeSymbol.valueType(member)!
+                let other = (found as? MethodSymbol)?.returnType ?? SourceNamedTypeSymbol.valueType(found)!
+                let isSame = method.map({ $0.givesTheSame(as: found as! MethodSymbol) }) ?? type.equals(other)
+                let whole = "\(base.toDisplayString()).\(member.name)"
+                if !isSame && !type.isErrorType && !other.isErrorType {
+                    add(SemanticDiagnostics.overrideOfAnotherType, locationOf(member), [member.name, type.toDisplayString(), whole, other.toDisplayString()])
+                } else if !isOverride {
+                    add(SemanticDiagnostics.replacesWithoutOverride, locationOf(member), [member.name, whole])
+                }
+
+                return
+            }
+
+            current = base.baseType
+        }
+
+        // What a protocol asks for may be said to be an override.
+        if isOverride && !typeAndBases().contains(where: { $0.typeKind == .Protocol && $0.getMembers(member.name).contains(where: { replaces($0) }) }) {
+            add(SemanticDiagnostics.nothingToOverride, locationOf(member), [member.name, "no base has such a member"])
+        }
+    }
+
     fn reportStructFieldIssues() {
         if typeKind == .Shader {
             reportInheritedNames()
@@ -928,6 +977,7 @@ extension SourceNamedTypeSymbol {
                 reportUselessModifiers(declared.modifiers, allowed, what, member.name, syntax)
             }
 
+            reportOverrideIssues(member, DeclarationFacts.has(declared.modifiers, .OverrideKeyword))
             let result = (member as? MethodSymbol)?.returnType ?? (member as? PropertySymbol)?.type
             if let given = result, Binder.holdsResource(given) {
                 add(SemanticDiagnostics.resourceIsNoValue, locationOf(member), [member.name, given.toDisplayString()])

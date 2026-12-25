@@ -135,8 +135,8 @@ public final class Monomorphiser {
 
     // A generic method's instantiation: with its arguments closed, and of the
     // type that is called on when that has or inherits it.
-    static fn closed(_ method: SubstitutedMethodSymbol, _ through: TypeMap?, _ receiver: NamedTypeSymbol?) -> SubstitutedMethodSymbol {
-        let definition = method.originalDefinition
+    static fn closed(_ method: SubstitutedMethodSymbol, _ through: TypeMap?, _ receiver: NamedTypeSymbol?, isBase: Bool = false) -> SubstitutedMethodSymbol {
+        var definition = method.originalDefinition
         let arguments = method.typeArguments.map({ through?.substitute($0) ?? $0 })
         guard var container = method.containingType else {
             return SubstitutedMethodSymbol(definition, method.containingSymbol, TypeMap(definition.typeParameters, arguments), arguments)
@@ -145,6 +145,10 @@ public final class Monomorphiser {
         container = (through?.substitute(container) as? NamedTypeSymbol) ?? container
         if let owner = receiver, !method.isStatic, Lowerer.declaring(definition, in: owner) != none {
             container = owner
+            // What replaces it there, unless `base` was written.
+            if !isBase, let own = Lowerer.findImplementation(owner, definition) {
+                definition = (own as? SubstitutedMethodSymbol)?.originalDefinition ?? own
+            }
         }
 
         // The type parameters of the struct it is in are its body's too.
@@ -199,7 +203,7 @@ public final class Monomorphiser {
                     if let invocation = expression as? BoundInvocationExpression, let generic = invocation.method as? SubstitutedMethodSymbol {
                         // What a static one is called on is no expression.
                         reach(generic.containingType, through, depth)
-                        reachMethod(generic, through, Lowerer.receiverType(invocation.receiver, through, owner), depth)
+                        reachMethod(generic, through, Lowerer.receiverType(invocation.receiver, through, owner), invocation.receiver is BoundBaseExpression, depth)
                     } else if let property = expression as? BoundPropertyExpression {
                         reach(property.property.containingType, through, depth)
                     }
@@ -245,12 +249,12 @@ public final class Monomorphiser {
     }
 
     // A generic method's instantiation, only when its arguments are all closed.
-    fn reachMethod(_ method: SubstitutedMethodSymbol, _ through: TypeMap?, _ receiver: NamedTypeSymbol?, _ depth: Int) {
+    fn reachMethod(_ method: SubstitutedMethodSymbol, _ through: TypeMap?, _ receiver: NamedTypeSymbol?, _ isBase: Bool, _ depth: Int) {
         if method.typeArguments.isEmpty || overflow != none {
             return
         }
 
-        let resolved = Monomorphiser.closed(method, through, receiver)
+        let resolved = Monomorphiser.closed(method, through, receiver, isBase: isBase)
         if resolved.typeArguments.contains(where: { Monomorphiser.isOpen($0) }) || resolved.containingType.map({ Monomorphiser.isOpen($0) }) == .Some(true) {
             return
         }

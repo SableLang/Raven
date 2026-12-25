@@ -1286,7 +1286,7 @@ fn theStagesOfTheReadmesShadersFit() {
 /// #141: a type has its own copy of the accessors it inherits.
 @test
 fn anInheritedPropertyIsTheDerivedTypes() async {
-    let types = "struct P {\n    var x: float\n    func Scale(): float => 1f\n    var v: float {\n        get => x * Scale()\n        set {\n            x = value\n        }\n    }\n}\n\nstruct D: P {\n    var y: float\n    override func Scale(): float => 2f\n}\n\nstruct D2: D {\n    var z: float\n    var v: float {\n        get => y\n    }\n    func Set() {\n        base.v = 3f\n    }\n}\n"
+    let types = "struct P {\n    var x: float\n    func Scale(): float => 1f\n    var v: float {\n        get => x * Scale()\n        set {\n            x = value\n        }\n    }\n}\n\nstruct D: P {\n    var y: float\n    override func Scale(): float => 2f\n}\n\nstruct D2: D {\n    var z: float\n    override var v: float {\n        get => y\n    }\n    func Set() {\n        base.v = 3f\n    }\n}\n"
     let made = await both(program("var d = D()\nd.v = 4f\nd.v += 1f\nbf[1] = d.v", types: types.replacing("    func Set() {\n        base.v = 3f\n    }\n", with: "")))
     expectContains("float D_get_v(D self)", made.glsl)
     expectContains("void D_set_v(inout D self, float value)", made.glsl)
@@ -1338,7 +1338,7 @@ fn sharedStorageComesFromABaseAndASlot() async {
 @test
 fn aBodyCalledThroughBaseHasTheOverrides() async {
     let types = "shader Top {\n    func K(): float => 1f\n    func G(): float => K() * 10f\n    var p: float {\n        get => K() * 100f\n    }\n}\n\nshader Mid : Top {\n    override func G(): float => base.G() + 20f\n    override func K(): float => 3f\n}\n\n"
-    let own = "shader S : Mid {\n    override func K(): float => 5f\n    override func G(): float => base.G() + 30f\n    var p: float {\n        get => base.p\n    }\n\n    [FragmentShader]\n    func Main(): float4 => float4(G(), p, 0f, 1f)\n}\n"
+    let own = "shader S : Mid {\n    override func K(): float => 5f\n    override func G(): float => base.G() + 30f\n    override var p: float {\n        get => base.p\n    }\n\n    [FragmentShader]\n    func Main(): float4 => float4(G(), p, 0f, 1f)\n}\n"
     let made = await both("package A\n\n\(types)\(own)")
     for text in ["10.0", "20.0", "30.0", "100.0", "return 5.0;"] {
         assertEqual(times(text, made.glsl), 1, text)
@@ -1662,4 +1662,15 @@ fn aDerivativeSaysHowItIsTaken() async {
 fn anOverloadForDoublesWantsOne() async {
     let made = await both(program("val a = sqrt(2)\nval b = sqrt(0.5) + max(0.5, 1)\nbf[0] = a + b"))
     expectDoesNotContain("double", made.glsl)
+}
+
+/// #341: and of a generic method the override is called.
+@test
+fn anOverrideOfAGenericMethodIsReached() async {
+    let types = "struct B {\n    var q: float\n    func Of<T>(x: T): float => 1f\n    func Both(): float => Of<int>(1)\n}\n\nstruct D : B {\n    override func Of<U>(x: U): float => 5f\n    func Base(): float => base.Of<int>(1)\n}\n"
+    let made = await both(program("val d = D(f)\nbf[0] = d.Both() + d.Of<int>(2)", types: types))
+    expectContains("return 5.0;", made.glsl)
+    expectDoesNotContain("return 1.0;", made.glsl)
+    let base = await both(program("bf[0] = D(f).Base()", types: types))
+    expectContains("return 1.0;", base.glsl)
 }
