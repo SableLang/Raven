@@ -32,6 +32,25 @@ public enum LayoutRule {
 /// assert(ShaderLayout.arrayStride(IrType.Array(IrType.float, 4), .Std430) == 4)
 /// ```
 public enum ShaderLayout {
+    /// The largest size there is. A larger one is given as one byte more,
+    /// however large, and is not laid out: no target writes its offsets.
+    ///
+    /// ```sable
+    /// let huge = IrType.Array(IrType.Array(.Vector(.Float, 4), 2147483647), 2147483647)
+    /// assert(ShaderLayout.size(huge) == ShaderLayout.largest + 1)
+    /// ```
+    public static let largest: Int = 4294967295
+
+    static fn capped(_ size: Int) -> Int {
+        return size > largest ? largest + 1 : size
+    }
+
+    // What so many elements take: neither factor is above 2^32, nor is their
+    // product above what an `Int` holds.
+    static fn times(_ stride: Int, _ length: Int) -> Int {
+        return capped(stride * (length < 0 ? 0 : length > 2147483647 ? 2147483647 : length))
+    }
+
     public static fn alignment(_ type: IrType, _ rule: LayoutRule = .Std140) -> Int {
         return match type {
             case .Scalar(let scalar) => scalarSize(scalar)
@@ -72,7 +91,7 @@ public enum ShaderLayout {
             case .Scalar(let scalar)              => scalarSize(scalar)
             case .Vector(let component, let size) => scalarSize(component) * size
             case .Matrix(_, _, let columns)       => matrixStride(type, rule) * columns
-            case .Array(_, let length)            => arrayStride(type, rule) * (length ?? 0)
+            case .Array(_, let length)            => times(arrayStride(type, rule), length ?? 0)
             case .Struct(let structType)          => measure(structType, rule).0
             default                               => 4
         }
@@ -92,7 +111,7 @@ public enum ShaderLayout {
 
         let size = size(element, rule)
         let alignment = alignment(element, rule)
-        return round(size > alignment ? size : alignment, rule)
+        return capped(round(size > alignment ? size : alignment, rule))
     }
 
     /// The byte offset of each of a run of members laid out in order, and the
@@ -107,13 +126,13 @@ public enum ShaderLayout {
                 widest = a
             }
 
-            offset = roundUp(offset, a)
+            offset = capped(roundUp(offset, a))
             offsets.append(offset)
-            offset += size(member, rule)
+            offset = capped(offset + size(member, rule))
         }
 
         let blockAlignment = round(members.isEmpty ? 4 : widest, rule)
-        return (offsets, roundUp(offset, blockAlignment))
+        return (offsets, capped(roundUp(offset, blockAlignment)))
     }
 
     // std140 rounds an aggregate's alignment up to 16; std430 keeps it.

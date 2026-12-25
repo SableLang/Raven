@@ -766,3 +766,18 @@ fn aListingAssemblesToTheModule() async throws {
         }
     }
 }
+
+/// #115: what is too large to lay out is refused where it is declared, before
+/// any target is asked.
+@test
+fn whatIsTooLargeToLayOutIsRefused() {
+    let types = "struct B1 {\n    var x: float4[2147483647]\n}\n\nstruct B2 {\n    var y: B1[2147483647]\n}\n"
+    for (members, line) in [("    var b: B2[2147483647]", 16), ("    [PushConstant] var b: B2[2147483647]", 16), ("    var a: float4[200000000]\n    var b: float4[100000000]", 17), ("    var b: Buffer<B2>", 16), ("    var b: float4[2147483647]", 16)] {
+        let found = generateWithLowering(program("bf[0] = f", members: members, types: types)).lowering.filter({ $0.code == "RVN3016" })
+        assertEqual(found.count, 1, members)
+        expectContains("Test.rvn(\(line),", "\(found[0])")
+    }
+
+    // Just within.
+    expectEmpty(generateWithLowering(program("bf[0] = b[k].x", members: "    var b: float4[268435000]")).lowering)
+}

@@ -1,0 +1,44 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.Lowering
+
+import Raven.Diagnostics
+import Raven.IR
+import Raven.Reflection
+
+// What a host has to fill, once every shader has all of its bindings.
+extension Lowerer {
+    /// Refuses a block, a range of push constants or an element of a buffer
+    /// that is too large to be laid out.
+    fn reportLayouts() {
+        if !IrVerifier.layoutsEnd(irModule) {
+            return
+        }
+
+        for shader in irModule.shaders {
+            for planned in BindingPlan.of(shader) {
+                if planned.isBlock {
+                    reportLayout(planned.members, planned.isRecord ? .Std430 : .Std140, "its uniform block")
+                } else if let resource = planned.resource, planned.kind == .StorageBuffer {
+                    if ShaderLayout.arrayStride(resource.type, .Std430) > ShaderLayout.largest {
+                        diagnostics.add(LoweringDiagnostics.layoutTooLarge, resource.variable.location, [resource.name, "one element of the buffer"])
+                    }
+                }
+            }
+
+            reportLayout(BindingPlan.pushConstants(shader), .Std430, "the push constants")
+        }
+    }
+
+    // One report for a block, at the first member that goes past the end.
+    fn reportLayout(_ members: IrBinding[], _ rule: LayoutRule, _ place: String) {
+        let (offsets, _) = ShaderLayout.members(members.map({ $0.type }), rule)
+        for (i, member) in members.enumerated() {
+            if offsets[i] + ShaderLayout.size(member.type, rule) > ShaderLayout.largest {
+                diagnostics.add(LoweringDiagnostics.layoutTooLarge, member.variable.location, [member.name, place])
+                return
+            }
+        }
+    }
+}
