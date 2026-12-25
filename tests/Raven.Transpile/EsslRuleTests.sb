@@ -299,3 +299,24 @@ fn anArrayOfSamplersIsRefused() throws {
         assertEqual(compute(source, EsslBackend(dialect)).errors.map({ "\($0.code) \($0.message)" }), ["RVN4001 'P2.frag', which reads an array of samplers, cannot be expressed in \(dialect.describe())"])
     }
 }
+
+/// #447: an element of an array of arrays, before ES has them.
+@test
+fn anArrayOfArraysIsFlattened() async throws {
+    try requireSpirvCross()
+    let made = await stages("package A\n\nshader S {\n    var grid: float[2][3]\n    var after: float\n\n    [VertexShader]\n    func V(p: float3): float4 => float4(p, 1f)\n\n    [FragmentShader]\n    func F(uv: float2): float4 {\n        val row = int(uv.y)\n        return float4(grid[row][1], grid[1][int(uv.x)], after, 1f)\n    }\n}\n")
+    expect(made.fragment.contains("float grid[2 * 3];"), made.fragment)
+}
+
+/// #447: more than an element of one is refused where ES has none, and is not
+/// from 3.10.
+@test
+fn aRowOfAnArrayOfArraysIsRefusedBefore310() throws {
+    try requireSpirvCross()
+    let cases = [("val row = grid[1]\n        return float4(row[int(uv.x)])", "copies 'grid', an array of arrays, or a row of it"), ("val held = [[uv, uv], [uv, uv]]\n        return float4(held[1][0], uv)", "makes an array of arrays")]
+    for (body, reason) in cases {
+        let source = "package A\n\nshader S {\n    var grid: float[2][3]\n\n    [FragmentShader]\n    func F(uv: float2): float4 {\n        \(body)\n    }\n}\n"
+        assertEqual(compute(source, EsslBackend()).errors.map({ $0.message }), ["'S.frag', which \(reason), cannot be expressed in ESSL 3.00"])
+        expect(compute(source, EsslBackend(.Essl310)).errors.isEmpty)
+    }
+}

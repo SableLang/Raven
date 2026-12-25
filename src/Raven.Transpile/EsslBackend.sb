@@ -188,6 +188,12 @@ public final class EsslBackend: TargetBackend {
             return "'\(unit.name)', which reads a storage buffer,"
         }
 
+        // An array of arrays is written as one long array (the transpiler's
+        // option), of which only an element can be read or written.
+        if version < 310, let whole = EsslBackend.wholeRow(entryPoint) {
+            return "'\(unit.name)', which \(whole),"
+        }
+
         // Nor is an array of textures, found by the oracle at two versions.
         // A sized one is legal from 3.2: before, a sampler array is indexed
         // only by a constant expression, and every array the engine declares
@@ -220,6 +226,49 @@ public final class EsslBackend: TargetBackend {
 
         if version < 320 && sized > 0 {
             return "'\(unit.name)', which indexes an array of textures,"
+        }
+
+        return none
+    }
+
+    // What a stage does with an array of arrays, or a row of one, as a single
+    // value; none when it does nothing of the kind.
+    static fn wholeRow(_ entryPoint: IrEntryPoint) -> String? {
+        fn isArray(_ type: IrType) -> Bool {
+            if case .Array(_, _) = type {
+                return true
+            }
+
+            return false
+        }
+
+        fn isNested(_ type: IrType) -> Bool {
+            if case .Array(let element, _) = type {
+                return isArray(element)
+            }
+
+            return false
+        }
+
+        for function in CallGraph.reachable(entryPoint.function) {
+            for instruction in function.body.instructions() {
+                let place: IrPlace? = match instruction {
+                    case .Load(let load)   => load.place
+                    case .Store(let store) => store.place
+                    default                => none
+                }
+
+                if let touched = place {
+                    let isRow = !touched.chain.isEmpty && isArray(touched.type) && isNested(IrPlace(touched.root, touched.chain[0..<(touched.chain.count - 1)]).type)
+                    if isRow || isNested(touched.type) {
+                        return "copies '\(touched.root.name)', an array of arrays, or a row of it"
+                    }
+                }
+
+                if let result = instruction.result, isNested(result.type) {
+                    return "makes an array of arrays"
+                }
+            }
         }
 
         return none
