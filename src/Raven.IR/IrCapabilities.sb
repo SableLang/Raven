@@ -68,6 +68,22 @@ public enum IrCapabilities {
         return needed.sorted()
     }
 
+    /// What one stage needs: its own code, its interface, and the types that
+    /// its module declares bindings of.
+    public static fn of(_ entryPoint: IrEntryPoint, declaring types: IrType[:]) -> String[] {
+        let needed = NeededCapabilities()
+        for type in types {
+            collectType(type, needed)
+        }
+
+        for shared in entryPoint.sharedVariables {
+            collectType(shared.type, needed)
+        }
+
+        collect(entryPoint, needed)
+        return needed.sorted()
+    }
+
     static fn collect(_ shader: IrShader, _ needed: NeededCapabilities) {
         for binding in shader.bindings {
             collectType(binding.variable.type, needed)
@@ -79,25 +95,29 @@ public enum IrCapabilities {
         }
 
         for entryPoint in shader.entryPoints {
-            if entryPoint.stage == .Geometry {
-                needed.add(IrCapability.geometry)
-            } else if entryPoint.stage == .Compute {
-                needed.add(IrCapability.compute)
-            }
+            collect(entryPoint, needed)
+        }
+    }
 
-            for io in entryPoint.inputs {
-                collectType(io.type, needed)
-            }
+    static fn collect(_ entryPoint: IrEntryPoint, _ needed: NeededCapabilities) {
+        if entryPoint.stage == .Geometry {
+            needed.add(IrCapability.geometry)
+        } else if entryPoint.stage == .Compute {
+            needed.add(IrCapability.compute)
+        }
 
-            for output in entryPoint.outputs {
-                collectType(output.type, needed)
-            }
+        for io in entryPoint.inputs {
+            collectType(io.type, needed)
+        }
 
-            // Only what the entry point reaches: a helper nothing calls
-            // requires nothing.
-            for function in CallGraph.reachable(entryPoint.function) {
-                collectFunction(function, needed)
-            }
+        for output in entryPoint.outputs {
+            collectType(output.type, needed)
+        }
+
+        // Only what the entry point reaches: a helper nothing calls
+        // requires nothing.
+        for function in CallGraph.reachable(entryPoint.function) {
+            collectFunction(function, needed)
         }
     }
 

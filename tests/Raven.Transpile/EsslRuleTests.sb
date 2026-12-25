@@ -138,7 +138,8 @@ fn aCubeArrayIsRefusedBefore320() async throws {
     let irModule = Lowerer.lower(.create("Test", [.parse(source, path: "Test.rvn")]), DiagnosticBag())
     for dialect in [GlslDialect.Essl300, .Essl310] {
         let bag = DiagnosticBag()
-        expect(EsslBackend(dialect).generate(irModule, bag).isEmpty)
+        // The vertex stage samples nothing.
+        assertEqual(EsslBackend(dialect).generate(irModule, bag).map({ $0.stage }), [.Vertex])
         expect(bag.toArray().contains(where: { $0.code == "RVN4001" && $0.message.contains("TextureCubeArray") }), "\(bag.toArray())")
     }
 
@@ -246,4 +247,31 @@ fn aFunctionMayBeCalledMain() async throws {
         let made = await stages("package A\n\nshader S {\n\(vertex)\(body)}\n")
         expect(made.fragment.contains("main_("), made.fragment)
     }
+}
+
+// A shader of three stages, of which only the compute stage writes `data`.
+fn threeStages(_ type: String, _ store: String) -> String {
+    return "package A\n\nshader G {\n    var tint: float4\n    var data: RWBuffer<\(type)>\n\n    [VertexShader]\n    func V(p: float3): float4 => float4(p, 1f)\n\n    [FragmentShader]\n    func F(): float4 => tint\n\n    [ComputeShader(8)]\n    func C([Semantic(\"SV_DispatchThreadID\")] id: uint3) {\n        \(store)\n    }\n}\n"
+}
+
+/// #468: a stage is refused for what it needs, not for what another stage of
+/// the shader does.
+@test
+fn aStageIsNotRefusedForAnothers() throws {
+    try requireSpirvCross()
+    let atomic = threeStages("uint64", "atomicMax(data[int(id.x)], uint64(3))")
+    for (source, backend, refusal) in [(threeStages("float", "data[int(id.x)] = 1f"), EsslBackend() as any TargetBackend, "The compute entry point 'G.comp' cannot be expressed in ESSL 3.00"), (atomic, EsslBackend(.Essl310) as any TargetBackend, "'G.comp', which needs Int64, cannot be expressed in ESSL 3.10"), (atomic, MetalBackend() as any TargetBackend, "'G.comp', which needs Int64Atomics, cannot be expressed in MSL 3.2")] {
+        let bag = DiagnosticBag()
+        let units = backend.generate(Lowerer.lower(.create("Test", [.parse(source, path: "Test.rvn")]), bag), bag)
+        assertEqual(bag.toArray().filter({ $0.isError }).map({ $0.message }), [refusal])
+        assertEqual(units.map({ $0.name }), ["G.vert", "G.frag"])
+    }
+}
+
+/// #468: a storage buffer that a false permutation has cut away is not read.
+@test
+fn aBufferThatAVariantDoesNotReadIsNotRefused() async throws {
+    try requireSpirvCross()
+    let made = await stages("package A\n\nshader Caster {\n    [Permutation] val Skinned: bool = false\n    var bones: Buffer<mat4>\n\n    [VertexShader]\n    [Semantic(\"SV_Position\")]\n    func Vertex(position: float3): float4 {\n        if (Skinned) {\n            return bones[0] * float4(position, 1f)\n        }\n\n        return float4(position, 1f)\n    }\n\n    [FragmentShader]\n    func Fragment(): float4 => float4(1)\n}\n")
+    expect(!made.vertex.contains("buffer"), made.vertex)
 }

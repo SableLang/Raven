@@ -28,7 +28,7 @@ import Sable.Syntax
 /// let function = IrFunction("Main", IrType.void)
 /// shader.add(function)
 /// shader.add(IrEntryPoint(.Geometry, function, [], []))
-/// assert(MetalBackend.refuses("Extrude.geom", .Geometry, shader) == "The geometry entry point 'Extrude.geom'")
+/// assert(MetalBackend.refuses("Extrude.geom", entry, shader) == "The geometry entry point 'Extrude.geom'")
 /// MetalBackend.register()
 /// assert(TargetBackends.create("metal")?.fileExtension == ".metal")
 /// ```
@@ -57,7 +57,7 @@ public final class MetalBackend: TargetBackend {
                 continue
             }
 
-            if let reason = MetalBackend.refuses(unit.name, unit.stage, shader) {
+            if let reason = MetalBackend.refuses(unit.name, entryPoint, shader) {
                 diagnostics.add(BackendDiagnostics.notExpressible, .nowhere, [reason, MetalLayout.language])
                 continue
             }
@@ -88,18 +88,18 @@ public final class MetalBackend: TargetBackend {
     /// RVN4001's `{0}`; none when it has. Asked before SPIRV-Cross is, which
     /// refuses some of these in words that name no shader and lets others
     /// through.
-    public static fn refuses(_ unit: String, _ stage: ShaderStage, _ shader: IrShader) -> String? {
-        if stage == .Geometry {
+    public static fn refuses(_ unit: String, _ entryPoint: IrEntryPoint, _ shader: IrShader) -> String? {
+        if entryPoint.stage == .Geometry {
             return "The geometry entry point '\(unit)'"
         }
 
-        for capability in IrCapabilities.of(shader) {
+        for capability in BindingPlan.capabilities(shader, for: entryPoint) {
             if capability == IrCapability.float64 || capability == IrCapability.int64Atomics {
                 return "'\(unit)', which needs \(capability),"
             }
         }
 
-        for binding in BindingPlan.of(shader) {
+        for binding in BindingPlan.of(shader, for: entryPoint) {
             if binding.binding >= Int(MetalLayout.bufferSizes) {
                 return "'\(unit)', whose '\(binding.name)' is binding \(binding.binding) of a set that has room for \(MetalLayout.bufferSizes),"
             }
@@ -110,7 +110,7 @@ public final class MetalBackend: TargetBackend {
         }
 
         for range in ReflectionBuilder.describe(shader).pushConstants {
-            if range.offset + range.size > MetalLayout.maxPushConstantSize {
+            if range.stages.contains(.of(entryPoint.stage)) && range.offset + range.size > MetalLayout.maxPushConstantSize {
                 return "'\(unit)', which has \(range.offset + range.size) bytes of push constants where \(MetalLayout.maxPushConstantSize) fit,"
             }
         }

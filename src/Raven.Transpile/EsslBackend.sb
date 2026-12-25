@@ -81,7 +81,7 @@ public final class EsslBackend: TargetBackend {
 
         var generated: GeneratedSource[] = []
         for unit in modules {
-            if let reason = refuses(unit, unit.shader) {
+            if let reason = refuses(unit) {
                 // RVN4001, not a transpile failure: the module is valid, and
                 // the target version has no such thing.
                 diagnostics.add(BackendDiagnostics.notExpressible, .nowhere, [reason, dialect.describe()])
@@ -145,10 +145,11 @@ public final class EsslBackend: TargetBackend {
     // glCompileShader on a device rather than at build time. The version each
     // thing arrived in: compute, storage buffers and storage images are 3.1;
     // geometry, tessellation and cube arrays 3.2; a ray query, a double or a 64-bit
-    // integer are in no GLSL ES, so refused at every dialect. A unit whose
-    // shader is not found is not refused beyond its stage: the worst case is
-    // a file the ES front end rejects, not a shader dropped from a build.
-    fn refuses(_ unit: GeneratedSource, _ shader: IrShader?) -> String? {
+    // integer are in no GLSL ES, so refused at every dialect. A unit that
+    // does not say its entry point is not refused beyond its stage: the worst
+    // case is a file the ES front end rejects, not a shader dropped from a
+    // build.
+    fn refuses(_ unit: GeneratedSource) -> String? {
         let version = dialect.version
         let minimum: U32 = match unit.stage {
             case .Compute  => 310
@@ -160,11 +161,12 @@ public final class EsslBackend: TargetBackend {
             return "The \(unit.stage.name) entry point '\(unit.name)'"
         }
 
-        guard let shader = shader else {
+        guard let shader = unit.shader, let entryPoint = unit.entryPoint else {
             return none
         }
 
-        for capability in IrCapabilities.of(shader) {
+        let bindings = BindingPlan.of(shader, for: entryPoint)
+        for capability in BindingPlan.capabilities(shader, for: entryPoint) {
             var needed: U32 = 0
             if capability == IrCapability.compute || capability == IrCapability.storageImage {
                 needed = 310
@@ -181,7 +183,7 @@ public final class EsslBackend: TargetBackend {
 
         // Not a capability (SPIR-V has no feature bit for a storage buffer,
         // it is a block), but GLSL ES has a version for it.
-        if version < 310 && shader.bindings.contains(where: { $0.kind == .StorageBuffer }) {
+        if version < 310 && bindings.contains(where: { $0.kind == .StorageBuffer }) {
             return "'\(unit.name)', which reads a storage buffer,"
         }
 
@@ -193,12 +195,12 @@ public final class EsslBackend: TargetBackend {
         // supported in Vulkan GLSL"), which agrees with the GL backend's
         // having no bindless at any profile.
         var sized = 0
-        for binding in shader.bindings {
-            if binding.kind != .Texture {
+        for binding in bindings {
+            guard binding.kind == .Texture, let texture = binding.resource else {
                 continue
             }
 
-            if case .Array(_, let length) = binding.variable.type {
+            if case .Array(_, let length) = texture.type {
                 if length == none {
                     return "'\(unit.name)', which reads a bindless texture array,"
                 }
