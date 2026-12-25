@@ -30,9 +30,13 @@ struct InstantiationOverflow {
 /// concrete copy of each and never an open generic: from each declaration's
 /// signatures and bodies, then from each instantiation's, to a fixed point.
 /// A nesting deeper than 16 is given up on (`overflowed`), as `Box<Box<…>>`
-/// built by recursion has no fixed point.
+/// built by recursion has no fixed point; so is the 4097th of them.
 public final class Monomorphiser {
     static let maxDepth: Int = 16
+
+    /// How many instantiations a compilation may have.
+    public static let maxCount: Int = 4096
+    static let maxName: Int = 4096
 
     var types: [String: ConstructedNamedTypeSymbol] = [:]
     var methods: [String: SubstitutedMethodSymbol] = [:]
@@ -207,6 +211,11 @@ public final class Monomorphiser {
     }
 
     fn reach(_ symbol: TypeSymbol?, _ through: TypeMap?, _ depth: Int) {
+        // Nothing is made after the first that is not.
+        if overflow != none {
+            return
+        }
+
         guard let named = symbol else {
             return
         }
@@ -237,7 +246,7 @@ public final class Monomorphiser {
 
     // A generic method's instantiation, only when its arguments are all closed.
     fn reachMethod(_ method: SubstitutedMethodSymbol, _ through: TypeMap?, _ receiver: NamedTypeSymbol?, _ depth: Int) {
-        if method.typeArguments.isEmpty {
+        if method.typeArguments.isEmpty || overflow != none {
             return
         }
 
@@ -274,9 +283,18 @@ public final class Monomorphiser {
             return
         }
 
+        let name = work.type.map({ Monomorphiser.key($0) }) ?? Monomorphiser.key(work.method!)
+        var reason: String? = none
         if depth >= Monomorphiser.maxDepth {
-            let name = work.type.map({ Monomorphiser.key($0) }) ?? Monomorphiser.key(work.method!)
-            overflow = InstantiationOverflow(place: place, name: name, reason: "it takes instantiating \(Monomorphiser.maxDepth) generics, each from within the one before")
+            reason = "it takes instantiating \(Monomorphiser.maxDepth) generics, each from within the one before"
+        } else if ordered.count >= Monomorphiser.maxCount {
+            reason = "there are \(Monomorphiser.maxCount) instantiations already"
+        } else if name.utf8.count > Monomorphiser.maxName {
+            reason = "its type arguments nest too deep"
+        }
+
+        if let why = reason {
+            overflow = InstantiationOverflow(place: place, name: name, reason: why)
             return
         }
 

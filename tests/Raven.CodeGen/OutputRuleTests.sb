@@ -1484,3 +1484,28 @@ fn aGenericWithoutAnEndIsSaidWhereItIs() {
     assertEqual(ids(found), ["RVN3023"])
     expect("\(found[0])".hasPrefix("Test.rvn(11,") && found[0].message.count < 300, "\(found[0])")
 }
+
+/// #147: the instantiations that two of its own make are counted.
+@test
+fn instantiationsHaveALimit() {
+    for (line, count) in [("        val y = A<Q<T>>()\n", Monomorphiser.maxCount), ("        val y = A<Q<T>>()\n        val x = A<R<T>>()\n", Monomorphiser.maxCount), ("", 40)] {
+        let types = "struct P<T> {\n    var a: T\n}\n\nstruct Q<T> {\n    var a: T\n}\n\nstruct R<T> {\n    var a: T\n}\n\nstruct A<T> {\n    var v: T\n    func F(): float {\n        val z = A<P<T>>()\n\(line)        return 1f\n    }\n}\n"
+        let tree = RavenSyntaxTree.parse(program("val a = A<float>()\nbf[0] = 1f", types: types), path: "Test.rvn")
+        let compilation = Compilation.create("Test", [tree])
+        var bodies: [Symbol: BoundBody[]] = [:]
+        for body in compilation.getSemanticModel(tree).getBoundBodies() {
+            bodies[body.member, default: []].append(body)
+        }
+
+        let made = Monomorphiser({ bodies[$0] ?? [] })
+        for type in compilation.getAllTypes() where type.typeParameters.isEmpty {
+            made.seed(type)
+        }
+
+        made.close()
+        expect(made.overflowed && made.instantiations.count <= count, "\(made.instantiations.count)")
+        let bag = DiagnosticBag()
+        expect(Lowerer.lower(compilation, bag).allFunctions.isEmpty)
+        assertEqual(bag.toArray().map({ $0.code }), ["RVN3023"])
+    }
+}
