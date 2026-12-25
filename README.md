@@ -560,7 +560,7 @@ differ.
 | Function | What it gives |
 |---|---|
 | `abs`, `sign`, `min`, `max`, `clamp(x, min, max)` | of a `T` or an `I` |
-| `floor`, `ceil`, `round`, `trunc`, `frac` | the usual parts of a `T`; `frac(x)` is `x - floor(x)` |
+| `floor`, `ceil`, `round`, `trunc`, `frac` | the usual parts of a `T`; `round` takes a half to the even number, and `frac(x)` is `x - floor(x)` |
 | `saturate(x)` | `clamp(x, 0, 1)` |
 | `sqrt`, `rsqrt`, `exp`, `exp2`, `log`, `log2`, `pow(a, b)` | `rsqrt(x)` is `1 / sqrt(x)`; `pow` of a negative number is undefined |
 | `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2(y, x)`, `radians`, `degrees` | angles are in radians |
