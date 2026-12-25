@@ -144,7 +144,7 @@ a buffer's `Length`, and is never read.
 - **An unbounded array** has room for 128 elements where another array of the same set comes after it, as
   element 128 would be the first of that one. The compiler says so (`RVN4003`). Declare it last, or in a set
   of its own, for more.
-- **Refused** with RVN4001: `double`, 64-bit atomics and geometry shaders, which Metal has not, and a
+- **Refused** with RVN4001: `double` and 64-bit atomics, which Metal has not, and a
   shader with more bindings, elements or push constants than there is room for.
 
 ## Using the compiler as a library
@@ -704,7 +704,7 @@ shader Totals {
 | `[VertexShader]` | a shader's method | makes it the vertex stage's entry point |
 | `[FragmentShader]` | a shader's method | makes it the fragment stage's |
 | `[ComputeShader(x, y, z)]` | a shader's method | the same, with the [workgroup's size](#compute) |
-| `[GeometryShader]` | a shader's method | recognised, but no target can write one yet |
+| `[GeometryShader]` | a shader's method | refused on every target (`RVN2194`): there is no way yet to say what it takes and to emit a vertex |
 | `[Semantic("SV_…")]` | an entry point's parameter, the method for its result, or a field of the struct a fragment stage returns | binds it to the pipeline: see [What a stage takes and gives](#what-a-stage-takes-and-gives), and [Compute](#compute) |
 | `[Interpolation("…")]` | a stream, or a fragment stage's parameter | `smooth` (without it), `flat`, `noperspective` or `centroid`; integers are `flat` |
 | `[PerFrame]` | a binding | puts it in descriptor set 0 |
