@@ -436,6 +436,34 @@ extension SourceNamedTypeSymbol {
         }
     }
 
+    // The index is read to find the record, so it is not in one: a uniform of
+    // another set or a push constant, and a whole number.
+    fn reportMaterialIndexIssues() {
+        var first: String? = none
+        for member in memberList! {
+            guard let field = member as? SourceFieldSymbol, field.isMaterialIndex, !field.type.isErrorType else {
+                continue
+            }
+
+            var reason: String? = none
+            if typeKind != .Shader || !field.isBinding || field.resourceKind != .Uniform {
+                reason = "only a uniform or a push constant of a shader can be"
+            } else if field.type !== BuiltInTypes.int && field.type !== BuiltInTypes.uint {
+                reason = "it is a '\(field.type.toDisplayString())', and an index is an 'int' or a 'uint'"
+            } else if !field.isPushConstant && field.resourceSet == .PerMaterial {
+                reason = "it is per material, so it is in the record that it would pick. Mark it [PerDraw] or [PushConstant]"
+            } else if let other = first {
+                reason = "'\(other)' is already"
+            }
+
+            if let what = reason {
+                add(SemanticDiagnostics.materialIndexNotSupported, locationOf(field), [field.name, name, what])
+            } else {
+                first = field.name
+            }
+        }
+    }
+
     fn reportBooleanBindingIssues() {
         for member in memberList! {
             guard let field = member as? SourceFieldSymbol else {
@@ -812,6 +840,7 @@ extension SourceNamedTypeSymbol {
         reportGroupSharedIssues()
         reportResourceSetIssues()
         reportBooleanBindingIssues()
+        reportMaterialIndexIssues()
         reportInterpolationIssues()
         reportModifierIssues()
         reportAttributeIssues()
