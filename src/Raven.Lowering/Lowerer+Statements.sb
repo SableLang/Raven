@@ -42,8 +42,8 @@ extension Lowerer {
                 emit(.Return(none))
             }
         } else if statement is BoundBreakStatement {
-            // Out of a switch, which is no construct of the IR's: the rest of
-            // the section is skipped by a flag (`lowerStatements`).
+            // Out of a switch that is a chain of `if`s: the rest of the section
+            // is skipped by a flag (`lowerStatements`).
             if endingBreaks.contains(ObjectIdentity(statement)) {
                 return
             }
@@ -311,10 +311,15 @@ extension Lowerer {
 
     // ---- switch -------------------------------------------------------------
 
-    // A `switch`, as an if-else chain of equality tests.
+    // A `switch` whose labels are all constants of an `int` or a `uint` is one
+    // of the IR's. Any other is an if-else chain of equality tests.
     fn lowerSwitch(_ statement: BoundSwitchStatement) {
         let governingType = lowerType(statement.governingExpression.type, statement.syntax)
         let governing = lowerExpression(statement.governingExpression)
+        if lowerConstantSwitch(statement, governing) {
+            return
+        }
+
         // Kept in a local, so each test reads it rather than working it out.
         let subject = function.addLocal("switch", governingType)
         emit(.Store(IrStoreInstruction(IrPlace(subject), governing)))
@@ -355,6 +360,55 @@ extension Lowerer {
         if let chain = otherwise {
             emit(.Block(chain))
         }
+    }
+
+    // False, with nothing emitted, when some label is no integer constant, or
+    // there is none.
+    fn lowerConstantSwitch(_ statement: BoundSwitchStatement, _ subject: IrValue) -> Bool {
+        if subject.type != .int && subject.type != .uint {
+            return false
+        }
+
+        var chosen: (ConstantValue[], BoundSwitchSection)[] = []
+        for section in statement.sections where !section.isDefault && !section.labels.isEmpty {
+            var labels: ConstantValue[] = []
+            for label in section.labels {
+                guard let known = ConstantEvaluator.use(label) else {
+                    return false
+                }
+
+                match known {
+                    case .Int(_), .UInt(_) => labels.append(known)
+                    default                => return false
+                }
+            }
+
+            chosen.append((labels, section))
+        }
+
+        if chosen.isEmpty {
+            return false
+        }
+
+        // A `break` in it is its own, whatever chain it is in.
+        let enclosing = switchExit
+        switchExit = none
+        defer {
+            switchExit = enclosing
+        }
+
+        var sections: IrSwitchSection[] = []
+        for (labels, section) in chosen {
+            sections.append(IrSwitchSection(labels, emitInto({ self.lowerSection(section) })))
+        }
+
+        var otherwise: IrBlock? = none
+        if let last = statement.sections.first(where: { $0.isDefault }) {
+            otherwise = emitInto({ self.lowerSection(last) })
+        }
+
+        emit(.Switch(IrSwitchStatement(subject, sections, otherwise)))
+        return true
     }
 
     fn lowerCase(_ section: BoundSwitchSection, _ subject: IrVariable, _ tail: IrBlock?) {

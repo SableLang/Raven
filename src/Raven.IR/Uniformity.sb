@@ -44,6 +44,9 @@ public final class Uniformity {
     var reads: [IrVariable: Int] = [:]
     var loops: Bool[] = []
 
+    // Whether a `break` leaves a `switch` and not the last of them.
+    var isInSwitch: Bool = false
+
     public init(_ entryPoint: IrEntryPoint, _ shader: IrShader) {
         self.function = entryPoint.function
         for binding in shader.bindings where !binding.isWritable && binding.kind != .StorageImage {
@@ -117,7 +120,8 @@ public final class Uniformity {
     }
 
     // Walks a sequence that `apart` says only some of a loop's invocations
-    // run. Whether some of those that began it `continue` before its end.
+    // run. Whether some of those that began it leave it before
+    // its end, by a `continue` or by the `break` of a `switch`.
     fn walk(_ statements: IrStatement[], _ apart: Bool) -> Bool {
         var skipped = false
         for (i, statement) in statements.enumerated() {
@@ -139,11 +143,31 @@ public final class Uniformity {
                         }
                     }
                 }
+                case .Switch(let choice) => {
+                    let differs = varies(choice.subject)
+                    let outside = isInSwitch
+                    isInSwitch = true
+                    for section in statement.blocks {
+                        if differs {
+                            split(section.statements, again: !loops.isEmpty)
+                        }
+
+                        // Those that left it by a `break` are back after it.
+                        if walk(section.statements, apart || differs) && IrBlock.continues(section) {
+                            leaves = true
+                        }
+                    }
+
+                    isInSwitch = outside
+                }
                 case .Loop(let loop) => {
+                    let outside = isInSwitch
+                    isInSwitch = false
                     loops.append(false)
                     _ = walk(loop.condition.statements, false)
                     _ = walk(loop.body.statements, false)
                     _ = walk(loop.step?.statements ?? [], false)
+                    isInSwitch = outside
                     if loops.popLast()! || varies(loop.conditionValue) {
                         // Those that are still in it agree; after it, those
                         // that left at different times do not. A loop round
@@ -160,7 +184,9 @@ public final class Uniformity {
                     }
                 }
                 case .Break => {
-                    if apart && !loops.isEmpty {
+                    if isInSwitch {
+                        leaves = apart
+                    } else if apart && !loops.isEmpty {
                         loops[loops.count - 1] = true
                     }
                 }

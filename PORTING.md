@@ -412,6 +412,9 @@ Deliberate, and each tested:
 - **A real converted to an integer is truncated** when it is folded, as every target does at run
   time (#128). C# rounded half to even, as `System.Convert` does, so `int(2.7f)` was 3 as a constant
   and 2 as a variable.
+- **A `switch` on integer constants is one** in the IR (`IrSwitchStatement`), in GLSL and in SPIR-V
+  (#130). C# made nested `if`s of it, which grew with the square of the cases. On labels that are
+  not all constants it still is a chain of tests.
 - **What C# has not.** `Texture2DArray`, `TextureCubeArray` and `DepthTexture2DArray` (#67), so
   `IrType.DepthTexture` has a dimension; `firstbitlow`, `firstbithigh` and `countbits` (#66); a
   binding's `Dimension` and the keys of the shaders in the `compose` slots, `ComposedPermutations`

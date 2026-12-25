@@ -580,6 +580,11 @@ final class StreamUses {
     // none before the first.
     var returned: StreamLanes? = none
 
+    // What was assigned at each way out of the `switch` being walked, or none
+    // before the first, and whether a `break` is one.
+    var left: StreamLanes? = none
+    var isInSwitch: Bool = false
+
     // The streams read so far, and those read after they were written, of
     // which a turn of a loop is after the one before.
     var reads: Set<IrVariable> = Set()
@@ -669,7 +674,8 @@ final class StreamUses {
 
                 join(afterThen, reachedThen)
             }
-            case .Loop(let loop) => walkLoop(loop)
+            case .Switch(let choice) => walkSwitch(choice)
+            case .Loop(let loop)     => walkLoop(loop)
             case .Return(_) => {
                 if isReached {
                     if let sofar = returned {
@@ -681,9 +687,44 @@ final class StreamUses {
 
                 isReached = false
             }
-            case .Discard, .Break, .Continue => isReached = false
-            default                          => { }
+            case .Break => {
+                if isReached && isInSwitch {
+                    left = left?.shared(assigned) ?? assigned
+                }
+
+                isReached = false
+            }
+            case .Discard, .Continue => isReached = false
+            default                  => { }
         }
+    }
+
+    // What is assigned after it is what every section assigned that comes to
+    // its end or to a `break`, and what was before it where there is no
+    // default.
+    fn walkSwitch(_ choice: IrSwitchStatement) {
+        let before = assigned
+        let reachedBefore = isReached
+        let outside = (left, isInSwitch)
+        left = none
+        isInSwitch = true
+        var blocks = choice.blocks
+        if choice.otherwise == none {
+            blocks.append(IrBlock())
+        }
+
+        for block in blocks {
+            assigned = before
+            isReached = reachedBefore
+            walk(block)
+            if isReached {
+                left = left?.shared(assigned) ?? assigned
+            }
+        }
+
+        isReached = left != none
+        assigned = left ?? before
+        (left, isInSwitch) = outside
     }
 
     // A loop tested first may not run its body, so only its condition's
@@ -699,6 +740,12 @@ final class StreamUses {
 
     fn walkTurn(_ loop: IrLoopStatement) {
         let reachedBefore = isReached
+        let outside = isInSwitch
+        isInSwitch = false
+        defer {
+            isInSwitch = outside
+        }
+
         if loop.testBeforeBody {
             walk(loop.condition)
         }

@@ -56,17 +56,18 @@ fn both(_ source: String) async -> (glsl: String, spirv: String) {
     return (glsl: texts[0], spirv: texts[1])
 }
 
-/// #3: a `break` nested in a section leaves the switch and not the loop
-/// around it; outside a loop there is none to leave.
+/// #3, #130: a `break` nested in a section leaves the switch and not the loop
+/// around it, with no flag to say so.
 @test
 fn aNestedBreakLeavesTheSwitch() async {
     let section = "switch (k) {\ncase 1:\nif (f > 1f) {\nbreak\n}\nbi[0] = 5\nbreak\ndefault:\nbi[0] = 7\n}"
     let alone = await both(program(section))
-    expectDoesNotContain("break;", alone.glsl)
+    assertEqual(alone.glsl.split("break;").count, 4)
+    expectDoesNotContain("left", alone.glsl)
     let looped = await both(program("for (i in 0 .. 3) {\n\(section)\nbi[1] = i\n}"))
-    // The loop's own, where its condition is false.
-    assertEqual(looped.glsl.split("break;").count, 2)
-    expectContains("switch_left = true;", looped.glsl)
+    // And the loop's own, where its condition is false.
+    assertEqual(looped.glsl.split("break;").count, 5)
+    expectDoesNotContain("left", looped.glsl)
 }
 
 /// #4: a method that writes a field writes the caller's.
@@ -1804,11 +1805,12 @@ fn callsNestToALimit() {
     }
 }
 
-/// #363: a `break` that ends a section needs no flag, and any other does.
+/// #363: a `break` that ends a section needs no flag, and any other does,
+/// where the labels are not constants.
 @test
 fn aBreakAtTheEndMakesNoFlag() async {
     for section in ["{\nbi[0] = 5\nbreak\n\n}", "bi[0] = 5\nif (f > 0f) {\nbi[1] = 1\nbreak\n} else {\nbi[1] = 2\n}\n", "if (f > 0f) {\nbreak\n} else if (f < 1f) {\n{\nbi[1] = 2\nbreak\n}\n}\nbreak"] {
-        let made = await both(program("switch (k) {\ncase 3: \(section)\ndefault: bi[0] = 1\n}\nbi[2] = 7"))
+        let made = await both(program("switch (k) {\ncase bi[9]: \(section)\ndefault: bi[0] = 1\n}\nbi[2] = 7"))
         if section.hasSuffix("}\nbreak") {
             expectContains("switch_left", made.glsl)
         } else {
@@ -1818,7 +1820,7 @@ fn aBreakAtTheEndMakesNoFlag() async {
         expectContains("bi[2] = 7;", made.glsl)
     }
 
-    let left = await both(program("switch (k) {\ncase 3: if (f > 0f) {\nbreak\n}\nbi[0] = 5\ndefault: bi[0] = 1\n}"))
+    let left = await both(program("switch (k) {\ncase bi[9]: if (f > 0f) {\nbreak\n}\nbi[0] = 5\ndefault: bi[0] = 1\n}"))
     expectContains("switch_left", left.glsl)
 }
 
@@ -1947,4 +1949,52 @@ fn aMarkedPositionIsInvariant() async {
     let plain = await both(source(""))
     expectDoesNotContain("invariant", plain.glsl)
     expectDoesNotContain(" Invariant", plain.spirv)
+}
+
+// A `switch` of so many cases.
+fn cases(_ count: Int) -> String {
+    var body = "switch (k) {\n"
+    for i in 0..<count {
+        body += "case \(i):\nbi[0] = \(i)\nbreak\n"
+    }
+
+    return program(body + "default:\nbi[0] = -1\n}")
+}
+
+/// #130: a `switch` on constants is one in the output, which grows with the
+/// number of its cases and no faster.
+@test
+fn aSwitchGrowsWithItsCases() async {
+    for target in ["glsl", "spirv"] {
+        let few = generateClean(cases(100), target)[0].code.utf8.count
+        let more = generateClean(cases(1000), target)[0].code.utf8.count
+        expect(more < few * 12, "\(target): \(few) for 100 cases, \(more) for 1000")
+    }
+
+    let made = await both(cases(1000))
+    expectContains("case 999: {", made.glsl)
+    assertEqual(made.spirv.split("OpSwitch").count, 2)
+}
+
+/// #130: the ways out of a `switch`: a `continue` of the loop around it, a
+/// `return` from each section, one `switch` in another, and labels that are
+/// unsigned, negative or an enum's.
+@test
+fn aSwitchIsLeftInEveryWay() async {
+    let jumps = await both(program("for (i in 0 .. 9) {\nswitch (i) {\ncase 1:\nif (k > 2) {\ncontinue\n}\nbreak\ncase 2:\nswitch (k) {\ncase -5:\nbreak\ncase -2147483648:\nbi[2] = 1\n}\nbi[3] = i\n}\nbi[1] = i\n}"))
+    expectContains("continue;", jumps.glsl)
+    assertEqual(jumps.spirv.split("OpSwitch").count, 3)
+    let pick = "struct H {\n    static func Pick(u: uint): int {\n        switch (u) {\n        case 0u:\n        case 4294967295u:\n            return 1\n        default:\n            return 2\n        }\n    }\n}\n"
+    let returned = await both(program("bi[0] = H.Pick(uint(k))", types: pick))
+    expectContains("4294967295u", returned.glsl)
+    expectContains("OpUnreachable", returned.spirv)
+}
+
+/// #130: labels that are not all integer constants are compared, and an early
+/// `break` among them goes on leaving the `switch`.
+@test
+fn aSwitchOnOtherLabelsIsAChainOfTests() async {
+    let made = await both(program("switch (k) {\ncase bi[1]:\nif (f > 1f) {\nbreak\n}\nbi[0] = 5\nbreak\ncase 2:\nswitch (bi[4]) {\ncase 1:\nif (f > 2f) {\nbreak\n}\nbi[5] = 1\n}\nbi[6] = 2\n}"))
+    expectContains("switch_left", made.glsl)
+    expectContains("switch (", made.glsl)
 }

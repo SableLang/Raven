@@ -150,6 +150,12 @@ public struct LibraryIrEncoder {
                     collectValues(.Block(otherwise), &types)
                 }
             }
+            case .Switch(let choice) => {
+                note(choice.subject, &types)
+                for block in statement.blocks {
+                    collectValues(.Block(block), &types)
+                }
+            }
             case .Loop(let loop) => {
                 collectValues(.Block(loop.condition), &types)
                 note(loop.conditionValue, &types)
@@ -177,6 +183,7 @@ public struct LibraryIrEncoder {
             case .Block(let block)             => .Block(encodeBlock(block, roots))
             case .Instruction(let instruction) => encodeInstruction(instruction, roots)
             case .If(let conditional)          => .If(condition: conditional.condition.id, then: encodeBlock(conditional.then, roots), otherwise: encodeOptional(conditional.otherwise, roots))
+            case .Switch(let choice)           => .Switch(subject: choice.subject.id, sections: choice.sections.map({ LibraryIrSwitchSection($0.labels.compactMap({ LibraryValue.from($0) }), self.encodeBlock($0.body, roots)) }), otherwise: encodeOptional(choice.otherwise, roots))
             case .Loop(let loop)               => .Loop(condition: encodeBlock(loop.condition, roots), conditionValue: loop.conditionValue.id, body: encodeBlock(loop.body, roots), step: encodeOptional(loop.step, roots), testBeforeBody: loop.testBeforeBody)
             case .Return(let returned)         => .Return(value: returned?.id)
             case .Break                        => .Break
@@ -529,6 +536,7 @@ final class LibraryIrBodyDecoder {
             case .Extract(let result, let source, let chain)                                      => .Instruction(.Extract(IrExtractInstruction(value(result), value(source), chain.map({ self.access($0) }))))
             case .Select(let result, let condition, let whenTrue, let whenFalse)                  => .Instruction(.Select(IrSelectInstruction(value(result), value(condition), value(whenTrue), value(whenFalse))))
             case .If(let condition, let then, let otherwise)                                      => .If(IrIfStatement(value(condition), block(then), optionalBlock(otherwise)))
+            case .Switch(let subject, let sections, let otherwise)                                => .Switch(IrSwitchStatement(value(subject), sections.map({ IrSwitchSection($0.labels.compactMap({ $0.toObject() }), self.block($0.body)) }), optionalBlock(otherwise)))
             case .Loop(let condition, let conditionValue, let body, let step, let testBeforeBody) => .Loop(IrLoopStatement(block(condition), value(conditionValue), block(body), optionalBlock(step), testBeforeBody))
             case .Return(let returned)                                                            => .Return(optionalValue(returned))
             case .Break                                                                           => .Break

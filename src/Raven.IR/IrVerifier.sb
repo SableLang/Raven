@@ -286,6 +286,9 @@ final class FunctionVerifier {
     var everDefined: Set<Int> = Set()
     var loopDepth: Int = 0
 
+    // How many switches this is in, since the innermost loop.
+    var switchDepth: Int = 0
+
     // The integers that values are known to be, for an index out of range.
     var known: [Int: Int] = [:]
 
@@ -352,11 +355,23 @@ final class FunctionVerifier {
                     verifyBlock(otherwise)
                 }
             }
+            case .Switch(let choice) => {
+                requireDefined(choice.subject)
+                verifyLabels(choice)
+                switchDepth += 1
+                for nested in statement.blocks {
+                    verifyBlock(nested)
+                }
+
+                switchDepth -= 1
+            }
             case .Loop(let loop) => {
                 // The condition's values live long enough to test them.
                 var conditionValues: Int[] = []
                 let outside = loopDepth
+                let outsideSwitches = switchDepth
                 loopDepth = 0
+                switchDepth = 0
                 headDepth += 1
                 for nested in loop.condition.statements {
                     verifyStatement(nested, &conditionValues)
@@ -377,6 +392,7 @@ final class FunctionVerifier {
 
                 headDepth -= 1
                 loopDepth = outside
+                switchDepth = outsideSwitches
                 for id in conditionValues {
                     defined.remove(id)
                 }
@@ -394,7 +410,7 @@ final class FunctionVerifier {
                 }
             }
             case .Break => {
-                if loopDepth == 0 {
+                if loopDepth == 0 && switchDepth == 0 {
                     report("'break' outside a loop")
                 }
             }
@@ -406,6 +422,39 @@ final class FunctionVerifier {
             case .Discard => {
                 if headDepth > 0 {
                     report("a 'discard' in the condition or the step of a loop of '\(function.name)'")
+                }
+            }
+        }
+    }
+
+    // Each label is of the subject's type, and is there once.
+    fn verifyLabels(_ choice: IrSwitchStatement) {
+        let type = choice.subject.type
+        if type != .int && type != .uint {
+            report("'switch' of '\(function.name)' is on a \(type.name)")
+            return
+        }
+
+        var seen = Set<Int>()
+        for section in choice.sections {
+            if section.labels.isEmpty {
+                report("a section of a 'switch' of '\(function.name)' has no label")
+            }
+
+            for label in section.labels {
+                let number: Int? = match label {
+                    case .Int(let value)  => type == .int ? value as Int : none
+                    case .UInt(let value) => type == .uint ? value as Int : none
+                    default               => none
+                }
+
+                guard let known = number else {
+                    report("a label of a 'switch' of '\(function.name)' is no \(type.name)")
+                    continue
+                }
+
+                if !seen.insert(known) {
+                    report("a 'switch' of '\(function.name)' has the label \(IrPrinter.formatConstant(label)) twice")
                 }
             }
         }
@@ -801,6 +850,11 @@ final class FunctionVerifier {
                         if alwaysReturns(conditional.then) && alwaysReturns(otherwise) {
                             return true
                         }
+                    }
+                }
+                case .Switch(let choice) => {
+                    if choice.otherwise != none && statement.blocks.allSatisfy({ alwaysReturns($0) && !IrBlock.breaks($0) }) {
+                        return true
                     }
                 }
                 case .Block(let nested) => {

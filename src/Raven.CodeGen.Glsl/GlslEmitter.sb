@@ -828,7 +828,8 @@ public final class GlslEmitter {
 
                 writer.line("}")
             }
-            case .Loop(let loop) => emitLoop(loop)
+            case .Switch(let choice) => emitSwitch(choice)
+            case .Loop(let loop)     => emitLoop(loop)
             case .Return(let returned) => {
                 if let v = returned {
                     writer.line("return \(value(v));")
@@ -841,6 +842,40 @@ public final class GlslEmitter {
             case .Discard  => writer.line("discard;")
             default        => { }
         }
+    }
+
+    // A section ends with a `break`, as GLSL's falls through, and is a scope
+    // of its own.
+    fn emitSwitch(_ choice: IrSwitchStatement) {
+        writer.line("switch (\(value(choice.subject))) {")
+        writer.indent()
+        for section in choice.sections {
+            for (i, label) in section.labels.enumerated() {
+                let isLast = i == section.labels.count - 1
+                writer.line("case \(formatConstant(label, choice.subject.type)):\(isLast ? " {" : "")")
+            }
+
+            emitSection(section.body)
+        }
+
+        if let otherwise = choice.otherwise {
+            writer.line("default: {")
+            emitSection(otherwise)
+        }
+
+        writer.outdent()
+        writer.line("}")
+    }
+
+    fn emitSection(_ body: IrBlock) {
+        writer.indent()
+        emitBlock(body)
+        if !body.leaves {
+            writer.line("break;")
+        }
+
+        writer.outdent()
+        writer.line("}")
     }
 
     // The `return` glslang insists on for a path only a `discard` ends.

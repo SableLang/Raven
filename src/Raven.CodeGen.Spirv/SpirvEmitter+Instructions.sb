@@ -103,6 +103,7 @@ extension SpirvEmitter {
             case .Block(let block)             => emitBlock(block)
             case .Instruction(let instruction) => emitInstruction(instruction)
             case .If(let conditional)          => emitIf(conditional)
+            case .Switch(let choice)           => emitSwitch(choice)
             case .Loop(let loop)               => emitLoop(loop)
             case .Return(let value) => {
                 if let returned = value {
@@ -158,6 +159,46 @@ extension SpirvEmitter {
         // Both arms left the construct, so nothing falls into the merge; it
         // still has to exist, so it says it is never entered.
         if !reachable {
+            add(SpirvInstruction(.Unreachable, none, none))
+            terminated = true
+        }
+    }
+
+    /// A jump by a number, its merge declared up front. A section's `break`
+    /// goes to the merge, and a `continue` to the loop's step, which SPIR-V
+    /// lets a case construct branch to.
+    fn emitSwitch(_ choice: IrSwitchStatement) {
+        let subject = value(choice.subject)
+        let merge = spirvModule.allocateId()
+        let labels = choice.sections.map({ _ in self.spirvModule.allocateId() })
+        let otherwise = choice.otherwise == none ? merge : spirvModule.allocateId()
+        var operands: SpirvOperand[] = [.id(subject), .id(otherwise)]
+        for (i, section) in choice.sections.enumerated() {
+            for value in section.labels {
+                if case .UInt(let chosen) = value {
+                    operands.append(.literal(chosen))
+                } else if case .Int(let chosen) = value {
+                    operands.append(.signedLiteral(chosen as Int))
+                }
+
+                operands.append(.id(labels[i]))
+            }
+        }
+
+        add(SpirvInstruction(.SelectionMerge, none, none, [SpirvOperand.id(merge), SpirvSelectionControl.None.operand]))
+        add(SpirvInstruction(.Switch, none, none, operands))
+        terminated = true
+        loops.append(SpirvLoopTargets(merge: merge, step: loops.last?.step ?? merge))
+        for (i, body) in choice.blocks.enumerated() {
+            beginBlock(i < labels.count ? labels[i] : otherwise)
+            emitBlock(body)
+            _ = branch(merge)
+        }
+
+        loops.removeLast()
+        beginBlock(merge)
+        // Nothing falls into it, as for an `if`.
+        if choice.leaves {
             add(SpirvInstruction(.Unreachable, none, none))
             terminated = true
         }

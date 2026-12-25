@@ -385,6 +385,54 @@ public struct IrLoopStatement {
     }
 }
 
+/// What a `switch` does for some values of its subject. It ends by leaving the
+/// `switch`: nothing falls through to the next.
+public struct IrSwitchSection {
+    /// The values, each an `.Int` or a `.UInt`, as the subject is.
+    public let labels: ConstantValue[]
+    public let body: IrBlock
+
+    public init(_ labels: ConstantValue[], _ body: IrBlock) {
+        self.labels = labels
+        self.body = body
+    }
+}
+
+/// A choice by an `int` or a `uint`, with a structured merge. A `break` in a
+/// section leaves it; a `continue` is the loop's around it.
+public struct IrSwitchStatement {
+    public let subject: IrValue
+    public let sections: IrSwitchSection[]
+
+    /// What runs for every other value, or none.
+    public let otherwise: IrBlock?
+
+    public init(_ subject: IrValue, _ sections: IrSwitchSection[], _ otherwise: IrBlock?) {
+        self.subject = subject
+        self.sections = sections
+        self.otherwise = otherwise
+    }
+
+    /// What each section does, and then the default, where there is one.
+    public var blocks: IrBlock[] {
+        get {
+            var all = sections.map({ $0.body })
+            if let last = otherwise {
+                all.append(last)
+            }
+
+            return all
+        }
+    }
+
+    /// Whether nothing reaches what follows it.
+    public var leaves: Bool {
+        get {
+            return otherwise != none && blocks.allSatisfy({ $0.leaves && !IrBlock.breaks($0) })
+        }
+    }
+}
+
 /// A step of a function's body. Control flow stays structured (no basic
 /// blocks), as SPIR-V's shaders and the source targets want it.
 public union IrStatement {
@@ -392,10 +440,13 @@ public union IrStatement {
     Block(IrBlock)
     Instruction(IrInstruction)
     If(IrIfStatement)
+    Switch(IrSwitchStatement)
     Loop(IrLoopStatement)
 
     /// A return, of a value or none.
     Return(IrValue?)
+
+    /// Out of the innermost loop or `switch`.
     Break
     Continue
 
@@ -415,12 +466,13 @@ extension IrStatement {
     }
 
     /// The blocks directly in it, in order: a block itself, an if's two, a
-    /// loop's three.
+    /// switch's sections and its default, a loop's three.
     public var blocks: IrBlock[] {
         get {
             return match self {
                 case .Block(let block)    => [block]
                 case .If(let conditional) => conditional.otherwise == none ? [conditional.then] : [conditional.then, conditional.otherwise!]
+                case .Switch(let choice)  => choice.blocks
                 case .Loop(let loop)      => loop.step == none ? [loop.condition, loop.body] : [loop.condition, loop.body, loop.step!]
                 default                   => []
             }
@@ -478,29 +530,15 @@ public final class IrBlock {
     /// Whether a `break` or `continue` in the block leaves it for the loop
     /// it is the body of; one of a loop inside it does not.
     public static fn jumps(_ block: IrBlock) -> Bool {
-        for statement in block.statements {
-            match statement {
-                case .Break, .Continue => return true
-                case .Loop(_)          => { }
-                default => {
-                    for nested in statement.blocks {
-                        if IrBlock.jumps(nested) {
-                            return true
-                        }
-                    }
-                }
-            }
-        }
-
-        return false
+        return breaks(block) || continues(block)
     }
 
     /// Whether a `break` in the block goes to the loop it is the body of.
     public static fn breaks(_ block: IrBlock) -> Bool {
         for statement in block.statements {
             match statement {
-                case .Break   => return true
-                case .Loop(_) => { }
+                case .Break               => return true
+                case .Loop(_), .Switch(_) => { }
                 default => {
                     if statement.blocks.contains(where: { IrBlock.breaks($0) }) {
                         return true
@@ -530,7 +568,8 @@ public final class IrBlock {
     }
 
     /// Whether nothing reaches the end of it: its last statement leaves, or is
-    /// an `if` whose two branches do.
+    /// an `if` whose two branches do, or a `switch` that nothing leaves but by
+    /// leaving the block.
     ///
     /// ```sable
     /// let block = IrBlock()
@@ -547,6 +586,7 @@ public final class IrBlock {
             return match last {
                 case .Block(let block)    => block.leaves
                 case .If(let conditional) => conditional.then.leaves && (conditional.otherwise?.leaves ?? false)
+                case .Switch(let choice)  => choice.leaves
                 default                   => last.isTerminator
             }
         }

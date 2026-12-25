@@ -4,11 +4,9 @@
 module SwitchTests
 
 // The `switch` statement, which used to parse and bind and then be rejected by
-// lowering. It desugars into an if/else chain over equality tests, so neither
-// backend needed anything new: both already emit structured `if`.
-//
-// C# asserted each on the GLSL; the desugaring is lowering's, so these assert
-// the same on the IR as well as C#'s on the GLSL. Both_backends_emit_a_switch,
+// lowering. C# made an if/else chain of it; here one on integer constants is a
+// `switch` in the IR and in what is generated (#130), so what C# asserted on
+// the chain is asserted on that. Both_backends_emit_a_switch,
 // which puts the module through spirv-val and the GLSL compiler, is in
 // tests/Raven.CodeGen/SwitchCodeGenTests.sb.
 
@@ -18,8 +16,8 @@ import LoweringTestSupport
 import Sable.Testing
 
 /// <summary>
-///     The governing expression is evaluated once, into a local. Testing it per section would
-///     re-run whatever produced it, and it may be a call.
+///     The governing expression is evaluated once. Testing it per section would re-run whatever
+///     produced it, and it may be a call.
 /// </summary>
 @test
 fn theGoverningExpressionIsEvaluatedOnce() {
@@ -34,16 +32,12 @@ fn theGoverningExpressionIsEvaluatedOnce() {
     let ir = fragment(body)
     let code = glsl(body)
 
-    // One read of `mode`, stored to a local that the tests then read.
     assertEqual(ir.count(of: "load @mode"), 1)
-    expectContains("local !switch : i32", ir)
-
-    assertEqual(code.count(of: "= mode;"), 1)
-    expectContains("int switch_;", code)
+    assertEqual(code.count(of: "mode"), code.count(of: "int mode;") + 1)
 }
 
 @test
-fn aCaseBecomesAnEqualityTestAndDefaultBecomesTheFinalElse() {
+fn aSwitchOnConstantsIsASwitch() {
     let body = """
                 var result = tint
                 switch (mode) {
@@ -59,17 +53,17 @@ fn aCaseBecomesAnEqualityTestAndDefaultBecomesTheFinalElse() {
     let ir = fragment(body)
     let code = glsl(body)
 
-    expectContains("const 0 : i32", ir)
-    expectContains("equal", ir)
-    expectContains("else", ir)
+    expectContains("case 0", ir)
+    expectContains("default", ir)
+    expectDoesNotContain("equal", ir)
 
-    expectContains("== 0)", code)
-    expectContains("} else {", code)
-    // No `switch` survives into the output: it is an if/else chain.
-    expectDoesNotContain("switch (", code)
+    expectContains("switch (", code)
+    expectContains("case 0: {", code)
+    expectContains("default: {", code)
+    expectDoesNotContain("if (", code)
 }
 
-/// <summary>Several labels on one section become a disjunction of the tests.</summary>
+/// <summary>Several labels on one section are the section's.</summary>
 @test
 fn labelsSharingASectionAreTestedTogether() {
     let body = """
@@ -88,13 +82,9 @@ fn labelsSharingASectionAreTestedTogether() {
     let ir = fragment(body)
     let code = glsl(body)
 
-    expectContains("const 1 : i32", ir)
-    expectContains("const 2 : i32", ir)
-    expectContains("logicalOr", ir)
-
-    expectContains("== 1)", code)
-    expectContains("== 2)", code)
-    expectContains(" || ", code)
+    expectContains("case 1, 2", ir)
+    expectContains("case 1:", code)
+    expectContains("case 2: {", code)
 }
 
 /// <summary>
@@ -117,7 +107,8 @@ fn aTrailingBreakIsDroppedRatherThanEmitted() {
     let code = glsl(body)
 
     expectDoesNotContain("break", ir)
-    expectDoesNotContain("break;", code)
+    // GLSL falls through where there is none.
+    assertEqual(code.count(of: "break;"), 1)
 }
 
 /// <summary>
@@ -166,7 +157,7 @@ fn aBreakInsideALoopInASectionStillBelongsToTheLoop() {
     assertEqual(glsl(withBreak).count(of: "break;"), glsl(withoutBreak).count(of: "break;") + 1)
 }
 
-/// <summary>A switch with no default simply has no final else.</summary>
+/// <summary>A switch with no default simply has none.</summary>
 @test
 fn aSwitchWithoutADefaultLeavesTheValueAlone() {
     let body = """
@@ -181,11 +172,11 @@ fn aSwitchWithoutADefaultLeavesTheValueAlone() {
     let ir = fragment(body)
     let code = glsl(body)
 
-    expectContains("equal", ir)
-    expectDoesNotContain("else", ir)
+    expectContains("case 0", ir)
+    expectDoesNotContain("default", ir)
 
-    expectContains("== 0)", code)
-    expectDoesNotContain("} else {", code)
+    expectContains("case 0: {", code)
+    expectDoesNotContain("default", code)
 }
 
 /// <summary>

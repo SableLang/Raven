@@ -802,6 +802,30 @@ enum LibraryJson {
                     writeBlock(&json, otherwise, op: false)
                 }
             }
+            case .Switch(let subject, let sections, let otherwise) => {
+                writeInt(&json, "Subject", subject)
+                json.key("Sections")
+                json.beginArray()
+                for section in sections {
+                    json.beginObject()
+                    json.key("Labels")
+                    json.beginArray()
+                    for label in section.labels {
+                        write(&json, label)
+                    }
+
+                    json.endArray()
+                    json.key("Body")
+                    writeBlock(&json, section.body, op: false)
+                    json.endObject()
+                }
+
+                json.endArray()
+                if let otherwise = otherwise {
+                    json.key("Default")
+                    writeBlock(&json, otherwise, op: false)
+                }
+            }
             case .Loop(let condition, let conditionValue, let body, let step, let testBeforeBody) => {
                 json.key("Condition")
                 writeBlock(&json, condition, op: false)
@@ -1040,6 +1064,10 @@ enum LibraryJson {
             return none
         }
 
+        return try LibraryJson.value(value)
+    }
+
+    static fn value(_ value: JsonValue) throws(ArtefactError) -> LibraryValue {
         let pair = try members(value, "a value")
         guard let kind = lookup(pair, "Kind"), let text = lookup(pair, "Text") else {
             throw unreadable("a value has no 'Kind' or 'Text'")
@@ -1306,6 +1334,21 @@ enum LibraryJson {
 
         if op == "if" {
             return .If(condition: try intOr(object, "Condition", 0), then: try requiredBlock(object, "Then"), otherwise: try optionalBlock(object, "Else"))
+        }
+
+        if op == "switch" {
+            var sections: LibraryIrSwitchSection[] = []
+            for item in try items(object, "Sections") {
+                let section = try members(item, "a section")
+                var labels: LibraryValue[] = []
+                for label in try items(section, "Labels") {
+                    labels.append(try LibraryJson.value(label))
+                }
+
+                sections.append(LibraryIrSwitchSection(labels, try requiredBlock(section, "Body")))
+            }
+
+            return .Switch(subject: try intOr(object, "Subject", 0), sections: sections, otherwise: try optionalBlock(object, "Default"))
         }
 
         if op == "loop" {
