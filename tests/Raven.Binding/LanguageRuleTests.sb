@@ -806,3 +806,21 @@ fn aStructDoesNotCrossAStage() {
 
     assertEqual(ids(diagnose("package A\n\n\(types)\nshader S {\n    [VertexShader]\n    func F(p: float3): V => V(p, p)\n}\n")), ["RVN2155", "RVN2182"])
 }
+
+/// #134: one struct or one shader is a base, and any number of protocols.
+@test
+fn aBaseIsOfTheTypesOwnKind() {
+    let types = "protocol P {\n}\n\nprotocol P2 {\n}\n\nstruct Q {\n    var a: float\n}\n\nstruct R {\n    var b: float\n}\n\nenum E {\n    A\n}\n\nshader B {\n}\n\nshader C {\n}\n\n"
+    for (declared, name) in [("struct X: Q, R", "A.R"), ("struct X: Q, float3", "float3"), ("struct X: float3", "float3"), ("struct X: Texture2D", "Texture2D"), ("struct X<T>: T", "T"), ("struct X: B", "A.B"), ("struct X: E", "A.E"), ("shader X: Q", "A.Q"), ("shader X: B, C", "A.C"), ("shader X: E", "A.E"), ("protocol X: Q", "A.Q"), ("enum X: Q", "A.Q"), ("enum X: float2", "float2"), ("enum X: uint", "uint")] {
+        let found = diagnose("package A\n\n\(types)\(declared) {\n}\n")
+        assertEqual(ids(found), ["RVN2183"], declared)
+        expect(found[0].message.hasPrefix("'\(name)' cannot"), found[0].message)
+    }
+
+    for declared in ["struct X: Q, P, P2", "struct X: P, Q", "shader X: P, B, P2", "protocol X: P, P2"] {
+        assertNoDiagnostics("package A\n\n\(types)\(declared) {\n}\n")
+    }
+
+    // The second base has no part in the type.
+    assertEqual(ids(diagnose("package A\n\n\(types)struct X: Q, R {\n    func G(): float => b\n}\n")), ["RVN2183", "RVN2010"])
+}

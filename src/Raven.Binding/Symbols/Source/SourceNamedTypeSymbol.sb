@@ -155,11 +155,17 @@ public final class SourceNamedTypeSymbol: NamedTypeSymbol {
         var found: NamedTypeSymbol[] = []
         if let list = declaration.baseList {
             for entry in list.types {
-                guard let resolved = typeBinder.bindType(entry.type) as? NamedTypeSymbol else {
+                let written = typeBinder.bindType(entry.type)
+                if written.isErrorType {
                     continue
                 }
 
-                if resolved.isErrorType {
+                if let reason = reasonNotABase(written) {
+                    outerBinder.diagnostics.add(SemanticDiagnostics.notABase, outerBinder.location(entry.type.node), [written.toDisplayString(), name, reason])
+                    continue
+                }
+
+                guard let resolved = written as? NamedTypeSymbol else {
                     continue
                 }
 
@@ -170,10 +176,8 @@ public final class SourceNamedTypeSymbol: NamedTypeSymbol {
 
                 if resolved.typeKind == .Protocol {
                     found.append(resolved)
-                } else if resolvedBase == none {
+                } else if typeKind != .Enum {
                     resolvedBase = resolved
-                } else {
-                    found.append(resolved)
                 }
             }
         }
@@ -190,6 +194,35 @@ public final class SourceNamedTypeSymbol: NamedTypeSymbol {
 
         resolvingBases = false
         basesResolved = true
+    }
+
+    // Why this type cannot have that base, or none if it can.
+    fn reasonNotABase(_ base: TypeSymbol) -> String? {
+        if typeKind == .Enum {
+            // What every enum is, for the reader.
+            return base === BuiltInTypes.int ? none : "an enum has none, and its values are 'int'"
+        }
+
+        let isDeclared = (base as? NamedTypeSymbol).map({ $0.originalDefinition is SourceNamedTypeSymbol || $0.originalDefinition is MetadataNamedTypeSymbol }) ?? false
+        if isDeclared && base.typeKind == .Protocol {
+            return none
+        }
+
+        let kind = match typeKind {
+            case .Struct => "struct"
+            case .Shader => "shader"
+            default      => ""
+        }
+
+        if kind.isEmpty {
+            return "a protocol has only protocols as bases"
+        }
+
+        if !isDeclared || base.typeKind != typeKind {
+            return "a \(kind) has another \(kind) and protocols as bases"
+        }
+
+        return resolvedBase.map({ "it has the base '\($0.toDisplayString())', and a \(kind) has one" })
     }
 
     fn containsSelf(_ candidate: NamedTypeSymbol) -> Bool {
