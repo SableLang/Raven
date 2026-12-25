@@ -14,7 +14,9 @@ public enum IrCapability {
     /// A 64-bit integer anywhere: a type, not an operation.
     public static let int64: String = "Int64"
 
-    /// An atomic read-modify-write on a 64-bit integer.
+    /// An atomic read-modify-write on a 64-bit integer: of a buffer
+    /// (Vulkan's `shaderBufferInt64Atomics`), of workgroup storage
+    /// (`shaderSharedInt64Atomics`), or both.
     public static let int64Atomics: String = "Int64Atomics"
     public static let texture3D: String = "Texture3D"
     public static let textureCube: String = "TextureCube"
@@ -23,6 +25,20 @@ public enum IrCapability {
     /// cubes (Vulkan's `imageCubeArray`).
     public static let textureCubeArray: String = "TextureCubeArray"
     public static let geometry: String = "Geometry"
+
+    /// An array of textures without a length (`runtimeDescriptorArray`).
+    public static let descriptorIndexing: String = "DescriptorIndexing"
+
+    /// An index into an array of textures that may differ between the
+    /// invocations of a draw (`shaderSampledImageArrayNonUniformIndexing`).
+    public static let nonUniformIndexing: String = "NonUniformIndexing"
+
+    /// A buffer or a storage image that a fragment stage writes
+    /// (`fragmentStoresAndAtomics`).
+    public static let fragmentStores: String = "FragmentStoresAndAtomics"
+
+    /// One that a vertex stage writes (`vertexPipelineStoresAndAtomics`).
+    public static let vertexStores: String = "VertexStoresAndAtomics"
 
     /// A fragment stage that runs for each sample, as one does that reads
     /// which it is.
@@ -77,7 +93,7 @@ public enum IrCapabilities {
 
     /// What one stage needs: its own code, its interface, and the types that
     /// its module declares bindings of.
-    public static fn of(_ entryPoint: IrEntryPoint, declaring types: IrType[:]) -> String[] {
+    public static fn of(_ entryPoint: IrEntryPoint, in shader: IrShader, declaring types: IrType[:]) -> String[] {
         let needed = NeededCapabilities()
         for type in types {
             collectType(type, needed)
@@ -87,7 +103,7 @@ public enum IrCapabilities {
             collectType(shared.type, needed)
         }
 
-        collect(entryPoint, needed)
+        collect(entryPoint, shader, needed)
         return needed.sorted()
     }
 
@@ -102,11 +118,40 @@ public enum IrCapabilities {
                 collectType(shared.type, needed)
             }
 
-            collect(entryPoint, needed)
+            collect(entryPoint, shader, needed)
         }
     }
 
-    static fn collect(_ entryPoint: IrEntryPoint, _ needed: NeededCapabilities) {
+    // What an entry point does with the shader's bindings.
+    static fn collectUses(_ entryPoint: IrEntryPoint, _ shader: IrShader, _ needed: NeededCapabilities) {
+        if Uniformity.variesAnIndex(entryPoint, shader) {
+            needed.add(IrCapability.nonUniformIndexing)
+        }
+
+        if entryPoint.stage == .Compute || !shader.bindings.contains(where: { $0.isWritable }) {
+            return
+        }
+
+        let written = shader.bindings.filter({ $0.isWritable }).map({ $0.variable })
+        for function in CallGraph.reachable(entryPoint.function) {
+            for instruction in function.body.instructions() {
+                let writes: Bool = match instruction {
+                    case .Store(let store)    => written.contains(store.place.root)
+                    case .Atomic(let atomic)  => written.contains(atomic.place.root)
+                    case .Intrinsic(let call) => call.intrinsic == .StoreImage
+                    default                   => false
+                }
+
+                if writes {
+                    needed.add(entryPoint.stage == .Fragment ? IrCapability.fragmentStores : IrCapability.vertexStores)
+                    return
+                }
+            }
+        }
+    }
+
+    static fn collect(_ entryPoint: IrEntryPoint, _ shader: IrShader, _ needed: NeededCapabilities) {
+        collectUses(entryPoint, shader, needed)
         if entryPoint.stage == .Geometry {
             needed.add(IrCapability.geometry)
         } else if entryPoint.stage == .Compute {
@@ -183,7 +228,13 @@ public enum IrCapabilities {
             }
             case .Vector(let component, _)    => collectType(.Scalar(component), needed)
             case .Matrix(let component, _, _) => collectType(.Scalar(component), needed)
-            case .Array(let element, _)       => collectType(element, needed)
+            case .Array(let element, _) => {
+                if type.isDescriptorArray {
+                    needed.add(IrCapability.descriptorIndexing)
+                }
+
+                collectType(element, needed)
+            }
             case .Texture(let dimension, let sampled) => {
                 if dimension == .Texture3D {
                     needed.add(IrCapability.texture3D)

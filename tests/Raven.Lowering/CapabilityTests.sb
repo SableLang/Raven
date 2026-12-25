@@ -213,3 +213,23 @@ fn theReportedSetIsSortedAndFreeOfDuplicates() {
 
     assertEqual(found, [IrCapability.texture3D, IrCapability.textureCube])
 }
+
+/// #262: what a device may lack has a name.
+@test
+fn indexingAndWritesFromAGraphicsStageAreNamed() {
+    fn needed(_ members: String, _ body: String, _ stage: String = "FragmentShader") -> String[] {
+        let result = stage == "FragmentShader" ? "SV_Target" : "SV_Position"
+        return capabilities("package T\n\nshader S {\n    var s: Sampler\n\(members)\n    [\(stage)]\n    [Semantic(\"\(result)\")]\n    func Main(uv: float2): float4 {\n        \(body)\n    }\n}\n")
+    }
+
+    assertEqual(needed("    var t: Texture2D[]\n    var i: int\n", "return t[0].SampleLevel(s, uv, 0f)"), ["DescriptorIndexing"])
+    assertEqual(needed("    var t: Texture2D[]\n", "return t[int(uv.x)].SampleLevel(s, uv, 0f)"), ["DescriptorIndexing", "NonUniformIndexing"])
+    assertEqual(needed("    var t: Texture2D[4]\n", "return t[int(uv.x)].SampleLevel(s, uv, 0f)"), ["NonUniformIndexing"])
+    assertEqual(needed("    var t: Texture2D[4]\n    var i: int\n", "return t[i].SampleLevel(s, uv, 0f)"), [])
+    let counts = "    var counts: RWBuffer<uint>\n"
+    assertEqual(needed(counts, "val old = atomicAdd(counts[0], 1u)\n        return float4(float(old))"), ["FragmentStoresAndAtomics"])
+    assertEqual(needed(counts, "counts[0] = 1u\n        return float4(0f)"), ["FragmentStoresAndAtomics"])
+    assertEqual(needed(counts, "return float4(float(counts[0]))"), [])
+    assertEqual(needed(counts, "counts[0] = 1u\n        return float4(0f)", "VertexShader"), ["VertexStoresAndAtomics"])
+    assertEqual(needed("    [Format(\"rgba8\")] var o: RWTexture2D<float4>\n", "o.Store(int2(0), float4(uv, uv))\n        return float4(0f)"), ["FragmentStoresAndAtomics", "StorageImage"])
+}
