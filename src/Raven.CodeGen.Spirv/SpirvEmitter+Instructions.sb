@@ -1342,11 +1342,24 @@ extension SpirvEmitter {
             return
         }
 
+        // Memory that other invocations write to has each lane stored alone:
+        // what is written back beside it could be another's.
+        let storage = pointer.storage
+        if storage == .Uniform || storage == .StorageBuffer || storage == .Workgroup {
+            let laneType = types.of(.Scalar(pointer.type.componentType))
+            for (j, lane) in lanes.enumerated() {
+                let reached = emit(.AccessChain, types.pointer(storage, laneType), [SpirvOperand.id(pointer.id), SpirvOperand.id(types.constantInt(lane))])
+                let part = emit(.CompositeExtract, laneType, [SpirvOperand.id(stored), SpirvOperand.literal(j)])
+                add(SpirvInstruction(.Store, none, none, [SpirvOperand.id(reached), SpirvOperand.id(part)]))
+            }
+
+            return
+        }
+
         // Writing some lanes reads the vector, shuffles the new lanes in and
         // writes it back.
         let whole = types.of(pointer.type)
-        let reread = resolve(place)
-        let original = emit(.Load, whole, [SpirvOperand.id(reread.id)])
+        let original = emit(.Load, whole, [SpirvOperand.id(pointer.id)])
         var count = 0
         if case .Vector(_, let size) = pointer.type {
             count = size
