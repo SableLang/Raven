@@ -754,7 +754,8 @@ extension Lowerer {
 
     // Whether the expression must not run unless control reaches it: an
     // index may be out of range, an assignment, an increment or an atomic is
-    // seen, a call or property may do either.
+    // seen, a call or property may do either, and an integer may be divided
+    // by zero.
     static fn needsGuarding(_ expression: BoundExpression) -> Bool {
         for node in expression.descendantsAndSelf() {
             if node is BoundArrayAccessExpression || node is BoundAssignmentExpression || node is BoundPropertyExpression {
@@ -770,6 +771,10 @@ extension Lowerer {
                 if called.methodKind != .Intrinsic || Intrinsics.isAtomic(called.name) {
                     return true
                 }
+            } else if let binary = node as? BoundBinaryExpression {
+                if Lowerer.mayDivideByZero(binary) {
+                    return true
+                }
             } else if let unary = node as? BoundUnaryExpression {
                 if unary.operatorKind.changesOperand {
                     return true
@@ -778,6 +783,31 @@ extension Lowerer {
         }
 
         return false
+    }
+
+    static fn mayDivideByZero(_ binary: BoundBinaryExpression) -> Bool {
+        if binary.operatorKind != .Divide && binary.operatorKind != .Modulo {
+            return false
+        }
+
+        guard let type = binary.type as? PrimitiveTypeSymbol else {
+            return false
+        }
+
+        let component = type.typeKind == .Scalar ? type.specialType : type.componentSpecialType
+        if component != .Int && component != .UInt && component != .Int64 && component != .UInt64 {
+            return false
+        }
+
+        guard let divisor = ConstantEvaluator.use(binary.right) else {
+            return true
+        }
+
+        if case .Vector(let lanes) = divisor {
+            return lanes.contains(where: { ConstantEvaluator.toDouble($0) == 0 })
+        }
+
+        return ConstantEvaluator.toDouble(divisor) == 0
     }
 
     static fn definition(_ method: MethodSymbol) -> MethodSymbol {
