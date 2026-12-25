@@ -4,6 +4,7 @@
 module Raven.Lowering
 
 import Raven.Binding
+import Raven.Diagnostics
 import Raven.IR
 import Sable.Collections
 
@@ -102,7 +103,7 @@ final class ReferenceLink {
     // types onto them, so a source signature may name a library struct.
     fn linkStructs() {
         for library in loader.libraries {
-            decoder.decodeStructs(library.ir)
+            decoder.decodeStructs(library.ir, of: library.name)
         }
 
         publish()
@@ -147,6 +148,22 @@ final class ReferenceLink {
             if lowerer.importedFunctions.insert(function) {
                 lowerer.importedFunctionNames[function] = key
                 lowerer.irModule.add(function)
+            }
+        }
+    }
+
+    // Reports what the compilation reaches and no library has, once each.
+    fn reportAbsentFunctions() {
+        if decoder.absent.isEmpty {
+            return
+        }
+
+        var said = Set<IrFunction>()
+        for function in lowerer.irModule.allFunctions {
+            for called in CallGraph.calls(function.body) {
+                if let missing = decoder.absent[called], said.insert(called) {
+                    lowerer.diagnostics.add(LibraryDiagnostics.functionNotLinked, .nowhere, [missing.key, missing.library, missing.caller])
+                }
             }
         }
     }

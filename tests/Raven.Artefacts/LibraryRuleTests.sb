@@ -453,3 +453,21 @@ fn aTypeOrACallThatCannotBeIsRefused() {
         expectContains("'\(name)' with 0 arguments", error?.message ?? "")
     }
 }
+
+/// #146: a library's own dependency that is not referenced, for a function
+/// that gives a value and for one that does not.
+@test
+fn aCallThatCannotBeLinkedIsReported() {
+    let three = buildLibrary("Three", "package Three\n\nstruct H {\n    static func Bump(inout a: float) {\n        a += 1f\n    }\n\n    static func Up(a: float): float => a + 1f\n}\n")
+    let four = buildLibrary("Four", "package Lib\n\nimport Three\n\nstruct K {\n    static func Twice(a: float): float {\n        var x = a\n        H.Bump(x)\n        H.Bump(x)\n        return x\n    }\n\n    static func Once(a: float): float => H.Up(a)\n\n    static func Same(a: float): float => a\n}\n", [throughTheContainer(three)])
+    for (name, callee) in [("Twice", "Three.H.Bump(inout a: float): void"), ("Once", "Three.H.Up(a: float): float")] {
+        let source = consumer("bf[0] = K.\(name)(1f)")
+        _ = consume(source, [four, three])
+        let said = consumeWithoutChecking(source, [four]).diagnostics
+        assertEqual(ids(said), ["RVN5013"])
+        assertEqual(said[0].message, "'\(callee)' is called by 'Lib.K.\(name)(a: float): float' of the library 'Four', and is in none of the references; reference the library that has it, as 'Four' was built against it")
+    }
+
+    // What the shader does not reach is not its business.
+    _ = consume(consumer("bf[0] = K.Same(1f)"), [four])
+}

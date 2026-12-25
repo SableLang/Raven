@@ -323,6 +323,13 @@ public struct LibraryIrEncoder {
     }
 }
 
+// A function that no loaded library declares, and what calls it.
+struct AbsentFunction {
+    let key: String
+    let library: String
+    let caller: String
+}
+
 /// Rebuilds lowered IR from libraries' `LibraryIr`, as ordinary IR (the
 /// backends never learn a function came from a library). One decoder for
 /// every library a consumer references, as a module has one IR namespace:
@@ -343,7 +350,12 @@ public struct LibraryIrEncoder {
 public final class LibraryIrDecoder {
     var functionTable: [String: IrFunction] = [:]
     var structTable: [String: IrStructType] = [:]
-    var loaded: LibraryIr[] = []
+    var loaded: (LibraryIr, String)[] = []
+
+    // What a loaded body calls and no library declares: a function with
+    // nothing in it, and who asked for it first.
+    var absent: [IrFunction: AbsentFunction] = [:]
+    var absentByKey: [String: IrFunction] = [:]
     var functionOrder: String[] = []
     var structOrder: String[] = []
 
@@ -374,8 +386,8 @@ public final class LibraryIrDecoder {
 
     /// Declares a library's structs and fills their fields: before any
     /// source signature, which may name one.
-    public fn decodeStructs(_ ir: LibraryIr) {
-        loaded.append(ir)
+    public fn decodeStructs(_ ir: LibraryIr, of library: String = "") {
+        loaded.append((ir, library))
         for structType in ir.structs {
             // Keyed: two packages' `Shape` stay two, while two libraries'
             // `(float, float)` are one.
@@ -403,7 +415,7 @@ public final class LibraryIrDecoder {
     /// Declares every loaded library's functions, then decodes their bodies:
     /// signatures first, as a call may name a function declared after it.
     public fn decodeFunctions() {
-        for ir in loaded {
+        for (ir, _) in loaded {
             for function in ir.functions {
                 // Found by key, named by name: the name is only a request,
                 // `nameFor` moves it aside when the module holds it already.
@@ -417,10 +429,10 @@ public final class LibraryIrDecoder {
         }
 
         var filled = Set<String>()
-        for ir in loaded {
+        for (ir, library) in loaded {
             for function in ir.functions {
                 if filled.insert(function.key) {
-                    decodeBody(function)
+                    decodeBody(function, library)
                 }
             }
         }
@@ -492,7 +504,23 @@ public final class LibraryIrDecoder {
         }
     }
 
-    fn decodeBody(_ source: LibraryIrFunction) {
+    // The function that stands for one no library declares.
+    fn standIn(_ key: String, _ returnType: IrType, _ arguments: IrArgument[:], _ caller: LibraryIrFunction, _ library: String) -> IrFunction {
+        if let made = absentByKey[key] {
+            return made
+        }
+
+        let made = IrFunction(key, returnType)
+        for argument in arguments {
+            _ = made.addParameter("", argument.type, byReference: argument.isByReference)
+        }
+
+        absentByKey[key] = made
+        absent[made] = AbsentFunction(key: key, library: library, caller: caller.key)
+        return made
+    }
+
+    fn decodeBody(_ source: LibraryIrFunction, _ library: String) {
         let function = functionTable[source.key]!
         var roots: IrVariable[] = []
         for parameter in source.parameters {
@@ -509,7 +537,7 @@ public final class LibraryIrDecoder {
         }
 
         function.reserveValues(source.valueCount)
-        let body = LibraryIrBodyDecoder(self, roots, values)
+        let body = LibraryIrBodyDecoder(self, source, library, roots, values)
         body.fill(source.body, function.body)
     }
 }
@@ -517,11 +545,15 @@ public final class LibraryIrDecoder {
 // Rebuilds one function's body against its variables and value table.
 final class LibraryIrBodyDecoder {
     let decoder: LibraryIrDecoder
+    let function: LibraryIrFunction
+    let library: String
     let roots: IrVariable[]
     var values: [Int: IrValue]
 
-    init(_ decoder: LibraryIrDecoder, _ roots: IrVariable[], _ values: [Int: IrValue]) {
+    init(_ decoder: LibraryIrDecoder, _ function: LibraryIrFunction, _ library: String, _ roots: IrVariable[], _ values: [Int: IrValue]) {
         self.decoder = decoder
+        self.function = function
+        self.library = library
         self.roots = roots
         self.values = values
     }
@@ -571,13 +603,9 @@ final class LibraryIrBodyDecoder {
         }
     }
 
-    // A call whose callee no loaded library declares is dropped rather than
-    // a crash: its result stays undefined, which IrVerifier reports by name.
+    // A call whose callee no loaded library declares goes to a stand-in,
+    // which is reported if the shader reaches it (`reportAbsentFunctions`).
     fn call(_ result: Int?, _ key: String, _ arguments: LibraryIrArgument[:]) -> IrStatement? {
-        guard let callee = decoder.functionOf(key) else {
-            return none
-        }
-
         var decoded: IrArgument[] = []
         for argument in arguments {
             if let root = argument.reference {
@@ -587,7 +615,9 @@ final class LibraryIrBodyDecoder {
             }
         }
 
-        return .Instruction(.Call(IrCallInstruction(optionalValue(result), callee, decoded)))
+        let given = optionalValue(result)
+        let callee = decoder.functionOf(key) ?? decoder.standIn(key, given?.type ?? .void, decoded, function, library)
+        return .Instruction(.Call(IrCallInstruction(given, callee, decoded)))
     }
 
     fn decodePlace(_ place: LibraryIrPlace) -> IrPlace {
