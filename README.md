@@ -92,6 +92,16 @@ when one is used: `RAVEN_SPIRV_CROSS` names the file, and where that is not set
 The names of the files do not say the target: `glsl` and `essl` both write `<Shader>.<stage>.glsl`, and an
 effect is `<Shader>.rvnfx` for every one. Give each target an output directory of its own.
 
+### GLSL ES
+
+`--target essl` writes GLSL ES 3.00.
+
+- **`noperspective`** is in no version. The output requires `GL_NV_shader_noperspective_interpolation`, which
+  not every device has; the compiler says so (`RVN4003`).
+- **Refused** with RVN4001: `double`, 64-bit integers, ray queries, bindless textures and arrays of samplers,
+  which GLSL ES has not, and compute, storage buffers, storage images, arrays of textures and cube arrays, which
+  3.00 has not. Of an array of arrays, 3.00 can read and write an element, and copy no row.
+
 ### Metal
 
 `--target metal` writes Metal Shading Language source, one `.metal` per entry point. It needs MSL 3.2
