@@ -1,0 +1,41 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.IR
+
+import Sable.Collections
+
+/// Which of its shader's variables a stage uses: those that a function it
+/// reaches loads, stores to, asks the length of or does an atomic on.
+///
+/// ```sable
+/// let tint = IrVariable("tint", IrType.float, .Global)
+/// let main = IrFunction("Main", IrType.void)
+/// main.body.add(IrInstruction.Load(IrLoadInstruction(main.newValue(IrType.float), IrPlace(tint))))
+/// let used = BindingUse.of(IrEntryPoint(.Compute, main, [], []))
+/// assert(used.contains(tint) && used.count == 1)
+/// ```
+public enum BindingUse {
+    /// The variables that the entry point's reachable code names and does not
+    /// declare.
+    public static fn of(_ entryPoint: IrEntryPoint) -> Set<IrVariable> {
+        var used = Set<IrVariable>()
+        for function in CallGraph.reachable(entryPoint.function) {
+            for instruction in function.body.instructions() {
+                let place: IrPlace? = match instruction {
+                    case .Load(let load)          => load.place
+                    case .Store(let store)        => store.place
+                    case .ArrayLength(let length) => length.place
+                    case .Atomic(let atomic)      => atomic.place
+                    default                       => none
+                }
+
+                if let named = place, named.root.kind == .Global {
+                    used.insert(named.root)
+                }
+            }
+        }
+
+        return used
+    }
+}

@@ -8,6 +8,7 @@ import Raven.CodeGen
 import Raven.Diagnostics
 import Raven.IR
 import Raven.Reflection
+import Sable.Collections
 import Sable.Syntax
 
 /// Where a global lives. A uniform is a member of a block rather than a
@@ -92,6 +93,9 @@ final class SpirvEmitter {
     // call graph, as the bindings are declared in one pass.
     let imageAccess: ImageAccessResult
 
+    // The bindings this stage uses: the others are not declared.
+    let used: Set<IrVariable>
+
     // SpirvOptions.expandsBitIntrinsics.
     let expandsBitIntrinsics: Bool
 
@@ -123,6 +127,7 @@ final class SpirvEmitter {
         self.spirvModule = SpirvModule(options.version)
         self.types = SpirvTypes(self.spirvModule, diagnostics)
         self.imageAccess = ImageAccess.of(entryPoint)
+        self.used = BindingPlan.used(shader, by: entryPoint)
         self.expandsBitIntrinsics = options.expandsBitIntrinsics
     }
 
@@ -133,6 +138,10 @@ final class SpirvEmitter {
         // Which (set, binding) each resource gets is BindingPlan's: the GLSL
         // emitter and the reflection read the same plan.
         for planned in BindingPlan.of(shader) {
+            if !planned.isUsed(by: used) {
+                continue
+            }
+
             if planned.kind == .StorageBuffer {
                 if let buffer = planned.resource {
                     emitStorageBuffer(buffer, planned)
@@ -260,7 +269,7 @@ final class SpirvEmitter {
     /// `Binding`: a push constant is in no set, and spirv-val rejects one
     /// decorated as if it were.
     fn emitPushConstants() {
-        let constants = BindingPlan.pushConstants(shader)
+        let constants = BindingPlan.pushConstants(shader, usedBy: used)
         if constants.isEmpty {
             return
         }
@@ -701,7 +710,7 @@ final class SpirvEmitter {
         // Decided before the first binding: a ray-query module is 1.4, which
         // changes how a storage buffer is spelt, and the plan may put a buffer
         // before the acceleration structure.
-        usesRayQuery = shader.bindings.contains(where: { $0.type == .AccelerationStructure }) || CallGraph.reachable(entryPoint.function).contains(where: { SpirvEmitter.traces($0.body) })
+        usesRayQuery = used.contains(where: { $0.type == .AccelerationStructure }) || CallGraph.reachable(entryPoint.function).contains(where: { SpirvEmitter.traces($0.body) })
         emitBindings()
         emitStageInterface()
         // Callees before callers: SPIR-V is read in one pass, and a reader

@@ -822,3 +822,29 @@ fn everyDimensionOfAnArrayIsReported() {
 
     expect(listing.contains(" 0 MatrixStride 16\n"), listing)
 }
+
+/// #178: a binding is a stage's when its code uses it, through a function too,
+/// and a stage's module declares no other.
+@test
+fn aBindingHasTheStagesThatUseIt() {
+    let source = "package A\n\nshader S {\n    var out0: RWBuffer<float>\n    var shadow: Texture2D\n    var smp: Sampler\n    var idle: Texture2D\n    [PerFrame] var size: float\n    [PerDraw] var unread: float\n    [PushConstant] var push: float\n\n    func Sized(): float => size\n\n    [VertexShader]\n    func V(p: float3): float4 => float4(p * Sized(), 1f)\n\n    [FragmentShader]\n    func F(): float4 {\n        out0[0] = size + push\n        return shadow.Sample(smp, float2(0f, 0f))\n    }\n}\n"
+    let described = describe(source)
+    var stages: String[] = []
+    for set in described.sets {
+        for binding in set.bindings {
+            stages.append("\(binding.name) \(binding.stages.name)")
+        }
+    }
+
+    assertEqual(stages, ["SPerFrameUniforms Vertex, Fragment", "shadow Fragment", "idle None", "smp Fragment", "out0 Fragment", "SPerDrawUniforms None"])
+    assertEqual(described.pushConstants[0].stages, .Fragment)
+    let units = SpirvBackend().generate(compileAndLower(source).irModule, DiagnosticBag())
+    for name in ["out0", "shadow", "smp", "SPushConstants"] {
+        expect(!units[0].code.contains("\"\(name)\""), units[0].code)
+        expect(units[1].code.contains("\"\(name)\""), units[1].code)
+    }
+
+    for unit in units {
+        expect(unit.code.contains("\"SPerFrameUniforms\"") && !unit.code.contains("\"idle\"") && !unit.code.contains("\"SPerDrawUniforms\""), unit.code)
+    }
+}

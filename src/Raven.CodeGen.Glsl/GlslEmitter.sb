@@ -99,6 +99,9 @@ public final class GlslEmitter {
     // before the declarations are emitted in one pass over the plan.
     let imageAccess: ImageAccessResult
 
+    // The bindings this stage uses: the others are not declared.
+    let used: Set<IrVariable>
+
     // The entry point and what it calls, in module order. Reachability, not
     // membership, excludes the other stages: a `compose` slot puts the
     // implementation's functions in another shader.
@@ -154,6 +157,7 @@ public final class GlslEmitter {
         self.options = options
         self.diagnostics = diagnostics
         self.imageAccess = ImageAccess.of(entryPoint)
+        self.used = BindingPlan.used(shader, by: entryPoint)
         self.functions = GlslEmitter.reachable(irModule, entryPoint)
     }
 
@@ -193,8 +197,14 @@ public final class GlslEmitter {
     // that is declared.
     fn usedStructs() -> Set<IrStructType> {
         var used = Set<IrStructType>()
-        for binding in shader.bindings {
-            GlslEmitter.use(binding.type, &used)
+        for planned in BindingPlan.of(shader) where planned.isUsed(by: self.used) {
+            for binding in [planned.members, planned.declarations].joined() {
+                GlslEmitter.use(binding.type, &used)
+            }
+        }
+
+        for constant in BindingPlan.pushConstants(shader, usedBy: self.used) {
+            GlslEmitter.use(constant.type, &used)
         }
 
         for shared in entryPoint.sharedVariables {
@@ -323,7 +333,7 @@ public final class GlslEmitter {
     // The push-constant block: std430 stated, as the SPIR-V side decorates
     // it, and no set or binding (a push constant has no descriptor).
     fn emitPushConstants() {
-        let constants = BindingPlan.pushConstants(shader)
+        let constants = BindingPlan.pushConstants(shader, usedBy: used)
         if constants.isEmpty {
             return
         }
@@ -356,6 +366,10 @@ public final class GlslEmitter {
         var opaque = false
         emitPushConstants()
         for planned in BindingPlan.of(shader) {
+            if !planned.isUsed(by: used) {
+                continue
+            }
+
             let layout = "set = \(GlslEmitter.setNumber(planned.resourceSet)), binding = \(planned.binding)"
             if planned.kind == .StorageBuffer {
                 if let buffer = planned.resource {

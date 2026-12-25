@@ -5,6 +5,7 @@ module Raven.Reflection
 
 import Raven.Binding
 import Raven.IR
+import Sable.Collections
 
 /// One descriptor binding: a set's uniform block, or one opaque resource.
 ///
@@ -61,6 +62,12 @@ public final class PlannedBinding {
     /// Whether this block is one record of a buffer rather than a set bound
     /// per material.
     public var isRecord: Bool => recordIndex != none
+
+    /// Whether a stage that uses these variables (`BindingPlan.used`) uses it. A
+    /// block is one thing: a stage has all of it or nothing.
+    public fn isUsed(by used: Set<IrVariable>) -> Bool {
+        return members.contains(where: { used.contains($0.variable) }) || declarations.contains(where: { used.contains($0.variable) })
+    }
 
     /// Every declaration this covers: the resource, then its aliases.
     public var declarations: IrBinding[] {
@@ -187,6 +194,26 @@ public enum BindingPlan {
     /// several marked fields are several members of one block).
     public static fn pushConstants(_ shader: IrShader) -> IrBinding[] {
         return shader.bindings.filter({ $0.kind == .PushConstant })
+    }
+
+    /// The shader's variables that a stage uses (`BindingUse`), with the index
+    /// of the material's record where it reads one.
+    public static fn used(_ shader: IrShader, by entryPoint: IrEntryPoint) -> Set<IrVariable> {
+        var used = BindingUse.of(entryPoint)
+        for planned in BindingPlan.of(shader) {
+            if let index = planned.recordIndex, planned.isUsed(by: used) {
+                used.insert(index.variable)
+            }
+        }
+
+        return used
+    }
+
+    /// The push constants a stage that uses these variables has: all of them,
+    /// as they are one block, or none.
+    public static fn pushConstants(_ shader: IrShader, usedBy used: Set<IrVariable>) -> IrBinding[] {
+        let constants = pushConstants(shader)
+        return constants.contains(where: { used.contains($0.variable) }) ? constants : []
     }
 
     /// The name of a shader's push-constant block.
