@@ -147,6 +147,16 @@ public final class Lowerer {
     // reference (Lowerer+Receivers.sb).
     var changesReceiver: Set<FunctionKey> = Set()
 
+    // The functions that take a buffer, and what was made of them
+    // (Lowerer+Buffers.sb).
+    var templates: [IrFunction: BufferTemplate] = [:]
+    var bufferCopies: [BufferCopy: IrFunction] = [:]
+    var pendingCopies: PendingCopy[] = []
+    var copyNames: Set<String> = Set()
+
+    // The binding that each buffer parameter of the body being lowered is.
+    var bufferParameters: [Symbol: IrVariable] = [:]
+
     // The members that something reaches through `base`: a derived type has a
     // copy of those it overrides too.
     var reachedThroughBase: Set<FunctionKey> = Set()
@@ -307,6 +317,8 @@ public final class Lowerer {
         for instantiation in instantiations {
             lowerInstantiation(instantiation)
         }
+
+        lowerBufferCopies()
 
         // After every shader exists, as a slot's implementation may come
         // later in the file; inheritance first, so a composed shader brings
@@ -563,8 +575,8 @@ public final class Lowerer {
         } else {
             let method = instantiation.method!
             currentSelfType = method.containingType
-            if let body = findBody(method, .Method) {
-                irModule.add(lowerFunction("", body, method, Lowerer.containerOf(method), selfTypeOf(method, body)))
+            if let body = findBody(method, .Method), let made = lowerFunction(body, method, Lowerer.containerOf(method), selfTypeOf(method, body)) {
+                irModule.add(made)
             }
         }
 
@@ -1024,7 +1036,9 @@ public final class Lowerer {
         }
 
         for entry in memberBodies(type, true) {
-            add(lowerFunction(entry.name, entry.body, entry.member, type, Lowerer.selfTypeFor(entry.body, selfType)))
+            if let made = lowerFunction(entry.body, entry.member, type, Lowerer.selfTypeFor(entry.body, selfType)) {
+                add(made)
+            }
         }
 
         currentSelfType = previous
@@ -1063,6 +1077,28 @@ public final class Lowerer {
     }
 
     fn declareFunction(_ name: String, _ body: BoundBody, _ member: Symbol, _ type: NamedTypeSymbol?, _ selfType: IrStructType?) {
+        let shell = makeShell(name, body, member, selfType, [:])
+        if Lowerer.takesBuffer(body, substitution) {
+            templates[shell.function] = BufferTemplate(name: name, body: body, member: member, type: type, selfType: selfType, owner: currentSelfType, map: substitution)
+        }
+
+        // A copy for a type that did not declare the member is keyed by the
+        // pair, as the member alone names the base's own function.
+        if Lowerer.isInheritedCopy(member, type) {
+            let key = InheritedKey(type!, canonical(member), body.kind)
+            inherited[key] = shell.function
+            inheritedShells[key] = shell
+            return
+        }
+
+        let key = FunctionKey(canonical(member), body.kind)
+        functions[key] = shell.function
+        shells[key] = shell
+    }
+
+    // A function with its signature, and no parameter for a buffer that is
+    // known.
+    fn makeShell(_ name: String, _ body: BoundBody, _ member: Symbol, _ selfType: IrStructType?, _ buffers: [Symbol: IrVariable]) -> FunctionShell {
         // A struct's constructor builds a value and hands it back.
         let constructsSelf = body.kind == .Constructor && selfType != none
         let returnType = constructsSelf ? .Struct(selfType!) : lowerType(body.returnType, body.member.declaringSyntax)
@@ -1089,29 +1125,22 @@ public final class Lowerer {
         }
 
         var parameters: ShellParameter[] = []
-        for parameter in body.parameters {
+        for parameter in body.parameters where buffers[parameter] == none {
             let parameterType = lowerType(parameter.type, parameter.declaringSyntax)
             parameters.append(ShellParameter(symbol: parameter, variable: made.addParameter(parameter.name, parameterType, byReference: parameter.refKind == .InOut, at: locationOf(parameter.declaringSyntax))))
         }
 
-        let shell = FunctionShell(function: made, selfParameter: shellSelfParameter, selfLocal: shellSelfLocal, parameters: parameters)
-        // A copy for a type that did not declare the member is keyed by the
-        // pair, as the member alone names the base's own function.
-        if Lowerer.isInheritedCopy(member, type) {
-            let key = InheritedKey(type!, canonical(member), body.kind)
-            inherited[key] = made
-            inheritedShells[key] = shell
-            return
-        }
-
-        let key = FunctionKey(canonical(member), body.kind)
-        functions[key] = made
-        shells[key] = shell
+        return FunctionShell(function: made, selfParameter: shellSelfParameter, selfLocal: shellSelfLocal, parameters: parameters)
     }
 
-    fn lowerFunction(_ _name: String, _ body: BoundBody, _ member: Symbol, _ type: NamedTypeSymbol?, _ selfType: IrStructType?) -> IrFunction {
-        let constructsSelf = body.kind == .Constructor && selfType != none
+    // None for a function that takes a buffer, which is lowered for each.
+    fn lowerFunction(_ body: BoundBody, _ member: Symbol, _ type: NamedTypeSymbol?, _ selfType: IrStructType?) -> IrFunction? {
         let shell = Lowerer.isInheritedCopy(member, type) ? inheritedShells[InheritedKey(type!, canonical(member), body.kind)]! : shells[FunctionKey(canonical(member), body.kind)]!
+        return templates[shell.function] == none ? lowerBody(body, shell, selfType) : none
+    }
+
+    fn lowerBody(_ body: BoundBody, _ shell: FunctionShell, _ selfType: IrStructType?) -> IrFunction {
+        let constructsSelf = body.kind == .Constructor && selfType != none
         let lowered = shell.function
         beginFunction(lowered)
         // The shell made the parameters; the body needs only the mapping.

@@ -1520,3 +1520,22 @@ fn aStructConvertsToItsBase() async {
     expectContains("return 1;", made.glsl)
     expectDoesNotContain("return 2;", made.glsl)
 }
+
+/// #448: a function is made for each buffer it is given, and used in all the
+/// ways a binding is.
+@test
+fn aFunctionTakesABuffer() async {
+    let members = "    var a: Buffer<float>\n    var b: Buffer<float>\n    var n: RWBuffer<uint>\n    func Sum(x: Buffer<float>, many: int): float {\n        var s = 0f\n        for (k in 0 .. many - 1) {\n            s += x[k]\n        }\n        return s + float(x.Length)\n    }\n    func Both(x: Buffer<float>, scale: float, y: Buffer<float>): float => Sum(x, 1) * scale + Sum(y, 2)\n    func Put(o: RWBuffer<float>, i: int, v: float) {\n        o[i] = v\n        o[i + 1] += v\n    }\n    func Count(c: RWBuffer<uint>): uint => atomicAdd(c[0], 1u)\n    func First<T>(x: Buffer<T>, y: T): T => x[0]\n    func Turn(x: Buffer<float>, i: int): float => i > 0 ? x[0] : Sum(x, i)\n"
+    let types = "struct H<T> {\n    var own: T\n    init(from: Buffer<T>) {\n        own = from[2]\n    }\n    func Find(x: Buffer<T>): T => x[1]\n}\n"
+    let made = await both(program("bf[0] = Sum(a, 3) + Sum(b, 2) + Both(a, 2f, b) + Both(b, 3f, a)\nPut(bf, 4, f)\nbi[0] = int(Count(n))\nbf[1] = First<float>(a, 1f) + H<float>(b).Find(a) + Turn(b, k)", members: members, types: types))
+    assertEqual(times("float Sum_a(int many) {", made.glsl), 1)
+    assertEqual(times("float Sum_b(int many) {", made.glsl), 1)
+    expectContains("float Both_a_b(float scale)", made.glsl)
+    expectContains("float Both_b_a(float scale)", made.glsl)
+    expectContains("a.length()", made.glsl)
+    expectContains("atomicAdd(n[0]", made.glsl)
+
+    let unknown = generateWithLowering(program("bf[0] = Get(k > 0 ? a : b)", members: "    var a: Buffer<float>\n    var b: Buffer<float>\n    func Get(x: Buffer<float>): float => x[0]\n")).lowering
+    assertEqual(ids(unknown), ["RVN3002"])
+    expectContains("not one binding", unknown[0].message)
+}

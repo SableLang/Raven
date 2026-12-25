@@ -1,0 +1,109 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.Lowering
+
+// Functions that take a buffer. No target passes one, so such a function is
+// made once for each binding that it is given, with the binding in the
+// parameter's place: as a generic is made for each type.
+
+import Raven.Binding
+import Raven.IR
+import Sable.Collections
+
+// What a function that takes a buffer is lowered from, when it is known which.
+struct BufferTemplate {
+    let name: String
+    let body: BoundBody
+    let member: Symbol
+    let type: NamedTypeSymbol?
+    let selfType: IrStructType?
+    let owner: NamedTypeSymbol?
+    let map: TypeMap?
+}
+
+// One made, for the bindings its buffers are, in the order of its parameters.
+@derive(Equatable, Hashable)
+struct BufferCopy {
+    let template: IrFunction
+    let given: IrVariable[]
+}
+
+// One declared and not lowered yet.
+struct PendingCopy {
+    let template: BufferTemplate
+    let shell: FunctionShell
+    let buffers: [Symbol: IrVariable]
+}
+
+extension Lowerer {
+    static fn takesBuffer(_ body: BoundBody, _ map: TypeMap?) -> Bool {
+        return body.parameters.contains(where: { (map?.substitute($0.type) ?? $0.type) is BufferTypeSymbol })
+    }
+
+    // The function a call reaches when some of its parameters are buffers: the
+    // copy for the bindings it is given, and the arguments that are left.
+    // None, with a diagnostic, for a buffer that is no binding.
+    fn copy(of template: IrFunction, _ arguments: BoundExpression[:], _ parameters: ParameterSymbol[]) -> (IrFunction, BoundExpression[], ParameterSymbol[])? {
+        guard let source = templates[template] else {
+            return (template, arguments.toArray(), parameters)
+        }
+
+        var given: IrVariable[] = []
+        var buffers: [Symbol: IrVariable] = [:]
+        var left: BoundExpression[] = []
+        var kept: ParameterSymbol[] = []
+        for (i, argument) in arguments.enumerated() {
+            let type = substitution?.substitute(argument.type) ?? argument.type
+            if !(type is BufferTypeSymbol) {
+                left.append(argument)
+                kept.append(parameters[i])
+                continue
+            }
+
+            guard let place = tryGetPlace(argument), place.chain.isEmpty else {
+                reportUnsupported(argument, "A buffer that is not one binding, given to a function,")
+                return none
+            }
+
+            given.append(place.root)
+            buffers[source.body.parameters[i]] = place.root
+        }
+
+        let key = BufferCopy(template: template, given: given)
+        if let made = bufferCopies[key] {
+            return (made, left, kept)
+        }
+
+        // Declared as it is for its type, with what its type parameters stand
+        // for there.
+        let before = (substitution, currentSelfType)
+        substitution = source.map
+        currentSelfType = source.owner
+        let name = "\(source.name)_\(given.map({ $0.name }).joined(separator: "_"))"
+        let shell = makeShell(Lowerer.unique(&copyNames, name), source.body, source.member, source.selfType, buffers)
+        substitution = before.0
+        currentSelfType = before.1
+        bufferCopies[key] = shell.function
+        pendingCopies.append(PendingCopy(template: source, shell: shell, buffers: buffers))
+        return (shell.function, left, kept)
+    }
+
+    // Lowers what was asked for while other bodies were, and what those ask
+    // for. There is an end, as there are so many functions and bindings.
+    fn lowerBufferCopies() {
+        var next = 0
+        while next < pendingCopies.count {
+            let work = pendingCopies[next]
+            next += 1
+            substitution = work.template.map
+            currentSelfType = work.template.owner
+            bufferParameters = work.buffers
+            irModule.add(lowerBody(work.template.body, work.shell, work.template.selfType))
+            bufferParameters = [:]
+        }
+
+        substitution = none
+        currentSelfType = none
+    }
+}

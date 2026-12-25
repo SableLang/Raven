@@ -205,7 +205,7 @@ extension Lowerer {
         }
 
         if let parameter = expression as? BoundParameterExpression {
-            if let variable = variables[parameter.parameter] {
+            if let variable = variables[parameter.parameter] ?? bufferParameters[parameter.parameter] {
                 return IrPlace(variable)
             }
 
@@ -869,7 +869,7 @@ extension Lowerer {
             callee = method.typeParameters.isEmpty ? own : callee
         }
 
-        guard let target = resolve(callee, .Method, receiver) else {
+        guard let reached = resolve(callee, .Method, receiver) else {
             if let declared = definition as? MetadataMethodSymbol {
                 let library = (declared.containingType as? MetadataNamedTypeSymbol)?.libraryName ?? ""
                 diagnostics.add(LibraryDiagnostics.bodyNotInLibrary, compilation.location(of: invocation.syntax), [method.toDisplayString(), library])
@@ -882,7 +882,11 @@ extension Lowerer {
 
         // The callee rather than the definition: a receiver is passed when
         // the member's type has a struct, which `Box<T>` has not.
-        let arguments = buildArguments(receiver, callee, invocation.arguments, callee.parameters, target)
+        guard let (target, given, parameters) = copy(of: reached, invocation.arguments, callee.parameters) else {
+            return none
+        }
+
+        let arguments = buildArguments(receiver, callee, given, parameters, target)
         if target.returnType.isVoid {
             emit(.Call(IrCallInstruction(none, target, arguments.arguments)))
             emitCopyOut(arguments)
@@ -1194,12 +1198,16 @@ extension Lowerer {
 
     fn lowerObjectCreation(_ creation: BoundObjectCreationExpression, _ type: IrType) -> IrValue {
         if let constructor = creation.constructor {
-            guard let target = functions[FunctionKey(canonical(concrete(constructor)), .Constructor)] else {
+            guard let reached = functions[FunctionKey(canonical(concrete(constructor)), .Constructor)] else {
                 reportUnsupported(creation, "A call to '\(constructor.containingType?.name ?? "")' constructor")
                 return constant(type, none)
             }
 
-            let lowered = lowerArguments(creation.arguments, constructor.parameters)
+            guard let (target, given, parameters) = copy(of: reached, creation.arguments, constructor.parameters) else {
+                return constant(type, none)
+            }
+
+            let lowered = lowerArguments(given, parameters)
             let made = emit(target.returnType, { .Call(IrCallInstruction($0, target, lowered.arguments)) })
             emitCopyOut(lowered)
             return made

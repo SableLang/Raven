@@ -644,6 +644,35 @@ shader Checker : Fullscreen {
 }
 ```
 
+### Buffers as parameters
+
+A function can take a `Buffer<T>` or an `RWBuffer<T>`, and is compiled once for each binding it is given, as neither
+GLSL nor SPIR-V can pass one. A buffer is no value otherwise: a local, a result, a property and a type argument cannot
+be one (`RVN2184`).
+
+```typescript
+shader Totals {
+    var weights: Buffer<float>
+    var costs: Buffer<float>
+    var totals: RWBuffer<float>
+
+    static func Sum(values: Buffer<float>): float {
+        var sum = 0f
+        for (i in 0 .. values.Length - 1) {
+            sum += values[i]
+        }
+
+        return sum
+    }
+
+    [ComputeShader(1)]
+    func Main() {
+        totals[0] = Sum(weights)
+        totals[1] = Sum(costs)
+    }
+}
+```
+
 ### Attributes
 
 | Attribute | Where | What it does |
@@ -753,7 +782,7 @@ A function in a library stands alone: it gets what it works on through its param
 | `RVN5001` | it reads a binding of its shader |
 | `RVN5007` | it reads or writes a stream |
 | `RVN5008` | it uses `groupshared` storage |
-| `RVN5009` | it takes the `Length` of a parameter, or does an atomic on one |
+| `RVN5009` | it has a buffer as a parameter |
 
 So a package of effects, whose functions read their shader's uniforms, is compiled from source with
 `--source`; one of functions over values, such as `Library/Core`, can be a library.

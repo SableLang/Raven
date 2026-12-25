@@ -917,3 +917,24 @@ fn aBaseIsNotCastToWhatDerives() {
         expect(!diagnose(program(body, types: types)).isEmpty)
     }
 }
+
+/// #448: a buffer is a binding or a parameter.
+@test
+fn aBufferIsNoValue() {
+    let types = "struct Box<T> {\n    var v: float\n}\n"
+    let members = "    func Id<T>(x: T): float => 1f\n"
+    for body in ["val x = bf\nbi[0] = 1", "var x: Buffer<float> = default(Buffer<float>)\nbi[0] = 1", "bf[0] = Id<RWBuffer<float>>(bf)", "val b = Box<Buffer<float>>(1f)\nbf[0] = b.v"] {
+        let found = diagnose(program(body, members: members, types: types))
+        expect(!found.isEmpty && found[0].code == "RVN2184", "\(body) \(found)")
+    }
+
+    reports(["RVN2184"], "bi[0] = 1", members: "    func Give(): RWBuffer<float> => bf\n")
+    reports(["RVN2184"], "bi[0] = 1", members: "    var give: RWBuffer<float> {\n        get => bf\n    }\n")
+    // One that is only read is not written through a parameter either.
+    for line in ["x[0] = 1f", "x = x", "bi[0] = atomicAdd(y[0], 1)"] {
+        let found = diagnose(program("bi[0] = 1", members: "    func Put(x: Buffer<float>, y: Buffer<int>) {\n        \(line)\n    }\n"))
+        assertEqual(ids(found), ["RVN2040"], line)
+    }
+
+    accepts("bf[0] = Take(bf)", members: "    func Take(x: RWBuffer<float>): float => x[1]\n")
+}

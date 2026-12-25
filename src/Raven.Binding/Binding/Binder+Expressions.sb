@@ -645,6 +645,11 @@ extension Binder {
             return
         }
 
+        if target is BoundParameterExpression && target.type is BufferTypeSymbol {
+            report(SemanticDiagnostics.notAssignable, syntax, [target.syntax.text])
+            return
+        }
+
         if target is BoundParameterExpression || target is BoundArrayAccessExpression || target is BoundErrorExpression {
             return
         }
@@ -657,6 +662,10 @@ extension Binder {
     fn checkContainers(_ target: BoundExpression, _ syntax: SyntaxNode) {
         var current = Binder.container(target)
         while let outer = current {
+            if let parameter = outer as? BoundParameterExpression, let buffer = parameter.type as? BufferTypeSymbol, !buffer.isWritable {
+                report(SemanticDiagnostics.notAssignable, syntax, [parameter.parameter.name])
+            }
+
             if let local = outer as? BoundLocalExpression {
                 if local.local.isReadOnly {
                     report(SemanticDiagnostics.notAssignable, syntax, [local.local.name])
@@ -726,6 +735,20 @@ extension Binder {
         // A read-only buffer is a one-character fix, so it has its own reason.
         let reason = field.type is BufferTypeSymbol ? "a '\(BufferTypeSymbol.readOnlyName)' is read-only — declare it '\(BufferTypeSymbol.readWriteName)' to store into it" : "it is a binding the host supplies, and a shader cannot write back to one"
         report(SemanticDiagnostics.cannotWriteToBinding, syntax, [field.name, reason])
+    }
+
+    // Whether an expression is part of a buffer that a function was given.
+    static fn isInBufferParameter(_ expression: BoundExpression) -> Bool {
+        var current: BoundExpression? = expression
+        while let outer = current {
+            if outer is BoundParameterExpression {
+                return outer.type is BufferTypeSymbol
+            }
+
+            current = Binder.container(outer)
+        }
+
+        return false
     }
 
     static fn rootBinding(_ expression: BoundExpression) -> FieldSymbol? {
