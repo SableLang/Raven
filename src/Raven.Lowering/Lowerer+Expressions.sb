@@ -25,6 +25,10 @@ struct CopyOut {
 
 extension Lowerer {
     fn lowerExpression(_ expression: BoundExpression) -> IrValue {
+        if !knownValues.isEmpty, let known = knownValues[expression] {
+            return known
+        }
+
         let type = lowerType(expression.type, expression.syntax)
         if let literal = expression as? BoundLiteralExpression {
             return constant(type, literal.constantValue)
@@ -490,6 +494,12 @@ extension Lowerer {
         let isIncrement = kind == .PreIncrement || kind == .PostIncrement
         let isPrefix = kind == .PreIncrement || kind == .PreDecrement
         let current = read(target, type)
+        if let applied = unary.applied {
+            let made = lower(applied, with: current, for: unary.operand)
+            write(target, made)
+            return isPrefix ? made : current
+        }
+
         let one = constant(type, .Int(1))
         let op: IrBinaryOp = isIncrement ? .Add : .Subtract
         let updated = emit(type, { .Binary(IrBinaryInstruction($0, op, current, one)) })
@@ -641,6 +651,14 @@ extension Lowerer {
     }
 
     // ---- Assignment ---------------------------------------------------------
+
+    // A declared operator's call, on a value of its operand that is read once.
+    fn lower(_ applied: BoundExpression, with value: IrValue, for operand: BoundExpression) -> IrValue {
+        knownValues[operand] = value
+        let made = lowerExpression(applied)
+        knownValues.remove(operand)
+        return made
+    }
 
     fn lowerAssignment(_ assignment: BoundAssignmentExpression) -> IrValue {
         let type = lowerType(assignment.target.type, assignment.syntax)
