@@ -176,6 +176,7 @@ public enum CompiledEffectReader {
         let payloadStart = headerStart + headerLength
         let payloadLength = bytes.count - payloadStart
         var modules: EffectModule[] = []
+        var claimed: (Int, Int)[] = []
         let moduleHeaders = try JsonFields.list(value, "Modules", { $0 })
         for entry in moduleHeaders {
             let name = try JsonFields.string(entry, "Name") ?? ""
@@ -190,6 +191,16 @@ public enum CompiledEffectReader {
                 throw JsonFields.unknown(stageName, "ShaderStage")
             }
 
+            // A stage is there once, which bounds how many modules there are.
+            if modules.contains(where: { $0.stage == stage }) {
+                throw ArtefactError("Compiled effect is damaged: it has more than one module of the stage \(stageName).")
+            }
+
+            if length > 0 && claimed.contains(where: { offset < $0.1 && $0.0 < offset + length }) {
+                throw ArtefactError("Compiled effect is damaged: module '\(name)' overlaps another.")
+            }
+
+            claimed.append((offset, offset + length))
             let start = payloadStart + offset
             modules.append(EffectModule(stage, name, bytes[start..<(start + length)], try JsonFields.bool(entry, "IsBinary")))
         }

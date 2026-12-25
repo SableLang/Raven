@@ -376,3 +376,32 @@ fn aDimensionAndAComposedKeySurviveTheTrip() {
     let damaged = try! parse(json.replacing("Texture2DArray", with: "Texture9D"))
     expect((try? ReflectionJson.read(damaged)) == none)
 }
+
+// An effect's bytes, of that header and payload.
+fn effectBytes(_ header: String, _ payload: Int) -> U8[] {
+    var made = CompiledEffectFormat.magic
+    for value in [CompiledEffectFormat.version, header.utf8.count] {
+        for shift in [0, 8, 16, 24] {
+            made.append(U8.truncating((value >> shift) & 0xFF))
+        }
+    }
+
+    made.append(contentsOf: header.utf8.toArray())
+    for _ in 0..<payload {
+        made.append(0)
+    }
+
+    return made
+}
+
+/// #122: a module's bytes are its own, and a stage has one module.
+@test
+fn modulesThatShareThePayloadAreRefused() {
+    let header = { (first: (String, Int, Int), second: (String, Int, Int)) -> String in "{\"Name\":\"A\",\"Modules\":[{\"Name\":\"a\",\"Stage\":\"\(first.0)\",\"Offset\":\(first.1),\"Length\":\(first.2)},{\"Name\":\"b\",\"Stage\":\"\(second.0)\",\"Offset\":\(second.1),\"Length\":\(second.2)}]}" }
+    let read = try! CompiledEffectReader.read(effectBytes(header(("Vertex", 0, 60), ("Fragment", 60, 40)), 100))
+    assertEqual(read.modules.map({ $0.bytes.count }), [60, 40])
+    for (bytes, message) in [(header(("Vertex", 0, 100), ("Fragment", 0, 100)), "overlaps"), (header(("Vertex", 0, 61), ("Fragment", 60, 40)), "overlaps"), (header(("Vertex", 60, 40), ("Fragment", 0, 61)), "overlaps"), (header(("Vertex", 0, 50), ("Vertex", 50, 50)), "more than one")] {
+        let error = expectThrows(ArtefactError.self) { _ = try CompiledEffectReader.read(effectBytes(bytes, 100)) }
+        expect((error?.message ?? "").contains(message), error?.message ?? "")
+    }
+}
