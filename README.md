@@ -610,6 +610,7 @@ differ.
 | `mod(a, b)` | `a - b * floor(a / b)`, with the sign of `b`; `%` has the sign of `a` |
 | `lerp(a, b, t)` or `mix`, `step(edge, x)`, `smoothstep(edge0, edge1, x)` | `t` is a `T` as `a` and `b` are; `smoothstep` wants `edge0` below `edge1` |
 | `length`, `distance`, `dot`, `normalize`, `cross`, `reflect(incident, normal)`, `refract(incident, normal, eta)` | `cross` takes `float3`s; `normalize` of a zero vector is undefined |
+| `mat3(m)`, `(mat2x3)m` | the upper left part of a larger matrix; there is no conversion to a larger one |
 | `mul(a, b)`, `transpose(m)` | a matrix with a matrix, a vector or a `float`, as `*` |
 | `all(b)`, `any(b)` | of a `bool2`, `bool3` or `bool4` |
 | `asfloat`, `asint`, `asuint` | the same bits as another type, lane by lane |

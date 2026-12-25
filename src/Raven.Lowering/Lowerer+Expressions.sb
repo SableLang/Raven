@@ -468,6 +468,23 @@ extension Lowerer {
 
         var kind: IrConversionKind? = none
         let conversionKind = conversion.conversion.kind
+        // A matrix as a smaller one: the top of its first columns.
+        if case .Matrix(let component, let rows, let columns) = type, case .Matrix(_, let height, _) = sourceType {
+            var parts: IrValue[] = []
+            for i in 0..<columns {
+                let index = constant(.int, .Int(i as I32))
+                var column = emit(.Vector(component, height), { .Extract(IrExtractInstruction($0, operand, [IrAccess.Index(index)])) })
+                if rows < height {
+                    let whole = column
+                    column = emit(.Vector(component, rows), { .Extract(IrExtractInstruction($0, whole, [IrAccess.Swizzle((0..<rows).map({ $0 }))])) })
+                }
+
+                parts.append(column)
+            }
+
+            return emit(type, { .Construct(IrConstructInstruction($0, parts)) })
+        }
+
         // A struct as its base, whose fields are its first.
         if conversionKind == .ImplicitReference, case .Struct(let base) = type, case .Struct(let whole) = sourceType, whole.fields.count >= base.fields.count {
             return receiving(CallReceiver(none, operand, none), base)
