@@ -741,7 +741,8 @@ fn aBindingHasNoBooleanInATupleOrABase() {
 @test
 fn aStageHasABuiltInOnce() {
     for (stage, semantic, type) in [("VertexShader", "SV_VertexID", "int"), ("FragmentShader", "SV_Position", "float4"), ("ComputeShader(1)", "SV_DispatchThreadID", "uint3")] {
-        let said = assertDiagnostics("package A\n\nshader S {\n    [\(stage)]\n    func Main([Semantic(\"\(semantic)\")] a: \(type), [Semantic(\"\(semantic.lowercased())\")] b: \(type)) {\n    }\n}\n", ["RVN2178"])
+        let body = stage == "VertexShader" ? ": float4 => float4(0f)" : " {\n    }"
+        let said = assertDiagnostics("package A\n\nshader S {\n    [\(stage)]\n    func Main([Semantic(\"\(semantic)\")] a: \(type), [Semantic(\"\(semantic.lowercased())\")] b: \(type))\(body)\n}\n", ["RVN2178"])
         expect(said[0].message.contains("'a' already has"))
     }
 }
@@ -782,4 +783,13 @@ fn aStageHasTheSemanticsOfItsKind() {
     }
 
     assertDiagnostics(stage("Fragment", "func F(p: float): T => T(p, p)", "struct T {\n    [Semantic(\"SV_Depth\")] var a: float\n    [Semantic(\"SV_Depth\")] var b: float\n}\n"), ["RVN2178"])
+}
+
+/// #217: the position is a `float4`, and a vertex stage gives one.
+@test
+fn aVertexStageGivesAPosition() {
+    let clean: String[] = []
+    for (semantic, head, codes) in [("[Semantic(\"SV_Position\")]", "func V(p: float3): float3 => p", ["RVN2109"]), ("[Semantic(\"SV_Position\")]", "func V(p: float3): int => 1", ["RVN2109"]), ("[Semantic(\"SV_Position\")]", "func V(p: float3) {\n    }", ["RVN2109"]), ("", "func V(p: float3) {\n    }", ["RVN2182"]), ("", "func V(p: float3): float3 => p", ["RVN2182"]), ("[Semantic(\"COLOR\")]", "func V(p: float4): float4 => p", ["RVN2182"]), ("", "func V(p: float4): float4 => p", clean), ("[Semantic(\"SV_Position\")]", "func V(p: float4): float4 => p", clean)] {
+        assertEqual(ids(diagnose("package A\n\nshader S {\n    [VertexShader]\n    \(semantic)\n    \(head)\n}\n")), codes, head)
+    }
 }
