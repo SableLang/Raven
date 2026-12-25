@@ -1332,15 +1332,22 @@ public final class GlslEmitter {
             case .UInt(let number)   => "\(number)u"
             case .Int64(let number)  => "\(number)L"
             case .UInt64(let number) => "\(number)UL"
-            case .Float(_)           => GlslEmitter.real("\(value)")
-            case .Double(_)          => GlslEmitter.real("\(value)") + "lf"
+            case .Float(let real)    => real.isFinite ? GlslEmitter.real("\(value)") : "uintBitsToFloat(\(GlslEmitter.high(real as F64, 0x7F800000, 0x7FC00000)))"
+            case .Double(let real)   => real.isFinite ? GlslEmitter.real("\(value)") + "lf" : "packDouble2x32(uvec2(0u, \(GlslEmitter.high(real, 0x7FF00000, 0x7FF80000))))"
             default                  => zero(type)
         }
     }
 
+    // The word that has the sign and the exponent of an infinity or a NaN,
+    // neither of which GLSL has a literal for.
+    static fn high(_ value: F64, _ infinity: U32, _ nan: U32) -> String {
+        let bits = value.isNaN ? nan : value < 0.0 ? infinity | 0x80000000 : infinity
+        return "0x\(bits:X)u"
+    }
+
     // GLSL needs a decimal point to read a literal as floating point.
     static fn real(_ text: String) -> String {
-        return text.contains(".") || text.contains("e") || text.contains("E") || text.contains("Infinity") ? text : text + ".0"
+        return text.contains(".") || text.contains("e") || text.contains("E") ? text : text + ".0"
     }
 
     fn zero(_ type: IrType) -> String {
