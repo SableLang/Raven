@@ -1,0 +1,316 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.IR
+
+import Sable.Collections
+
+// The ids of a function's values that differ.
+final class VaryingValues {
+    var ids: Set<Int> = Set()
+
+    init() { }
+}
+
+/// Which values of a stage may differ between the invocations that run the
+/// same instruction: what an index into an array of textures has to be marked
+/// for. A constant, a uniform, what is made of them and the counter of a loop
+/// are the same for all; an input, what is read from storage that is written,
+/// and what is chosen by a condition that differs are not. Where it cannot
+/// tell, a value differs.
+///
+/// ```sable
+/// let function = IrFunction("Main", IrType.void)
+/// let uv = function.addParameter("uv", IrType.float)
+/// let read = function.newValue(IrType.float)
+/// let one = function.newValue(IrType.float)
+/// function.body.add(IrInstruction.Load(IrLoadInstruction(read, IrPlace(uv))))
+/// function.body.add(IrInstruction.Constant(IrConstantInstruction(one, .Float(1))))
+/// let uniformity = Uniformity(IrEntryPoint(.Fragment, function, [], []), IrShader("S"))
+/// assert(uniformity.varies(read, in: function) && !uniformity.varies(one, in: function))
+/// ```
+public final class Uniformity {
+    var variables: Set<IrVariable> = Set()
+    var values: [IrFunction: VaryingValues] = [:]
+
+    // The globals that nothing writes while the shader runs.
+    var steady: Set<IrVariable> = Set()
+    var changed: Bool = true
+
+    // The function that is walked, how often each local of it is read, and
+    // the loops round where the walk is: whether some of the invocations
+    // leave each by a `break`.
+    var function: IrFunction
+    var reads: [IrVariable: Int] = [:]
+    var loops: Bool[] = []
+
+    public init(_ entryPoint: IrEntryPoint, _ shader: IrShader) {
+        self.function = entryPoint.function
+        for binding in shader.bindings where !binding.isWritable && binding.kind != .StorageImage {
+            steady.insert(binding.variable)
+        }
+
+        for parameter in entryPoint.function.parameters {
+            variables.insert(parameter)
+        }
+
+        let functions = CallGraph.reachable(entryPoint.function)
+        for reached in functions {
+            values[reached] = VaryingValues()
+        }
+
+        // Each round only adds, so it ends.
+        while changed {
+            changed = false
+            for reached in functions {
+                function = reached
+                reads = [:]
+                Uniformity.countReads(reached.body.statements, &reads)
+                _ = walk(reached.body.statements, false)
+            }
+        }
+    }
+
+    /// Whether a value of that function may differ between invocations.
+    public fn varies(_ value: IrValue, in owner: IrFunction) -> Bool {
+        return values[owner]?.ids.contains(value.id) ?? false
+    }
+
+    /// Whether an entry point indexes an array of textures or samplers with
+    /// what differs between invocations.
+    public static fn variesAnIndex(_ entryPoint: IrEntryPoint, _ shader: IrShader) -> Bool {
+        if !shader.bindings.contains(where: { $0.type.isArrayOfResources }) {
+            return false
+        }
+
+        let uniformity = Uniformity(entryPoint, shader)
+        for reached in CallGraph.reachable(entryPoint.function) {
+            for instruction in reached.body.instructions() {
+                guard let place = instruction.place, place.root.type.isArrayOfResources, let index = place.chain.first?.index else {
+                    continue
+                }
+
+                if uniformity.varies(index, in: reached) {
+                    return true
+                }
+            }
+        }
+
+        return false
+    }
+
+    fn varies(_ value: IrValue) -> Bool {
+        return varies(value, in: function)
+    }
+
+    fn mark(_ value: IrValue?) {
+        if let made = value, !varies(made) {
+            values[function]!.ids.insert(made.id)
+            changed = true
+        }
+    }
+
+    fn mark(_ variable: IrVariable) {
+        if variables.insert(variable) {
+            changed = true
+        }
+    }
+
+    // Walks a sequence that `apart` says only some of a loop's invocations
+    // run. Whether some of those that began it `continue` before its end.
+    fn walk(_ statements: IrStatement[], _ apart: Bool) -> Bool {
+        var skipped = false
+        for (i, statement) in statements.enumerated() {
+            var leaves = false
+            match statement {
+                case .Instruction(let instruction) => visit(instruction)
+                case .Block(let block)             => leaves = walk(block.statements, apart)
+                case .If(let conditional) => {
+                    let differs = varies(conditional.condition)
+                    if differs {
+                        for branch in statement.blocks {
+                            split(branch.statements, again: !loops.isEmpty)
+                        }
+                    }
+
+                    for branch in statement.blocks {
+                        if walk(branch.statements, apart || differs) {
+                            leaves = true
+                        }
+                    }
+                }
+                case .Loop(let loop) => {
+                    loops.append(false)
+                    _ = walk(loop.condition.statements, false)
+                    _ = walk(loop.body.statements, false)
+                    _ = walk(loop.step?.statements ?? [], false)
+                    if loops.popLast()! || varies(loop.conditionValue) {
+                        // Those that are still in it agree; after it, those
+                        // that left at different times do not. A loop round
+                        // it starts it again with what they have.
+                        let before = statements.prefix(i).toArray()
+                        for (local, count) in Uniformity.stored([statement]) {
+                            var inside: [IrVariable: Int] = [:]
+                            Uniformity.countReads([statement], &inside)
+                            let isSet = loops.isEmpty || before.contains(where: { Uniformity.sets($0, local) })
+                            if count > 0 && (!isSet || reads[local, default: 0] > inside[local, default: 0]) {
+                                mark(local)
+                            }
+                        }
+                    }
+                }
+                case .Break => {
+                    if apart && !loops.isEmpty {
+                        loops[loops.count - 1] = true
+                    }
+                }
+                case .Continue => leaves = apart
+                default        => { }
+            }
+
+            if leaves {
+                skipped = true
+                split(statements.dropFirst(i + 1).toArray(), again: true)
+            }
+        }
+
+        return skipped
+    }
+
+    // What is stored in statements that only some run differs after them, and
+    // in them the next time, unless they start with setting it.
+    fn split(_ statements: IrStatement[], again: Bool) {
+        let stored = Uniformity.stored(statements)
+        if stored.isEmpty {
+            return
+        }
+
+        var inside: [IrVariable: Int] = [:]
+        Uniformity.countReads(statements, &inside)
+        for (local, _) in stored {
+            if reads[local, default: 0] > inside[local, default: 0] || (again && !(Uniformity.setsFirst(statements, local) ?? false)) {
+                mark(local)
+            }
+        }
+    }
+
+    fn visit(_ instruction: IrInstruction) {
+        match instruction {
+            case .Store(let store) => {
+                if varies(store.value) || store.place.indices.contains(where: { varies($0) }) {
+                    mark(store.place.root)
+                }
+            }
+            case .Load(let load) => {
+                let root = load.place.root
+                let differs = root.kind == .Global ? !steady.contains(root) : variables.contains(root)
+                if differs || load.place.indices.contains(where: { varies($0) }) {
+                    mark(load.result)
+                }
+            }
+            case .Atomic(let atomic) => mark(atomic.result)
+            case .Call(let call) => {
+                for (i, argument) in call.arguments.enumerated() {
+                    if let reference = argument.reference {
+                        mark(reference)
+                        mark(call.function.parameters[i])
+                    } else if varies(argument.value!) {
+                        mark(call.function.parameters[i])
+                    }
+                }
+
+                mark(call.result)
+            }
+            default => {
+                var differs = instruction.operands.contains(where: { varies($0) })
+                if case .Intrinsic(let call) = instruction, call.intrinsic == .LoadImage {
+                    differs = true
+                }
+
+                if differs {
+                    mark(instruction.result)
+                }
+            }
+        }
+    }
+
+    // How often statements read each local or parameter.
+    static fn countReads(_ statements: IrStatement[], _ counts: inout [IrVariable: Int]) {
+        for statement in statements {
+            guard case .Instruction(let instruction) = statement else {
+                for block in statement.blocks {
+                    countReads(block.statements, &counts)
+                }
+
+                continue
+            }
+
+            if case .Call(let call) = instruction {
+                for argument in call.arguments {
+                    if let reference = argument.reference {
+                        counts[reference, default: 0] += 1
+                    }
+                }
+            } else if case .Store(_) = instruction {
+                continue
+            } else if let place = instruction.place, place.root.kind != .Global {
+                counts[place.root, default: 0] += 1
+            }
+        }
+    }
+
+    // How often statements store to each local or parameter.
+    static fn stored(_ statements: IrStatement[]) -> [IrVariable: Int] {
+        var counts: [IrVariable: Int] = [:]
+        collectStored(statements, &counts)
+        return counts
+    }
+
+    static fn collectStored(_ statements: IrStatement[], _ counts: inout [IrVariable: Int]) {
+        for statement in statements {
+            if case .Instruction(.Store(let store)) = statement {
+                if store.place.root.kind != .Global {
+                    counts[store.place.root, default: 0] += 1
+                }
+            }
+
+            for block in statement.blocks {
+                collectStored(block.statements, &counts)
+            }
+        }
+    }
+
+    static fn sets(_ statement: IrStatement, _ local: IrVariable) -> Bool {
+        if case .Instruction(.Store(let store)) = statement {
+            return store.place.root == local && store.place.chain.isEmpty
+        }
+
+        return false
+    }
+
+    // Whether the first thing statements do with a local is to set all of
+    // it, whatever way they go; none when they do nothing with it.
+    static fn setsFirst(_ statements: IrStatement[], _ local: IrVariable) -> Bool? {
+        for statement in statements {
+            if sets(statement, local) {
+                return true
+            }
+
+            if case .Block(let block) = statement {
+                if let found = setsFirst(block.statements, local) {
+                    return found
+                }
+
+                continue
+            }
+
+            var counts: [IrVariable: Int] = [:]
+            countReads([statement], &counts)
+            if counts[local, default: 0] > 0 || stored([statement])[local, default: 0] > 0 {
+                return false
+            }
+        }
+
+        return none
+    }
+}

@@ -150,6 +150,9 @@ public final class GlslEmitter {
     var samplerlessFetch: Bool = false
     var nonUniformIndexing: Bool = false
 
+    // What differs between invocations, for a shader with an array of textures.
+    var uniformity: Uniformity? = none
+
     // Two extensions, separately optional as the two SPIR-V capabilities
     // are: the 64-bit types, and the atomics on them. Declaring one a unit
     // does not use is something a driver may reject.
@@ -174,6 +177,9 @@ public final class GlslEmitter {
         self.used = BindingPlan.used(shader, by: entryPoint)
         self.written = BufferAccess.written(entryPoint)
         self.functions = GlslEmitter.reachable(irModule, entryPoint)
+        if shader.bindings.contains(where: { $0.type.isArrayOfResources && !$0.type.isDescriptorArray }) {
+            self.uniformity = Uniformity(entryPoint, shader)
+        }
     }
 
     /// The whole unit. The body is emitted first and the prologue put before
@@ -1172,14 +1178,16 @@ public final class GlslEmitter {
                         }
                     }
                 }
-                // Indexing a descriptor array says the number is not uniform
+                // Indexing a descriptor array says the number is not uniform,
+                // and so does a sized one's index that may not be,
                 // across the subgroup: without `nonuniformEXT` the driver may
                 // hoist the descriptor read.
                 case .Index(let index) => {
                     let written = value(index)
                     // A constant is a number in the text, and varies nowhere.
                     let isConstant = written.allSatisfy({ $0.isDigit || $0 == 'u' })
-                    if type.isDescriptorArray && !isConstant {
+                    let varies = type.isArrayOfResources && (uniformity?.varies(index, in: currentFunction!) ?? false)
+                    if (type.isDescriptorArray && !isConstant) || varies {
                         nonUniformIndexing = true
                         builder.append("[nonuniformEXT(\(written))]")
                     } else {

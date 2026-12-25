@@ -1900,3 +1900,36 @@ fn aStructWithoutFieldsHasNoValue() async {
 
     _ = await both(program("bf[0] = Tag.One()", types: types))
 }
+
+/// #271: an index that differs between pixels is marked, and one that does
+/// not is not.
+@test
+fn anIndexThatVariesIsMarked() async {
+    let sample = ".SampleLevel(s, uv, 0f)"
+    for (body, varies) in [
+        ("return maps[which]\(sample)", true),
+        ("return maps[2]\(sample)", false),
+        ("return maps[u + 1]\(sample)", false),
+        ("return maps[steady[u]]\(sample)", false),
+        ("return maps[written[u]]\(sample)", true),
+        ("var i = 0\nif (uv.x > 0.5f) {\ni = 1\n}\nreturn maps[i]\(sample)", true),
+        ("var i = 0\nif (u > 5) {\ni = 1\n}\nreturn maps[i]\(sample)", false),
+        ("for (i in 0 .. 3) {\nif (uv.x > float(i)) {\nreturn maps[i]\(sample)\n}\n}\nreturn float4(0f)", false),
+        ("var sum = float4(0f)\nfor (i in 0 .. 3) {\nif (uv.x > float(i)) {\ncontinue\n}\nsum += maps[i]\(sample)\n}\nreturn sum", false),
+        ("var last = 0\nfor (i in 0 .. 3) {\nif (uv.x > float(i)) {\nbreak\n}\nlast = i\n}\nreturn maps[last]\(sample)", true),
+        ("var n = 0\nvar sum = float4(0f)\nfor (i in 0 .. 3) {\nif (uv.x > float(i)) {\nsum += maps[n]\(sample)\nn += 1\n}\n}\nreturn sum", true),
+        ("var n = 0\nvar sum = float4(0f)\nfor (i in 0 .. 3) {\nif (uv.x > float(i)) {\ncontinue\n}\nn += 1\nsum += maps[n - 1]\(sample)\n}\nreturn sum", true),
+        ("var sum = float4(0f)\nif (uv.x > 0.5f) {\nfor (i in 0 .. 3) {\nsum += maps[i]\(sample)\n}\n}\nreturn sum", false),
+        ("return Read(2, uv)", false),
+    ] {
+        let source = "package A\n\nshader S {\n    var maps: Texture2D[4]\n    var s: Sampler\n    var u: int\n    var steady: Buffer<int>\n    var written: RWBuffer<int>\n\n    func Read(i: int, uv: float2): float4 => maps[i]\(sample)\n\n    [FragmentShader]\n    [Semantic(\"SV_Target\")]\n    func F(uv: float2, [Interpolation(\"flat\")] which: int): float4 {\n        \(body)\n    }\n}\n"
+        let made = await both(source)
+        assertEqual(made.glsl.contains("nonuniformEXT("), varies, body)
+        assertEqual(made.spirv.contains(" NonUniform"), varies, body)
+        assertEqual(made.spirv.contains("OpCapability SampledImageArrayNonUniformIndexing"), varies, body)
+    }
+
+    // The same function from two places, one of which varies.
+    let two = await both("package A\n\nshader S {\n    var maps: Texture2D[4]\n    var s: Sampler\n    func Read(i: int): float4 => maps[i].SampleLevel(s, float2(0f), 0f)\n\n    [FragmentShader]\n    [Semantic(\"SV_Target\")]\n    func F([Interpolation(\"flat\")] which: int): float4 => Read(1) + Read(which)\n}\n")
+    expectContains("nonuniformEXT(", two.glsl)
+}
