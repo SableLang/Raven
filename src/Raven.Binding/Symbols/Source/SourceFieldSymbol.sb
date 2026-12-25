@@ -159,8 +159,16 @@ public final class SourceFieldSymbol: FieldSymbol {
             }
 
             evaluatingDeclaredValue = true
-            let written = binder.bindValue(value)
-            var evaluated = ConstantEvaluator.evaluate(written)
+            guard let (written, folded) = binder.compilation.chained(binder, value.node, { () -> (BoundExpression, ConstantValue?) in
+                let bound = self.binder.bindValue(value)
+                return (bound, ConstantEvaluator.evaluate(bound))
+            }) else {
+                declaredValueComputed = true
+                evaluatingDeclaredValue = false
+                return none
+            }
+
+            var evaluated = folded
             // Held as what it is declared to be: `float = 1` is 1.0 to all
             // that is worked out from it.
             if let given = evaluated, declaration.type != none {
@@ -364,7 +372,13 @@ public final class SourceEnumMemberSymbol: FieldSymbol {
             return ordinal == 0 ? .Int(0) : counted()
         }
 
-        if let folded = ConstantEvaluator.evaluate(binder.bindValue(initializer.value)) {
+        let folded = binder.compilation.chained(binder, initializer.value.node, { [ConstantEvaluator.evaluate(self.binder.bindValue(initializer.value))] })
+        // None at all when the chain was too long, which is reported.
+        guard let made = folded else {
+            return .Int(0)
+        }
+
+        if let folded = made[0] {
             // Stored as an int on both targets, whatever the literal's type.
             let isInteger = match folded {
                 case .Int(_), .UInt(_), .Int64(_), .UInt64(_) => true

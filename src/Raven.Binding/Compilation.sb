@@ -44,6 +44,11 @@ public final class Compilation {
     var declarationsBuilt: Bool = false
     var recursionChecked: Bool = false
     var usedKeys: Set<String> = Set()
+
+    // How many declarations are being worked out, each for the one before,
+    // and whether there were too many: said once.
+    var chainLength: Int = 0
+    var chainReported: Bool = false
     var loader: MetadataLoader? = none
 
     /// Its name.
@@ -463,5 +468,29 @@ public final class Compilation {
         }
 
         return SourceLocation(tree.filePath, span, text)
+    }
+}
+
+extension Compilation {
+    /// The most declarations that may each need the next one: the stack of a
+    /// small thread holds them.
+    static var longestChain: Int => 400
+
+    // Works out a type or a value that another declaration waits for, or gives
+    // none, with one diagnostic, when too many wait.
+    fn chained<T>(_ binder: Binder, _ syntax: SyntaxNode, _ body: () -> T) -> T? {
+        if chainLength >= Compilation.longestChain {
+            if !chainReported {
+                chainReported = true
+                binder.diagnostics.add(SemanticDiagnostics.chainTooLong, binder.location(syntax), ["\(Compilation.longestChain)"])
+            }
+
+            return none
+        }
+
+        chainLength += 1
+        let made = body()
+        chainLength -= 1
+        return made
     }
 }
