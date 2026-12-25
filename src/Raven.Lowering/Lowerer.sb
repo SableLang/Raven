@@ -701,15 +701,37 @@ public final class Lowerer {
         lowerMemberFunctions(type, { shader.add($0) })
         lowerInheritedFunctions(type, { shader.add($0) })
         lowerBindingInitializers(type, shader)
-        for member in type.getMembers() {
-            guard let method = member as? MethodSymbol, method.stage != .None else {
-                continue
-            }
-
-            if let entry = functions[FunctionKey(method, .Method)] {
+        for method in stages(of: type) {
+            if let entry = emitted(implementation(of: method, in: type, .Method), .Method, for: type) {
                 shader.add(Lowerer.buildEntryPoint(method, entry))
             }
         }
+    }
+
+    // The stages of a shader: its own, and those of its bases, nearest first,
+    // that it has none for. What draws and what computes are two pipelines, so
+    // a shader with a stage of one takes none of the other.
+    fn stages(of type: NamedTypeSymbol) -> MethodSymbol[] {
+        var found: MethodSymbol[] = []
+        var types = [type]
+        types.append(contentsOf: Lowerer.baseChain(type))
+        for declaring in types {
+            let nearer = found
+            for member in declaring.getMembers() {
+                guard let method = member as? MethodSymbol, method.stage != .None else {
+                    continue
+                }
+
+                let isTaken = nearer.contains(where: { $0.stage == method.stage || ($0.stage == .Compute) != (method.stage == .Compute) })
+                // One that is overridden as another stage is that stage.
+                let own = implementation(of: method, in: type, .Method) as? MethodSymbol
+                if !isTaken && (own == none || own!.stage == .None || own!.stage == method.stage) {
+                    found.append(method)
+                }
+            }
+        }
+
+        return found
     }
 
     // Warns when a shader's push constants are more than every Vulkan

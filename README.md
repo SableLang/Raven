@@ -608,6 +608,41 @@ differ.
 | `asfloat`, `asint`, `asuint` | the same bits as another type, lane by lane |
 | `ddx`, `ddy` | the change across a pixel, in a fragment stage |
 
+### Inheritance
+
+A struct has at most one struct as its base, a shader at most one shader, and either any number of protocols
+(`RVN2183`). A type has what its base has, and `override` replaces a method or a property: a call in the base's own
+code reaches the replacement too, as does one through a `compose` slot. `base.F()` runs the base's version, and what
+that calls is again the type's own. In a struct `base` is the value itself, so it reads and writes the same fields.
+
+A shader also has its base's stages. One it declares itself takes the place of the base's, and a shader with a compute
+stage takes no vertex or fragment stage, nor the other way round.
+
+```typescript
+package A
+
+shader Fullscreen {
+    stream var uv: float2
+
+    [VertexShader]
+    [Semantic("SV_Position")]
+    func Vertex([Semantic("SV_VertexID")] id: int): float4 {
+        uv = float2(float((id << 1) & 2), float(id & 2))
+        return float4(uv * 2f - 1f, 0f, 1f)
+    }
+
+    func Color(): float4 => float4(uv, 0f, 1f)
+
+    [FragmentShader]
+    func Fragment(): float4 => Color()
+}
+
+// Has both stages, and its own color.
+shader Checker : Fullscreen {
+    override func Color(): float4 => base.Color() * frac(uv.x * 8f)
+}
+```
+
 ### Attributes
 
 | Attribute | Where | What it does |

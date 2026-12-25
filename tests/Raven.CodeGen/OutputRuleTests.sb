@@ -1370,3 +1370,39 @@ fn aProtocolsFieldIsRead() async {
     expectContains("x.size", through.glsl)
     expectContains("get_twice(", through.glsl)
 }
+
+/// #246: a stage that a derived shader does not have is its base's.
+@test
+fn aDerivedShaderHasItsBasesStages() async {
+    let base = "shader Base {\n    stream var a: float\n    var tint: float4\n    func Lift(): float => 1f\n\n    [VertexShader]\n    func V(p: float3): float4 {\n        a = Lift()\n        return float4(p, 1f)\n    }\n\n    [FragmentShader]\n    func F(): float4 => tint * a\n}\n\n"
+    // Which stages S has, by what it declares.
+    for (body, names) in [
+        ("    stream var b: float\n\n    [FragmentShader]\n    func F2(): float4 => tint * a\n", ["S.vert", "S.frag"]),
+        ("", ["S.vert", "S.frag"]),
+        ("    override func F(): float4 => float4(9f)\n", ["S.vert", "S.frag"]),
+        ("    var o: RWBuffer<float>\n\n    [ComputeShader(1)]\n    func C() {\n        o[0] = Lift()\n    }\n", ["S.comp"]),
+    ] {
+        let source = "package A\n\n\(base)shader Mid : Base {\n    override func Lift(): float => 6f\n}\n\nshader S : Mid {\n\(body)}\n"
+        _ = await both(source)
+        let made = generateWithLowering(source).units.filter({ $0.name.hasPrefix("S.") })
+        assertEqual(made.map({ $0.name }).sorted(), names.sorted(), body)
+        for unit in made where unit.name != "S.frag" {
+            expectContains("return 6.0;", unit.code)
+        }
+
+        for unit in made where unit.name == "S.vert" && !body.contains("9f") {
+            expectContains(body.contains("var b") ? "layout(location = 1) out float out_a" : "layout(location = 0) out float out_a", unit.code)
+        }
+
+        if body.contains("9f") {
+            expectContains("9.0", made.first(where: { $0.name == "S.frag" })!.code)
+        }
+    }
+
+    // A compute shader keeps its workgroup.
+    let compute = "package A\n\nshader Base {\n    var o: RWBuffer<float>\n    func Give(): float => 1f\n\n    [ComputeShader(4, 2)]\n    func C([Semantic(\"SV_GroupIndex\")] i: uint) {\n        o[int(i)] = Give()\n    }\n}\n\nshader S : Base {\n    override func Give(): float => 2f\n}\n"
+    _ = await both(compute)
+    let own = generateWithLowering(compute).units.first(where: { $0.name == "S.comp" })!.code
+    expectContains("local_size_x = 4, local_size_y = 2", own)
+    expectContains("return 2.0;", own)
+}
