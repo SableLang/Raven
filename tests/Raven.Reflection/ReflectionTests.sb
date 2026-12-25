@@ -768,3 +768,23 @@ fn aPermutationReadThroughASlotIsDeclared(_ defines: String) {
         expect(reflection.composedPermutations.contains(where: { $0.isNamed(key) }), "\(key) is used and not declared")
     }
 }
+
+/// #175: a vector that is negated or worked out is a constant as well.
+@test
+fn aDefaultOfConstantVectorsIsReported() {
+    let source = "package A\n\nshader S {\n    var neg: float3 = -float3(1f, 2f, 3f)\n    var scaled: float2 = float2(1f, 2f) * 0.5f + float2(1f)\n    var zero: float2 = default\n\n    [FragmentShader]\n    func F(): float4 => float4(neg.x + scaled.x + zero.x)\n}\n"
+    let described = describe(source)
+    assertEqual(described.parameters.map({ "\($0.name)=\($0.defaultValue)" }), ["neg=-1, -2, -3", "scaled=1.5, 2", "zero="])
+}
+
+/// #175: an initial value that would be lost is refused where it is written.
+@test
+fn aDefaultThatIsNoConstantIsAnError() {
+    for initial in ["float[2] = [1f, 2f]", "mat4 = mat4(1f)", "float = a * 2f", "float3 = float3(a)"] {
+        let source = "package A\n\nshader S {\n    var a: float\n    var b: \(initial)\n\n    [FragmentShader]\n    func F(): float4 => float4(a)\n}\n"
+        let diagnostics = Compilation.create("Test", [.parse(source, path: "Test.rvn")]).getDiagnostics()
+        assertEqual(diagnostics.map({ $0.code }), ["RVN2154"], initial)
+        let place = diagnostics[0].location.span
+        assertEqual(String(source.slice(from: place.start, to: place.end)), String(initial.splitOnce(" = ")!.1))
+    }
+}

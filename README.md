@@ -611,6 +611,8 @@ An attribute of another name is ignored, with the warning `RVN2138`.
 - Structs are compared by an `==` or `!=` they declare; there is none by default.
 - A digit follows the point of a real literal: `1.0f` or `1f`, not `1.f`.
 - The default of a parameter is a constant.
+- The initial value of a binding is a constant scalar or vector (`RVN2154`): it is the host that writes it, from
+  the reflection's `DefaultValue`.
 - `ddx` and `ddy` need a fragment stage, however they are reached (`RVN3014`).
 - Nesting deeper than the parser reads is `RVN1003`, and the rest of the file is skipped. Each `else if`
   nests in the one before it, so a chain of more than about 250 is `RVN1004`: write a `switch`.

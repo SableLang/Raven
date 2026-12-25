@@ -295,6 +295,10 @@ public enum ConstantEvaluator {
     // ---- Operators --------------------------------------------------------------
 
     static fn evaluateUnary(_ kind: UnaryOperatorKind, _ operand: ConstantValue) -> ConstantValue? {
+        if case .Vector(let lanes) = operand {
+            return byLane(lanes.count, { evaluateUnary(kind, lanes[$0]) })
+        }
+
         return match (kind, operand) {
             case (.Plus, .Int(_)), (.Plus, .UInt(_)), (.Plus, .Float(_)), (.Plus, .Double(_)) => operand
             case (.Minus, .Int(let i))                                                        => .Int(0 &- i)
@@ -307,7 +311,42 @@ public enum ConstantEvaluator {
         }
     }
 
+    // A vector of what each lane gives, or none where one gives nothing.
+    static fn byLane(_ count: Int, _ evaluate: (Int) -> ConstantValue?) -> ConstantValue? {
+        var lanes: ConstantValue[] = []
+        for lane in 0..<count {
+            guard let value = evaluate(lane) else {
+                return none
+            }
+
+            lanes.append(value)
+        }
+
+        return .Vector(lanes)
+    }
+
     static fn evaluateBinary(_ kind: BinaryOperatorKind, _ left: ConstantValue, _ right: ConstantValue) -> ConstantValue? {
+        let isArithmetic = match kind {
+            case .Add, .Subtract, .Multiply, .Divide, .Modulo => true
+            default                                           => false
+        }
+
+        // A lane at a time, and a scalar beside a vector for each of its
+        // lanes. A comparison of vectors is left to the shader.
+        if isArithmetic {
+            if case .Vector(let a) = left {
+                if case .Vector(let b) = right {
+                    return a.count == b.count ? byLane(a.count, { evaluateBinary(kind, a[$0], b[$0]) }) : none
+                }
+
+                return byLane(a.count, { evaluateBinary(kind, a[$0], right) })
+            }
+
+            if case .Vector(let b) = right {
+                return byLane(b.count, { evaluateBinary(kind, left, b[$0]) })
+            }
+        }
+
         return match (left, right) {
             case (.Bool(let a), .Bool(let b)) => evaluateBool(kind, a, b)
             case (.Int(let a), .Int(let b))   => evaluateInt(kind, a, b)
