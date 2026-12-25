@@ -1446,3 +1446,20 @@ fn aStaticMemberMakesItsInstantiation() async {
     expectContains("return 6;", made.glsl)
     expectContains("return 2;", made.glsl)
 }
+
+/// #251: a generic method of a plain and of a generic struct, and of a shader.
+@test
+fn aGenericMethodIsCalledOnAValue() async {
+    let types = "struct Q {\n    var v: float\n    func Scale(): float => 1f\n    func Conv<U>(u: U): float => v * Scale()\n    func Add<U>(u: U) {\n        v += 1f\n    }\n}\n\nstruct D : Q {\n    var w: float\n    override func Scale(): float => 8f\n}\n\nstruct Box<T> {\n    var item: T\n    func With<U>(u: U): U => u\n    func Item<U>(u: U): T => item\n    func Twice<U>(u: U): U => With<U>(u)\n}\n"
+    let body = "var a = Q(1f)\na.Add<int>(2)\nbf[0] = a.Conv<int>(1) + a.Conv<float>(1f)\nbf[1] = D(1f, 2f).Conv<int>(1)\nval b = Box<float2>(float2(f))\nval c = Box<int>(3)\nbf[2] = b.With<float>(1f) + b.Item<int>(1).x + c.With<float>(2f) + b.Twice<float>(3f)\nbi[0] = c.Item<int>(1)"
+    let made = await both(program(body, types: types))
+    expectContains("void Q_Add_int(inout Q self, int u)", made.glsl)
+    expectContains("float D_Conv_int(D self, int u)", made.glsl)
+    expectContains("vec2 Box_float2_Item_int(Box_float2 self, int u)", made.glsl)
+    expectContains("int Box_int_Item_int(Box_int self, int u)", made.glsl)
+
+    // And an inherited one calls the overrides of the shader it is called in.
+    let drawn = await both("package A\n\nshader Base {\n    func K(): float => 1f\n    func Of<T>(x: T): float => K()\n}\n\nshader S : Base {\n    override func K(): float => 6f\n\n    [FragmentShader]\n    func F(): float4 => float4(Of<int>(1))\n}\n")
+    expectContains("return 6.0;", drawn.glsl)
+    expectDoesNotContain("return 1.0;", drawn.glsl)
+}

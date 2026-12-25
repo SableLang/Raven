@@ -135,27 +135,33 @@ extension Lowerer {
         return member
     }
 
+    // The type or the base of it that declares a member, or none for a type
+    // that does not have the member.
+    static fn declaring(_ member: Symbol, in type: NamedTypeSymbol) -> NamedTypeSymbol? {
+        guard let wanted = definition(of: member).containingType?.originalDefinition else {
+            return none
+        }
+
+        if type.originalDefinition.equals(wanted) {
+            return type
+        }
+
+        return baseChain(type).first(where: { $0.originalDefinition.equals(wanted) })
+    }
+
     // A member as a type sees it that has it or inherits it, or none for a
     // type that does not.
     static fn member(_ member: Symbol, of type: NamedTypeSymbol) -> Symbol? {
         let wanted = definition(of: member)
-        guard let declaring = wanted.containingType?.originalDefinition else {
+        guard let candidate = declaring(wanted, in: type) else {
             return none
         }
 
-        var candidates = [type]
-        candidates.append(contentsOf: baseChain(type))
-        for candidate in candidates where candidate.originalDefinition.equals(declaring) {
-            if !candidate.isConstructed {
-                return wanted
-            }
-
-            for own in candidate.getMembers(wanted.name) where definition(of: own) === wanted {
-                return own
-            }
+        if !candidate.isConstructed {
+            return wanted
         }
 
-        return none
+        return candidate.getMembers(wanted.name).first(where: { definition(of: $0) === wanted })
     }
 
     // What a type has for a member of it or of a base: the override nearest
@@ -196,7 +202,7 @@ extension Lowerer {
     fn resolve(_ member: Symbol, _ kind: BoundBodyKind, _ receiver: BoundExpression?) -> IrFunction? {
         // An instantiation of a generic method has its own symbol.
         if let method = member as? SubstitutedMethodSymbol, !method.typeArguments.isEmpty {
-            return functions[FunctionKey(canonical(method), kind)]
+            return functions[FunctionKey(canonical(Monomorphiser.closed(method, substitution, receiverType(receiver))), kind)]
         }
 
         guard let owner = receiverType(receiver), let own = Lowerer.member(member, of: owner) else {
@@ -244,11 +250,11 @@ extension Lowerer {
     // What the type parameters stand for in the body of a member of an
     // instantiation.
     static fn map(of member: Symbol) -> TypeMap? {
-        guard let declaring = member.containingSymbol as? ConstructedNamedTypeSymbol else {
-            return none
-        }
+        return member.containingType.map({ map(of: $0) }) ?? none
+    }
 
-        return TypeMap(declaring.originalDefinition.typeParameters, declaring.typeArguments)
+    static fn map(of type: NamedTypeSymbol) -> TypeMap? {
+        return type.isConstructed ? TypeMap(type.originalDefinition.typeParameters, type.typeArguments) : none
     }
 
     // A derived shader takes its bases' interface (bindings, streams,

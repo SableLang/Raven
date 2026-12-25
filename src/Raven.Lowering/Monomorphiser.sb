@@ -98,14 +98,47 @@ public final class Monomorphiser {
     /// Walks a declaration's signatures and bodies for the instantiations
     /// they reach.
     public fn seed(_ type: NamedTypeSymbol) {
-        if let base = type.baseType {
-            reach(base, none, 0)
+        members(of: type, 0)
+    }
+
+    // Walks what a type has, its bases' too: a body is emitted for each type
+    // that has it, and a generic method is instantiated for that type.
+    fn members(of type: NamedTypeSymbol, _ depth: Int) {
+        reach(type.baseType, none, depth)
+        var types = [type]
+        types.append(contentsOf: Lowerer.baseChain(type))
+        for declaring in types {
+            let map = Lowerer.map(of: declaring)
+            for member in declaring.getMembers() {
+                signature(member, map, depth)
+                bodies(member, map, type, depth)
+            }
+        }
+    }
+
+    // A generic method's instantiation: with its arguments closed, and of the
+    // type that is called on when that has or inherits it.
+    static fn closed(_ method: SubstitutedMethodSymbol, _ through: TypeMap?, _ receiver: NamedTypeSymbol?) -> SubstitutedMethodSymbol {
+        let definition = method.originalDefinition
+        let arguments = method.typeArguments.map({ through?.substitute($0) ?? $0 })
+        guard var container = method.containingType else {
+            return SubstitutedMethodSymbol(definition, method.containingSymbol, TypeMap(definition.typeParameters, arguments), arguments)
         }
 
-        for member in type.getMembers() {
-            signature(member, none, 0)
-            bodies(member, none, 0)
+        container = (through?.substitute(container) as? NamedTypeSymbol) ?? container
+        if let owner = receiver, !method.isStatic, Lowerer.declaring(definition, in: owner) != none {
+            container = owner
         }
+
+        // The type parameters of the struct it is in are its body's too.
+        var parameters = definition.typeParameters
+        var given = arguments
+        if let declared = Lowerer.declaring(definition, in: container), declared.isConstructed {
+            parameters.append(contentsOf: declared.typeParameters)
+            given.append(contentsOf: declared.typeArguments)
+        }
+
+        return SubstitutedMethodSymbol(definition, container, TypeMap(parameters, given), arguments)
     }
 
     /// Walks every instantiation found, and theirs, to a fixed point.
@@ -120,20 +153,12 @@ public final class Monomorphiser {
             }
 
             if let constructed = work.type {
-                if let base = constructed.baseType {
-                    reach(base, none, depth + 1)
-                }
-
-                for member in constructed.getMembers() {
-                    signature(member, work.map, depth + 1)
-                    bodies(member, work.map, depth + 1)
-                }
-
+                members(of: constructed, depth + 1)
                 continue
             }
 
             signature(work.method!, work.map, depth + 1)
-            bodies(work.method!, work.map, depth + 1)
+            bodies(work.method!, work.map, work.method!.containingType, depth + 1)
         }
     }
 
@@ -152,7 +177,7 @@ public final class Monomorphiser {
 
     // A body is bound once, against the open definition; what it reaches is
     // read through the map.
-    fn bodies(_ member: Symbol, _ through: TypeMap?, _ depth: Int) {
+    fn bodies(_ member: Symbol, _ through: TypeMap?, _ owner: NamedTypeSymbol?, _ depth: Int) {
         for body in bodiesOf(Monomorphiser.definition(member)) {
             for node in body.body.descendantsAndSelf() {
                 if let expression = node as? BoundExpression {
@@ -160,7 +185,7 @@ public final class Monomorphiser {
                     if let invocation = expression as? BoundInvocationExpression, let generic = invocation.method as? SubstitutedMethodSymbol {
                         // What a static one is called on is no expression.
                         reach(generic.containingType, through, depth)
-                        reachMethod(generic, through, depth)
+                        reachMethod(generic, through, Lowerer.receiverType(invocation.receiver, through, owner), depth)
                     } else if let property = expression as? BoundPropertyExpression {
                         reach(property.property.containingType, through, depth)
                     }
@@ -200,45 +225,28 @@ public final class Monomorphiser {
         }
     }
 
-    // A generic method's instantiation: its arguments through the map, and
-    // only when they are all closed.
-    fn reachMethod(_ method: SubstitutedMethodSymbol, _ through: TypeMap?, _ depth: Int) {
+    // A generic method's instantiation, only when its arguments are all closed.
+    fn reachMethod(_ method: SubstitutedMethodSymbol, _ through: TypeMap?, _ receiver: NamedTypeSymbol?, _ depth: Int) {
         if method.typeArguments.isEmpty {
             return
         }
 
-        var arguments: TypeSymbol[] = []
-        for argument in method.typeArguments {
-            arguments.append(through?.substitute(argument) ?? argument)
-        }
-
-        if arguments.contains(where: { Monomorphiser.isOpen($0) }) {
+        let resolved = Monomorphiser.closed(method, through, receiver)
+        if resolved.typeArguments.contains(where: { Monomorphiser.isOpen($0) }) || resolved.containingType.map({ Monomorphiser.isOpen($0) }) == .Some(true) {
             return
         }
 
-        for argument in arguments {
+        for argument in resolved.typeArguments {
             reach(argument, none, depth)
         }
 
-        var same = arguments.count == method.typeArguments.count
-        if same {
-            for (i, argument) in arguments.enumerated() {
-                if !argument.equals(method.typeArguments[i]) {
-                    same = false
-                    break
-                }
-            }
-        }
-
-        let definition = method.originalDefinition
-        let resolved = same ? method : SubstitutedMethodSymbol(definition, method.containingSymbol, TypeMap(definition.typeParameters, arguments), arguments)
         let key = Monomorphiser.key(resolved)
         if methods[key] != none {
             return
         }
 
         methods[key] = resolved
-        enqueue(Instantiation(type: none, method: resolved, map: TypeMap(definition.typeParameters, arguments)), depth)
+        enqueue(Instantiation(type: none, method: resolved, map: resolved.map), depth)
     }
 
     fn add(_ constructed: ConstructedNamedTypeSymbol, _ depth: Int) {
@@ -302,6 +310,8 @@ public final class Monomorphiser {
     }
 
     static fn key(_ method: SubstitutedMethodSymbol) -> String {
-        return "\(method.originalDefinition.toDisplayString())<\(method.typeArguments.map({ $0.toDisplayString() }).joined(separator: ","))>"
+        // Of the type it is called on, which may only inherit it.
+        let container = method.containingType.map({ $0.toDisplayString() }) ?? ""
+        return "\(container)::\(method.originalDefinition.toDisplayString())<\(method.typeArguments.map({ $0.toDisplayString() }).joined(separator: ","))>"
     }
 }

@@ -498,7 +498,12 @@ public final class Lowerer {
     }
 
     fn mangledName(_ method: SubstitutedMethodSymbol) -> String {
-        return Lowerer.unique(&instantiationNamesUsed, Lowerer.mangle("\(method.name)_\(arguments(method.typeArguments))"))
+        var name = "\(method.name)_\(arguments(method.typeArguments))"
+        if let container = method.containingType, container.typeKind == .Struct && !method.isStatic {
+            name = "\((container as? ConstructedNamedTypeSymbol).map({ mangledName($0) }) ?? container.name)_\(name)"
+        }
+
+        return Lowerer.unique(&instantiationNamesUsed, Lowerer.mangle(name))
     }
 
     fn flatten(_ type: ConstructedNamedTypeSymbol) -> String {
@@ -535,8 +540,9 @@ public final class Lowerer {
             declareInheritedFunctions(constructed)
         } else {
             let method = instantiation.method!
+            currentSelfType = method.containingType
             if let body = findBody(method, .Method) {
-                declareFunction(mangledName(method), body, method, Lowerer.containerOf(method), none)
+                declareFunction(mangledName(method), body, method, Lowerer.containerOf(method), selfTypeOf(method, body))
             }
         }
 
@@ -552,13 +558,23 @@ public final class Lowerer {
             lowerInheritedFunctions(constructed, { self.irModule.add($0) })
         } else {
             let method = instantiation.method!
+            currentSelfType = method.containingType
             if let body = findBody(method, .Method) {
-                irModule.add(lowerFunction(mangledName(method), body, method, Lowerer.containerOf(method), none))
+                irModule.add(lowerFunction("", body, method, Lowerer.containerOf(method), selfTypeOf(method, body)))
             }
         }
 
         substitution = none
         currentSelfType = none
+    }
+
+    // What a generic method takes as `self`: the struct it is called on.
+    fn selfTypeOf(_ method: SubstitutedMethodSymbol, _ body: BoundBody) -> IrStructType? {
+        guard let container = method.containingType, container.typeKind == .Struct else {
+            return none
+        }
+
+        return Lowerer.selfTypeFor(body, structs[container])
     }
 
     // The one symbol that stands for a member of an instantiation, so its
