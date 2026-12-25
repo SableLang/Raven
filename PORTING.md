@@ -220,8 +220,9 @@ temporary directory, and everything else it wrote was the same as `tests/snapsho
 `tools/library-build/build-library.py <raven> <out>` compiles the whole of `Library/` with a
 `raven` executable as Vixen's build compiles shaders (`build/Build.Shaders.cs`, CheckShaders): a
 shader's import closure, followed from the `import` lines, is one compilation given with
-`--source`, and `--shader` picks what is written. Its 133 jobs: the whole library as one
-compilation (LibraryCompileWorkTests' compilation) for `spirv`, `glsl` and `essl`, with
+`--source`, and `--shader` picks what is written. Its jobs, 133 when the two were compared: the
+whole library as one compilation (LibraryCompileWorkTests' compilation) for `spirv`, `glsl` and
+`essl` (and `metal` since), with
 `--emit-effect --emit-reflection --emit-ir` (and `--emit-listing`); each of the 17 packages'
 closure as a `.rvnlib` (`--emit-library`); and each of the 113 `Library/<Package>/<F>.rvn` as
 CheckShaders compiles one (`--target spirv --shader <F> --emit-effect --emit-reflection`). Every

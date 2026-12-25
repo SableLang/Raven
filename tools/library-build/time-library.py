@@ -13,9 +13,9 @@
 # What is timed:
 #   whole-spirv, whole-glsl   one process: the whole library as one compilation, written with
 #                             its effects, reflection and IR (build-library.py's whole jobs)
-#   all                       every build-library.py job but whole-essl, one after another: 132
-#                             processes, as a build compiles the library (time summed, RSS the
-#                             largest)
+#   all                       every build-library.py job but whole-essl and whole-metal, one after
+#                             another, as a build compiles the library (time summed, RSS the
+#                             largest). A job that fails is timed too, if it fails for both
 import os
 import statistics
 import sys
@@ -29,7 +29,7 @@ build = importlib.import_module("build-library")
 
 
 def run(raven, arguments):
-    """Wall seconds and peak RSS in bytes of one run."""
+    """Wall seconds, peak RSS in bytes and exit status of one run."""
     started = time.perf_counter()
     pid = os.fork()
     if pid == 0:
@@ -43,18 +43,21 @@ def run(raven, arguments):
     _, status, usage = os.wait4(pid, 0)
     seconds = time.perf_counter() - started
     rss = usage.ru_maxrss if sys.platform == "darwin" else usage.ru_maxrss * 1024
-    return seconds, rss
+    if os.WIFSIGNALED(status) or os.WEXITSTATUS(status) == 127:
+        how = f"signal {os.WTERMSIG(status)}" if os.WIFSIGNALED(status) else "it could not start"
+        sys.exit(f"'{raven} {' '.join(arguments[:2])} …' failed: {how}")
+    return seconds, rss, os.WEXITSTATUS(status)
 
 
 def measure(raven, selection):
     with tempfile.TemporaryDirectory(prefix="raven-time-") as out:
-        total, peak = 0.0, 0
+        total, peak, statuses = 0.0, 0, {}
         for name, arguments in build.jobs(out):
             if name in selection(name):
-                seconds, rss = run(raven, arguments)
+                seconds, rss, statuses[name] = run(raven, arguments)
                 total += seconds
                 peak = max(peak, rss)
-        return total, peak
+        return total, peak, statuses
 
 
 def main():
@@ -69,13 +72,15 @@ def main():
     groups = {
         "whole-spirv": lambda name: ["whole-spirv"],
         "whole-glsl": lambda name: ["whole-glsl"],
-        "all": lambda name: [name] if name != "whole-essl" else [],
+        "all": lambda name: [name] if name not in ("whole-essl", "whole-metal") else [],
     }
     for group, selection in groups.items():
         results = {a: [], b: []}
         # One run of each first, not counted: the file cache warm for both.
-        for raven in (a, b):
-            measure(raven, selection)
+        ended = [measure(raven, selection)[2] for raven in (a, b)]
+        for name, status in ended[0].items():
+            if status != ended[1][name]:
+                sys.exit(f"job {name} ends with {status} from {a} and with {ended[1][name]} from {b}: nothing to compare")
         for _ in range(runs):
             for raven in (a, b):
                 results[raven].append(measure(raven, selection))

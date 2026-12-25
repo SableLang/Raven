@@ -7,9 +7,9 @@
 # compilation, given with `--source`, and `--shader` picks what is written. Three kinds of job:
 #
 #   whole/<target>     every Library/**/*.rvn as one compilation (LibraryCompileWorkTests'
-#                      compilation, with LibraryTreeTests' compose bindings), for spirv, glsl and
-#                      essl (which needs SPIRV-Cross's C library: the Sable raven finds it by
-#                      RAVEN_SPIRV_CROSS or the system loader, the C# one beside itself),
+#                      compilation, with LibraryTreeTests' compose bindings), for spirv, glsl,
+#                      essl and metal (which need SPIRV-Cross's C library: the Sable raven finds
+#                      it by RAVEN_SPIRV_CROSS or the system loader, the C# one beside itself),
 #                      with --emit-effect --emit-reflection --emit-ir (and --emit-listing for spirv)
 #   lib/<Package>      each package's closure as a .rvnlib (--emit-library)
 #   fx/<Package>/<F>   each Library/<Package>/<F>.rvn, as CheckShaders compiles one: its package's
@@ -83,7 +83,7 @@ def jobs(out):
     every = sorted(os.path.join(root, f) for root, _, names in os.walk(LIBRARY) for f in names if f.endswith(".rvn"))
     compose = [a for c in COMPOSE for a in ("--compose", c)]
     result = []
-    for target in ["spirv", "glsl", "essl"]:
+    for target in ["spirv", "glsl", "essl", "metal"]:
         sources = [a for f in every[1:] for a in ("--source", f)]
         extra = ["--emit-listing"] if target == "spirv" else []
         result.append((f"whole-{target}", ["compile", every[0], os.path.join(out, "whole", target), "--target", target,
@@ -108,9 +108,16 @@ def jobs(out):
 def build(raven, out):
     log = os.path.join(out, "log")
     os.makedirs(log, exist_ok=True)
-    failed = 0
-    for name, arguments in jobs(out):
-        run = subprocess.run([raven, *arguments], capture_output=True)
+    failed, broken = 0, []
+    every = jobs(out)
+    for name, arguments in every:
+        try:
+            run = subprocess.run([raven, *arguments], capture_output=True)
+        except OSError as error:
+            sys.exit(f"'{raven}' could not start: {error}")
+        # Below 0 is a signal. Some jobs are refused, which is their result.
+        if run.returncode < 0 or run.returncode in (126, 127):
+            broken.append(name)
         with open(os.path.join(log, name + ".status"), "w") as status:
             status.write(f"{run.returncode}\n")
         with open(os.path.join(log, name + ".stdout"), "wb") as stdout:
@@ -119,7 +126,12 @@ def build(raven, out):
         with open(os.path.join(log, name + ".stderr"), "wb") as stderr:
             stderr.write(run.stderr.replace(out.encode(), b"<out>"))
         failed += run.returncode != 0
-    print(f"{len(jobs(out))} jobs, {failed} exited non-zero; statuses and streams in {log}")
+    print(f"{len(every)} jobs, {failed} exited non-zero; statuses and streams in {log}")
+    if broken:
+        print("ended by a signal, or did not start: " + ", ".join(broken))
+    if failed == len(every):
+        print("no job succeeded")
+    return 1 if broken or failed == len(every) else 0
 
 
 def tree(root):
@@ -158,4 +170,4 @@ if __name__ == "__main__":
         sys.exit(0)
     if len(sys.argv) != 3:
         sys.exit(__doc__ or "usage: build-library.py <raven> <out> | --compare <a> <b> | --jobs <raven> <out>")
-    build(sys.argv[1], sys.argv[2])
+    sys.exit(build(sys.argv[1], sys.argv[2]))
