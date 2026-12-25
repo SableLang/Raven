@@ -10,6 +10,7 @@ module Raven.Lowering
 import Raven.Binding
 import Raven.Diagnostics
 import Raven.IR
+import Sable.Collections
 
 // The receiver of a call: where it is, or for what has no storage its value.
 final class CallReceiver {
@@ -148,20 +149,33 @@ extension Lowerer {
 
         var arguments: IrArgument[] = []
         var copyOut: CopyOut[] = []
+        // A library's method takes the type it is declared in, which is the
+        // first fields of one derived from it.
+        var base: IrStructType? = none
+        if let first = target.parameters.first, case .Struct(let wanted) = first.type, first.type != (receiver.value?.type ?? receiver.place!.type) {
+            base = wanted
+        }
+
         if target.parameters.isEmpty || !target.parameters[0].isByReference {
-            arguments.append(.of(receiver.value ?? load(receiver.place!)))
+            arguments.append(.of(receiving(receiver, base)))
         } else {
             if let written = receiver.unchecked, let name = Lowerer.readOnlyRoot(written) {
                 diagnostics.add(LoweringDiagnostics.receiverNotWritable, compilation.location(of: written.syntax), [name])
                 receiver.unchecked = none
             }
 
-            let value = receiver.value ?? load(receiver.place!)
+            let value = receiving(receiver, base)
             let temp = function.addLocal("self#inout", value.type)
             emit(.Store(IrStoreInstruction(IrPlace(temp), value)))
             arguments.append(.byReference(temp))
             if let place = receiver.place {
-                copyOut.append(CopyOut(place: place, temp: temp))
+                if let part = base {
+                    for i in 0..<part.fields.count {
+                        copyOut.append(CopyOut(place: place.with(.Field(i)), temp: temp, field: i))
+                    }
+                } else {
+                    copyOut.append(CopyOut(place: place, temp: temp))
+                }
             }
         }
 
@@ -171,4 +185,65 @@ extension Lowerer {
         arguments.append(contentsOf: given.arguments)
         return LoweredArguments(arguments: arguments, copyOut: copyOut)
     }
+
+    // The receiver's value, or the base of it that a library's method takes.
+    fn receiving(_ receiver: CallReceiver, _ base: IrStructType?) -> IrValue {
+        let whole = receiver.value ?? load(receiver.place!)
+        guard let part = base else {
+            return whole
+        }
+
+        var fields: IrValue[] = []
+        for (i, field) in part.fields.enumerated() {
+            fields.append(emit(field.type, { .Extract(IrExtractInstruction($0, whole, [IrAccess.Field(i)])) }))
+        }
+
+        return emit(.Struct(part), { .Construct(IrConstructInstruction($0, fields)) })
+    }
+
+    // Reports each method that overrides a library's, when a call on its type
+    // reaches library code that calls the one it overrides.
+    fn reportOverridesNotCalled() {
+        if inheritedCalls.isEmpty {
+            return
+        }
+
+        var methods: [IrFunction: MetadataMethodSymbol] = [:]
+        for (entry, function) in functions {
+            if let method = entry.member as? MetadataMethodSymbol {
+                methods[function] = method
+            }
+        }
+
+        var walked = Set<InheritedCall>()
+        var said = Set<Symbol>()
+        for call in inheritedCalls {
+            if !walked.insert(call) {
+                continue
+            }
+
+            var reached = Set<IrFunction>()
+            reached.insert(call.target)
+            var pending = [call.target]
+            while let function = pending.popLast() {
+                for called in CallGraph.calls(function.body) {
+                    if let declared = methods[called], Lowerer.isSelfOrBase(declared.containingType, call.type), let own = Lowerer.findImplementation(call.type, declared), own !== declared, said.insert(own) {
+                        let library = (declared.containingType as? MetadataNamedTypeSymbol)?.libraryName ?? ""
+                        diagnostics.add(LibraryDiagnostics.overrideNotCalled, locationOf(own.declaringSyntax), [own.toDisplayString(), declared.toDisplayString(), importedFunctionNames[function] ?? function.name, library])
+                    }
+
+                    if reached.insert(called) {
+                        pending.append(called)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// A call of a library's function on a type that derives from its own.
+@derive(Equatable, Hashable)
+struct InheritedCall {
+    let type: NamedTypeSymbol
+    let target: IrFunction
 }

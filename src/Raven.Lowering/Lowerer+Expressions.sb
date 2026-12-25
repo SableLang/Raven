@@ -21,6 +21,9 @@ struct LoweredArguments {
 struct CopyOut {
     let place: IrPlace
     let temp: IrVariable
+
+    // The part of the temporary, when only that goes back.
+    var field: Int? = none
 }
 
 extension Lowerer {
@@ -586,7 +589,12 @@ extension Lowerer {
             }
         }
 
-        return functions[FunctionKey(definition, .Method)]
+        let target = functions[FunctionKey(definition, .Method)]
+        if let called = target, let type = owner, definition is MetadataMethodSymbol, type.originalDefinition is SourceNamedTypeSymbol {
+            inheritedCalls.append(InheritedCall(type: type, target: called))
+        }
+
+        return target
     }
 
     // ---- Short circuits -----------------------------------------------------
@@ -1046,7 +1054,8 @@ extension Lowerer {
 
     fn emitCopyOut(_ arguments: LoweredArguments) {
         for copy in arguments.copyOut {
-            emit(.Store(IrStoreInstruction(copy.place, load(IrPlace(copy.temp)))))
+            let source = IrPlace(copy.temp, copy.field.map({ [IrAccess.Field($0)] }) ?? [])
+            emit(.Store(IrStoreInstruction(copy.place, load(source))))
         }
     }
 

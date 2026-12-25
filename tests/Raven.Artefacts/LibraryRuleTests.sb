@@ -659,3 +659,30 @@ fn aTextureOfIntegersAndAnImageKeepTheirTypes() {
     let reported = Compilation.create("Consumer", references: [throughTheContainer(buildLibrary("Lib", library))], [RavenSyntaxTree.parse(wrong, path: "Consumer.rvn")]).getDiagnostics()
     assertEqual(ids(reported), ["RVN2031"])
 }
+
+/// #144: a struct calls what it inherits from a library, one and two levels
+/// up, and what the call changes is changed.
+@test
+fn aStructCallsWhatItInheritsFromALibrary() async {
+    let library = "package Lib\n\nstruct B {\n    var v: float\n\n    var twice: float {\n        get => v * 2f\n    }\n\n    func G(): float => v\n\n    func Bump(x: float) {\n        v += x\n    }\n}\n"
+    let source = consumer("var d = D(1f, 2f)\nd.Bump(3f)\nvar e = E(4f, 5f, 6f)\ne.Bump(7f)\nbf[0] = d.G() + d.w + e.G() + e.Own() + D(8f, 9f).G() + d.twice").replacing("shader S", with: "struct D : B {\n    var w: float\n}\n\nstruct E : D {\n    var u: float\n\n    func Own(): float {\n        Bump(1f)\n        return G() + u\n    }\n}\n\nshader S")
+    let linked = consume(source, [buildLibrary("Lib", library)])
+    let main = printFunction(linked.irModule, "Main")
+    expectContains("call Bump", main)
+    for own in ["E_Own"] {
+        expectContains("call G", printFunction(linked.irModule, own))
+    }
+}
+
+/// #144: an override that the library's code does not call is an error, and
+/// one that only the shader calls is not.
+@test
+fn anOverrideOfALibrarysMethodIsNotIgnored() {
+    let library = buildLibrary("Lib", "package Lib\n\nshader BaseModel {\n    func Scale(): float => 0.25f\n\n    func Diffuse(albedo: float): float => albedo * Scale()\n\n    func Flat(albedo: float): float => albedo\n}\n")
+    let members = "\n    override func Scale(): float => 0.75f\n"
+    let said = consumeWithoutChecking(consumer("bf[0] = Diffuse(1f) + Diffuse(2f)", members: members, base: " : BaseModel"), [library]).diagnostics
+    assertEqual(ids(said), ["RVN5020"])
+    expect(!said[0].location.path.isEmpty)
+    let used = consume(consumer("bf[0] = Flat(1f) * Scale()", members: members, base: " : BaseModel"), [library])
+    expectContains("0.75", printFunction(used.irModule, "S_Scale"))
+}
