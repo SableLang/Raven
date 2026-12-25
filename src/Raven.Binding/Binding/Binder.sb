@@ -3,6 +3,7 @@
 
 module Raven.Binding
 
+import Raven.Diagnostics
 import Raven.Syntax
 import Sable.Syntax
 
@@ -363,8 +364,8 @@ public final class ContextBinder: Binder {
 
 /// A file's scope: its package's namespaces (`package A.B` puts both `A.B`
 /// and `A` in scope, innermost first), then its imports, then its static
-/// imports' static members. An import that names nothing is not reported;
-/// the missing name is, where it is used.
+/// imports' static members. An import that names nothing is a warning
+/// (RVN2175).
 public final class ImportBinder: Binder {
     var importedNamespaces: NamespaceSymbol[]? = none
     var packageChain: NamespaceSymbol[]? = none
@@ -378,6 +379,25 @@ public final class ImportBinder: Binder {
         self.packageNamespace = packageNamespace
         self.unit = unit
         super.init(next)
+    }
+
+    /// Warns about each import that names nothing.
+    fn reportMissing(_ diagnostics: DiagnosticBag) {
+        for directive in unit.imports {
+            let path = ImportBinder.flattenName(directive.name)
+            if path.isEmpty {
+                continue
+            }
+
+            var isThere = resolveNamespace(path) != none
+            if directive.staticKeyword != none {
+                isThere = resolveNamespace(path.dropLast(1))?.getTypeMember(path[path.count - 1]) != none
+            }
+
+            if !isThere {
+                diagnostics.add(SemanticDiagnostics.importNamesNothing, location(directive.name.node), [directive.staticKeyword == none ? "package" : "type", path.joined(separator: ".")])
+            }
+        }
     }
 
     fn ensureResolved() {

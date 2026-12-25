@@ -656,6 +656,8 @@ An attribute of another name is ignored, with the warning `RVN2138`.
 - `ddx` and `ddy` need a fragment stage, however they are reached (`RVN3014`).
 - Nesting deeper than the parser reads is `RVN1003`, and the rest of the file is skipped. Each `else if`
   nests in the one before it, so a chain of more than about 250 is `RVN1004`: write a `switch`.
+- An `import` that names no package of the sources and libraries given is a warning, `RVN2175`. A type name that two
+  imported packages have is `RVN2174` where it is used: write it with its package.
 - The label of a `case` need not be a constant: the labels are compared in order. Two that are the same constant are
   `RVN2164`.
 - No name is taken by a target, with one exception: for `essl`, a texture, a storage image or a storage
