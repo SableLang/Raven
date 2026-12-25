@@ -61,6 +61,7 @@ final class FlowState {
     let diagnostics: DiagnosticBag
     let compilation: Compilation
     var assigned: Set<Symbol> = Set()
+    var reported: Set<Symbol> = Set()
 
     // Where a `break` goes (the loops and switches around the statement) and
     // where a `continue` does (the loops), the innermost last.
@@ -321,6 +322,26 @@ final class FlowState {
             return
         }
 
+        if let conditional = expression as? BoundConditionalExpression {
+            read(conditional.condition)
+            let entry = assigned
+            read(conditional.whenTrue)
+            let whenTrue = assigned
+            assigned = entry
+            read(conditional.whenFalse)
+            assigned = whenTrue.intersection(assigned)
+            return
+        }
+
+        // The right side runs only when the left does not decide.
+        if let binary = expression as? BoundBinaryExpression, binary.operatorKind == .LogicalAnd || binary.operatorKind == .LogicalOr {
+            read(binary.left)
+            let entry = assigned
+            read(binary.right)
+            assigned = entry
+            return
+        }
+
         for child in expression.children {
             if let value = child as? BoundExpression {
                 read(value)
@@ -368,10 +389,9 @@ final class FlowState {
         }
     }
 
-    // Added rather than tested, so one unassigned local is one diagnostic
-    // however often it is read.
+    // One unassigned local is one diagnostic however often it is read.
     fn require(_ symbol: Symbol, _ at: BoundExpression) {
-        if assigned.insert(symbol) {
+        if !assigned.contains(symbol) && reported.insert(symbol) {
             diagnostics.add(SemanticDiagnostics.useOfUnassignedLocal, compilation.location(of: at.syntax), [symbol.name])
         }
     }
