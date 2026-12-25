@@ -773,7 +773,8 @@ An attribute of another name is ignored, with the warning `RVN2138`.
   later one stays.
 - An assignment to a property runs its `willSet`, `set` and `didSet`, in that order. A `return` that
   would skip one of them is `RVN2153`.
-- A struct field has no initializer (`RVN2150`): `P()` is zeroed, or as its `init` makes it. A struct
+- A struct field has no initializer (`RVN2150`): `P()` is zeroed, or as its `init` makes it, which
+  starts with every field 0. A struct
   is built from its base's fields and then its own.
 - Structs are compared by an `==` or `!=` they declare; there is none by default.
 - A constant beside an operand that is none takes that one's type where it fits: `u + 1` is a `uint`, `f * 0.5` a
