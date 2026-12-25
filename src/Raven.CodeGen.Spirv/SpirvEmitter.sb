@@ -125,7 +125,7 @@ final class SpirvEmitter {
         self.entryPoint = entryPoint
         self.diagnostics = diagnostics
         self.spirvModule = SpirvModule(options.version)
-        self.types = SpirvTypes(self.spirvModule, diagnostics)
+        self.types = SpirvTypes(self.spirvModule, diagnostics, shader.location)
         self.imageAccess = ImageAccess.of(entryPoint)
         self.used = BindingPlan.used(shader, by: entryPoint)
         self.expandsBitIntrinsics = options.expandsBitIntrinsics
@@ -177,6 +177,7 @@ final class SpirvEmitter {
     /// wrapping struct is needed (SPIR-V has no bare runtime array
     /// variable), which is why a chain into a buffer starts with a 0.
     fn emitStorageBuffer(_ buffer: IrBinding, _ planned: PlannedBinding) {
+        at(buffer.variable.location)
         guard case .Array(let element, _) = buffer.type else {
             report(BackendDiagnostics.notExpressible, SpirvTypes.describe(buffer.type, buffer.name))
             return
@@ -209,6 +210,7 @@ final class SpirvEmitter {
     fn emitUniformBlock(_ planned: PlannedBinding) {
         let uniforms = planned.members
         for uniform in uniforms {
+            at(uniform.variable.location)
             if SpirvEmitter.containsBool(uniform.type) {
                 // A SPIR-V bool has no size and no layout, so it cannot live
                 // where the host sees it; GLSL hides this with four bytes.
@@ -221,7 +223,8 @@ final class SpirvEmitter {
         let layout = planned.isRecord ? .Std430 : LayoutRule.Std140
         let members = uniforms.map({ $0.type })
         var operands: SpirvOperand[] = []
-        for member in members {
+        for (i, member) in members.enumerated() {
+            at(uniforms[i].variable.location)
             operands.append(.id(types.of(member, layout)))
         }
 
@@ -275,6 +278,7 @@ final class SpirvEmitter {
         }
 
         for constant in constants {
+            at(constant.variable.location)
             if SpirvEmitter.containsBool(constant.type) {
                 report(BackendDiagnostics.notExpressible, "The boolean in push constant '\(constant.name)'")
             }
@@ -282,7 +286,8 @@ final class SpirvEmitter {
 
         let members = constants.map({ $0.type })
         var operands: SpirvOperand[] = []
-        for member in members {
+        for (i, member) in members.enumerated() {
+            at(constants[i].variable.location)
             operands.append(.id(types.of(member, .Std430)))
         }
 
@@ -303,6 +308,7 @@ final class SpirvEmitter {
     }
 
     fn declareOpaque(_ resource: IrBinding, _ planned: PlannedBinding) -> U32 {
+        at(resource.variable.location)
         let variable = spirvModule.addDeclaration(.Variable, types.pointer(.UniformConstant, types.of(resource.type)), [SpirvStorageClass.UniformConstant.operand])
         spirvModule.addName(variable, resource.name)
         decorateBinding(variable, planned)
@@ -340,6 +346,7 @@ final class SpirvEmitter {
         emitStreamInterface()
         let locations = StreamPlan.inputLocations(shader, entryPoint)
         for (i, input) in entryPoint.inputs.enumerated() {
+            at(input.location)
             let builtIn = StageBuiltIns.of(input.semantic, entryPoint.stage)
             // Declared but never read: no variable, so no location and no
             // interface entry; `main` passes a null constant. Still refused
@@ -398,6 +405,7 @@ final class SpirvEmitter {
     /// lists `Input` and `Output` only.
     fn emitSharedVariables() {
         for shared in entryPoint.sharedVariables {
+            at(shared.variable.location)
             let variable = spirvModule.addDeclaration(.Variable, types.pointer(.Workgroup, types.of(shared.type)), [SpirvStorageClass.Workgroup.operand])
             spirvModule.addName(variable, SpirvNames.global(shared.name))
             globals[shared.variable] = SpirvGlobal(variable, .Workgroup)
@@ -424,7 +432,7 @@ final class SpirvEmitter {
     }
 
     fn declareStream(_ stream: IrStream, _ storage: SpirvStorageClass, _ namePrefix: String) -> U32 {
-        let variable = declareStageVariable(IrStageIo(stream.name, stream.type, none, interpolation: stream.interpolation), storage, namePrefix + stream.name, true)
+        let variable = declareStageVariable(IrStageIo(stream.name, stream.type, none, interpolation: stream.interpolation, at: stream.variable.location), storage, namePrefix + stream.name, true)
         spirvModule.decorate(variable, .Location, [SpirvOperand.literal(StreamPlan.locationOf(shader, stream))])
         return variable
     }
@@ -438,6 +446,7 @@ final class SpirvEmitter {
     /// 04744), and when only `declareStream` applied it, `func PSMain(uv:
     /// int)` emitted an undecorated `Input %int`.
     fn declareStageVariable(_ io: IrStageIo, _ storage: SpirvStorageClass, _ name: String, _ located: Bool) -> U32 {
+        at(io.location)
         // No boolean interface type, and an aggregate needs a location per
         // leaf: both refused, by the predicate GLSL shares.
         if located && !StageInterface.canCarry(io.type) {
@@ -488,6 +497,7 @@ final class SpirvEmitter {
         loops = []
         // Assigned, not or-ed: only this body's declaration is in scope.
         noContraction = function.noContraction
+        at(function.location)
         let returnType = types.of(function.returnType)
         // A by-reference parameter takes a pointer into function storage:
         // the caller always passes a function-scoped temporary, as SPIR-V
@@ -662,7 +672,12 @@ final class SpirvEmitter {
     }
 
     fn report(_ descriptor: DiagnosticDescriptor, _ subject: String) {
-        diagnostics.add(descriptor, .nowhere, [subject, "SPIR-V"])
+        diagnostics.add(descriptor, types.place, [subject, "SPIR-V"])
+    }
+
+    // Moves to a declaration; one that is nowhere leaves the shader.
+    fn at(_ location: SourceLocation) {
+        types.place = location.isNone ? shader.location : location
     }
 
     /// Whether a body runs a ray query anywhere, however deep. The GLSL

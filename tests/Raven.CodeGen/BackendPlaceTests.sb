@@ -1,0 +1,68 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module BackendPlaceTests
+
+import CodeGenTestSupport
+import LoweringTestSupport
+import Raven.Binding
+import Raven.CodeGen
+import Raven.CodeGen.Targets
+import Raven.IR
+import Sable.Syntax
+import Sable.Testing
+
+let source = SourceText("one\ntwo\nthree\nfour\n")
+
+fn line(_ number: Int) -> SourceLocation {
+    var start = 0
+    for i in 0..<number {
+        start += [4, 4, 6, 5][i]
+    }
+
+    return SourceLocation("Test.rvn", TextSpan(start: start, length: 3), source)
+}
+
+/// #179: what a backend cannot express is reported at the declaration it is
+/// about, and at the shader when that has no place.
+@test(arguments: ["glsl", "spirv"])
+fn aBackendsErrorIsAtTheDeclaration(_ target: String) {
+    fn places(_ matrix: SourceLocation, _ table: SourceLocation) -> String[] {
+        let shader = IrShader("S", at: line(0))
+        let lookup = IrVariable("lookup", IrType.Array(IrType.int, none), .Global, at: table)
+        shader.add(IrBinding(lookup, .Uniform, 0, none))
+        let function = IrFunction("Fragment", IrType.Vector(.Float, 4), at: line(3))
+        let input = function.addParameter("m", IrType.Matrix(.Float, 4, 4), at: matrix)
+        let first = function.newValue(IrType.int)
+        function.body.add(IrInstruction.Constant(IrConstantInstruction(first, .Int(0))))
+        function.body.add(IrInstruction.Load(IrLoadInstruction(function.newValue(IrType.int), IrPlace(lookup, [.Index(first)]))))
+        shader.add(function)
+        shader.add(IrEntryPoint(.Fragment, function, [IrStageIo("m", input.type, none, at: matrix)], [IrStageIo("result", function.returnType, none, at: function.location)]))
+        let irModule = IrModule("Test")
+        irModule.add(shader)
+        let bag = DiagnosticBag()
+        _ = TargetBackends.create(target)!.generate(irModule, bag)
+        for diagnostic in bag.toArray() {
+            assertEqual(diagnostic.code, "RVN4001")
+        }
+
+        return bag.toArray().map({ "\($0.location) \($0.message.contains("'mat4' of stage input 'm'") ? "m" : "lookup")" })
+    }
+
+    let placed = places(line(1), line(2))
+    expect(placed.contains("Test.rvn(2,1) m") && placed.contains("Test.rvn(3,1) lookup"), "\(placed)")
+    let unplaced = places(.nowhere, .nowhere)
+    expect(unplaced.contains("Test.rvn(1,1) m") && unplaced.contains("Test.rvn(1,1) lookup"), "\(unplaced)")
+}
+
+/// #179: lowering says where each is.
+@test
+fn theLowererKeepsThePlaces() {
+    let shader = findShader(lower("package A\n\nshader S {\n    var tint: float4 = float4(1f)\n    stream var uv: float2\n\n    [FragmentShader]\n    func F(at: float2): float4 => tint * at.x\n}\n"), "S")
+    expect("\(shader.location)".contains("(3,"), "\(shader.location)")
+    expect("\(shader.bindings[0].variable.location)".contains("(4,"), "\(shader.bindings[0].variable.location)")
+    expect("\(shader.streams[0].variable.location)".contains("(5,"), "\(shader.streams[0].variable.location)")
+    let entry = shader.entryPoints[0]
+    expect("\(entry.inputs[0].location)".contains("(8,12)"), "\(entry.inputs[0].location)")
+    expect(!entry.function.location.isNone && !entry.outputs[0].location.isNone)
+}

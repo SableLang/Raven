@@ -133,6 +133,10 @@ public final class GlslEmitter {
     // variable: a name is unique only within one function.
     var currentFunction: IrFunction? = none
 
+    // Where what is being declared or emitted is in the source: a report is
+    // there.
+    var place: SourceLocation
+
     var loopCounter: Int = 0
     var discardCounter: Int = 0
     var samplerlessFetch: Bool = false
@@ -156,6 +160,7 @@ public final class GlslEmitter {
         self.entryPoint = entryPoint
         self.options = options
         self.diagnostics = diagnostics
+        self.place = shader.location
         self.imageAccess = ImageAccess.of(entryPoint)
         self.used = BindingPlan.used(shader, by: entryPoint)
         self.functions = GlslEmitter.reachable(irModule, entryPoint)
@@ -290,6 +295,7 @@ public final class GlslEmitter {
     // unsized array is legal exactly here, as a storage block's last member.
     fn emitStorageBuffer(_ buffer: IrBinding, _ layout: String) {
         let name = reserveVariable(buffer.variable)
+        at(buffer.variable.location)
         let access = buffer.isWritable ? "" : "readonly "
         // The block needs a name of its own: two unnamed blocks would collide.
         writer.line("layout(std430, \(layout)) \(access)buffer \(reserve(buffer.name + "Block")) {")
@@ -311,6 +317,7 @@ public final class GlslEmitter {
         writer.indent()
         let fields = GlslTypes.members(planned.members.map({ $0.name }))
         for (i, uniform) in planned.members.enumerated() {
+            at(uniform.variable.location)
             writer.line(declare(uniform.type, fields[i], uniform.name) + ";" + GlslEmitter.comment(uniform.semantic))
         }
 
@@ -342,6 +349,7 @@ public final class GlslEmitter {
         writer.indent()
         for constant in constants {
             let name = reserveVariable(constant.variable)
+            at(constant.variable.location)
             writer.line(declare(constant.type, name, constant.name) + ";" + GlslEmitter.comment(constant.semantic))
         }
 
@@ -381,6 +389,7 @@ public final class GlslEmitter {
 
             if let resource = planned.resource {
                 let name = reserveVariable(resource.variable)
+                at(resource.variable.location)
                 // A shared binding is one declaration, and each feature that
                 // named it refers to its own variable: every one spells the
                 // same identifier.
@@ -434,6 +443,7 @@ public final class GlslEmitter {
             writer.indent()
             for uniform in planned.members {
                 let name = reserveVariable(uniform.variable)
+                at(uniform.variable.location)
                 writer.line(declare(uniform.type, name, uniform.name) + ";" + GlslEmitter.comment(uniform.semantic))
             }
 
@@ -538,8 +548,9 @@ public final class GlslEmitter {
     // predicate the SPIR-V backend reads too: this check was once missing
     // here, and `out SomeStruct` reached glslc while SPIR-V reported RVN4001.
     fn requireCarryable(_ io: IrStageIo, _ isInput: Bool) {
+        at(io.location)
         if !StageInterface.canCarry(io.type) {
-            diagnostics.add(BackendDiagnostics.notExpressible, .nowhere, [StageInterface.describe(io.type, io.name, isInput), "GLSL"])
+            report(BackendDiagnostics.notExpressible, StageInterface.describe(io.type, io.name, isInput))
         }
     }
 
@@ -565,6 +576,7 @@ public final class GlslEmitter {
 
         for shared in entryPoint.sharedVariables {
             let name = reserveVariable(shared.variable)
+            at(shared.variable.location)
             writer.line("shared \(declare(shared.type, name, shared.name));" + GlslEmitter.comment("groupshared"))
         }
 
@@ -729,6 +741,7 @@ public final class GlslEmitter {
     fn emitFunction(_ function: IrFunction) {
         values.removeAll()
         currentFunction = function
+        at(function.location)
         // Said out loud rather than dropped in silence (RVN4003). GLSL's
         // `precise` propagates backwards from a marked output through all
         // that fed it, where `[NoContraction]` is one body's arithmetic: a
@@ -1353,12 +1366,17 @@ public final class GlslEmitter {
             unsized = length == none
         }
 
-        report(BackendDiagnostics.notExpressible, unsized ? "The unsized array type of '\(what)'" : "The type '\(type.name)' of '\(what)'")
+        report(BackendDiagnostics.notExpressible, unsized ? "The unsized array type of '\(what)'" : "The type '\(type.sourceName)' of '\(what)'")
         return "float"
     }
 
     fn report(_ descriptor: DiagnosticDescriptor, _ subject: String) {
-        diagnostics.add(descriptor, .nowhere, [subject, "GLSL"])
+        diagnostics.add(descriptor, place, [subject, "GLSL"])
+    }
+
+    // Moves to a declaration; one that is nowhere leaves the shader.
+    fn at(_ location: SourceLocation) {
+        place = location.isNone ? shader.location : location
     }
 
     static fn comment(_ semantic: String?) -> String {

@@ -577,7 +577,7 @@ public final class Lowerer {
     // variables and bindings. Apart from its bodies, so every shader's
     // globals exist before any body names them.
     fn declareShader(_ type: NamedTypeSymbol) {
-        let shader = IrShader(type.name, package: (type.containingSymbol as? NamespaceSymbol)?.qualifiedName ?? "")
+        let shader = IrShader(type.name, package: (type.containingSymbol as? NamespaceSymbol)?.qualifiedName ?? "", at: locationOf(type.declaringSyntax))
         irModule.add(shader)
         shaders[type] = shader
         var slots: [IrBindingKind: Int] = [:]
@@ -605,7 +605,7 @@ public final class Lowerer {
             let kind = Lowerer.bindingKind(field)
             let slot = slots[kind] ?? 0
             slots[kind] = slot + 1
-            let variable = IrVariable(field.name, irType, .Global)
+            let variable = IrVariable(field.name, irType, .Global, at: locationOf(field.declaringSyntax))
             addGlobal(field, variable)
             if let condition = field.materialIndexDefine {
                 shader.add(condition: condition)
@@ -711,7 +711,7 @@ public final class Lowerer {
                 continue
             }
 
-            let variable = IrVariable(field.name, irType, .Global)
+            let variable = IrVariable(field.name, irType, .Global, at: locationOf(field.declaringSyntax))
             addGlobal(field, variable)
             shader.add(IrStream(variable, field.interpolation))
         }
@@ -729,7 +729,7 @@ public final class Lowerer {
                 continue
             }
 
-            let variable = IrVariable(field.name, irType, .Global)
+            let variable = IrVariable(field.name, irType, .Global, at: locationOf(field.declaringSyntax))
             addGlobal(field, variable)
             shader.add(IrSharedVariable(variable))
         }
@@ -738,7 +738,7 @@ public final class Lowerer {
     static fn buildEntryPoint(_ method: MethodSymbol, _ entry: IrFunction) -> IrEntryPoint {
         var inputs: IrStageIo[] = []
         for (i, parameter) in method.parameters.enumerated() {
-            inputs.append(IrStageIo(parameter.name, entry.parameters[i].type, parameter.semanticName, interpolation: parameter.interpolation))
+            inputs.append(IrStageIo(parameter.name, entry.parameters[i].type, parameter.semanticName, interpolation: parameter.interpolation, at: entry.parameters[i].location))
         }
 
         // Only on the stage that has workgroups: a size the binder warned
@@ -755,12 +755,12 @@ public final class Lowerer {
         }
 
         guard method.stage == .Fragment, let targets = entry.returnType.structType else {
-            return [IrStageIo("result", entry.returnType, method.semanticName)]
+            return [IrStageIo("result", entry.returnType, method.semanticName, at: entry.location)]
         }
 
         var outputs: IrStageIo[] = []
         for (index, field) in targets.fields.enumerated() {
-            outputs.append(IrStageIo(field.name, field.type, "SV_Target\(index)", member: index))
+            outputs.append(IrStageIo(field.name, field.type, "SV_Target\(index)", member: index, at: entry.location))
         }
 
         return outputs
@@ -936,7 +936,7 @@ public final class Lowerer {
             declaration = body.member as? MethodSymbol
         }
 
-        let made = IrFunction(name, returnType)
+        let made = IrFunction(name, returnType, at: locationOf(body.member.declaringSyntax))
         made.noContraction = declaration?.noContraction ?? false
         var shellSelfParameter: IrVariable? = none
         var shellSelfLocal: IrVariable? = none
@@ -952,7 +952,7 @@ public final class Lowerer {
         var parameters: ShellParameter[] = []
         for parameter in body.parameters {
             let parameterType = lowerType(parameter.type, parameter.declaringSyntax)
-            parameters.append(ShellParameter(symbol: parameter, variable: made.addParameter(parameter.name, parameterType, byReference: parameter.refKind == .InOut)))
+            parameters.append(ShellParameter(symbol: parameter, variable: made.addParameter(parameter.name, parameterType, byReference: parameter.refKind == .InOut, at: locationOf(parameter.declaringSyntax))))
         }
 
         let shell = FunctionShell(function: made, selfParameter: shellSelfParameter, selfLocal: shellSelfLocal, parameters: parameters)
