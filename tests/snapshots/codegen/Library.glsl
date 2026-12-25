@@ -39888,6 +39888,8 @@ vec3 Terrain_Albedo(TerrainFootprint footprint) {
     int layer_1_limit;
     float weight_1;
     float contribution;
+    int layer_2;
+    int layer_2_limit;
 
     peak = 0.0;
     most = 0;
@@ -39987,11 +39989,37 @@ vec3 Terrain_Albedo(TerrainFootprint footprint) {
         vec3 _68 = (_65 / _67);
         return _68;
     }
-    int _70 = most;
-    TerrainFootprint _71 = footprint;
-    vec4 _72 = Terrain_LayerAlbedo(_70, _71);
-    vec3 _69 = _72.xyz;
-    return _69;
+    layer_2 = 0;
+    int _72 = (4 - 1);
+    layer_2_limit = _72;
+    bool _loop3_first = true;
+    while (true) {
+        if (_loop3_first) {
+            _loop3_first = false;
+        } else {
+            int _83 = layer_2;
+            int _85 = (_83 + 1);
+            layer_2 = _85;
+        }
+        int _73 = layer_2;
+        int _74 = layer_2_limit;
+        bool _75 = (_73 <= _74);
+        if (!(_75)) {
+            break;
+        }
+        int _76 = layer_2;
+        int _77 = most;
+        bool _78 = (_76 == _77);
+        if (_78) {
+            int _80 = layer_2;
+            TerrainFootprint _81 = footprint;
+            vec4 _82 = Terrain_LayerAlbedo(_80, _81);
+            vec3 _79 = _82.xyz;
+            colour = _79;
+        }
+    }
+    vec3 _86 = colour;
+    return _86;
 }
 
 vec4 Terrain_LayerAlbedo(int layer, TerrainFootprint footprint) {
@@ -42939,6 +42967,8 @@ vec3 TerrainLit_Albedo(TerrainFootprint footprint) {
     int layer_1_limit;
     float weight_1;
     float contribution;
+    int layer_2;
+    int layer_2_limit;
 
     peak = 0.0;
     most = 0;
@@ -43038,11 +43068,37 @@ vec3 TerrainLit_Albedo(TerrainFootprint footprint) {
         vec3 _68 = (_65 / _67);
         return _68;
     }
-    int _70 = most;
-    TerrainFootprint _71 = footprint;
-    vec4 _72 = TerrainLit_LayerAlbedo(_70, _71);
-    vec3 _69 = _72.xyz;
-    return _69;
+    layer_2 = 0;
+    int _72 = (4 - 1);
+    layer_2_limit = _72;
+    bool _loop6_first = true;
+    while (true) {
+        if (_loop6_first) {
+            _loop6_first = false;
+        } else {
+            int _83 = layer_2;
+            int _85 = (_83 + 1);
+            layer_2 = _85;
+        }
+        int _73 = layer_2;
+        int _74 = layer_2_limit;
+        bool _75 = (_73 <= _74);
+        if (!(_75)) {
+            break;
+        }
+        int _76 = layer_2;
+        int _77 = most;
+        bool _78 = (_76 == _77);
+        if (_78) {
+            int _80 = layer_2;
+            TerrainFootprint _81 = footprint;
+            vec4 _82 = TerrainLit_LayerAlbedo(_80, _81);
+            vec3 _79 = _82.xyz;
+            colour = _79;
+        }
+    }
+    vec3 _86 = colour;
+    return _86;
 }
 
 vec4 TerrainLit_LayerAlbedo(int layer, TerrainFootprint footprint) {
@@ -48584,9 +48640,9 @@ void main() {
 !Instancing.rvn(35,5): info RVN4003: 'RotateByQuaternion' is [NoContraction], which the GLSL backend does not emit: GLSL expresses it as 'precise' on the values an expression contributes to, which is a different rule, so this body's arithmetic may be fused on this target
 !Transform.rvn(54,5): info RVN4003: 'ObjectToClip' is [NoContraction], which the GLSL backend does not emit: GLSL expresses it as 'precise' on the values an expression contributes to, which is a different rule, so this body's arithmetic may be fused on this target
 !Transform.rvn(54,5): info RVN4003: 'ObjectToClip' is [NoContraction], which the GLSL backend does not emit: GLSL expresses it as 'precise' on the values an expression contributes to, which is a different rule, so this body's arithmetic may be fused on this target
-!Terrain.rvn(485,1): info RVN4003: Binding defaults in shader 'TerrainVelocity' stay host-side data: a uniform cannot carry an initializer
+!Terrain.rvn(493,1): info RVN4003: Binding defaults in shader 'TerrainVelocity' stay host-side data: a uniform cannot carry an initializer
 !Transform.rvn(54,5): info RVN4003: 'ObjectToClip' is [NoContraction], which the GLSL backend does not emit: GLSL expresses it as 'precise' on the values an expression contributes to, which is a different rule, so this body's arithmetic may be fused on this target
-!Terrain.rvn(545,1): info RVN4003: Binding defaults in shader 'TerrainLit' stay host-side data: a uniform cannot carry an initializer
+!Terrain.rvn(553,1): info RVN4003: Binding defaults in shader 'TerrainLit' stay host-side data: a uniform cannot carry an initializer
 !Transform.rvn(54,5): info RVN4003: 'ObjectToClip' is [NoContraction], which the GLSL backend does not emit: GLSL expresses it as 'precise' on the values an expression contributes to, which is a different rule, so this body's arithmetic may be fused on this target
 !Math.rvn(227,5): info RVN4003: 'TransformPoint' is [NoContraction], which the GLSL backend does not emit: GLSL expresses it as 'precise' on the values an expression contributes to, which is a different rule, so this body's arithmetic may be fused on this target
 !Blur.rvn(24,1): info RVN4003: Binding defaults in shader 'Blur' stay host-side data: a uniform cannot carry an initializer
