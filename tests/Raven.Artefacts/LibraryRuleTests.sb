@@ -173,3 +173,40 @@ fn aPrimitiveThatIsNoneIsRefused() {
     let compilation = Compilation.create("Consumer", references: [RavenReference.fromLibrary(made)], [])
     expect((compilation.metadata!.find("Lib.A")!.getMembers("x")[0] as! FieldSymbol).type.isErrorType)
 }
+
+// A compilation of nothing against a library of those types.
+fn against(_ types: LibraryType[]) -> Compilation {
+    let compilation = Compilation.create("Consumer", references: [RavenReference.fromLibrary(CompiledLibrary(name: "Lib", types: types))], [])
+    _ = compilation.metadata
+    return compilation
+}
+
+// `T0`, `T1` in it, and so on, the innermost first.
+fn nestedBackwards(_ count: Int) -> LibraryType[] {
+    var types: LibraryType[] = []
+    var outer = "Lib"
+    for i in 0..<count {
+        types.append(LibraryType(namespace: "Lib", name: "T\(i)", containingType: i == 0 ? none : outer, kind: .Struct))
+        outer = "\(outer).T\(i)"
+    }
+
+    types.reverse()
+    return types
+}
+
+/// #352: what a type is in is looked up once, in whatever order they come.
+@test
+fn nestedTypesAreMadeInOnePass() {
+    let compilation = against(nestedBackwards(200))
+    let loader = compilation.metadata!
+    assertEqual(loader.containersLookedAt, 200)
+    assertEqual(compilation.getReferencedTypes().count, 200)
+    expect(!compilation.getDiagnostics().contains(where: { $0.isError }))
+
+    assertEqual(ids(against(nestedBackwards(400)).getDiagnostics()), ["RVN5011"])
+    let inItself = LibraryType(namespace: "Lib", name: "A", containingType: "Lib.A", kind: .Struct)
+    _ = against([inItself]).getDiagnostics()
+    let first = LibraryType(name: "A", containingType: "B.A.B", kind: .Struct)
+    let second = LibraryType(name: "B", containingType: "B.A", kind: .Struct)
+    _ = against([first, second]).getDiagnostics()
+}

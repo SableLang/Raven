@@ -29,6 +29,13 @@ public final class MetadataLoader {
     var loadedLibraries: CompiledLibrary[] = []
     var topLevel: MetadataNamedTypeSymbol[] = []
 
+    // How deep a library's types may be nested in one another: what walks
+    // them does so by calling itself.
+    static let deepest: Int = 256
+
+    /// How many times what a type is in was looked up: once a type.
+    package var containersLookedAt: Int = 0
+
     init(_ diagnostics: DiagnosticBag) {
         self.diagnostics = diagnostics
     }
@@ -59,40 +66,55 @@ public final class MetadataLoader {
 
         // A nested type is made in its declaring type, which may come later
         // in the list (a symbol's container is fixed when it is made, where
-        // C# attached it after): the declaring types first.
+        // C# attached it after): the declaring types first, each once.
         var made: MetadataNamedTypeSymbol?[] = []
+        var depths: Int[] = []
         for _ in models {
             made.append(none)
+            depths.append(0)
         }
 
-        var remaining = models.count
-        var progress = true
-        while remaining > 0 {
-            let stuck = !progress
-            progress = false
-            for (i, model) in models.enumerated() {
-                if made[i] != none {
-                    continue
-                }
+        for i in 0..<models.count {
+            var path: Int[] = []
+            var at = i
+            var next: Int? = i
+            while let one = next, made[one] == none, depths[one] == 0 {
+                containersLookedAt += 1
+                depths[one] = 1
+                path.append(one)
+                at = one
+                let outer = models[one].containingType ?? ""
+                next = outer.isEmpty || byQualifiedName[outer] != none ? none : winners[outer]
+            }
 
+            // It came back to one on the way: a type in itself.
+            if let one = next, made[one] == none, !path.isEmpty {
+                diagnostics.add(LibraryDiagnostics.libraryDamaged, .nowhere, [library.name, "the type '\(models[at].name)' is declared in itself"])
+            }
+
+            for one in path.reversed() {
+                let model = models[one]
                 var container: Symbol? = none
                 if let outer = model.containingType, !outer.isEmpty {
                     if let declaring = byQualifiedName[outer] {
                         container = declaring
-                    } else if let j = winners[outer] {
-                        if let declaring = made[j] {
-                            container = declaring
-                        } else if !stuck {
-                            continue
-                        }
+                    } else if let j = winners[outer], let declaring = made[j] {
+                        container = declaring
+                        depths[one] = depths[j] + 1
+                    }
+
+                    if depths[one] == MetadataLoader.deepest + 1 {
+                        diagnostics.add(LibraryDiagnostics.libraryDamaged, .nowhere, [library.name, "a type is nested more than \(MetadataLoader.deepest) deep"])
+                    }
+
+                    if depths[one] > MetadataLoader.deepest {
+                        container = none
                     }
                 } else {
                     container = globalNamespace.getOrAddNamespace(path: MetadataLoader.splitNamespace(model.namespace))
                 }
 
-                made[i] = MetadataNamedTypeSymbol(self, library.name, model, container)
-                remaining -= 1
-                progress = true
+                made[one] = MetadataNamedTypeSymbol(self, library.name, model, container)
             }
         }
 
@@ -104,7 +126,7 @@ public final class MetadataLoader {
         for (i, model) in models.enumerated() {
             let symbol = made[i]!
             if let outer = model.containingType, !outer.isEmpty {
-                if let declaring = byQualifiedName[outer] {
+                if let declaring = byQualifiedName[outer], symbol.containingSymbol === declaring {
                     declaring.addNestedType(symbol)
                 }
 
