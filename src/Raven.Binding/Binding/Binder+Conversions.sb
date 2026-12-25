@@ -110,12 +110,85 @@ extension Binder {
             return direct
         }
 
-        if !Binder.isConstantConvertible(expression, target) {
+        // `c ? 1 : 0` is as good a constant as what it chooses from.
+        if let conditional = expression as? BoundConditionalExpression {
+            let whenTrue = Binder.classifyConversion(conditional.whenTrue, target)
+            let whenFalse = Binder.classifyConversion(conditional.whenFalse, target)
+            if !(whenTrue.exists && whenTrue.isImplicit && whenFalse.exists && whenFalse.isImplicit) {
+                return direct
+            }
+        } else if !Binder.isConstantConvertible(expression, target) {
             return direct
         }
 
         // Into every lane of a vector it is a broadcast like another.
         return Conversion(target.typeKind == .Vector ? .ImplicitSplat : .ImplicitConstant)
+    }
+
+    // The type an operand has beside the other. A constant has no type of its
+    // own to insist on: it takes the other's where it fits, and a real beside
+    // an integer is a `float` unless it is written as a `double`.
+    static fn type(of expression: BoundExpression, beside other: BoundExpression) -> TypeSymbol {
+        let own = expression.type
+        guard !own.equals(other.type), let given = own as? PrimitiveTypeSymbol, given.typeKind == .Scalar, given.specialType != .Bool, let another = other.type as? PrimitiveTypeSymbol, another.componentSpecialType != .Bool else {
+            return own
+        }
+
+        let component: TypeSymbol = another.componentType
+        if expression.constantValue == none || component.equals(own) || Binder.isWrittenDouble(expression) {
+            return own
+        }
+
+        // Of two constants, only one that would not fit gives way.
+        if other.constantValue != none && Conversions.findCommonType(own, other.type) != none {
+            return own
+        }
+
+        if Binder.isConstantConvertible(expression, component) {
+            return component
+        }
+
+        let isInteger = another.componentSpecialType == .Int || another.componentSpecialType == .UInt
+        return isInteger && given.specialType == .Double && Binder.isConstantConvertible(expression, BuiltInTypes.float) ? BuiltInTypes.float : own
+    }
+
+    static fn isWrittenDouble(_ expression: BoundExpression) -> Bool {
+        let text = expression is BoundLiteralExpression ? expression.syntax.text.lowercased() : ""
+        return !text.hasPrefix("0x") && (text.hasSuffix("d") || text.hasSuffix("m"))
+    }
+
+    // The type both values have, as operands of one operator would.
+    static fn commonType(_ left: BoundExpression, _ right: BoundExpression) -> TypeSymbol? {
+        let first = Binder.type(of: left, beside: right)
+        let second = first.equals(left.type) ? Binder.type(of: right, beside: left) : right.type
+        return Conversions.findCommonType(first, second)
+    }
+
+    static fn signature(_ kind: BinaryOperatorKind, _ left: BoundExpression, _ right: BoundExpression) -> BinaryOperatorSignature? {
+        // A shift's count has nothing to do with the value.
+        if ConstantEvaluator.isShift(kind) {
+            return Binder.resolveBinaryOperator(kind, left.type, right.type)
+        }
+
+        let first = Binder.type(of: left, beside: right)
+        let second = first.equals(left.type) ? Binder.type(of: right, beside: left) : right.type
+        return Binder.resolveBinaryOperator(kind, first, second)
+    }
+
+    // The expression with the conversion made; into both branches of a `?:`
+    // of constants, each of which is one of the target's type.
+    static fn apply(_ conversion: Conversion, to expression: BoundExpression, _ target: TypeSymbol, _ syntax: SyntaxNode) -> BoundExpression {
+        if conversion.isIdentity {
+            return expression
+        }
+
+        if let conditional = expression as? BoundConditionalExpression, !Conversions.hasImplicitConversion(conditional.type, target) {
+            let whenTrue = Binder.apply(Binder.classifyConversion(conditional.whenTrue, target), to: conditional.whenTrue, target, conditional.whenTrue.syntax)
+            let whenFalse = Binder.apply(Binder.classifyConversion(conditional.whenFalse, target), to: conditional.whenFalse, target, conditional.whenFalse.syntax)
+            return BoundConditionalExpression(conditional.syntax, conditional.condition, whenTrue, whenFalse, target)
+        }
+
+        return BoundConversionExpression(syntax, expression, target, conversion)
     }
 
     /// The expression converted implicitly to the target, or reported.
@@ -130,7 +203,7 @@ extension Binder {
             return BoundConversionExpression(syntax, expression, target, .noConversion)
         }
 
-        return conversion.isIdentity ? expression : BoundConversionExpression(syntax, expression, target, conversion)
+        return Binder.apply(conversion, to: expression, target, syntax)
     }
 
     /// The expression converted by a cast, or reported.

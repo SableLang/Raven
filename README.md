@@ -460,7 +460,7 @@ val previous = atomicMax(visibility[pixel], packed)
 
 Nothing widens into 64 bits on its own — `uint64(x)` is written out, because a silent widening would
 make both the 32-bit and the 64-bit overload of every atomic applicable to the same call, and
-tie-breaking would decide the width of an operation whose width is the point. A *literal* still
+tie-breaking would decide the width of an operation whose width is the point. A *constant* still
 widens, since it has no type of its own to be surprised by.
 
 They are optional hardware everywhere — `VK_KHR_shader_atomic_int64` on Vulkan, SM6.6 on D3D12, absent
@@ -646,6 +646,9 @@ An attribute of another name is ignored, with the warning `RVN2138`.
 - A struct field has no initializer (`RVN2150`): `P()` is zeroed, or as its `init` makes it. A struct
   is built from its base's fields and then its own.
 - Structs are compared by an `==` or `!=` they declare; there is none by default.
+- A constant beside an operand that is none takes that one's type where it fits: `u + 1` is a `uint`, `f * 0.5` a
+  `float` and `0 .. n` a range of `n`'s type. A real one beside an integer is a `float`. Alone, `0.5` is a `double`, and
+  so is `0.5d` anywhere.
 - A digit follows the point of a real literal: `1.0f` or `1f`, not `1.f`.
 - The default of a parameter is a constant.
 - The initial value of a binding is a constant scalar or vector (`RVN2154`): it is the host that writes it, from
