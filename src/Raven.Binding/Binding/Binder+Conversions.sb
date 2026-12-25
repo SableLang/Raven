@@ -58,15 +58,48 @@ extension Binder {
             // Only a non-negative value may take an unsigned shape.
             case .UInt => nonNegative && wide == none
             // A real constant never silently becomes an integer.
-            case .Int    => isInt || isUInt
-            case .Int64  => isInt || isUInt || wide != none
-            case .UInt64 => nonNegative
+            case .Int                                                     => isInt || (isUInt && Binder.tooLarge(expression, target) == none)
+            case .Int64                                                   => isInt || isUInt || wide != none
+            case .UInt64                                                  => nonNegative
+            case .Float where Binder.tooLarge(expression, target) != none => false
             case .Float, .Double => match value {
                 case .Int(_), .UInt(_), .Float(_), .Double(_) => true
                 default                                       => false
             }
             default => false
         }
+    }
+
+    // The constant as text when it is too large for the target: a whole
+    // number for `int`, unless it is written as bits, or a real that is
+    // infinite as a `float`.
+    static fn tooLarge(_ expression: BoundExpression, _ target: TypeSymbol) -> String? {
+        guard let value = expression.constantValue, let destination = target as? PrimitiveTypeSymbol else {
+            return none
+        }
+
+        if case .UInt(let v) = value, destination.componentSpecialType == .Int, v > 2147483647 {
+            let text = expression.syntax.text.lowercased()
+            let isBits = expression is BoundLiteralExpression && (text.hasPrefix("0x") || text.hasPrefix("0b"))
+            return isBits ? none : "\(value)"
+        }
+
+        if case .Double(let v) = value, destination.componentSpecialType == .Float, v.isFinite && (v as F32).isInfinite {
+            return "\(value)"
+        }
+
+        return none
+    }
+
+    // Reports a constant too large for the target, and says whether it did.
+    fn reportTooLarge(_ expression: BoundExpression, _ target: TypeSymbol, _ syntax: SyntaxNode) -> Bool {
+        guard let text = Binder.tooLarge(expression, target) else {
+            return false
+        }
+
+        let holder = (target as? PrimitiveTypeSymbol)?.componentSpecialType == .Float ? "a 'float'" : "an 'int'"
+        report(SemanticDiagnostics.literalTooLarge, syntax, [text, holder])
+        return true
     }
 
     /// How the expression converts to the target, a constant's leniency
@@ -90,7 +123,7 @@ extension Binder {
         let conversion = Binder.classifyConversion(expression, target)
         context.recordConversion(syntax, target)
         if !conversion.exists || !conversion.isImplicit {
-            if !expression.type.isErrorType && !target.isErrorType {
+            if !expression.type.isErrorType && !target.isErrorType && !reportTooLarge(expression, target, syntax) {
                 report(SemanticDiagnostics.cannotConvert, syntax, [expression.type.toDisplayString(), target.toDisplayString()])
             }
 
@@ -104,6 +137,12 @@ extension Binder {
     public fn convertExplicit(_ expression: BoundExpression, _ target: TypeSymbol, _ syntax: SyntaxNode) -> BoundExpression {
         let conversion = Binder.classifyConversion(expression, target)
         context.recordConversion(syntax, target)
+        // `int(3000000000)` wraps, as at run time; no driver takes an
+        // infinite literal.
+        if (target as? PrimitiveTypeSymbol)?.componentSpecialType == .Float && reportTooLarge(expression, target, syntax) {
+            return BoundConversionExpression(syntax, expression, target, .noConversion)
+        }
+
         if !conversion.exists {
             if !expression.type.isErrorType && !target.isErrorType {
                 report(SemanticDiagnostics.noExplicitConversion, syntax, [expression.type.toDisplayString(), target.toDisplayString()])

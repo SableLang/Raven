@@ -707,7 +707,9 @@ A GPU has no way to represent these, so the language does not have them:
 
 `int64` and `uint64` exist for 64-bit atomics (see [Atomics](#atomics)); nothing widens into them
 on its own. An integer literal too large for `int` is a `uint`, one too large for that an `int64` or a
-`uint64`, and one that fits none is `RVN2147`, as is a real one its type cannot hold.
+`uint64`, and one that fits none is `RVN2147`, as is a real one its type cannot hold, and any constant that
+the type it is given to cannot: `val x: int = 3000000000`. A literal written as bits is a pattern of them, so
+`val x: int = 0xFFFFFFFF` is -1, and a conversion that is written wraps: `int(3000000000)`.
 
 ## License
 
