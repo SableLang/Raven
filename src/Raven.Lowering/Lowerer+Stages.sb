@@ -191,6 +191,10 @@ extension Lowerer {
                 reportPartlyWritten(entry)
                 reportUnconsumedStreams(entry)
             }
+
+            for entry in resolved {
+                reportUnfedStreams(shader, entry.entryPoint)
+            }
         }
     }
 
@@ -332,6 +336,19 @@ extension Lowerer {
             }
 
             diagnostics.add(LoweringDiagnostics.streamPartlyWritten, locationOf(syntaxOf(stream.variable)), [stream.name, entry.entryPoint.function.name, names.joined(separator: " and ")])
+        }
+    }
+
+    // Warns about a stream a stage reads that no stage before it writes,
+    // where the shader has one before it.
+    fn reportUnfedStreams(_ shader: IrShader, _ entryPoint: IrEntryPoint) {
+        let earlier = shader.entryPoints.filter({ Lowerer.downstream($0.stage) != 0 && Lowerer.downstream($0.stage) < Lowerer.downstream(entryPoint.stage) })
+        if earlier.isEmpty {
+            return
+        }
+
+        for stream in entryPoint.streamInputs where !earlier.contains(where: { $0.streamOutputs.contains(stream) }) {
+            diagnostics.add(LoweringDiagnostics.streamNotFed, locationOf(syntaxOf(stream.variable)), [stream.name, entryPoint.function.name])
         }
     }
 
