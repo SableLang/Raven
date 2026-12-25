@@ -686,7 +686,8 @@ So a package of effects, whose functions read their shader's uniforms, is compil
   `--compose` that names it with another shader is `RVN5018`.
 - A library has the hash of each library it was built against, and is refused beside another version of one
   (`RVN5016`).
-- A shader that has bindings cannot be inherited from a library, as it carries none (`RVN5010`).
+- A shader that has bindings, streams or `groupshared` variables cannot be inherited from a library, as it
+  carries none (`RVN5010`).
 
 ## What the language leaves out
 
