@@ -620,3 +620,22 @@ fn theZeroOfALargeValueIsShort() async {
     let small = await both(program("val p = Q()\nbf[0] = p.a[k]", types: "struct Q {\n    var a: float[4]\n}\n"))
     expectContains("Q(float[4](0.0, 0.0, 0.0, 0.0))", small.glsl)
 }
+
+/// #153: a copy has an instruction for each value, and a limit.
+@test
+fn aCopyOutOfABufferHasALimit() async {
+    let type = { (count: Int) -> String in "struct T {\n    var a: float[\(count)]\n}\n" }
+    let made = await both(program("b[0] = b[1]", members: "    var b: RWBuffer<T>", types: type(100)))
+    let instructions = lines(made.spirv).count
+    expect(instructions < 700, "\(instructions) lines")
+    for body in ["b[0] = b[1]", "val t = b[1]\nbf[0] = t.a[k]"] {
+        let refused = generate(program(body, members: "    var b: RWBuffer<T>", types: type(20000)), "spirv")
+        let messages = refused.diagnostics.filter({ $0.isError })
+        expect(messages.count > 0 && messages.allSatisfy({ $0.code == "RVN4001" }))
+        expectContains("16384", messages[0].message)
+        _ = generateClean(program(body, members: "    var b: RWBuffer<T>", types: type(20000)))
+    }
+
+    let nested = doubled(20).replacing("bf[0] = p", with: "p = b[1]\nbf[0] = p").replacing("    [ComputeShader", with: "    var b: Buffer<S20>\n\n    [ComputeShader")
+    expectContains(generate(nested, "spirv").diagnostics, { $0.code == "RVN4001" })
+}

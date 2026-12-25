@@ -633,6 +633,8 @@ An attribute of another name is ignored, with the warning `RVN2138`.
   bone `j` of light `i` is `i` times the first stride and `j` times the second past the offset.
 - A matrix made from one scalar has it in **every** element: `mat4(2f)` is not twice the identity.
 - `%` keeps the sign of the dividend, for integers and floats, on every target.
+- A struct or an array is copied whole between a buffer and a local. On `spirv`, `essl` and `metal` that is
+  refused with RVN4001 for more than 16384 values: read the parts that are needed.
 - A method or a setter of a struct that writes a field changes the value it is called on. A receiver
   nothing can write to, a uniform for one, is `RVN3015`.
 - An assignment to a property runs its `willSet`, `set` and `didSet`, in that order. A `return` that

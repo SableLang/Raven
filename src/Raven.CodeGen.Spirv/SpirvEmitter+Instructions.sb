@@ -1157,6 +1157,10 @@ extension SpirvEmitter {
         let pointer = resolve(place)
         let plain = types.of(pointer.type)
         let pointee = types.of(pointer.type, pointer.layout)
+        if pointee != plain && !canCopy(pointer.type) {
+            return types.constantNull(pointer.type)
+        }
+
         // The laid-out form of an aggregate is another type than the plain
         // one, with no cast between: it comes out member by member.
         let loaded = pointee != plain ? loadAcrossLayout(pointer.id, pointer.storage, pointer.type, pointer.layout!) : emit(.Load, pointee, [SpirvOperand.id(pointer.id)])
@@ -1221,6 +1225,17 @@ extension SpirvEmitter {
                 return emit(.Load, types.of(type), [SpirvOperand.id(pointer)])
             }
         }
+    }
+
+    // Whether an aggregate is small enough to be copied value by value, and
+    // what to say when it is not.
+    fn canCopy(_ type: IrType) -> Bool {
+        if type.valueCount(upTo: SpirvLimits.copied) <= SpirvLimits.copied {
+            return true
+        }
+
+        report(BackendDiagnostics.notExpressible, "A copy of a '\(type.sourceName)' in or out of a buffer, which is more than \(SpirvLimits.copied) values,")
+        return false
     }
 
     // One access chain step into a laid-out aggregate.
@@ -1304,7 +1319,10 @@ extension SpirvEmitter {
             // member, its laid-out form being another type.
             if let rule = pointer.layout {
                 if types.of(pointer.type, rule) != types.of(pointer.type) {
-                    storeAcrossLayout(pointer.id, pointer.storage, pointer.type, rule, stored)
+                    if canCopy(pointer.type) {
+                        storeAcrossLayout(pointer.id, pointer.storage, pointer.type, rule, stored)
+                    }
+
                     return
                 }
             }
