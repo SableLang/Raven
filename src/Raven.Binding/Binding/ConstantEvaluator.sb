@@ -17,7 +17,7 @@ public enum ConstantEvaluator {
             return literal.constantValue
         }
 
-        if let field = expression as? BoundFieldExpression {
+        if let field = expression as? BoundFieldExpression, !(field.field is SynthesizedFieldSymbol) {
             return field.field.isConst ? field.field.knownValue : none
         }
 
@@ -76,6 +76,51 @@ public enum ConstantEvaluator {
             return evaluateBinary(binary.operatorKind, left, right)
         }
 
+        if let conditional = expression as? BoundConditionalExpression {
+            guard let test = evaluate(conditional.condition)?.asBool else {
+                return none
+            }
+
+            return evaluate(test ? conditional.whenTrue : conditional.whenFalse)
+        }
+
+        if let field = expression as? BoundFieldExpression {
+            guard let receiver = field.receiver, case .Vector(let lanes)? = evaluate(receiver), let named = ConstantEvaluator.lanes(field.field.name) else {
+                return none
+            }
+
+            if named.contains(where: { $0 >= lanes.count }) {
+                return none
+            }
+
+            return named.count == 1 ? lanes[named[0]] : .Vector(named.map({ lanes[$0] }))
+        }
+
+        if let access = expression as? BoundArrayAccessExpression {
+            guard access.indices.count == 1, case .Vector(let lanes)? = evaluate(access.receiver), let index = evaluate(access.indices[0])?.asCount else {
+                return none
+            }
+
+            return index >= 0 && index < lanes.count ? lanes[index] : none
+        }
+
+        if let call = expression as? BoundInvocationExpression {
+            if call.method.methodKind != .Intrinsic {
+                return none
+            }
+
+            var values: ConstantValue[] = []
+            for argument in call.arguments {
+                guard let value = evaluate(argument) else {
+                    return none
+                }
+
+                values.append(value)
+            }
+
+            return evaluateIntrinsic(call.method.name, values)
+        }
+
         // `float4(1f, 1f, 1f, 1f)`: a vector's default is a construction, and a
         // declared default must reach the host as a scalar's does.
         if let creation = expression as? BoundObjectCreationExpression {
@@ -87,6 +132,110 @@ public enum ConstantEvaluator {
         }
 
         return none
+    }
+
+    // The lanes a swizzle names (`xy` is [0, 1]), or none for no swizzle.
+    package static fn lanes(_ name: String) -> Int[]? {
+        if name.isEmpty {
+            return none
+        }
+
+        let lanes = "xyzw".contains(character: name.at(index: 0)) ? "xyzw" : "rgba"
+        var indices: Int[] = []
+        for c in name {
+            guard let index = lanes.indexOf(character: c) else {
+                return none
+            }
+
+            indices.append(index)
+        }
+
+        return indices
+    }
+
+    // An intrinsic of constants, each of the parameter's type already.
+    static fn evaluateIntrinsic(_ name: String, _ arguments: ConstantValue[]) -> ConstantValue? {
+        if case .Vector(let first)? = arguments.first {
+            return byLane(first.count, { (lane) -> ConstantValue? in
+                var given: ConstantValue[] = []
+                for argument in arguments {
+                    guard case .Vector(let lanes) = argument, lane < lanes.count else {
+                        return none
+                    }
+
+                    given.append(lanes[lane])
+                }
+
+                return evaluateIntrinsic(name, given)
+            })
+        }
+
+        // In integers for integers, else in double and rounded once. What a
+        // target leaves undefined folds to nothing.
+        var integers: I64[] = []
+        var reals: F64[] = []
+        for argument in arguments {
+            if case .Int(let v) = argument {
+                integers.append(v as I64)
+            } else if case .UInt(let v) = argument {
+                integers.append(v as I64)
+            } else if case .Float(let v) = argument, v.isFinite {
+                reals.append(v as F64)
+            } else {
+                return none
+            }
+        }
+
+        if integers.count == arguments.count && !integers.isEmpty {
+            guard let made = integerIntrinsic(name, integers) else {
+                return none
+            }
+
+            if case .UInt(_) = arguments[0] {
+                return .UInt(made as U32)
+            }
+
+            return made > 2147483647 ? none : .Int(made as I32)
+        }
+
+        if reals.count != arguments.count || reals.isEmpty {
+            return none
+        }
+
+        guard let made = realIntrinsic(name, reals), made.isFinite else {
+            return none
+        }
+
+        return .Float(made as F32)
+    }
+
+    static fn integerIntrinsic(_ name: String, _ given: I64[]) -> I64? {
+        let x = given[0]
+        return match (name, given.count) {
+            case ("abs", 1)   => x < 0 ? -x : x
+            case ("sign", 1)  => x < 0 ? -1 : x > 0 ? 1 : 0
+            case ("min", 2)   => x < given[1] ? x : given[1]
+            case ("max", 2)   => x > given[1] ? x : given[1]
+            case ("clamp", 3) => given[1] > given[2] ? none : x < given[1] ? given[1] : x > given[2] ? given[2] : x
+            default           => none
+        }
+    }
+
+    static fn realIntrinsic(_ name: String, _ given: F64[]) -> F64? {
+        let x = given[0]
+        return match (name, given.count) {
+            case ("abs", 1)     => x < 0 ? -x : x
+            case ("sign", 1)    => x < 0 ? -1.0 : x > 0 ? 1.0 : 0.0
+            case ("floor", 1)   => x.rounded(.Down)
+            case ("ceil", 1)    => x.rounded(.Up)
+            case ("sqrt", 1)    => x < 0 ? none : x.squareRoot()
+            case ("radians", 1) => x * 0.017453292519943295
+            case ("degrees", 1) => x * 57.29577951308232
+            case ("min", 2)     => x < given[1] ? x : given[1]
+            case ("max", 2)     => x > given[1] ? x : given[1]
+            case ("clamp", 3)   => given[1] > given[2] ? none : x < given[1] ? given[1] : x > given[2] ? given[2] : x
+            default             => none
+        }
     }
 
     /// Why an expression is no compile-time constant, or none when it is one:
@@ -110,6 +259,10 @@ public enum ConstantEvaluator {
 
             if isZero {
                 return "its initializer divides by zero"
+            }
+
+            if evaluate(binary.left) != none && evaluate(binary.right) != none {
+                return "its initializer has no value its type can hold"
             }
         }
 
@@ -141,21 +294,26 @@ public enum ConstantEvaluator {
     }
 
     static fn evaluateVector(_ vector: PrimitiveTypeSymbol, _ arguments: BoundExpression[]) -> ConstantValue? {
-        let lanes = vector.componentCount
-        if arguments.count != lanes && arguments.count != 1 {
-            return none
-        }
-
         var values: ConstantValue[] = []
-        for lane in 0..<lanes {
-            guard let value = evaluate(arguments[arguments.count == 1 ? 0 : lane]) else {
+        for argument in arguments {
+            guard let value = evaluate(argument) else {
                 return none
             }
 
-            values.append(value)
+            if case .Vector(let lanes) = value {
+                values.append(contentsOf: lanes)
+            } else {
+                values.append(value)
+            }
         }
 
-        return .Vector(values)
+        // One scalar is in every lane.
+        if values.count == 1 {
+            let one = values[0]
+            values = (0..<vector.componentCount).map({ _ in one })
+        }
+
+        return values.count == vector.componentCount ? .Vector(values) : none
     }
 
     // ---- Casts ---------------------------------------------------------------------
@@ -377,14 +535,19 @@ public enum ConstantEvaluator {
         }
 
         return match (kind, operand) {
-            case (.Plus, .Int(_)), (.Plus, .UInt(_)), (.Plus, .Float(_)), (.Plus, .Double(_)) => operand
-            case (.Minus, .Int(let i))                                                        => .Int(0 &- i)
-            case (.Minus, .Float(let f))                                                      => .Float(-f)
-            case (.Minus, .Double(let d))                                                     => .Double(-d)
-            case (.BitwiseNot, .Int(let i))                                                   => .Int(~i)
-            case (.BitwiseNot, .UInt(let u))                                                  => .UInt(~u)
-            case (.LogicalNot, .Bool(let b))                                                  => .Bool(!b)
-            default                                                                           => none
+            case (.Plus, .Int(_)), (.Plus, .UInt(_)), (.Plus, .Int64(_)), (.Plus, .UInt64(_)), (.Plus, .Float(_)), (.Plus, .Double(_)) => operand
+            case (.Minus, .UInt(let u))                                                                                                => .UInt(0 &- u)
+            case (.Minus, .Int64(let i))                                                                                               => .Int64(0 &- i)
+            case (.Minus, .UInt64(let u))                                                                                              => .UInt64(0 &- u)
+            case (.BitwiseNot, .Int64(let i))                                                                                          => .Int64(~i)
+            case (.BitwiseNot, .UInt64(let u))                                                                                         => .UInt64(~u)
+            case (.Minus, .Int(let i))                                                                                                 => .Int(0 &- i)
+            case (.Minus, .Float(let f))                                                                                               => .Float(-f)
+            case (.Minus, .Double(let d))                                                                                              => .Double(-d)
+            case (.BitwiseNot, .Int(let i))                                                                                            => .Int(~i)
+            case (.BitwiseNot, .UInt(let u))                                                                                           => .UInt(~u)
+            case (.LogicalNot, .Bool(let b))                                                                                           => .Bool(!b)
+            default                                                                                                                    => none
         }
     }
 
@@ -403,14 +566,14 @@ public enum ConstantEvaluator {
     }
 
     static fn evaluateBinary(_ kind: BinaryOperatorKind, _ left: ConstantValue, _ right: ConstantValue) -> ConstantValue? {
-        let isArithmetic = match kind {
-            case .Add, .Subtract, .Multiply, .Divide, .Modulo => true
-            default                                           => false
+        let isLaneByLane = match kind {
+            case .Add, .Subtract, .Multiply, .Divide, .Modulo, .LeftShift, .RightShift, .UnsignedRightShift, .BitwiseAnd, .BitwiseOr, .BitwiseXor => true
+            default                                                                                                                               => false
         }
 
         // A lane at a time, and a scalar beside a vector for each of its
         // lanes. A comparison of vectors is left to the shader.
-        if isArithmetic {
+        if isLaneByLane {
             if case .Vector(let a) = left {
                 if case .Vector(let b) = right {
                     return a.count == b.count ? byLane(a.count, { evaluateBinary(kind, a[$0], b[$0]) }) : none
@@ -430,6 +593,12 @@ public enum ConstantEvaluator {
             case (.UInt(let a), .UInt(let b)) => evaluateUInt(kind, a, b)
             // A shift's count has a type of its own.
             case (.UInt(let a), .Int(let b))      => evaluateUIntShift(kind, a, b)
+            case (.Int64(let a), .Int64(let b))   => evaluateInt64(kind, a, b)
+            case (.UInt64(let a), .UInt64(let b)) => evaluateUInt64(kind, a, b)
+            case (.Int64(let a), .Int(let b))     => evaluateWideShift(kind, a unchecked as U64, b as I64, true)
+            case (.Int64(let a), .UInt(let b))    => evaluateWideShift(kind, a unchecked as U64, b as I64, true)
+            case (.UInt64(let a), .Int(let b))    => evaluateWideShift(kind, a, b as I64, false)
+            case (.UInt64(let a), .UInt(let b))   => evaluateWideShift(kind, a, b as I64, false)
             case (.Int(let a), .UInt(let b))      => isShift(kind) ? evaluateInt(kind, a, b unchecked as I32) : none
             case (.Float(let a), .Float(let b))   => evaluateFloat(kind, a, b)
             case (.Double(let a), .Double(let b)) => evaluateDoubles(kind, a, b)
@@ -439,6 +608,67 @@ public enum ConstantEvaluator {
 
     static fn isShift(_ kind: BinaryOperatorKind) -> Bool {
         return kind == .LeftShift || kind == .RightShift || kind == .UnsignedRightShift
+    }
+
+    static fn evaluateInt64(_ kind: BinaryOperatorKind, _ a: I64, _ b: I64) -> ConstantValue? {
+        let undefined = b == 0 || (a == I64.min && b == -1)
+        return match kind {
+            case .Add                => .Int64(a &+ b)
+            case .Subtract           => .Int64(a &- b)
+            case .Multiply           => .Int64(a &* b)
+            case .Divide             => undefined ? none : .Int64(a / b)
+            case .Modulo             => undefined ? none : .Int64(a % b)
+            case .BitwiseAnd         => .Int64(a & b)
+            case .BitwiseOr          => .Int64(a | b)
+            case .BitwiseXor         => .Int64(a ^ b)
+            case .Equal              => .Bool(a == b)
+            case .NotEqual           => .Bool(a != b)
+            case .LessThan           => .Bool(a < b)
+            case .LessThanOrEqual    => .Bool(a <= b)
+            case .GreaterThan        => .Bool(a > b)
+            case .GreaterThanOrEqual => .Bool(a >= b)
+            default                  => none
+        }
+    }
+
+    static fn evaluateUInt64(_ kind: BinaryOperatorKind, _ a: U64, _ b: U64) -> ConstantValue? {
+        return match kind {
+            case .Add                => .UInt64(a &+ b)
+            case .Subtract           => .UInt64(a &- b)
+            case .Multiply           => .UInt64(a &* b)
+            case .Divide             => b == 0 ? none : .UInt64(a / b)
+            case .Modulo             => b == 0 ? none : .UInt64(a % b)
+            case .BitwiseAnd         => .UInt64(a & b)
+            case .BitwiseOr          => .UInt64(a | b)
+            case .BitwiseXor         => .UInt64(a ^ b)
+            case .Equal              => .Bool(a == b)
+            case .NotEqual           => .Bool(a != b)
+            case .LessThan           => .Bool(a < b)
+            case .LessThanOrEqual    => .Bool(a <= b)
+            case .GreaterThan        => .Bool(a > b)
+            case .GreaterThanOrEqual => .Bool(a >= b)
+            default                  => none
+        }
+    }
+
+    static fn evaluateWideShift(_ kind: BinaryOperatorKind, _ a: U64, _ count: I64, _ isSigned: Bool) -> ConstantValue? {
+        if count < 0 || count > 63 {
+            return none
+        }
+
+        let by = count as Int
+        let made: U64? = match kind {
+            case .LeftShift          => a.wrappingShl(by)
+            case .RightShift         => isSigned ? (a unchecked as I64).wrappingShr(by) unchecked as U64 : a.wrappingShr(by)
+            case .UnsignedRightShift => a.wrappingShr(by)
+            default                  => none
+        }
+
+        guard let bits = made else {
+            return none
+        }
+
+        return isSigned ? .Int64(bits unchecked as I64) : .UInt64(bits)
     }
 
     static fn evaluateDoubles(_ kind: BinaryOperatorKind, _ a: F64, _ b: F64) -> ConstantValue? {

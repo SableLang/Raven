@@ -170,7 +170,7 @@ fn aVectorArgumentIsConverted() async {
 fn aConstantConversionIsConverted() async {
     let made = await both(program("bi[0] = int(4294967295u)\nb[0] = uint(-1)\nbf[0] = float(int(3.9f))\nval y: float = int(1.4f)\nbf[1] = y", members: "    var b: RWBuffer<uint>"))
     expectContains("bi[0] = -1;", made.glsl)
-    expectContains("uint(", made.glsl)
+    expectContains("b[0] = 4294967295u;", made.glsl)
     // Truncated, as at run time (#128).
     expectContains("bf[0] = 3.0;", made.glsl)
     expectContains("y = 1.0;", made.glsl)
@@ -1018,4 +1018,22 @@ fn aConditionOfKeysLeavesOneBranch() async {
     expectDoesNotContain("dead", made.glsl)
     expectContains("bf[0] = 1.0", made.glsl)
     expectContains("3.0", made.glsl)
+}
+
+/// #206: what GLSL has as a constant is one: a const, a size and a default.
+@test
+fn whatGlslFoldsIsAConstant() async {
+    let consts = ["true ? 1 : 2", "float3(float2(1f, 2f), 3f).z", "(float2(1f, 2f) * 2f).y", "int64(5) * int64(6)", "int(-1u)", "max(2, 7) + min(3, 4) + clamp(9, 0, 5) + abs(-3) + sign(-8)", "floor(1.5f) + ceil(1.5f) + sqrt(16f)", "radians(180f) + degrees(0f)", "int64(1) << 40 == int64(1099511627776)", "(int2(1, 2) << int2(3, 4)).y", "(-float2(1f, 2f))[1]", "max(float2(1f, 5f), float2(3f, 4f)).y"]
+    var members = ""
+    var body = ""
+    for (i, each) in consts.enumerated() {
+        members += "    const val C\(i) = \(each)\n"
+        body += "val c\(i) = C\(i)\n"
+    }
+
+    members += "    const val Size = max(2, 3)\n\n    func g(x: float = sqrt(4f)): float => x\n"
+    let made = await both(program("\(body)var a: float[Size]\na[2] = 1f\nbf[0] = a[2] + g()", members: members))
+    for value in ["c0 = 1;", "c1 = 3.0;", "c2 = 4.0;", "c3 = 30L;", "c4 = -1;", "c5 = 17;", "c6 = 7.0;", "c7 = 3.1415927;", "c8 = true;", "c9 = 32;", "c10 = -2.0;", "c11 = 5.0;", "float a[3]"] {
+        expectContains(value, made.glsl)
+    }
 }
