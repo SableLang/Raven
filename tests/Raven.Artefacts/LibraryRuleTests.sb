@@ -371,3 +371,16 @@ fn aHiddenLibraryTypeIsReleased() {
     // Asked again, a type that was let go of makes its members anew.
     expect(hidden.nestedTypes.isEmpty && inner.getMembers()[0] !== field)
 }
+
+/// #227: two libraries of one name are two, and one given twice is one.
+@test
+fn twoLibrariesOfOneNameAreBothLoaded() {
+    let first = buildLibrary("Common", "package M\n\nstruct K {\n    static func V(): float => 1f\n}\n")
+    let second = buildLibrary("Common", "package N\n\nstruct Ray {\n    static func V(): float => 2f\n}\n")
+    let source = "package A\n\nimport M\nimport N\n\nshader S {\n    var bf: RWBuffer<float>\n\n    [ComputeShader(1)]\n    func Main() {\n        bf[0] = K.V() + Ray.V()\n    }\n}\n"
+    _ = consume(source, [first, second])
+    let tree = RavenSyntaxTree.parse(source, path: "Consumer.rvn")
+    let twice = Compilation.create("Consumer", references: [throughTheContainer(first), throughTheContainer(second), throughTheContainer(first)], [tree])
+    assertEqual(ids(twice.getDiagnostics()), ["RVN5005"])
+    assertEqual(twice.metadata!.libraries.count, 2)
+}
