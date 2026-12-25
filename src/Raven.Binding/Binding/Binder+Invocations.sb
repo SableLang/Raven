@@ -107,6 +107,8 @@ extension Binder {
 
                 // Explicit type arguments only; there is no inference yet.
                 method = SubstitutedMethodSymbol(candidate, candidate.containingSymbol, TypeMap(candidate.typeParameters, group.typeArguments), group.typeArguments)
+            } else if candidate.arity > 0 {
+                continue
             }
 
             if let mapped = Binder.tryMapArguments(method, arguments, syntax), method.methodKind != .Intrinsic || Intrinsics.suits(method, mapped.arguments, arguments) {
@@ -118,7 +120,13 @@ extension Binder {
         if applicable.isEmpty {
             // Stay quiet when an argument already failed to bind.
             if !arguments.contains(where: { $0.expression.type.isErrorType }) {
-                reportNoOverload(group.methods, arguments, name, syntax)
+                let usable = group.methods.filter({ $0.arity == group.typeArguments.count })
+                if usable.isEmpty && group.typeArguments.isEmpty {
+                    let parameters = group.methods[0].typeParameters.map({ _ in "float" }).joined(separator: ", ")
+                    report(SemanticDiagnostics.typeArgumentsNeeded, syntax, [name, "\(name)<\(parameters)>(…)"])
+                } else {
+                    reportNoOverload(usable.isEmpty ? group.methods : usable, arguments, name, syntax)
+                }
             }
 
             return BoundErrorExpression(syntax, expressions(arguments))
@@ -256,8 +264,18 @@ extension Binder {
     fn reportNoOverload(_ candidates: MethodSymbol[], _ arguments: BoundArgument[], _ name: String, _ syntax: SyntaxNode) {
         // One candidate of the wrong arity gets the more specific message.
         if candidates.count == 1 && (arguments.count > candidates[0].parameters.count || arguments.count < candidates[0].minimumArgumentCount) {
-            report(SemanticDiagnostics.wrongArgumentCount, syntax, [candidates[0].toDisplayString(), "\(candidates[0].parameters.count)", "\(arguments.count)"])
+            let least = candidates[0].minimumArgumentCount
+            let most = candidates[0].parameters.count
+            report(SemanticDiagnostics.wrongArgumentCount, syntax, [candidates[0].toDisplayString(), least == most ? "\(most)" : "\(least) to \(most)", "\(arguments.count)"])
             return
+        }
+
+        // A name that no candidate has.
+        for argument in arguments {
+            if let given = argument.name, !candidates.contains(where: { $0.parameters.contains(where: { $0.name == given }) }) {
+                report(SemanticDiagnostics.noParameterNamed, argument.syntax.parent ?? argument.syntax, [name, given])
+                return
+            }
         }
 
         // The one candidate's parameter cannot hold the constant.
@@ -398,6 +416,13 @@ extension Binder {
         }
 
         if applicable.isEmpty {
+            if let wrong = arguments.first(where: { argument in
+                argument.name != none && !constructors.contains(where: { $0.parameters.contains(where: { $0.name == argument.name! }) })
+            }) {
+                report(SemanticDiagnostics.noParameterNamed, wrong.syntax.parent ?? wrong.syntax, [named.toDisplayString(), wrong.name!])
+                return BoundErrorExpression(syntax, values)
+            }
+
             report(SemanticDiagnostics.noConstructor, syntax, [named.toDisplayString()])
             return BoundErrorExpression(syntax, values)
         }
