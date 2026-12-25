@@ -471,3 +471,27 @@ fn aCallThatCannotBeLinkedIsReported() {
     // What the shader does not reach is not its business.
     _ = consume(consumer("bf[0] = K.Same(1f)"), [four])
 }
+
+/// #145: a library's function that calls a generic, an instantiation's
+/// method or an inherited method, whose results come from a library as from
+/// source.
+@test
+fn whatALibrarysCodeReachesIsExported() {
+    let library = "package Lib\n\nstruct B {\n    var v: float\n\n    func G(): float => v\n\n    func Bump() {\n        v += 1f\n    }\n}\n\nstruct D : B {\n    var w: float\n}\n\nstruct Gen {\n    static func Id<T>(a: T): T => a\n\n    static func Inc<T>(inout a: float, b: T) {\n        a += 1f\n    }\n\n    static func Of<T>(): float => 1f\n}\n\nstruct Box<T> {\n    var v: T\n\n    func Get(): T => v\n\n    func Set(a: T) {\n        v = a\n    }\n}\n\nstruct Use {\n    static func A(): float {\n        val d = D(1f, 2f)\n        return d.G()\n    }\n\n    static func AVoid(): float {\n        var d = D(1f, 2f)\n        d.Bump()\n        return d.v\n    }\n\n    static func C(): float => Gen.Id<float>(1f) + Gen.Id<float2>(float2(1f)).x + Gen.Of<int>() + Gen.Of<uint>()\n\n    static func CVoid(): float {\n        var x = 1f\n        Gen.Inc<int>(x, 2)\n        Gen.Inc<uint>(x, 2u)\n        return x\n    }\n\n    static func E(): float {\n        var b = Box<float>(1f)\n        b.Set(5f)\n        return b.v\n    }\n\n    static func F(): float {\n        var b = Box<float>(1f)\n        return b.Get()\n    }\n}\n"
+    let built = buildLibrary("Lib", library)
+    let keys = built.ir.functions.map({ $0.key })
+    var different = Set<String>()
+    expect(keys.allSatisfy({ different.insert($0) }), keys.joined(separator: "\n"))
+    for name in ["A", "AVoid", "C", "CVoid", "E", "F"] {
+        let source = consumer("bf[0] = Use.\(name)()")
+        let linked = consume(source, [built])
+        let together = lowerTogether([("Lib.rvn", library), ("Consumer.rvn", source)])
+        assertEqualCs(printFunction(together, name), printFunction(linked.irModule, name))
+        // What it calls is there too.
+        for function in linked.irModule.allFunctions {
+            for called in CallGraph.calls(function.body) {
+                expect(linked.irModule.allFunctions.contains(called), called.name)
+            }
+        }
+    }
+}
