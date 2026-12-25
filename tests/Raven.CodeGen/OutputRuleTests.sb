@@ -1319,3 +1319,17 @@ fn anInheritedSlotBringsWhatFillsIt() async {
     let shader = generateWithLowering(source).units[0].shader
     assertEqual(shader!.composedPermutations.map({ $0.name }), ["Twice"])
 }
+
+/// #143: storage a workgroup shares, of a base and of what fills a slot.
+@test
+fn sharedStorageComesFromABaseAndASlot() async {
+    let types = "protocol P {\n    func Put(): float\n}\n\nshader Impl : P {\n    groupshared var g: float[4]\n    func Put(): float {\n        g[0] = 1f\n        return g[1]\n    }\n}\n\nshader Base {\n    groupshared var g: float[4]\n    func Own() {\n        g[2] = 1f\n    }\n}\n\n"
+    let compute = "package A\n\n\(types)shader S : Base {\n    compose val m: P = Impl\n    var o: RWBuffer<float>\n\n    [ComputeShader(8)]\n    func Main() {\n        Own()\n        o[0] = g[0] + m.Put()\n    }\n}\n"
+    let made = await both(compute)
+    assertEqual(times("shared float g", made.glsl), 2)
+
+    for (body, members) in [("Own()\nreturn float4(1f)", ""), ("return float4(m.Put())", "    compose val m: P = Impl\n")] {
+        let source = "package A\n\n\(types)shader S : Base {\n\(members)\n    [FragmentShader]\n    func F(): float4 {\n\(body)\n    }\n}\n"
+        assertEqual(ids(generateWithLowering(source).lowering), ["RVN3012"])
+    }
+}
