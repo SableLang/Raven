@@ -523,3 +523,23 @@ fn aUnitDeclaresOnlyTheStructsItUses() async {
         expectDoesNotContain("struct \(name) {", made.glsl)
     }
 }
+
+/// #378: what follows an `if` that leaves on both sides is dead, so a stream
+/// that is read only there is not named.
+@test
+fn whatFollowsAnIfThatLeavesIsNotEmitted() async {
+    for leave in ["discard", "return float4(0f)"] {
+        let source = "package A\n\nshader S {\n    stream var b: float2\n    var o: float\n\n    [VertexShader]\n    func V(p: float3): float4 {\n        b = p.xy\n        return float4(p, 1)\n    }\n\n    [FragmentShader]\n    func F(): float4 {\n        if (o > 1f) {\n            discard\n        } else {\n            if (o > 0f) {\n                \(leave)\n            } else {\n                discard\n            }\n        }\n        return float4(b, 1, 1)\n    }\n}\n"
+        let tree = RavenSyntaxTree.parse(source, path: "Test.rvn")
+        let compilation = Compilation.create("Test", [tree])
+        assertEqual(compilation.getDiagnostics().map({ $0.code }), ["RVN2128"])
+        let bag = DiagnosticBag()
+        let irModule = Lowerer.lower(compilation, bag)
+        for unit in GlslBackend().generate(irModule, bag) {
+            expectDoesNotContain("vec4(b", unit.code)
+            if glslCompiler() != none {
+                _ = await glslToSpirv(unit.code, unit.stage)
+            }
+        }
+    }
+}
