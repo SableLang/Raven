@@ -320,3 +320,18 @@ fn aRowOfAnArrayOfArraysIsRefusedBefore310() throws {
         expect(compute(source, EsslBackend(.Essl310)).errors.isEmpty)
     }
 }
+
+/// #467: a uniform's name is one pair of a texture and a sampler in all the
+/// stages of a program.
+@test
+fn aCombinedNameIsTheSamePairInEveryStage() async throws {
+    try requireSpirvCross()
+    let made = await stages("package A\n\nshader D1 {\n    var shadow: DepthTexture2D\n    var height: Texture2D\n    var both: Texture2D\n    var point: Sampler\n    var linear: Sampler\n    var cs: ComparisonSampler\n\n    [VertexShader]\n    func V(p: float3): float4 {\n        val size = float(shadow.GetDimensions(0).x)\n        return float4(p, size + height.SampleLevel(point, p.xy, 0f).x + both.SampleLevel(point, p.xy, 0f).x)\n    }\n\n    [FragmentShader]\n    func F(uv: float2): float4 {\n        return float4(shadow.SampleCompare(cs, uv, 0.5f)) + height.Sample(linear, uv) + both.Sample(point, uv)\n    }\n}\n")
+    assertEqual(pairs(made.vertex), ["shadow = shadow (no sampler \u{2014} a fetch)", "height_point = height + point", "both = both + point"])
+    assertEqual(pairs(made.fragment), ["shadow_cs = shadow + cs", "height_linear = height + linear", "both = both + point"])
+    for (code, names) in [(made.vertex, ["shadow", "height_point", "both"]), (made.fragment, ["shadow_cs", "height_linear", "both"])] {
+        for name in names {
+            expect(code.contains(" \(name);"), code)
+        }
+    }
+}

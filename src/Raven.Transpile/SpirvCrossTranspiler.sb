@@ -131,8 +131,10 @@ public enum SpirvCrossTranspiler {
     /// throws SPIRV-Cross's refusal, or the loader's when there is no
     /// library. `interpolations` says how the varyings the stage writes are
     /// interpolated, by location: SPIR-V says it where a varying is read
-    /// alone, and GLSL ES wants both ends to.
-    public static fn transpile(_ spirv: U8[:], _ dialect: GlslDialect, _ stage: ShaderStage, _ interpolations: [U32: InterpolationMode] = [:]) throws(SpirvCrossError) -> TranspiledShader {
+    /// alone, and GLSL ES wants both ends to. `beside` are the pairs of all
+    /// the program's stages (`pairs`): a uniform is the program's, so its
+    /// name has to mean one pair in each.
+    public static fn transpile(_ spirv: U8[:], _ dialect: GlslDialect, _ stage: ShaderStage, _ interpolations: [U32: InterpolationMode] = [:], beside: CombinedSampler[:] = []) throws(SpirvCrossError) -> TranspiledShader {
         let words = try wordsOf(spirv)
         let api = try SpirvCross.load()
         let context = try createContext(api)
@@ -143,21 +145,7 @@ public enum SpirvCrossTranspiler {
         let compiler = try createCompiler(api, context, words, SpirvCross.backendGlsl, "GLSL")
         try configure(api, context, compiler, dialect)
 
-        // Before the combining pass, and not optional: a `texture.Load(…)`
-        // lowers to OpImageFetch on a bare image with no sampler, which has
-        // no GLSL spelling (`texelFetch` takes a sampler2D), and SPIRV-Cross
-        // refuses the whole module ("texelFetch without sampler was found,
-        // but no dummy sampler has been created") unless this makes the
-        // sampler that fetch is combined with. Three library shaders take
-        // this path (`Culling`, `HiZReduce`, `NearestReduce`).
-        var dummy: U32 = 0
-        let dummyResult = Memory.withPointer(to: &dummy) { api.buildDummySampler(compiler, $0) }
-        try check(api, context, dummyResult, "create the fetch sampler for")
-
-        // Before the compile: this rewrites the module, replacing each
-        // (image, sampler) pair the code uses with one combined object.
-        try check(api, context, api.buildCombined(compiler), "combine the samplers of")
-        var combined = try nameCombinedSamplers(api, context, compiler, dummy)
+        var combined = try nameCombinedSamplers(api, compiler, try combine(api, context, compiler), beside)
         // Every id is below the bound, the header's fourth word.
         try nameVaryingsByLocation(api, context, compiler, stage, words.count > 3 ? words[3] : 0, interpolations)
 
@@ -174,6 +162,40 @@ public enum SpirvCrossTranspiler {
         })
 
         return TranspiledShader(source: text(compiled.value), combinedSamplers: combined.map({ $0.sampler }))
+    }
+
+    /// The texture/sampler pairs that a module reads, each with the name it
+    /// would have if there were no other stage.
+    public static fn pairs(_ spirv: U8[:]) throws(SpirvCrossError) -> CombinedSampler[] {
+        let words = try wordsOf(spirv)
+        let api = try SpirvCross.load()
+        let context = try createContext(api)
+        defer {
+            api.contextDestroy(context)
+        }
+
+        let compiler = try createCompiler(api, context, words, SpirvCross.backendGlsl, "GLSL")
+        return names(try combine(api, context, compiler).map({ CombinedSampler(name: "", image: $0.image, sampler: $0.sampler) }))
+    }
+
+    // Combines each texture with the samplers it is read through, and lists
+    // the pairs.
+    static fn combine(_ api: SpirvCross, _ context: RawPtr<Opaque>, _ compiler: RawPtr<Opaque>) throws(SpirvCrossError) -> (id: U32, image: String, sampler: String)[] {
+        // Before the combining pass, and not optional: a `texture.Load(…)`
+        // lowers to OpImageFetch on a bare image with no sampler, which has
+        // no GLSL spelling (`texelFetch` takes a sampler2D), and SPIRV-Cross
+        // refuses the whole module ("texelFetch without sampler was found,
+        // but no dummy sampler has been created") unless this makes the
+        // sampler that fetch is combined with. Three library shaders take
+        // this path (`Culling`, `HiZReduce`, `NearestReduce`).
+        var dummy: U32 = 0
+        let dummyResult = Memory.withPointer(to: &dummy) { api.buildDummySampler(compiler, $0) }
+        try check(api, context, dummyResult, "create the fetch sampler for")
+
+        // Before the compile: this rewrites the module, replacing each
+        // (image, sampler) pair the code uses with one combined object.
+        try check(api, context, api.buildCombined(compiler), "combine the samplers of")
+        return try listCombined(api, context, compiler, dummy)
     }
 
     // A module's bytes as the words they are.
@@ -243,16 +265,10 @@ public enum SpirvCrossTranspiler {
         try check(api, context, api.installOptions(compiler, options), "install options on")
     }
 
-    // Gives every combined object the name of the texture it came from.
-    // Without this the uniform is `_112` (SPIRV-Cross names it by its id),
-    // and every GL profile below 3.1 binds samplers by name after the link:
-    // an unnamed pair is a texture nothing can bind, silently unit zero. A
-    // texture with one pair takes its own name, so the GLSL identifier is
-    // the one the reflection reports; one read through two samplers gives
-    // both `image_sampler`, deterministically, or that and a number when
-    // another pair has the name. A fetch is paired with the dummy sampler,
-    // which is no sampler of the shader's.
-    static fn nameCombinedSamplers(_ api: SpirvCross, _ context: RawPtr<Opaque>, _ compiler: RawPtr<Opaque>, _ dummy: U32) throws(SpirvCrossError) -> (id: U32, sampler: CombinedSampler)[] {
+    // The combined objects of a module, by the names of what they are of. A
+    // fetch is paired with the dummy sampler, which is no sampler of the
+    // shader's.
+    static fn listCombined(_ api: SpirvCross, _ context: RawPtr<Opaque>, _ compiler: RawPtr<Opaque>, _ dummy: U32) throws(SpirvCrossError) -> (id: U32, image: String, sampler: String)[] {
         var pairs = RawPtr<Opaque>.null
         var count: CSize = 0
         let result = Memory.withPointer(to: &pairs) { list in
@@ -263,7 +279,6 @@ public enum SpirvCrossTranspiler {
 
         try check(api, context, result, "list the combined samplers of")
         var raw: (id: U32, image: String, sampler: String)[] = []
-        var imageUses: [String: Int] = [:]
         let fields = pairs.cast(to: U32.self)
         var index = 0
         while index < Int(count) {
@@ -280,21 +295,61 @@ public enum SpirvCrossTranspiler {
             let image = nameOf(api, compiler, imageId, "texture")
             let sampler = samplerId == 0 || samplerId == dummy ? "" : nameOf(api, compiler, samplerId, "sampler")
             raw.append((id: combinedId, image: image, sampler: sampler))
-            imageUses[image] = (imageUses[image] ?? 0) + 1
             index += 1
+        }
+
+        return raw
+    }
+
+    // Gives every combined object the name of the texture it came from.
+    // Without this the uniform is `_112` (SPIRV-Cross names it by its id),
+    // and every GL profile below 3.1 binds samplers by name after the link:
+    // an unnamed pair is a texture nothing can bind, silently unit zero.
+    static fn nameCombinedSamplers(_ api: SpirvCross, _ compiler: RawPtr<Opaque>, _ raw: (id: U32, image: String, sampler: String)[], _ beside: CombinedSampler[:]) -> (id: U32, sampler: CombinedSampler)[] {
+        var all = beside.toArray()
+        all.append(contentsOf: raw.map({ CombinedSampler(name: "", image: $0.image, sampler: $0.sampler) }))
+        let named = names(all)
+        var given = Set<String>()
+        return raw.map({ pair in
+            var name = named.first(where: { $0.image == pair.image && $0.sampler == pair.sampler })!.name
+            // Two textures of one name and one sampler are still two.
+            let base = name
+            var suffix = 1
+            while !given.insert(name) {
+                name = "\(base)_\(suffix)"
+                suffix += 1
+            }
+
+            setName(api, compiler, pair.id, name)
+            return (id: pair.id, sampler: CombinedSampler(name: name, image: pair.image, sampler: pair.sampler))
+        })
+    }
+
+    // The pairs, each once, and a name for each. A texture with one pair
+    // takes its own name, so the GLSL identifier is the one the reflection
+    // reports; one read through two samplers gives both `image_sampler`,
+    // deterministically, or that and a number when another pair has the name.
+    // A fetch keeps the texture's name beside them.
+    static fn names(_ pairs: CombinedSampler[]) -> CombinedSampler[] {
+        var distinct: CombinedSampler[] = []
+        var imageUses: [String: Int] = [:]
+        for pair in pairs {
+            if !distinct.contains(where: { $0.image == pair.image && $0.sampler == pair.sampler }) {
+                distinct.append(pair)
+                imageUses[pair.image] = (imageUses[pair.image] ?? 0) + 1
+            }
         }
 
         // The pairs that keep their texture's name have it whatever comes
         // first.
         var taken = Set<String>()
-        for pair in raw {
+        for pair in distinct {
             if imageUses[pair.image] == 1 || pair.sampler.isEmpty {
                 taken.insert(besideVaryings(pair.image))
             }
         }
 
-        var named: (id: U32, sampler: CombinedSampler)[] = []
-        for pair in raw {
+        return distinct.map({ pair in
             var name = besideVaryings(pair.image)
             if imageUses[pair.image] != 1 && !pair.sampler.isEmpty {
                 let base = besideVaryings("\(pair.image)_\(pair.sampler)")
@@ -306,11 +361,8 @@ public enum SpirvCrossTranspiler {
                 }
             }
 
-            setName(api, compiler, pair.id, name)
-            named.append((id: pair.id, sampler: CombinedSampler(name: name, image: pair.image, sampler: pair.sampler)))
-        }
-
-        return named
+            return CombinedSampler(name: name, image: pair.image, sampler: pair.sampler)
+        })
     }
 
     // Gives every cross-stage varying a name of its location, so the two
