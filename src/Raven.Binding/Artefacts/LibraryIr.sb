@@ -96,32 +96,111 @@ public struct LibraryIrVariable {
 /// gaps, so `valueCount` travels apart. `noContraction` is carried, as a
 /// linked function has no declaration in the consumer to say it.
 ///
+/// What it does, `code()`, is read when it is first asked for: a compilation
+/// reaches few of a library's functions. `locals`, `values` and `body` are its
+/// parts, and empty when it is damaged.
+///
 /// ```sable
 /// let f = LibraryIrFunction(key: "Core.M.One(): float", name: "One", returnType: LibraryIrTypeReference(kind: "Float"))
 /// assert(f.body.statements.isEmpty && f.valueCount == 0 && !f.noContraction)
+/// assert((try! f.code()).locals.isEmpty)
 /// ```
 public final class LibraryIrFunction {
     public let key: String
     public let name: String
     public let returnType: LibraryIrTypeReference
     public let parameters: LibraryIrVariable[]
-    public let locals: LibraryIrVariable[]
-    public let values: LibraryIrValue[]
     public let valueCount: Int
     public let noContraction: Bool
-    public let body: LibraryIrBlock
+    var held: LibraryIrHeld
 
     public init(key: String, name: String, returnType: LibraryIrTypeReference, parameters: LibraryIrVariable[] = [], locals: LibraryIrVariable[] = [], values: LibraryIrValue[] = [], valueCount: Int = 0, noContraction: Bool = false, body: LibraryIrBlock = LibraryIrBlock()) {
         self.key = key
         self.name = name
         self.returnType = returnType
         self.parameters = parameters
-        self.locals = locals
-        self.values = values
         self.valueCount = valueCount
         self.noContraction = noContraction
+        self.held = .Given(LibraryIrCode(locals, values, body))
+    }
+
+    init(_ header: LibraryIrFunction, _ held: LibraryIrHeld) {
+        self.key = header.key
+        self.name = header.name
+        self.returnType = header.returnType
+        self.parameters = header.parameters
+        self.valueCount = header.valueCount
+        self.noContraction = header.noContraction
+        self.held = held
+    }
+
+    /// What it does, read and gone over the first time.
+    public fn code() throws(ArtefactError) -> LibraryIrCode {
+        if case .Checked(let known) = held {
+            return known
+        }
+
+        if case .Damaged(let error) = held {
+            throw error
+        }
+
+        do {
+            var made = LibraryIrCode()
+            if case .Written(let bytes, let span) = held {
+                made = try LibraryJson.code(bytes, span)
+            } else if case .Given(let given) = held {
+                made = given
+            }
+
+            try LibraryIrCheck.check(self, made)
+            held = .Checked(made)
+            return made
+        } catch {
+            held = .Damaged(error)
+            throw error
+        }
+    }
+
+    // What there is of it, whatever is wrong with it.
+    var known: LibraryIrCode {
+        get {
+            if case .Given(let given) = held {
+                return given
+            }
+
+            return (try? code()) ?? LibraryIrCode()
+        }
+    }
+
+    public var locals: LibraryIrVariable[] => known.locals
+    public var values: LibraryIrValue[] => known.values
+    public var body: LibraryIrBlock => known.body
+}
+
+/// What a lowered function does: its storage, its values and its statements.
+///
+/// ```sable
+/// assert(LibraryIrCode().body.statements.isEmpty)
+/// ```
+public struct LibraryIrCode {
+    public let locals: LibraryIrVariable[]
+    public let values: LibraryIrValue[]
+    public let body: LibraryIrBlock
+
+    public init(_ locals: LibraryIrVariable[] = [], _ values: LibraryIrValue[] = [], _ body: LibraryIrBlock = LibraryIrBlock()) {
+        self.locals = locals
+        self.values = values
         self.body = body
     }
+}
+
+// A function's code: where it is in a file, as the program gave it, gone
+// over, or what is wrong with it.
+union LibraryIrHeld {
+    Written(U8[], Range<Int>)
+    Given(LibraryIrCode)
+    Checked(LibraryIrCode)
+    Damaged(ArtefactError)
 }
 
 /// One entry of a function's value table.

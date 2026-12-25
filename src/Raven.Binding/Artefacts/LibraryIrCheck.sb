@@ -7,8 +7,9 @@ import Sable.Collections
 
 // Whether the numbers in a library's bodies name what is there: every root is
 // a parameter or a local, every argument is a value or a root. The linker
-// indexes by them, so a damaged artefact is refused where it is read, which
-// is where the caller can say which file it was. What a type or a value is
+// indexes by them, so a damaged signature is refused where it is read, which
+// is where the caller can say which file it was, and a damaged body where it
+// is first reached. What a type or a value is
 // wrong about is `IrVerifier`'s, once the body is linked.
 struct LibraryIrCheck {
     let function: LibraryIrFunction
@@ -17,6 +18,7 @@ struct LibraryIrCheck {
     // The type of each value.
     let types: [Int: LibraryIrTypeReference]
 
+    // The structs and the signatures.
     static fn check(_ ir: LibraryIr) throws(ArtefactError) {
         for structType in ir.structs {
             for field in structType.fields {
@@ -25,28 +27,35 @@ struct LibraryIrCheck {
         }
 
         for function in ir.functions {
-            var types: [Int: LibraryIrTypeReference] = [:]
-            for value in function.values {
-                types[value.id] = value.type
-            }
-
-            let check = LibraryIrCheck(function: function, rootCount: function.parameters.count + function.locals.count, types: types)
             if function.valueCount < 0 {
-                throw check.damaged("a count of \(function.valueCount) values")
+                throw LibraryIrCheck(function: function, rootCount: 0, types: [:]).damaged("a count of \(function.valueCount) values")
             }
 
             let subject = "the function '\(function.name)'"
             try LibraryIrCheck.type(function.returnType, subject)
-            for variable in [function.parameters, function.locals].joined() {
+            for variable in function.parameters {
                 try LibraryIrCheck.stored(variable.type, subject)
             }
-
-            for value in function.values {
-                try LibraryIrCheck.stored(value.type, subject)
-            }
-
-            try check.block(function.body)
         }
+    }
+
+    // What a function does, which is gone over when it is asked for.
+    static fn check(_ function: LibraryIrFunction, _ code: LibraryIrCode) throws(ArtefactError) {
+        var types: [Int: LibraryIrTypeReference] = [:]
+        for value in code.values {
+            types[value.id] = value.type
+        }
+
+        let subject = "the function '\(function.name)'"
+        for variable in code.locals {
+            try LibraryIrCheck.stored(variable.type, subject)
+        }
+
+        for value in code.values {
+            try LibraryIrCheck.stored(value.type, subject)
+        }
+
+        try LibraryIrCheck(function: function, rootCount: function.parameters.count + code.locals.count, types: types).block(code.body)
     }
 
     // A type something is of: `void` is a function's only.

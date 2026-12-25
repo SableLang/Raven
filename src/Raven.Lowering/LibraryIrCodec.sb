@@ -293,6 +293,15 @@ public final class LibraryIrDecoder {
     var structTable: [String: IrStructType] = [:]
     var loaded: (LibraryIr, String)[] = []
 
+    // Where each function made comes from, until its body is made.
+    var sources: [IrFunction: (LibraryIrFunction, String)] = [:]
+
+    /// How many bodies were made.
+    public private(set) var bodiesDecoded: Int = 0
+
+    /// The libraries with a body that is damaged, and what is wrong.
+    public private(set) var damaged: (library: String, message: String)[] = []
+
     // What a loaded body calls and no library declares: a function with
     // nothing in it, and who asked for it first.
     var absent: [IrFunction: AbsentFunction] = [:]
@@ -356,24 +365,28 @@ public final class LibraryIrDecoder {
     /// Declares every loaded library's functions, then decodes their bodies:
     /// signatures first, as a call may name a function declared after it.
     public fn decodeFunctions() {
-        for (ir, _) in loaded {
+        declareFunctions()
+        for key in functionOrder {
+            decodeBody(of: functionTable[key]!)
+        }
+    }
+
+    /// Declares every loaded library's functions, with nothing in them.
+    public fn declareFunctions() {
+        for (ir, library) in loaded {
             for function in ir.functions {
                 // Found by key, named by name: the name is only a request,
                 // `nameFor` moves it aside when the module holds it already.
                 if functionTable[function.key] == none {
                     let made = IrFunction(nameFor(function.name), decodeType(function.returnType))
                     made.noContraction = function.noContraction
+                    for parameter in function.parameters {
+                        _ = made.addParameter(parameter.name, decodeType(parameter.type), byReference: parameter.byReference)
+                    }
+
+                    sources[made] = (function, library)
                     functionTable[function.key] = made
                     functionOrder.append(function.key)
-                }
-            }
-        }
-
-        var filled = Set<String>()
-        for (ir, library) in loaded {
-            for function in ir.functions {
-                if filled.insert(function.key) {
-                    decodeBody(function, library)
                 }
             }
         }
@@ -461,25 +474,36 @@ public final class LibraryIrDecoder {
         return made
     }
 
-    fn decodeBody(_ source: LibraryIrFunction, _ library: String) {
-        let function = functionTable[source.key]!
-        var roots: IrVariable[] = []
-        for parameter in source.parameters {
-            roots.append(function.addParameter(parameter.name, decodeType(parameter.type), byReference: parameter.byReference))
+    /// Fills a function that was declared, once. One that is damaged stays
+    /// empty.
+    public fn decodeBody(of function: IrFunction) {
+        guard let (source, library) = sources[function] else {
+            return
         }
 
-        for local in source.locals {
+        sources[function] = none
+        bodiesDecoded += 1
+        var code = LibraryIrCode()
+        do {
+            code = try source.code()
+        } catch {
+            damaged.append((library: library, message: error.message))
+            return
+        }
+
+        var roots = function.parameters
+        for local in code.locals {
             roots.append(function.addLocal(local.name, decodeType(local.type)))
         }
 
         var values: [Int: IrValue] = [:]
-        for value in source.values {
+        for value in code.values {
             values[value.id] = IrValue(value.id, decodeType(value.type))
         }
 
         function.reserveValues(source.valueCount)
         let body = LibraryIrBodyDecoder(self, source, library, roots, values)
-        body.fill(source.body, function.body)
+        body.fill(code.body, function.body)
     }
 }
 

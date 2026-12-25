@@ -98,7 +98,9 @@ public enum CompiledLibraryWriter {
 /// Reads a `.rvnlib` back. Bytes that are not one, of a version it does not
 /// know, truncated or with an unreadable payload are refused, not half read:
 /// a partly loaded library would show as a missing member on a type whose
-/// source nobody has.
+/// source nobody has. What a function does is read when a compilation reaches
+/// it, which reports a damaged one (`RVN5011`); `CompiledLibrary.check` reads
+/// every one.
 ///
 /// ```sable
 /// let library = CompiledLibrary(name: "Empty", sourceHash: "ab")
@@ -131,25 +133,11 @@ public enum CompiledLibraryReader {
             throw ArtefactError("Compiled library is truncated: the payload runs past the end.")
         }
 
-        var payload: U8[] = []
-        for i in start..<(start + length) {
-            payload.append(bytes[i])
-        }
-
-        var document = JsonValue.Null
-        do {
-            document = try parse(bytes: payload)
-        } catch {
-            throw ArtefactError("Compiled library has an unreadable payload: \(error)")
-        }
-
-        if case .Null = document {
-            throw ArtefactError("Compiled library has an unreadable payload.")
-        }
-
-        let library = try LibraryJson.library(document)
+        let payload = bytes[start..<(start + length)].toArray()
+        let library = try LibraryJson.library(payload)
         try LibraryIrCheck.check(library.ir)
         library.isChecked = true
+        library.written = bytes.toArray()
         return library
     }
 
@@ -1054,15 +1042,107 @@ enum LibraryJson {
         throw unreadable("'\(name)' is no case of '\(key)'")
     }
 
-    static fn library(_ value: JsonValue) throws(ArtefactError) -> CompiledLibrary {
+    static fn parsed(_ bytes: U8[:]) throws(ArtefactError) -> JsonValue {
+        do {
+            return try parse(bytes: bytes)
+        } catch {
+            throw unreadable("\(error)")
+        }
+    }
+
+    // A document whose parts cannot be found is parsed whole, for what is
+    // wrong with it.
+    static fn library(_ payload: U8[]) throws(ArtefactError) -> CompiledLibrary {
+        let spans = JsonSpans(payload)
+        guard let members = spans.members(0), let last = members.last, spans.space(spans.space(last.value.upperBound) + 1) == payload.count else {
+            let document = try parsed(payload)
+            if case .Null = document {
+                throw ArtefactError("Compiled library has an unreadable payload.")
+            }
+
+            return try library(document)
+        }
+
+        // All but the functions, which are most of it.
+        var rest: Member[] = []
+        var ir = LibraryIr()
+        var hasIr = false
+        for (key, value) in members {
+            if !hasIr && spans.names(key, "Ir"), let read = try LibraryJson.libraryIr(spans, value) {
+                ir = read
+                hasIr = true
+            } else {
+                rest.append(try member(spans, key, value))
+            }
+        }
+
+        return try library(.Object(rest), hasIr ? ir : none)
+    }
+
+    static fn member(_ spans: JsonSpans, _ key: Range<Int>, _ value: Range<Int>) throws(ArtefactError) -> Member {
+        let name = try text(try parsed(spans.bytes[(key.lowerBound - 1)..<(key.upperBound + 1)]), "a name")
+        return Member(key: name, value: try parsed(spans.bytes[value]))
+    }
+
+    // None when it is no object with functions, which is said where the whole
+    // is read.
+    static fn libraryIr(_ spans: JsonSpans, _ span: Range<Int>) throws(ArtefactError) -> LibraryIr? {
+        guard let members = spans.members(span.lowerBound) else {
+            return none
+        }
+
+        var structs: LibraryIrStruct[] = []
+        var functions: LibraryIrFunction[] = []
+        var seen = 0
+        for (key, value) in members {
+            if spans.names(key, "Functions") {
+                guard let elements = spans.elements(value.lowerBound) else {
+                    return none
+                }
+
+                seen += 1
+                for element in elements {
+                    functions.append(try header(spans, element))
+                }
+            } else {
+                let read = try libraryIr(.Object([try member(spans, key, value)]))
+                structs.append(contentsOf: read.structs)
+                seen += spans.names(key, "Structs") ? 1 : 0
+            }
+        }
+
+        // One that is there twice is the parser's to choose of.
+        return seen > 2 ? none : LibraryIr(structs: structs, functions: functions)
+    }
+
+    // A function without its code, which stays where it is.
+    static fn header(_ spans: JsonSpans, _ span: Range<Int>) throws(ArtefactError) -> LibraryIrFunction {
+        guard let members = spans.members(span.lowerBound) else {
+            return try function(try parsed(spans.bytes[span]))
+        }
+
+        var read: Member[] = []
+        for (key, value) in members where !spans.names(key, "Locals") && !spans.names(key, "Values") && !spans.names(key, "Body") {
+            read.append(try member(spans, key, value))
+        }
+
+        return LibraryIrFunction(try function(.Object(read)), .Written(spans.bytes, span))
+    }
+
+    // The code of a function that is there.
+    static fn code(_ bytes: U8[], _ span: Range<Int>) throws(ArtefactError) -> LibraryIrCode {
+        return try function(try parsed(bytes[span])).known
+    }
+
+    static fn library(_ value: JsonValue, _ read: LibraryIr? = none) throws(ArtefactError) -> CompiledLibrary {
         let object = try members(value, "the library")
         var types: LibraryType[] = []
         for item in try items(object, "Types") {
             types.append(try type(item))
         }
 
-        var ir = LibraryIr()
-        if let irValue = lookup(object, "Ir") {
+        var ir = read ?? LibraryIr()
+        if read == none, let irValue = lookup(object, "Ir") {
             ir = try libraryIr(irValue)
         }
 
