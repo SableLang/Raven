@@ -5,6 +5,7 @@ module Raven.Lowering
 
 import Raven.Binding
 import Sable.Collections
+import Sable.Syntax
 
 /// One instantiation to emit: a generic type or method, its arguments given.
 public struct Instantiation {
@@ -16,6 +17,13 @@ public struct Instantiation {
 
     /// What its type parameters stand for.
     public let map: TypeMap
+}
+
+// An instantiation that is not made: where it is named, its name and why.
+struct InstantiationOverflow {
+    let place: SyntaxNode?
+    let name: String
+    let reason: String
 }
 
 /// Finds every instantiation a compilation uses, so lowering emits one
@@ -35,8 +43,13 @@ public final class Monomorphiser {
     var next: Int = 0
     let bodiesOf: (Symbol) -> BoundBody[]
 
+    // What is being walked, and what was when an instantiation was one too
+    // many.
+    var place: SyntaxNode? = none
+    var overflow: InstantiationOverflow? = none
+
     /// Whether some instantiation nested deeper than it expands.
-    public var overflowed: Bool = false
+    public var overflowed: Bool => overflow != none
 
     public init(_ bodiesOf: @escaping (Symbol) -> BoundBody[]) {
         self.bodiesOf = bodiesOf
@@ -143,15 +156,10 @@ public final class Monomorphiser {
 
     /// Walks every instantiation found, and theirs, to a fixed point.
     public fn close() {
-        while next < pending.count {
+        while next < pending.count && overflow == none {
             let work = pending[next]
             let depth = pendingDepths[next]
             next += 1
-            if depth >= Monomorphiser.maxDepth {
-                overflowed = true
-                continue
-            }
-
             if let constructed = work.type {
                 members(of: constructed, depth + 1)
                 continue
@@ -163,6 +171,7 @@ public final class Monomorphiser {
     }
 
     fn signature(_ member: Symbol, _ through: TypeMap?, _ depth: Int) {
+        place = member.declaringSyntax
         if let field = member as? FieldSymbol {
             reach(field.type, through, depth)
         } else if let property = member as? PropertySymbol {
@@ -180,6 +189,7 @@ public final class Monomorphiser {
     fn bodies(_ member: Symbol, _ through: TypeMap?, _ owner: NamedTypeSymbol?, _ depth: Int) {
         for body in bodiesOf(Monomorphiser.definition(member)) {
             for node in body.body.descendantsAndSelf() {
+                place = node.syntax
                 if let expression = node as? BoundExpression {
                     reach(expression.type, through, depth)
                     if let invocation = expression as? BoundInvocationExpression, let generic = invocation.method as? SubstitutedMethodSymbol {
@@ -260,6 +270,16 @@ public final class Monomorphiser {
     }
 
     fn enqueue(_ work: Instantiation, _ depth: Int) {
+        if overflow != none {
+            return
+        }
+
+        if depth >= Monomorphiser.maxDepth {
+            let name = work.type.map({ Monomorphiser.key($0) }) ?? Monomorphiser.key(work.method!)
+            overflow = InstantiationOverflow(place: place, name: name, reason: "it takes instantiating \(Monomorphiser.maxDepth) generics, each from within the one before")
+            return
+        }
+
         ordered.append(work)
         pending.append(work)
         pendingDepths.append(depth)
