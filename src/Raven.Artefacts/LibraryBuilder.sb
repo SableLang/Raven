@@ -67,7 +67,8 @@ public enum LibraryBuilder {
         let ir = LibraryIrEncoder.encode(ownStructs, builder.functions, { lowered.artefactKey($0) }, { $0.name }, { builder.key($0) })
         let permutations = LibraryBuilder.permutations(compilation, types)
         let compositions = LibraryBuilder.compositions(types)
-        return CompiledLibrary(name: compilation.assemblyName, types: exported, ir: ir, sourceHash: LibraryBuilder.hash(compilation, permutations, compositions), permutations: permutations, compositions: compositions)
+        let references = (compilation.metadata?.libraries ?? []).map({ LibrarySetting($0.name, $0.sourceHash) })
+        return CompiledLibrary(name: compilation.assemblyName, types: exported, ir: ir, sourceHash: LibraryBuilder.hash(compilation, permutations, compositions, references), permutations: permutations, compositions: compositions, references: references)
     }
 
     // The keys that were read, each with the value it had.
@@ -234,7 +235,7 @@ public enum LibraryBuilder {
     // construction. After them, when there is any, what its keys and slots
     // were given and the libraries it was built against. Empty when there is
     // no source text.
-    static fn hash(_ compilation: Compilation, _ permutations: LibrarySetting[], _ compositions: LibrarySetting[]) -> String {
+    static fn hash(_ compilation: Compilation, _ permutations: LibrarySetting[], _ compositions: LibrarySetting[], _ references: LibrarySetting[]) -> String {
         var texts: String[] = []
         for tree in compilation.syntaxTrees {
             texts.append(tree.text?.text ?? "")
@@ -246,14 +247,10 @@ public enum LibraryBuilder {
         }
 
         var parts = [joined]
-        for (what, settings) in [("-D", permutations), ("-C", compositions)] {
+        for (what, settings) in [("-D", permutations), ("-C", compositions), ("-r", references)] {
             for setting in settings {
                 parts.append("\(what) \(setting.name)=\(setting.value)")
             }
-        }
-
-        for library in compilation.metadata?.libraries ?? [] {
-            parts.append("-r \(library.name) \(library.sourceHash)")
         }
 
         return "\(Sha256.hash(utf8: parts.joined(separator: "\n\0")))"

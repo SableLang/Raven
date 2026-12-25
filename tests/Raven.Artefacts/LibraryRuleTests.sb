@@ -559,3 +559,21 @@ fn aLibrarysHashHasWhatItWasBuiltWith() {
     assertEqual(read.compositions, one.compositions)
     assertEqual(try! CompiledLibraryReader.read(CompiledLibraryWriter.write(fast)).permutations, fast.permutations)
 }
+
+/// #181: a dependency that was built again with its fields in another order.
+@test
+fn aLibraryBuiltAgainstAnotherVersionIsRefused() {
+    fn base(_ fields: String[]) -> CompiledLibrary {
+        return buildLibrary("Base", "package Base\n\nstruct Vec {\n\(fields.map({ "    var \($0): float\n" }).joined(separator: ""))}\n")
+    }
+
+    let first = base(["a", "b"])
+    let mid = buildLibrary("Mid", "package Lib\n\nimport Base\n\nstruct M {\n    static func GetA(v: Vec): float => v.a\n}\n", [throughTheContainer(first)])
+    assertEqual(mid.references, [LibrarySetting("Base", first.sourceHash)])
+    let source = "package A\n\nimport Base\nimport Lib\n\nshader S {\n    var bf: RWBuffer<float>\n\n    [ComputeShader(1)]\n    func Main() {\n        bf[0] = M.GetA(Vec(1f, 2f))\n    }\n}\n"
+    _ = consume(source, [mid, base(["a", "b"])])
+    let compilation = Compilation.create("Consumer", references: [throughTheContainer(mid), throughTheContainer(base(["b", "a"]))], [RavenSyntaxTree.parse(source, path: "Consumer.rvn")])
+    let said = compilation.getDiagnostics()
+    assertEqual(ids(said), ["RVN5016"])
+    assertEqual(said[0].message, "The library 'Mid' was built against another version of the library 'Base'; build 'Mid' again")
+}
