@@ -279,7 +279,7 @@ Error. Shader.
 
 Error. Shader.
 
-> Permutation key '{0}' was supplied a value of type '{1}' but is declared '{2}'
+> Permutation key '{0}' was supplied '{1}', and takes {2}
 
 ## RVN2065: Assignment to a permutation key
 
@@ -357,7 +357,7 @@ Error. Shader.
 
 Error. Shader.
 
-> Value parameter '{0}' was supplied a value of type '{1}' but is declared '{2}'
+> Value parameter '{0}' was supplied '{1}', and takes {2}
 
 ## RVN2084: Assignment to a value parameter
 
@@ -401,13 +401,13 @@ Error. Declaration.
 
 An enum member's initializer did not evaluate to a compile-time integer. Reported rather than silently substituting the ordinal, which is what an earlier version did.
 
-## RVN2095: Attributes on a statement have no effect
+## RVN2095: Attribute on a statement has no effect
 
 Warning. Binding.
 
-> Attributes on a statement are not used by the compiler and have no effect
+> '{0}' is no hint for a statement and has no effect; one has 'Unroll', 'Loop', 'Branch' and 'Flatten'
 
-Nothing reads attributes on a statement; the author probably expected a hint like [Unroll] to act.
+An attribute on a statement that is no hint: nothing reads it.
 
 ## RVN2096: Type argument does not satisfy constraint
 
@@ -461,7 +461,7 @@ A compute entry point with no workgroup size.
 
 Error. Shader.
 
-> The workgroup size on '{0}' must be one to three positive integer constants, given positionally — a literal, or anything that folds to one
+> The workgroup size on '{0}' must be one to three positive integer constants, given positionally — a literal, or anything that folds to one — and an 'int' has to hold their product
 
 A workgroup size that could not be read.
 
@@ -745,21 +745,21 @@ Error. Binding.
 
 A `[]` with nothing in it to take an element type from — `RVN2140`.
 
-## RVN2141: Expression statement has no effect
+## RVN2141: Expression cannot stand alone as a statement
 
 Error. Binding.
 
-> This expression's value is discarded and evaluating it does nothing; only an assignment, a call or an increment can stand alone as a statement. A newline ends a statement, so an operator continued onto its own line starts a new one rather than extending the line above
+> Only an assignment, a call or an increment can stand alone as a statement, and the value of this expression goes nowhere; to call one function or another, use an 'if'. A newline ends a statement, so an operator continued onto its own line starts a new one rather than extending the line above
 
-An expression standing alone as a statement that cannot do anything — `RVN2141`.
+An expression standing alone as a statement that is none of those that may — `RVN2141`.
 
 ## RVN2142: Name is a GLSL built-in function
 
 Error. Declaration.
 
-> '{0}' is the name of a GLSL built-in function, so this declaration is a redefinition in GLSL ES — where a global may not share a name with a built-in, unlike desktop GLSL. Rename it; a local or a struct member of this name would be fine
+> The binding '{0}' of shader '{1}' has the name of a GLSL built-in function, which is a redefinition in GLSL ES — where a global may not share a name with a built-in, unlike desktop GLSL. Rename it: a host finds it by its name, so it is not renamed here; a function, a type, a local or a struct member of this name is fine
 
-A global declaration named after a GLSL built-in function — `RVN2142`.
+A binding named after a GLSL built-in function, for a target where that is a redefinition — `RVN2142`.
 
 ## RVN2143: Unrecognised interpolation
 
@@ -784,14 +784,6 @@ Warning. Declaration.
 > [Interpolation] on '{0}' has no effect: {1}. Only a stream field and a graphics entry point's own parameters are interpolated
 
 An `[Interpolation]` on a declaration that is not a varying — `RVN2145`.
-
-## RVN2146: Signed remainder of a negative number
-
-Warning. Binding.
-
-> '%' on '{0}' is undefined in Vulkan when the dividend is negative, and this dividend is written to be: some drivers answer the unsigned remainder. Use Math.Wrap(value, period) for a modulus that is defined everywhere
-
-A signed `%` whose dividend is written to be negative — `RVN2146`.
 
 ## RVN2147: Literal is too large
 
@@ -848,6 +840,390 @@ Error. Declaration.
 > An assignment to '{0}' runs 'willSet', 'set' and 'didSet' as one body, and this 'return' would skip the ones after it
 
 A `return` in a `willSet` or `set` that another accessor follows — `RVN2153`.
+
+## RVN2154: Initial value of a binding must be a constant
+
+Error. Declaration.
+
+> The initial value of '{0}' is not a constant scalar or vector, and only that reaches the host, which fills the binding
+
+The initial value of a binding that does not fold — `RVN2154`.
+
+## RVN2155: Type cannot cross a stage boundary
+
+Error. Declaration.
+
+> {0} of the {1} stage '{2}' is of type '{3}', which a stage cannot take or give: only a 'float', an 'int', a 'uint' or a vector of one has a location. Pass a struct as a parameter for each part, or as streams from one stage to the next, a wider value as several, and a boolean as an integer
+
+A graphics stage's parameter or result of a type that no location carries — `RVN2155`.
+
+## RVN2156: Field cannot be the material index
+
+Error. Declaration.
+
+> '{0}' cannot be the material index of '{1}': {2}
+
+A `[MaterialIndex]` that cannot pick a record — `RVN2156`.
+
+## RVN2157: Collection is too long
+
+Error. Expression.
+
+> A collection with a spread has at most {0} elements, as each is copied by itself, and this one has more. Fill an array in a loop
+
+A collection that a spread makes too long — `RVN2157`.
+
+## RVN2158: Chain of declarations is too long
+
+Error. Declaration.
+
+> This is reached through {0} declarations, each of which needs the next one for its type or its value, and that is the most there may be. Write one of them with its type and a literal
+
+Declarations that each need the next one, too many of them — `RVN2158`.
+
+## RVN2159: Initializer of a constant must be a constant
+
+Error. Declaration.
+
+> '{0}' is 'const', and {1}
+
+A `const` without a value that is known here — `RVN2159`.
+
+## RVN2160: Shift count is out of range
+
+Error. Binding.
+
+> A value of type '{0}' is shifted by 0 to {1} bits, and {2} is outside that: what a target gives for it is undefined
+
+A shift by a constant count that no target gives a result for — `RVN2160`.
+
+## RVN2161: Default without a type
+
+Error. Binding.
+
+> A 'default' alone has no type; write the type it is the default of, 'default(float3)' for one
+
+A `default` without its type — `RVN2161`.
+
+## RVN2162: Call returns nothing
+
+Error. Binding.
+
+> '{0}' returns nothing, so it is no value; call it as a statement of its own
+
+A call that returns nothing, used as a value — `RVN2162`.
+
+## RVN2163: Void is not the type of a value
+
+Error. Binding.
+
+> 'void' says that a function returns nothing; nothing else can be of it
+
+`void` as the type of a value — `RVN2163`.
+
+## RVN2164: Label comes twice
+
+Error. Binding.
+
+> This 'switch' has '{0}' already, so this section would never be the one that runs
+
+A `switch` with one value, or `default`, twice — `RVN2164`.
+
+## RVN2165: Type cannot be switched on
+
+Error. Binding.
+
+> A 'switch' is on a number, a bool or an enum, and this is of type '{0}'
+
+A `switch` on what is no scalar and no enum — `RVN2165`.
+
+## RVN2166: Range outside a for
+
+Error. Binding.
+
+> A range is only what a 'for' goes through: it is no value, and nothing is sliced with one
+
+A range that no `for` goes through — `RVN2166`.
+
+## RVN2167: Range is not of numbers
+
+Error. Binding.
+
+> A range goes from one number, or member of an enum, to another, and these are of type '{0}'
+
+A range between what is no number and no enum — `RVN2167`.
+
+## RVN2168: Member belongs to a value
+
+Error. Binding.
+
+> '{0}' is a member of a value of '{1}', not of the type; reach it through a value, or by its name alone inside the type
+
+A member of a value reached through its type's name — `RVN2168`.
+
+## RVN2169: Name takes no type arguments
+
+Error. Binding.
+
+> '{0}' is no type and no function, so it takes no type arguments
+
+Type arguments on what is no type and no function — `RVN2169`.
+
+## RVN2170: Jump outside a loop
+
+Error. Binding.
+
+> '{0}' is in no {1}
+
+A `break` or a `continue` with nothing around it to leave — `RVN2170`.
+
+## RVN2171: Function is not called
+
+Error. Binding.
+
+> '{0}' is a function, and no value until it is called: '{0}(…)'
+
+A function named as a value — `RVN2171`.
+
+## RVN2172: Tuple element name is taken
+
+Error. Binding.
+
+> '{0}' is what the element at that place is called, so no other can be
+
+`ItemN` as the name of another element than the N-th — `RVN2172`.
+
+## RVN2173: Shader is no value
+
+Error. Binding.
+
+> '{0}' is a shader here, and only its members are values: '{0}.name'
+
+`self` or `base` of a shader without a member — `RVN2173`.
+
+## RVN2174: Type name is ambiguous
+
+Error. Binding.
+
+> '{0}' is in more than one imported package: {1}. Write the one that is meant with its package
+
+A type name that more than one imported package has — `RVN2174`.
+
+## RVN2175: Import names nothing
+
+Warning. Binding.
+
+> No source and no library given here has the {0} '{1}', so this import brings nothing
+
+An `import` that names no package, or no type — `RVN2175`.
+
+## RVN2176: Name of a built-in type
+
+Error. Declaration.
+
+> '{0}' is a built-in type wherever a type is written, so none can be declared with its name
+
+A declaration that takes the name of a built-in generic type — `RVN2176`.
+
+## RVN2177: Type parameter of an outer type
+
+Error. Declaration.
+
+> '{0}' is a type parameter of '{1}', which a type nested in it does not have; give the nested type one of its own
+
+A nested type that names a type parameter of the one around it — `RVN2177`.
+
+## RVN2178: Built-in named twice
+
+Error. Shader.
+
+> '{0}' already has '{1}', and a stage has it once: read that one
+
+A stage built-in that two parameters name — `RVN2178`.
+
+## RVN2179: Array of storage images
+
+Error. Declaration.
+
+> '{0}' is an array of '{1}', and only textures come in arrays; declare an image for each
+
+An array of storage images — `RVN2179`.
+
+## RVN2180: Unknown stage semantic
+
+Error. Shader.
+
+> '{0}' is nothing that a {1} stage {2}; it has {3}
+
+A semantic that the stage does not have — `RVN2180`.
+
+## RVN2181: Outputs share a render target
+
+Error. Shader.
+
+> '{0}' and '{1}' are both written to render target {2}
+
+Two outputs at one render target — `RVN2181`.
+
+## RVN2182: Vertex stage without a position
+
+Warning. Shader.
+
+> The vertex stage '{0}' gives no position, so nothing is drawn: return a 'float4', marked 'SV_Position' or with no semantic
+
+A vertex stage that gives no position — `RVN2182`.
+
+## RVN2183: Not a base
+
+Error. Declaration.
+
+> '{0}' cannot be a base of '{1}': {2}
+
+A base that a type of that kind cannot have — `RVN2183`.
+
+## RVN2184: Resource used as a value
+
+Error. Shader.
+
+> '{0}' is '{1}', and a resource is no value: only a binding and a parameter can be one
+
+A resource where a value is — `RVN2184`.
+
+## RVN2185: Protocol not implemented
+
+Error. Declaration.
+
+> '{0}' does not implement '{1}': {2}
+
+A type that lacks what its protocol asks for — `RVN2185`.
+
+## RVN2186: Nothing to override
+
+Error. Declaration.
+
+> '{0}' is an override, and {1}
+
+An `override` that replaces nothing — `RVN2186`.
+
+## RVN2187: Override of another type
+
+Error. Declaration.
+
+> '{0}' is '{1}' and replaces '{2}', which is '{3}'
+
+A member that replaces one of another type — `RVN2187`.
+
+## RVN2188: Replaces without override
+
+Warning. Declaration.
+
+> '{0}' replaces '{1}': write 'override' where that is meant, and another name where it is not
+
+A member that replaces its base's without the word — `RVN2188`.
+
+## RVN2189: No instance
+
+Error. Binding.
+
+> '{0}' is of an instance, and '{1}' is static
+
+An instance member where there is no instance — `RVN2189`.
+
+## RVN2190: No such parameter
+
+Error. Binding.
+
+> '{0}' has no parameter '{1}'
+
+An argument for a parameter that is not there — `RVN2190`.
+
+## RVN2191: Type arguments needed
+
+Error. Binding.
+
+> '{0}' is generic: write its type arguments, as in '{1}'
+
+A generic called without its type arguments — `RVN2191`.
+
+## RVN2192: Named argument not taken
+
+Error. Binding.
+
+> '{0}' takes its arguments by position, and '{1}' is a name
+
+A named argument where nothing has a name — `RVN2192`.
+
+## RVN2193: Repeated modifier
+
+Warning. Declaration.
+
+> '{0}' is written more than once on {1} '{2}'
+
+A modifier written again — `RVN2193`.
+
+## RVN2194: Geometry shaders are not supported
+
+Error. Shader.
+
+> '{0}' cannot be a geometry stage: there is no way yet to say what primitives it takes or to emit a vertex
+
+A geometry stage, which nothing can be written with yet — `RVN2194`.
+
+## RVN2195: Attribute has no effect here
+
+Warning. Declaration.
+
+> '{0}' has no effect on {1} '{2}': it goes on {3}
+
+An attribute where nothing reads it — `RVN2195`.
+
+## RVN2196: Attribute needs a name
+
+Error. Declaration.
+
+> '{0}' takes a name in quotes, such as [{0}("{1}")]
+
+An attribute without the name it is for — `RVN2196`.
+
+## RVN2197: Attribute argument has no effect
+
+Warning. Declaration.
+
+> '{0}' takes {1}: what else it is given has no effect
+
+Arguments that an attribute does not read — `RVN2197`.
+
+## RVN2198: Repeated attribute
+
+Warning. Declaration.
+
+> '{0}' is already on {1} '{2}', and only the first is read
+
+An attribute written again — `RVN2198`.
+
+## RVN2199: Method is more than one stage
+
+Error. Shader.
+
+> '{0}' is already marked '{1}': a method is one stage, once
+
+A method marked as two stages — `RVN2199`.
+
+## RVN2200: Permutation key is not declared
+
+Warning. Shader.
+
+> '{0}' is no 'bool' permutation key of '{1}', so '{2}' is the material index only where a host names it all the same
+
+A material index for a key that there is not — `RVN2200`.
+
+## RVN2201: Hint is not for this statement
+
+Error. Binding.
+
+> '{0}' {1}
+
+A hint on a statement that it is not for, or beside its opposite — `RVN2201`.
 
 ## RVN3001: Type is not representable on the target
 
@@ -919,7 +1295,7 @@ IR that is not well formed, which the verifier found.
 
 Error. Lowering.
 
-> '{0}' is declared [Shared] more than once in '{1}' and the declarations do not match: {2}. A shared binding is one resource recognised by its name, so every declaration of it has to be the same kind in the same set
+> '{0}' is declared [Shared] more than once in '{1}' and the declarations do not match: {2}. A shared binding is one resource recognised by its name, so every declaration of it has to be of the same type, with the same access, in the same set
 
 Two `[Shared]` declarations of one name that are not one resource.
 
@@ -935,7 +1311,7 @@ Workgroup storage (a `groupshared` variable or a barrier) a stage other than a c
 
 Warning. Lowering.
 
-> 'Sample' is reachable from {0} entry point '{1}', which has no derivatives to imply a level of detail — the backend substitutes level 0. Say 'SampleLevel' to state the level you meant
+> '{0}' is reachable from {1} entry point '{2}', which has no derivatives to imply a level of detail — the backend substitutes level 0. Say '{3}' to state the level you meant
 
 A `Sample`, whose level of detail the derivatives imply, a stage with no derivatives reaches.
 
@@ -954,6 +1330,94 @@ Error. Lowering.
 > This member changes the value it is called on, and '{0}' cannot be assigned to
 
 A member that changes its receiver, called on what cannot change.
+
+## RVN3016: Binding is too large to lay out
+
+Error. Lowering.
+
+> '{0}' ends more than 4294967295 bytes into {1}, and no target can write an offset past that
+
+A binding that ends past what 32 bits can say.
+
+## RVN3017: Block has too many members
+
+Error. Lowering.
+
+> With '{0}', {1} has more than {2} members, counting those of the structs in it
+
+A block with more members than a host could name.
+
+## RVN3018: More than one material index
+
+Error. Lowering.
+
+> Shader '{0}' has {1} material indexes, with those of what it derives from and composes: {2}. One index picks the record of all of them
+
+Two shaders of a composition that each bring a `[MaterialIndex]`.
+
+## RVN3019: Type has no comparison
+
+Error. Lowering.
+
+> '{1}' is applied here to two values of a type parameter that is '{0}', which has none
+
+A generic function that compares two values of a type with no `==` or `!=`.
+
+## RVN3020: Stream is written in part
+
+Warning. Lowering.
+
+> Stream '{0}' is written by '{1}' but for its {2}, which the next stage then reads as whatever was there
+
+A stream of which a vertex stage writes some lanes only — `RVN3020`.
+
+## RVN3021: Stream is read and never written
+
+Warning. Lowering.
+
+> Stream '{0}' is read by '{1}', and no stage before it writes it, so there is nothing to read
+
+A stream that a stage reads and that no stage of the shader before it writes — `RVN3021`.
+
+## RVN3022: Fragment parameter is never written
+
+Warning. Lowering.
+
+> '{0}' comes to the fragment stage '{1}' from the stage before it, and '{2}' gives only its position and streams: declare it as a 'stream' and assign it there
+
+A fragment stage's parameter that the shader's vertex stage does not write — `RVN3022`.
+
+## RVN3023: Too many instantiations
+
+Error. Lowering.
+
+> '{0}' cannot be instantiated: {1}
+
+A generic whose instantiations have no end, or too many — `RVN3023`.
+
+## RVN3024: Change is lost
+
+Warning. Lowering.
+
+> This member changes the value it is called on, and '{0}' is a value that nothing reads afterwards
+
+A member that changes a value which is dropped — `RVN3024`.
+
+## RVN3025: Calls nested too deep
+
+Error. Lowering.
+
+> The calls that begin at '{0}' nest more than {1} deep
+
+Calls that nest deeper than the compiler follows — `RVN3025`.
+
+## RVN3026: Struct has no fields
+
+Error. Lowering.
+
+> Shader '{0}' has a value of '{1}', a struct without fields, which no target can hold: give it a field, or make what it does static
+
+A value of a struct that has nothing in it — `RVN3026`.
 
 ## RVN4001: Not expressible in the target language
 
@@ -978,6 +1442,14 @@ Info. CodeGen.
 > {0}
 
 Something the target silently drops; worth saying out loud.
+
+## RVN4004: The target needs a library that is not here
+
+Error. CodeGen.
+
+> The {0} target needs {1}
+
+What the target is generated with is not on this machine: nothing is wrong with the shader.
 
 ## RVN5001: Exported function reads a shader binding
 
@@ -1017,7 +1489,7 @@ Warning. Link.
 
 > The library '{0}' is referenced more than once; the first reference is used
 
-Two references declare the same library name.
+Two references are the same library.
 
 ## RVN5006: Permutation key is baked into the library
 
@@ -1047,7 +1519,7 @@ A body being exported touches `groupshared` storage, which belongs to the consum
 
 Error. Library.
 
-> '{0}' takes the length of its parameter '{1}', or operates on it atomically, so it cannot be exported to a library: neither target passes a buffer to a function
+> '{0}' has the buffer '{1}' as a parameter, so it cannot be exported to a library: it is compiled for each buffer that it is given, as no target passes one to a function
 
 An exported function that needs a parameter to be a buffer — `RVN5009`.
 
@@ -1055,6 +1527,94 @@ An exported function that needs a parameter to be a buffer — `RVN5009`.
 
 Error. Library.
 
-> '{0}' inherits the binding '{1}' from '{2}', which is in a library, and a library carries no bindings. Compile the library's source with this shader ('--source'), or declare the binding here
+> '{0}' inherits the {3} '{1}' from '{2}', which is in a library, and a library carries none. Compile the library's source with this shader ('--source'), or do not derive from '{2}'
 
-A shader derived from a library's shader that declares bindings — `RVN5010`.
+A shader derived from a library's shader that declares bindings, streams or group-shared storage — `RVN5010`.
+
+## RVN5011: Library is damaged
+
+Error. Link.
+
+> The library '{0}' is damaged: {1}
+
+A library whose declarations cannot be so: a type in itself, or its own base. What is wrong is cut, so that the rest can be said.
+
+## RVN5012: Type is declared by two libraries
+
+Error. Link.
+
+> '{0}' is declared by the library '{1}' and otherwise by the library '{2}'; reference one of them
+
+Two libraries declare a type of one name and the two differ: which one a shader means cannot be told, and neither library's code fits the other's type. The same type in both, from a source they share, is one.
+
+## RVN5013: Library's function is missing
+
+Error. Link.
+
+> '{0}' is called by '{2}' of the library '{1}', and is in none of the references; reference the library that has it, as '{1}' was built against it
+
+A library's code calls a function that is in none of the references: the library it was built against is missing, or is another version.
+
+## RVN5014: Generic is not exported
+
+Warning. Library.
+
+> '{0}' is generic: the library has its declaration, and its code only for the types this library uses it with
+
+A generic is lowered per instantiation, and a consumer cannot make one.
+
+## RVN5015: Library has no code for the call
+
+Error. Link.
+
+> '{0}' is declared by the library '{1}', which has no code for it: of a generic there is only what the library itself uses. Compile the library's source with this ('--source')
+
+A call of a library's member that the library has no body for: an instantiation of a generic that it does not use itself.
+
+## RVN5016: Library is out of date
+
+Error. Link.
+
+> The library '{0}' was built against another version of the library '{1}'; build '{0}' again
+
+A library was built against one version of a reference, and another is given: its code has the first one's fields and functions.
+
+## RVN5017: Compose slot is filled in the library
+
+Warning. Library.
+
+> The compose slot '{0}' was filled with '{1}' while building this library, and a consumer cannot fill it with another shader
+
+A compose slot is filled while building the library, as a permutation key is read.
+
+## RVN5018: Set when the library was built
+
+Error. Link.
+
+> '{0}' was '{1}' when the library '{2}' was built, and '{3}' cannot replace it there. Compile the library's source with this ('--source'), or build the library with it
+
+A key or a slot is given a value that a library was built without.
+
+## RVN5019: Type cannot be exported
+
+Error. Library.
+
+> The type '{0}' cannot be written to a library
+
+A type there is no form for in the file.
+
+## RVN5020: Library does not call the override
+
+Error. Link.
+
+> '{0}' overrides '{1}', which '{2}' of the library '{3}' calls, and goes on calling. Compile the library's source with this ('--source')
+
+A library's code is compiled, so it calls its own method where source would call the one that overrides it.
+
+## RVN5021: Function nests too deeply for a library
+
+Error. Library.
+
+> '{0}' cannot be exported to a library: its statements nest deeper than one can be read back. Write a 'switch' for a long chain of 'else if', or move the inner statements into a function
+
+A function that a library cannot hold — `RVN5021`.

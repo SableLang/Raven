@@ -51,15 +51,13 @@ CompilationUnit
     ~EndOfLineTrivia "\n"
     ~SingleLineCommentTrivia "// **The whole pass is one kernel, not two.** A separate spawn dispatch would need a second buffer for"
     ~EndOfLineTrivia "\n"
-    ~SingleLineCommentTrivia "// the free list and an atomic to claim from it. Respawning in place — a dead"
+    ~SingleLineCommentTrivia "// the free list. Respawning in place — a dead particle is reinitialised from its own seed — costs one"
     ~EndOfLineTrivia "\n"
-    ~SingleLineCommentTrivia "// particle is reinitialised from its own seed — costs one branch and needs neither, at the price that"
+    ~SingleLineCommentTrivia "// branch and one counter. The emitter's rate is the host's business: it writes `spawnCount`, and the"
     ~EndOfLineTrivia "\n"
-    ~SingleLineCommentTrivia "// the emitter's rate is the host's business: it writes `spawnCount` and the kernel respawns only the"
+    ~SingleLineCommentTrivia "// first that many dead slots to add to `claimed` respawn. Which slots those are is not deterministic"
     ~EndOfLineTrivia "\n"
-    ~SingleLineCommentTrivia "// first that many dead slots it happens to see. Which slots those are is not deterministic across"
-    ~EndOfLineTrivia "\n"
-    ~SingleLineCommentTrivia "// frames, and it does not need to be — each is seeded from its index."
+    ~SingleLineCommentTrivia "// across frames, and it does not need to be — each is seeded from its index."
     ~EndOfLineTrivia "\n"
     ~EndOfLineTrivia "\n"
     ShaderKeyword "shader"
@@ -86,6 +84,29 @@ CompilationUnit
               LessThanToken "<"
               IdentifierName
                 IdentifierToken "Particle"
+              GreaterThanToken ">"
+      FieldDeclaration
+        VariableDeclaration
+          ~EndOfLineTrivia "\n"
+          ~EndOfLineTrivia "\n"
+          ~WhitespaceTrivia "    "
+          ~SingleLineCommentTrivia "/// How many dead slots have asked to respawn. ⚠ One element, which the host sets to zero before each"
+          ~EndOfLineTrivia "\n"
+          ~WhitespaceTrivia "    "
+          ~SingleLineCommentTrivia "/// dispatch: without that nothing respawns after the first."
+          ~EndOfLineTrivia "\n"
+          ~WhitespaceTrivia "    "
+          VarKeyword "var"
+          ~WhitespaceTrivia " "
+          IdentifierToken "claimed"
+          ColonToken ":"
+          GenericName
+            ~WhitespaceTrivia " "
+            IdentifierToken "RWBuffer"
+            TypeArgumentList
+              LessThanToken "<"
+              PredefinedType
+                UIntKeyword "uint"
               GreaterThanToken ">"
       FieldDeclaration
         VariableDeclaration
@@ -331,33 +352,56 @@ CompilationUnit
               Block
                 ~WhitespaceTrivia " "
                 OpenBraceToken "{"
-                ExpressionStatement
-                  InvocationExpression
-                    QualifiedName
-                      IdentifierName
-                        ~EndOfLineTrivia "\n"
-                        ~WhitespaceTrivia "            "
-                        IdentifierToken "ParticleSimulate"
-                      DotToken "."
-                      IdentifierName
-                        IdentifierToken "Step"
-                    ArgumentList
-                      OpenParenToken "("
-                      List
-                        Argument
-                          IdentifierName
-                            IdentifierToken "p"
-                        CommaToken ","
-                        Argument
-                          IdentifierName
-                            ~WhitespaceTrivia " "
-                            IdentifierToken "forces"
-                        CommaToken ","
-                        Argument
-                          IdentifierName
-                            ~WhitespaceTrivia " "
-                            IdentifierToken "deltaTime"
-                      CloseParenToken ")"
+                List
+                  ExpressionStatement
+                    InvocationExpression
+                      QualifiedName
+                        IdentifierName
+                          ~EndOfLineTrivia "\n"
+                          ~WhitespaceTrivia "            "
+                          IdentifierToken "ParticleSimulate"
+                        DotToken "."
+                        IdentifierName
+                          IdentifierToken "Step"
+                      ArgumentList
+                        OpenParenToken "("
+                        List
+                          Argument
+                            IdentifierName
+                              IdentifierToken "p"
+                          CommaToken ","
+                          Argument
+                            IdentifierName
+                              ~WhitespaceTrivia " "
+                              IdentifierToken "forces"
+                          CommaToken ","
+                          Argument
+                            IdentifierName
+                              ~WhitespaceTrivia " "
+                              IdentifierToken "deltaTime"
+                        CloseParenToken ")"
+                  ExpressionStatement
+                    InvocationExpression
+                      QualifiedName
+                        IdentifierName
+                          ~EndOfLineTrivia "\n"
+                          ~WhitespaceTrivia "            "
+                          IdentifierToken "ParticleSimulate"
+                        DotToken "."
+                        IdentifierName
+                          IdentifierToken "Age"
+                      ArgumentList
+                        OpenParenToken "("
+                        List
+                          Argument
+                            IdentifierName
+                              IdentifierToken "p"
+                          CommaToken ","
+                          Argument
+                            IdentifierName
+                              ~WhitespaceTrivia " "
+                              IdentifierToken "emitter"
+                        CloseParenToken ")"
                 ~EndOfLineTrivia "\n"
                 ~WhitespaceTrivia "        "
                 CloseBraceToken "}"
@@ -370,8 +414,35 @@ CompilationUnit
                   ~WhitespaceTrivia " "
                   OpenParenToken "("
                   BinaryExpression
-                    IdentifierName
-                      IdentifierToken "index"
+                    InvocationExpression
+                      PredefinedType
+                        IntKeyword "int"
+                      ArgumentList
+                        OpenParenToken "("
+                        Argument
+                          InvocationExpression
+                            IdentifierName
+                              IdentifierToken "atomicAdd"
+                            ArgumentList
+                              OpenParenToken "("
+                              List
+                                Argument
+                                  ElementAccessExpression
+                                    IdentifierName
+                                      IdentifierToken "claimed"
+                                    BracketedArgumentList
+                                      OpenBracketToken "["
+                                      Argument
+                                        NumericLiteralExpression
+                                          NumericLiteralToken "0"
+                                      CloseBracketToken "]"
+                                CommaToken ","
+                                Argument
+                                  NumericLiteralExpression
+                                    ~WhitespaceTrivia " "
+                                    NumericLiteralToken "1u"
+                              CloseParenToken ")"
+                        CloseParenToken ")"
                     ~WhitespaceTrivia " "
                     OperatorToken "<"
                     IdentifierName
@@ -401,21 +472,32 @@ CompilationUnit
                             OpenParenToken "("
                             List
                               Argument
-                                BinaryExpression
-                                  InvocationExpression
-                                    PredefinedType
-                                      UIntKeyword "uint"
-                                    ArgumentList
-                                      OpenParenToken "("
+                                InvocationExpression
+                                  QualifiedName
+                                    IdentifierName
+                                      IdentifierToken "Random"
+                                    DotToken "."
+                                    IdentifierName
+                                      IdentifierToken "Combine"
+                                  ArgumentList
+                                    OpenParenToken "("
+                                    List
+                                      Argument
+                                        InvocationExpression
+                                          PredefinedType
+                                            UIntKeyword "uint"
+                                          ArgumentList
+                                            OpenParenToken "("
+                                            Argument
+                                              IdentifierName
+                                                IdentifierToken "index"
+                                            CloseParenToken ")"
+                                      CommaToken ","
                                       Argument
                                         IdentifierName
-                                          IdentifierToken "index"
-                                      CloseParenToken ")"
-                                  ~WhitespaceTrivia " "
-                                  OperatorToken "^"
-                                  IdentifierName
-                                    ~WhitespaceTrivia " "
-                                    IdentifierToken "spawnSalt"
+                                          ~WhitespaceTrivia " "
+                                          IdentifierToken "spawnSalt"
+                                    CloseParenToken ")"
                               CommaToken ","
                               Argument
                                 IdentifierName
