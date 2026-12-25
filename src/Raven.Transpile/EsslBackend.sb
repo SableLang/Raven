@@ -40,8 +40,14 @@ import Sable.Syntax
 /// assert(TargetBackends.create("essl")?.fileExtension == ".glsl")
 /// ```
 public final class EsslBackend: TargetBackend {
-    /// The name the command line accepts for this target.
+    /// The name the command line accepts for this target at ES 3.00.
     public static let targetName: String = "essl"
+
+    /// The names for ES 3.10 and 3.20.
+    public static let targetName310: String = "essl310"
+    public static let targetName320: String = "essl320"
+
+    static let imageFormats: String[] = ["rgba32f", "rgba16f", "r32f", "rgba8", "rgba8_snorm", "rgba32i", "rgba16i", "rgba8i", "r32i", "rgba32ui", "rgba16ui", "rgba8ui", "r32ui"]
 
     let dialect: GlslDialect
 
@@ -49,16 +55,26 @@ public final class EsslBackend: TargetBackend {
         self.dialect = dialect
     }
 
-    public var name: String => EsslBackend.targetName
+    public var name: String {
+        get {
+            return match dialect {
+                case .Essl300 => EsslBackend.targetName
+                case .Essl310 => EsslBackend.targetName310
+                case .Essl320 => EsslBackend.targetName320
+            }
+        }
+    }
 
     /// `.glsl`, as the Vulkan GLSL backend's: the file is GLSL, and which
     /// dialect is its first line.
     public var fileExtension: String => ".glsl"
 
-    /// Adds this backend to `TargetBackends`, at ES 3.00. Idempotent, so a
+    /// Adds this backend to `TargetBackends`, at each version. Idempotent, so a
     /// host that registers on every compile rather than once is not wrong.
     public static fn register() {
         TargetBackends.register(EsslBackend.targetName, { EsslBackend() })
+        TargetBackends.register(EsslBackend.targetName310, { EsslBackend(.Essl310) })
+        TargetBackends.register(EsslBackend.targetName320, { EsslBackend(.Essl320) })
     }
 
     public fn generate(_ irModule: IrModule, _ diagnostics: DiagnosticBag) -> GeneratedSource[] {
@@ -106,7 +122,7 @@ public final class EsslBackend: TargetBackend {
                 // Not through SpirvBackend, a binary target; but a listing
                 // here would be dropped silently, and a dropped stage links
                 // against a stale shader.
-                diagnostics.add(BackendDiagnostics.notImplemented, unit.location, ["A source-level module ('\(unit.name)')", EsslBackend.targetName])
+                diagnostics.add(BackendDiagnostics.notImplemented, unit.location, ["A source-level module ('\(unit.name)')", name])
                 continue
             }
 
@@ -122,11 +138,11 @@ public final class EsslBackend: TargetBackend {
             } catch {
                 if error.isMissing {
                     // The same for each unit, so said once.
-                    diagnostics.add(BackendDiagnostics.toolMissing, unit.location, [EsslBackend.targetName, error.message])
+                    diagnostics.add(BackendDiagnostics.toolMissing, unit.location, [name, error.message])
                     return []
                 }
 
-                diagnostics.add(BackendDiagnostics.notImplemented, unit.location, ["'\(unit.name)' (\(error.message))", EsslBackend.targetName])
+                diagnostics.add(BackendDiagnostics.notImplemented, unit.location, ["'\(unit.name)' (\(error.message))", name])
             }
         }
 
@@ -221,6 +237,24 @@ public final class EsslBackend: TargetBackend {
         // is legal at no version ("GL_EXT_nonuniform_qualifier is only
         // supported in Vulkan GLSL"), which agrees with the GL backend's
         // having no bindless at any profile.
+        // The formats ES has, and of them only the three of one 32-bit
+        // channel are both read and written.
+        let access = ImageAccess.of(entryPoint)
+        for binding in bindings {
+            guard let image = binding.resource, case .StorageImage(_, _, let format) = image.type else {
+                continue
+            }
+
+            if !EsslBackend.imageFormats.contains(format) {
+                return "'\(unit.name)', whose image '\(image.name)' is '\(format)', a format GLSL ES has not,"
+            }
+
+            let group = binding.declarations.map({ $0.variable })
+            if !format.hasPrefix("r32") && !access.isReadOnly(group) && !access.isWriteOnly(group) {
+                return "'\(unit.name)', whose image '\(image.name)' is '\(format)' and not only read or only written,"
+            }
+        }
+
         var sized = 0
         for binding in bindings {
             // Each texture goes into one uniform with the sampler it is read

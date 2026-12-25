@@ -60,7 +60,7 @@ created if it is missing.
 
 | Option | |
 |---|---|
-| `-t`, `--target <name>` | the backend: `glsl` (the default), `spirv`, `essl`, or `metal` |
+| `-t`, `--target <name>` | the backend: `glsl` (the default), `spirv`, `essl`, `essl310`, `essl320`, or `metal` |
 | `-D`, `--define <Name[=Value]>` | a `[Permutation]` key's value; a bare name means `true`, and `Shader.Name` is for the shader that declares it alone. A name that nothing has is a warning, as it is for `-C` |
 | `-C`, `--compose <slot=Shader>` | fill a `compose` slot; `Lit.diffuse=Lambert` names the shader too |
 | `-r`, `--reference <file.rvnlib>` | bind against a compiled library, linking in only what is reached |
@@ -84,7 +84,7 @@ formats it writes. The exit code is 0 when everything was written, 1 when the
 shader has errors, and 2 when the command line, an input, a reference or the output path is wrong, or
 SPIRV-Cross is missing where a target needs it.
 
-The `essl` target (GLSL ES 3.00) and the `metal` target go through SPIRV-Cross's C library, loaded
+The `essl` targets (GLSL ES 3.00, 3.10 and 3.20) and the `metal` target go through SPIRV-Cross's C library, loaded
 when one is used: `RAVEN_SPIRV_CROSS` names the file, and where that is not set
 `libspirv-cross-c-shared` is looked up by the system loader, then in `/opt/homebrew/lib` and
 `/usr/local/lib`. The other targets need nothing installed.
@@ -94,13 +94,14 @@ effect is `<Shader>.rvnfx` for every one. Give each target an output directory o
 
 ### GLSL ES
 
-`--target essl` writes GLSL ES 3.00.
+`--target essl` writes GLSL ES 3.00, `essl310` 3.10 and `essl320` 3.20.
 
 - **`noperspective`** is in no version. The output requires `GL_NV_shader_noperspective_interpolation`, which
   not every device has; the compiler says so (`RVN4003`).
 - **Refused** with RVN4001: `double`, 64-bit integers, ray queries, bindless textures and arrays of samplers,
   which GLSL ES has not, and compute, storage buffers, storage images, arrays of textures and cube arrays, which
-  3.00 has not. Of an array of arrays, 3.00 can read and write an element, and copy no row.
+  3.00 has not (cube arrays need 3.20). A storage image has one of the thirteen formats ES knows, and is only
+  read or only written in a stage unless it is `r32f`, `r32i` or `r32ui`. Of an array of arrays, 3.00 can read and write an element, and copy no row.
 
 ### Metal
 

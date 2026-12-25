@@ -172,21 +172,6 @@ fn everyRasterEntryPointInTheLibrarySurvivesTheEsFrontEnd() async throws {
     expect(refused.isEmpty, "\(refused.count) of \(units.count) cross-compiled units were refused by GLSL ES 3.00:\n\(refused.joined(separator: "\n"))")
 }
 
-// The units GLSL ES 3.20 still refuses, each with the reason; the list only
-// shrinks. A read-write storage image whose format is not one of the r32
-// ones: GLSL ES lets an image be both read and written only as r32f, r32i
-// or r32ui, and these three genuinely do both, so no decoration helps (the
-// fix is a narrower format or two views, in the shader). `AutoExposure` came
-// off by being diagnosed: its `average` collided with a built-in function of
-// GL_EXT_shader_integer_functions2 that glslang has in ESSL 3.10 and above;
-// the binding is now `meanLuminance`. Held both ways: a new refusal fails,
-// and so does a listed one that passes.
-let owedAtEs320: [String: String] = [
-    "IrradianceFill.comp": "rgba32f image genuinely read AND written; ES needs one of the r32 formats for that",
-    "IrradianceRepair.comp": "rgba32f image genuinely read AND written; ES needs one of the r32 formats for that",
-    "ImpostorFinish.comp": "rgba8 image genuinely read AND written; ES needs one of the r32 formats for that",
-]
-
 // At ES 3.20 the only thing of the library that cannot be expressed is what
 // needs a feature GLSL ES has at no version (Int64: ClusterSoftwareRaster's
 // 64-bit atomic min; and the bindless texture array). No RVN4002 at any
@@ -208,26 +193,24 @@ fn atEs320OnlyAFeatureGlesLacksEntirelyKeepsALibraryShaderOut() async throws {
     expect(failed.isEmpty, "SPIRV-Cross could not take a module:\n\(failed.map({ "\($0)" }).joined(separator: "\n"))")
     for refusal in everything.toArray().filter({ $0.code == "RVN4001" }) {
         let text = "\(refusal)"
-        expect(text.contains("Int64") || text.contains("bindless"), "ES 3.20 refused something for a new reason, which is worth reading: \(text)")
+        expect(text.contains("Int64") || text.contains("bindless") || text.contains("and not only read or only written"), "ES 3.20 refused something for a new reason, which is worth reading: \(text)")
     }
 
     expect(all.count > raster.count, "ES 3.20 emitted \(all.count) units and ES 3.00 emitted \(raster.count); the higher profile must reach at least the shaders the lower one refused.")
 
+    for image in ["IrradianceFill.comp", "IrradianceRepair.comp", "ImpostorFinish.comp"] {
+        expect(everything.toArray().contains(where: { $0.message.contains("'\(image)', whose image") }), image)
+    }
+
     var unexpected: String[] = []
-    var nowPassing: String[] = []
     for unit in all {
         let verdict = await validate(unit.code, unit.stage)
-        let owed = owedAtEs320[unit.name] != none
-        if !verdict.accepted && !owed {
+        if !verdict.accepted {
             unexpected.append("--- \(unit.name) (\(unit.stage))\n\(verdict.log)")
-        }
-
-        if verdict.accepted && owed {
-            nowPassing.append(unit.name)
         }
     }
 
-    expect(unexpected.isEmpty && nowPassing.isEmpty, "\(unexpected.count) of \(all.count) units were refused by GLSL ES 3.20 and are not on the owed list:\n\(unexpected.joined(separator: "\n"))\n\nAnd these are on it but now pass, so delete their lines: \(nowPassing.joined(separator: ", "))")
+    expect(unexpected.isEmpty, "\(unexpected.count) of \(all.count) units were refused by GLSL ES 3.20:\n\(unexpected.joined(separator: "\n"))")
 }
 
 // A compute entry point is refused by ES 3.00 with RVN4001, and emitted by

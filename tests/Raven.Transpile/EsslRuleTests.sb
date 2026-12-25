@@ -14,6 +14,7 @@ import Raven.CodeGen.Glsl
 import MetalOracle
 import Raven.Binding
 import Raven.CodeGen
+import Raven.CodeGen.Targets
 import Raven.Diagnostics
 import Raven.Lowering
 import Raven.Parsing
@@ -378,6 +379,34 @@ fn aRefusalIsAtTheEntryPoint() throws {
         assertEqual(errors.count, places.count)
         for (error, place) in zip(errors, places) {
             expect("\(error.location)".contains("Test.rvn\(place)"), "\(error)")
+        }
+    }
+}
+
+/// #532: each version is a target of its own.
+@test
+fn everyVersionOfEsslIsATarget() throws {
+    EsslBackend.register()
+    for (name, first) in [("essl", "#version 300 es"), ("essl310", "#version 310 es"), ("essl320", "#version 320 es")] {
+        let backend = TargetBackends.create(name)!
+        assertEqual(backend.name, name)
+        try requireSpirvCross()
+        expect(compute(shader("", write: "", read: "float4(at, 0f, 1f)"), backend).code.hasPrefix(first))
+    }
+}
+
+/// #532: ES has fewer formats of a storage image, and reads and writes one
+/// image only where it is one 32-bit channel.
+@test
+fn anImageThatEsslCannotTakeIsRefused() async throws {
+    try requireSpirvCross()
+    let cases = [("rgba16f", "o[0] = img.Load(int2(1, 1)).x", ""), ("rgba16f", "img.Store(int2(0, 0), img.Load(int2(1, 1)))", "is 'rgba16f' and not only read or only written"), ("rg16f", "o[0] = img.Load(int2(1, 1)).x", "is 'rg16f', a format GLSL ES has not")]
+    for (format, body, reason) in cases {
+        let made = compute("package A\n\nshader S {\n    [Format(\"\(format)\")] var img: RWTexture2D<float4>\n    var o: RWBuffer<float>\n\n    [ComputeShader(1)]\n    func Main() {\n        \(body)\n    }\n}\n", EsslBackend(.Essl310))
+        assertEqual(made.errors.map({ $0.message }), reason.isEmpty ? [] : ["'S.comp', whose image 'img' \(reason), cannot be expressed in ESSL 3.10"])
+        if reason.isEmpty && validator() != none {
+            let verdict = await validate(made.code, .Compute)
+            expect(verdict.accepted, "\(verdict.log)\n\(made.code)")
         }
     }
 }
