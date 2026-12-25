@@ -1,0 +1,143 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.Lowering
+
+// What an assignment or a step changes, and what a member is called on. Each
+// is worked out once, however often it is read and written, so that an index
+// or a call in it runs once.
+
+import Raven.Binding
+import Raven.Diagnostics
+import Raven.IR
+
+// The receiver of a call: where it is, or for what has no storage its value.
+final class CallReceiver {
+    let place: IrPlace?
+    let value: IrValue?
+
+    // What it was written as, until a member that changes it has asked
+    // whether it may.
+    var unchecked: BoundExpression?
+
+    init(_ place: IrPlace?, _ value: IrValue?, _ unchecked: BoundExpression?) {
+        self.place = place
+        self.value = value
+        self.unchecked = unchecked
+    }
+}
+
+// What is assigned: storage, a property, or a part of a property's value,
+// which is read into a temporary, changed there and set again.
+struct AssignTarget {
+    let place: IrPlace?
+    let property: BoundPropertyExpression?
+    let receiver: CallReceiver?
+    let temp: IrVariable?
+}
+
+extension Lowerer {
+    fn assignTarget(_ expression: BoundExpression) -> AssignTarget? {
+        if let property = expression as? BoundPropertyExpression {
+            return AssignTarget(place: none, property: property, receiver: prepareReceiver(property.receiver, property.property), temp: none)
+        }
+
+        return tryGetPlace(expression).map({ AssignTarget(place: $0, property: none, receiver: none, temp: none) })
+    }
+
+    fn read(_ target: AssignTarget, _ type: IrType) -> IrValue {
+        if let place = target.place {
+            return load(place)
+        }
+
+        return callGetter(target.property!, target.receiver, type)
+    }
+
+    fn write(_ target: AssignTarget, _ value: IrValue) {
+        if let place = target.place {
+            emit(.Store(IrStoreInstruction(place, value)))
+        }
+
+        if let property = target.property {
+            callSetter(property, target.receiver, target.temp.map({ load(IrPlace($0)) }) ?? value)
+        }
+    }
+
+    fn callGetter(_ property: BoundPropertyExpression, _ receiver: CallReceiver?, _ type: IrType) -> IrValue {
+        guard let getter = functions[FunctionKey(canonical(property.property), .PropertyGetter)] else {
+            reportUnsupported(property, "Reading '\(property.property.name)'")
+            return constant(type, none)
+        }
+
+        let lowered = with(receiver, LoweredArguments(arguments: [], copyOut: []), getter)
+        let result = emit(getter.returnType, { .Call(IrCallInstruction($0, getter, lowered.arguments)) })
+        emitCopyOut(lowered)
+        return result
+    }
+
+    fn callSetter(_ property: BoundPropertyExpression, _ receiver: CallReceiver?, _ value: IrValue) {
+        guard let setter = functions[FunctionKey(canonical(property.property), .PropertySetter)] else {
+            reportUnsupported(property, "Assigning to '\(property.property.name)'")
+            return
+        }
+
+        let lowered = with(receiver, LoweredArguments(arguments: [.of(value)], copyOut: []), setter)
+        emit(.Call(IrCallInstruction(none, setter, lowered.arguments)))
+        emitCopyOut(lowered)
+    }
+
+    // The receiver of a member, or none for one that is called on nothing. An
+    // operator takes every operand as a parameter and a static member has no
+    // receiver, as `selfTypeFor` decides the signature.
+    fn prepareReceiver(_ receiver: BoundExpression?, _ member: Symbol) -> CallReceiver? {
+        guard let containing = member.containingType, structs[containing] != none, !member.isStatic else {
+            return none
+        }
+
+        if let method = member as? MethodSymbol, method.methodKind == .Operator {
+            return none
+        }
+
+        guard let given = receiver, !(given is BoundSelfExpression && selfPlace != none) else {
+            return selfPlace.map({ CallReceiver($0, none, none) })
+        }
+
+        if let place = tryGetPlace(given) {
+            return CallReceiver(place, none, given)
+        }
+
+        return CallReceiver(none, lowerExpression(given), given)
+    }
+
+    // The arguments with the receiver before them. A member that changes it
+    // takes it as an `inout` argument: a copy the call writes to, and copied
+    // back. What has no storage (a call's result) is changed and dropped;
+    // what may not be written is refused.
+    fn with(_ receiver: CallReceiver?, _ given: LoweredArguments, _ target: IrFunction) -> LoweredArguments {
+        guard let receiver = receiver else {
+            return given
+        }
+
+        var arguments: IrArgument[] = []
+        var copyOut = given.copyOut
+        if target.parameters.isEmpty || !target.parameters[0].isByReference {
+            arguments.append(.of(receiver.value ?? load(receiver.place!)))
+        } else {
+            if let written = receiver.unchecked, let name = Lowerer.readOnlyRoot(written) {
+                diagnostics.add(LoweringDiagnostics.receiverNotWritable, compilation.location(of: written.syntax), [name])
+                receiver.unchecked = none
+            }
+
+            let value = receiver.value ?? load(receiver.place!)
+            let temp = function.addLocal("self#inout", value.type)
+            emit(.Store(IrStoreInstruction(IrPlace(temp), value)))
+            arguments.append(.byReference(temp))
+            if let place = receiver.place {
+                copyOut.append(CopyOut(place: place, temp: temp))
+            }
+        }
+
+        arguments.append(contentsOf: given.arguments)
+        return LoweredArguments(arguments: arguments, copyOut: copyOut)
+    }
+}

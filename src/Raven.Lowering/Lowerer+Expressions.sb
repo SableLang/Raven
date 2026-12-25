@@ -161,6 +161,10 @@ extension Lowerer {
     // The storage an expression designates, or none: a call's result has
     // none.
     fn tryGetPlace(_ expression: BoundExpression) -> IrPlace? {
+        if !knownPlaces.isEmpty, let known = knownPlaces[expression] {
+            return known
+        }
+
         if let local = expression as? BoundLocalExpression {
             if let variable = variables[local.local] {
                 return IrPlace(variable)
@@ -477,7 +481,7 @@ extension Lowerer {
     }
 
     fn lowerIncrement(_ unary: BoundUnaryExpression, _ type: IrType) -> IrValue {
-        guard let place = tryGetPlace(unary.operand) else {
+        guard let target = assignTarget(unary.operand) else {
             diagnostics.add(LoweringDiagnostics.notAddressable, compilation.location(of: unary.syntax))
             return constant(type, none)
         }
@@ -485,11 +489,11 @@ extension Lowerer {
         let kind = unary.operatorKind
         let isIncrement = kind == .PreIncrement || kind == .PostIncrement
         let isPrefix = kind == .PreIncrement || kind == .PreDecrement
-        let current = load(place)
+        let current = read(target, type)
         let one = constant(type, .Int(1))
         let op: IrBinaryOp = isIncrement ? .Add : .Subtract
         let updated = emit(type, { .Binary(IrBinaryInstruction($0, op, current, one)) })
-        emit(.Store(IrStoreInstruction(place, updated)))
+        write(target, updated)
         return isPrefix ? updated : current
     }
 
@@ -639,12 +643,8 @@ extension Lowerer {
     // ---- Assignment ---------------------------------------------------------
 
     fn lowerAssignment(_ assignment: BoundAssignmentExpression) -> IrValue {
-        if let property = assignment.target as? BoundPropertyExpression {
-            return lowerPropertySet(assignment, property)
-        }
-
         let type = lowerType(assignment.target.type, assignment.syntax)
-        guard let place = tryGetPlace(assignment.target) else {
+        guard let target = assignTarget(assignment.target) else {
             diagnostics.add(LoweringDiagnostics.notAddressable, compilation.location(of: assignment.syntax))
             return constant(type, none)
         }
@@ -653,7 +653,7 @@ extension Lowerer {
         // `x += y` is load, operate, store, the target read before the right
         // side runs.
         if let op = assignment.operatorKind {
-            let current = load(place)
+            let current = read(target, type)
             let operand = lowerExpression(assignment.value)
             let binaryOp = Lowerer.operation(op, current, operand)
             value = emit(type, { .Binary(IrBinaryInstruction($0, binaryOp, current, operand)) })
@@ -661,43 +661,12 @@ extension Lowerer {
             value = lowerExpression(assignment.value)
         }
 
-        emit(.Store(IrStoreInstruction(place, value!)))
+        write(target, value!)
         return value!
     }
 
-    fn lowerPropertySet(_ assignment: BoundAssignmentExpression, _ property: BoundPropertyExpression) -> IrValue {
-        let type = lowerType(property.type, assignment.syntax)
-        guard let setter = functions[FunctionKey(canonical(property.property), .PropertySetter)] else {
-            reportUnsupported(assignment, "Assigning to '\(property.property.name)'")
-            return constant(type, none)
-        }
-
-        var value = lowerExpression(assignment.value)
-        if let op = assignment.operatorKind {
-            let current = lowerPropertyGet(property, type)
-            let operand = value
-            let binaryOp = Lowerer.operation(op, current, operand)
-            value = emit(type, { .Binary(IrBinaryInstruction($0, binaryOp, current, operand)) })
-        }
-
-        let lowered = buildArguments(property.receiver, property.property, property.arguments, none, setter)
-        var arguments = lowered.arguments
-        arguments.append(.of(value))
-        emit(.Call(IrCallInstruction(none, setter, arguments)))
-        emitCopyOut(lowered)
-        return value
-    }
-
     fn lowerPropertyGet(_ property: BoundPropertyExpression, _ type: IrType) -> IrValue {
-        guard let getter = functions[FunctionKey(canonical(property.property), .PropertyGetter)] else {
-            reportUnsupported(property, "Reading '\(property.property.name)'")
-            return constant(type, none)
-        }
-
-        let lowered = buildArguments(property.receiver, property.property, property.arguments, none, getter)
-        let result = emit(getter.returnType, { .Call(IrCallInstruction($0, getter, lowered.arguments)) })
-        emitCopyOut(lowered)
-        return result
+        return callGetter(property, prepareReceiver(property.receiver, property.property), type)
     }
 
     // ---- Calls --------------------------------------------------------------
@@ -1010,83 +979,8 @@ extension Lowerer {
 
     // A call's arguments, with the receiver first when the target takes one.
     fn buildArguments(_ receiver: BoundExpression?, _ member: Symbol, _ arguments: BoundExpression[:], _ parameters: ParameterSymbol[]?, _ target: IrFunction) -> LoweredArguments {
-        let given = lowerArguments(arguments, parameters)
-        let lowered = given.arguments
-        var copyOut = given.copyOut
-        guard let containing = member.containingType, structs[containing] != none else {
-            return LoweredArguments(arguments: lowered, copyOut: copyOut)
-        }
-
-        // An operator takes every operand as a parameter and a static member
-        // has no receiver, so neither gets one: as `selfTypeFor` decides the
-        // signature.
-        if let method = member as? MethodSymbol, method.methodKind == .Operator {
-            return LoweredArguments(arguments: lowered, copyOut: copyOut)
-        }
-
-        if member.isStatic {
-            return LoweredArguments(arguments: lowered, copyOut: copyOut)
-        }
-
-        if !target.parameters.isEmpty && target.parameters[0].isByReference {
-            guard let changed = lowerChangedReceiver(receiver, target, &copyOut) else {
-                return LoweredArguments(arguments: lowered, copyOut: copyOut)
-            }
-
-            var all: IrArgument[] = [changed]
-            all.append(contentsOf: lowered)
-            return LoweredArguments(arguments: all, copyOut: copyOut)
-        }
-
-        var receiverValue: IrValue? = none
-        if let value = receiver {
-            if value is BoundSelfExpression, let place = selfPlace {
-                receiverValue = load(place)
-            } else if value is BoundSelfExpression {
-                receiverValue = lowerExpression(value)
-            } else {
-                receiverValue = lowerExpression(value)
-            }
-        } else if let place = selfPlace {
-            receiverValue = load(place)
-        }
-
-        guard let receiving = receiverValue else {
-            return LoweredArguments(arguments: lowered, copyOut: copyOut)
-        }
-
-        var all: IrArgument[] = [.of(receiving)]
-        all.append(contentsOf: lowered)
-        return LoweredArguments(arguments: all, copyOut: copyOut)
-    }
-
-    // The receiver of a member that changes it, as an `inout` argument: a
-    // copy the call writes to, and copied back. What has no storage (a call's
-    // result) is changed and dropped; what may not be written is refused.
-    fn lowerChangedReceiver(_ receiver: BoundExpression?, _ target: IrFunction, _ copyOut: inout CopyOut[]) -> IrArgument? {
-        var place: IrPlace? = selfPlace
-        if let value = receiver, !(value is BoundSelfExpression) {
-            if let name = Lowerer.readOnlyRoot(value) {
-                diagnostics.add(LoweringDiagnostics.receiverNotWritable, compilation.location(of: value.syntax), [name])
-            }
-
-            place = tryGetPlace(value)
-            if place == none {
-                let made = lowerExpression(value)
-                let temp = function.addLocal("self#inout", made.type)
-                emit(.Store(IrStoreInstruction(IrPlace(temp), made)))
-                return .byReference(temp)
-            }
-        }
-
-        guard let storage = place else {
-            return none
-        }
-
-        let temp = function.addLocal("self#inout", storage.type)
-        emit(.Store(IrStoreInstruction(IrPlace(temp), load(storage))))
-        copyOut.append(CopyOut(place: storage, temp: temp))
-        return .byReference(temp)
+        let lowered = lowerArguments(arguments, parameters)
+        return with(prepareReceiver(receiver, member), lowered, target)
     }
 
     // The name of what an expression is part of when that cannot be
