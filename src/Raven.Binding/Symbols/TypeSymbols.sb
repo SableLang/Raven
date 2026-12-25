@@ -251,8 +251,6 @@ public final class ArrayTypeSymbol: TypeSymbol {
 /// assert(tuple.equals(TupleTypeSymbol([BuiltInTypes.int, BuiltInTypes.float], [none, none])))
 /// ```
 public final class TupleTypeSymbol: TypeSymbol {
-    var elements: Symbol[] = []
-
     public let elementTypes: TypeSymbol[]
     public let elementNames: String?[]
 
@@ -260,6 +258,10 @@ public final class TupleTypeSymbol: TypeSymbol {
         self.elementTypes = elementTypes.toArray()
         self.elementNames = elementNames.toArray()
         super.init(kind: .TupleType, name: "", containingSymbol: none, typeKind: .Tuple)
+    }
+
+    // Made at each question: each holds the tuple, which nothing records.
+    public override fn getMembers() -> Symbol[] {
         var made: Symbol[] = []
         for i in 0..<self.elementTypes.count {
             // An unnamed element is still reachable by position: Item1, Item2 …
@@ -272,19 +274,14 @@ public final class TupleTypeSymbol: TypeSymbol {
                 }
             }
 
-            made.append(SynthesizedFieldSymbol(self, name, self.elementTypes[i], isReadOnly: true))
+            made.append(SynthesizedFieldSymbol(self, name, self.elementTypes[i], isReadOnly: true, position: i))
         }
 
-        elements = made
-    }
-
-    public override fn getMembers() -> Symbol[] {
-        return elements
+        return made
     }
 
     override fn letGo(_ release: SymbolRelease) {
         release.reach(elementTypes)
-        elements = []
     }
 
     public override fn toDisplayString() -> String {
@@ -567,6 +564,8 @@ public final class ConstructedNamedTypeSymbol: NamedTypeSymbol {
     let map: TypeMap
     let arguments: TypeSymbol[]
     var members: Symbol[]? = none
+    var base: NamedTypeSymbol? = none
+    var protocols: NamedTypeSymbol[]? = none
 
     let definition: NamedTypeSymbol
 
@@ -587,22 +586,23 @@ public final class ConstructedNamedTypeSymbol: NamedTypeSymbol {
 
     public override var baseType: NamedTypeSymbol? {
         get {
-            guard let base = definition.baseType else {
-                return none
+            if base == none, let declared = definition.baseType {
+                base = map.substitute(declared) as? NamedTypeSymbol
             }
 
-            return map.substitute(base) as? NamedTypeSymbol
+            return base
         }
     }
 
     public override var interfaces: NamedTypeSymbol[] {
         get {
-            var result: NamedTypeSymbol[] = []
-            for proto in definition.interfaces {
-                result.append((map.substitute(proto) as? NamedTypeSymbol) ?? proto)
+            if let known = protocols {
+                return known
             }
 
-            return result
+            let made = definition.interfaces.map({ (map.substitute($0) as? NamedTypeSymbol) ?? $0 })
+            protocols = made
+            return made
         }
     }
 
@@ -624,7 +624,11 @@ public final class ConstructedNamedTypeSymbol: NamedTypeSymbol {
         release.reach(definition)
         release.reach(arguments)
         release.reach(members ?? [])
+        release.reach(base)
+        release.reach(protocols ?? [])
         members = none
+        base = none
+        protocols = none
     }
 
     public override fn equals(_ other: Symbol) -> Bool {
