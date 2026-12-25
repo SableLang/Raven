@@ -18,7 +18,7 @@ public enum ConstantEvaluator {
         }
 
         if let field = expression as? BoundFieldExpression {
-            return field.field.isConst ? field.field.constantValue : none
+            return field.field.isConst ? field.field.knownValue : none
         }
 
         if let conversion = expression as? BoundConversionExpression {
@@ -29,6 +29,28 @@ public enum ConstantEvaluator {
             return cast(value, conversion.type)
         }
 
+        return expression.constantValue
+    }
+
+    /// The value, for what is made with it: each permutation key it is worked
+    /// out from counts as read.
+    public static fn use(_ expression: BoundExpression) -> ConstantValue? {
+        guard let value = evaluate(expression) else {
+            return none
+        }
+
+        for node in expression.descendantsAndSelf() {
+            if let field = node as? BoundFieldExpression, field.field.isConst {
+                _ = field.field.constantValue
+            }
+        }
+
+        return value
+    }
+
+    // What an operator or a construction gives of constants. The node keeps
+    // it: it is asked for by conversions, by conditions and by lowering.
+    static fn fold(_ expression: BoundExpression) -> ConstantValue? {
         if let unary = expression as? BoundUnaryExpression {
             guard let value = evaluate(unary.operand) else {
                 return none
@@ -40,6 +62,11 @@ public enum ConstantEvaluator {
         if let binary = expression as? BoundBinaryExpression {
             guard let left = evaluate(binary.left) else {
                 return none
+            }
+
+            // What the left decides, the right does not change.
+            if case .Bool(let known) = left, known == (binary.operatorKind == .LogicalOr), binary.operatorKind == .LogicalAnd || binary.operatorKind == .LogicalOr {
+                return left
             }
 
             guard let right = evaluate(binary.right) else {

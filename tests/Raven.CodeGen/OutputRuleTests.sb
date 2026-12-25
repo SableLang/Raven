@@ -999,3 +999,23 @@ fn aRealConstantTakesTheScalarOverload() async {
     expectDoesNotContain("double", made.glsl)
     expectDoesNotContain("Float64", made.spirv)
 }
+
+/// #196: a sign, a sum and a construction of constants are constants.
+@test
+fn anOperatorOnConstantsIsAConstant() async {
+    let made = await both(program("val x: float = -0.5\nval z = float3(0.5, -0.5, 0.5 * 2.0)\nval n: uint = 1 + 1\nbf[0] = x + z.y + g() + float(n)", members: "    func g(x: float = -0.5): float => x\n"))
+    expectDoesNotContain("double", made.glsl)
+    expectContains("2u", made.glsl)
+}
+
+/// #196: only the live branch of a condition of keys is there, and what only
+/// the dead one reads is no uniform.
+@test
+fn aConditionOfKeysLeavesOneBranch() async {
+    let members = "    var dead: float\n\n    [Permutation]\n    val Shadows: bool = false\n\n    [Permutation]\n    val Quality: int = 1\n"
+    let made = await both(program("if (!Shadows) {\nbf[0] = 1f\n}\nif (Quality == 2) {\nbf[1] = dead\n}\nif (Shadows && dead > 1f) {\nbf[2] = dead\n}\nbf[3] = Quality > 1 ? dead : 3f", members: members))
+    expectDoesNotContain("if (", made.glsl)
+    expectDoesNotContain("dead", made.glsl)
+    expectContains("bf[0] = 1.0", made.glsl)
+    expectContains("3.0", made.glsl)
+}

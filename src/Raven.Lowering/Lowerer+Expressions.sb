@@ -79,6 +79,11 @@ extension Lowerer {
         }
 
         if let conditional = expression as? BoundConditionalExpression {
+            // As for `if`: what a key turns off leaves nothing.
+            if let known = ConstantEvaluator.use(conditional.condition)?.asBool {
+                return lowerExpression(known ? conditional.whenTrue : conditional.whenFalse)
+            }
+
             // Only one arm runs when running the other would be unsafe or
             // seen; otherwise a select, which does not branch. As for `&&`.
             if Lowerer.needsGuarding(conditional.whenTrue) || Lowerer.needsGuarding(conditional.whenFalse) {
@@ -220,7 +225,7 @@ extension Lowerer {
             return target.with(.Index(lowerExpression(index)))
         }
 
-        if case .Int(let lane)? = index.constantValue, lane >= 0, (lane as Int) < outer.count {
+        if case .Int(let lane)? = ConstantEvaluator.use(index), lane >= 0, (lane as Int) < outer.count {
             return Lowerer.withoutLast(target).with(.Swizzle([outer[lane as Int]]))
         }
 
@@ -444,7 +449,7 @@ extension Lowerer {
     fn lowerConversion(_ conversion: BoundConversionExpression, _ type: IrType) -> IrValue {
         let sourceType = lowerType(conversion.operand.type, conversion.syntax)
         // A constant takes the target's shape, not a conversion at run time.
-        if let value = conversion.operand.constantValue, type.isScalar || (sourceType.isScalar && type.kind == .Vector) {
+        if let value = ConstantEvaluator.use(conversion.operand), type.isScalar || (sourceType.isScalar && type.kind == .Vector) {
             return constant(type, value)
         }
 
