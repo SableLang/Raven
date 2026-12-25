@@ -294,12 +294,11 @@ extension Binder {
         report(SemanticDiagnostics.noApplicableOverload, syntax, [name, signature])
     }
 
-    /// The arguments in the method's parameter order, converted, with what
-    /// the conversions cost; none when they do not fit.
-    public static fn tryMapArguments(_ method: MethodSymbol, _ arguments: BoundArgument[], _ syntax: SyntaxNode) -> Candidate? {
-        let parameters = method.parameters
+    // The argument for each of the names, or none for one that has none;
+    // nothing when an argument has no place.
+    static fn arranged(_ names: String[], _ arguments: BoundArgument[]) -> BoundArgument?[]? {
         var slots: BoundArgument?[] = []
-        for _ in 0..<parameters.count {
+        for _ in 0..<names.count {
             slots.append(none)
         }
 
@@ -309,7 +308,7 @@ extension Binder {
         var isInOrder = true
         for argument in arguments {
             guard let name = argument.name else {
-                if positional >= parameters.count || !isInOrder {
+                if positional >= names.count || !isInOrder {
                     return none
                 }
 
@@ -318,15 +317,7 @@ extension Binder {
                 continue
             }
 
-            var index = -1
-            for i in 0..<parameters.count {
-                if parameters[i].name == name {
-                    index = i
-                    break
-                }
-            }
-
-            if index < 0 || slots[index] != none {
+            guard let index = names.firstIndex(where: { $0 == name }), slots[index] == none else {
                 return none
             }
 
@@ -336,6 +327,17 @@ extension Binder {
             } else {
                 isInOrder = false
             }
+        }
+
+        return slots
+    }
+
+    /// The arguments in the method's parameter order, converted, with what
+    /// the conversions cost; none when they do not fit.
+    public static fn tryMapArguments(_ method: MethodSymbol, _ arguments: BoundArgument[], _ syntax: SyntaxNode) -> Candidate? {
+        let parameters = method.parameters
+        guard let slots = arranged(parameters.map({ $0.name }), arguments) else {
+            return none
         }
 
         var result: BoundExpression[] = []
@@ -441,7 +443,7 @@ extension Binder {
     }
 
     // Only a struct is data: a shader is a pipeline, a protocol has no
-    // storage, an enum's members are constants. Positional only.
+    // storage, an enum's members are constants.
     fn bindPositionalConstruction(_ type: NamedTypeSymbol, _ arguments: BoundArgument[], _ syntax: SyntaxNode) -> BoundExpression {
         let values = expressions(arguments)
         var fields: FieldSymbol[] = []
@@ -457,27 +459,50 @@ extension Binder {
             return BoundErrorExpression(syntax, values)
         }
 
+        if let wrong = arguments.first(where: { argument in
+            argument.name != none && !fields.contains(where: { $0.name == argument.name! })
+        }) {
+            report(SemanticDiagnostics.noParameterNamed, wrong.syntax.parent ?? wrong.syntax, [type.toDisplayString(), wrong.name!])
+            return BoundErrorExpression(syntax, values)
+        }
+
+        // As many as there are fields, so each has one unless one has two.
+        guard let slots = Binder.arranged(fields.map({ $0.name }), arguments) else {
+            report(SemanticDiagnostics.noConstructor, syntax, [type.toDisplayString()])
+            return BoundErrorExpression(syntax, values)
+        }
+
         var converted: BoundExpression[] = []
         for i in 0..<fields.count {
-            if arguments[i].name != none {
-                report(SemanticDiagnostics.noConstructor, syntax, [type.toDisplayString()])
-                return BoundErrorExpression(syntax, values)
-            }
-
-            let conversion = Binder.classifyConversion(values[i], fields[i].type)
+            let argument = slots[i]!
+            let conversion = Binder.classifyConversion(argument.expression, fields[i].type)
             if !conversion.exists || !conversion.isImplicit {
-                report(SemanticDiagnostics.cannotConvert, arguments[i].syntax, [values[i].type.toDisplayString(), fields[i].type.toDisplayString()])
+                report(SemanticDiagnostics.cannotConvert, argument.syntax, [argument.expression.type.toDisplayString(), fields[i].type.toDisplayString()])
                 return BoundErrorExpression(syntax, values)
             }
 
-            converted.append(convert(values[i], fields[i].type, arguments[i].syntax))
+            converted.append(convert(argument.expression, fields[i].type, argument.syntax))
         }
 
         return BoundObjectCreationExpression(syntax, type, none, converted)
     }
 
+    // Reports a name where arguments go by their position.
+    fn refusesNames(_ arguments: BoundArgument[], _ type: TypeSymbol) -> Bool {
+        guard let named = arguments.first(where: { $0.name != none }) else {
+            return false
+        }
+
+        report(SemanticDiagnostics.namesNotTaken, named.syntax.parent ?? named.syntax, [type.toDisplayString(), named.name!])
+        return true
+    }
+
     fn bindPrimitiveConstruction(_ type: PrimitiveTypeSymbol, _ arguments: BoundArgument[], _ syntax: SyntaxNode) -> BoundExpression {
         let values = expressions(arguments)
+        if refusesNames(arguments, type) {
+            return BoundErrorExpression(syntax, values)
+        }
+
         if values.contains(where: { Binder.erroneous($0.type) }) {
             return BoundErrorExpression(syntax, values)
         }
@@ -548,6 +573,10 @@ extension Binder {
         }
 
         let type = receiver.type
+        if refusesNames(arguments, type) {
+            return BoundErrorExpression(node, indices)
+        }
+
         if let dimensions = Binder.dimensions(type) {
             if indices.count != dimensions {
                 report(SemanticDiagnostics.wrongIndexCount, syntax.argumentList.node, [type.toDisplayString(), "\(dimensions)", "\(indices.count)"])
