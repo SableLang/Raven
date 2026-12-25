@@ -12,6 +12,7 @@ import Raven.Binding
 import Raven.CodeGen
 import Raven.CodeGen.Glsl
 import Raven.CodeGen.Spirv
+import Raven.CodeGen.Targets
 import Raven.Diagnostics
 import Raven.IR
 import Raven.Lowering
@@ -2020,5 +2021,60 @@ fn aHintReachesTheOutput() async {
         expect(merges.contains(where: { $0.hasSuffix(spirv) }), "\(hint): \(merges)")
         let plain = await both(program(statement))
         expectDoesNotContain("GL_EXT_control_flow_attributes", plain.glsl)
+    }
+}
+
+// A compute shader whose stage is the first of these functions.
+fn staged(_ functions: IrFunction[]) -> IrModule {
+    let shader = IrShader("S")
+    shader.add(IrEntryPoint(.Compute, functions[0], [], [], WorkgroupSize(1, 1, 1)))
+    let irModule = IrModule("Test")
+    irModule.add(shader)
+    return irModule
+}
+
+/// #585: lowering hands on the module of a shader that recurses, and a target
+/// refuses it.
+@test(arguments: ["glsl", "spirv"])
+fn aCycleOfCallsIsRefusedByATarget(_ target: String) {
+    let source = "package A\n\nshader S {\n    func F() {\n        G()\n    }\n\n    func G() {\n        F()\n    }\n\n    [ComputeShader(1)]\n    func Main() {\n        F()\n    }\n}\n"
+    let bag = DiagnosticBag()
+    let lowered = Lowerer.lower(Compilation.create("Test", [.parse(source, path: "Test.rvn")]), bag)
+    assertEqual(ids(bag.toArray()), ["RVN2139"])
+    let refused = DiagnosticBag()
+    expect(TargetBackends.create(target)!.generate(lowered, refused).isEmpty)
+    assertEqual(ids(refused.toArray()), ["RVN4001"])
+    expectContains("'F', which calls itself", refused.toArray()[0].message)
+}
+
+/// #585: a chain of calls takes no stack, one that passes an image on neither.
+@test(arguments: ["glsl", "spirv"])
+fn aDeepChainOfCallsTakesNoStack(_ target: String) {
+    let type = IrType.StorageImage(.Texture2D, .Vector(.Float, 4), "rgba16f")
+    // Copies are held by their callers alone, and freed one inside the other,
+    // which does take stack.
+    for (takesImage, count) in [(false, 60000), (true, 5000)] {
+        let functions = (0..<count).map({ IrFunction("F\($0)", .void) })
+        let image = IrVariable("image", type, .Global)
+        for i in 1..<functions.count {
+            let caller = functions[i - 1]
+            var arguments: IrArgument[] = []
+            if takesImage {
+                let handle = caller.newValue(type)
+                caller.body.add(.Load(IrLoadInstruction(handle, IrPlace(caller.parameters.first ?? image))))
+                _ = functions[i].addParameter("image", type)
+                arguments = [IrArgument.of(handle)]
+            }
+
+            caller.body.add(.Call(IrCallInstruction(none, functions[i], arguments)))
+        }
+
+        let entryPoint = staged(functions).shaders[0].entryPoints[0]
+        assertEqual(CallGraph.inCallOrder(ImageParameters.resolved(entryPoint).function).count, count)
+        if !takesImage {
+            let bag = DiagnosticBag()
+            assertEqual(TargetBackends.create(target)!.generate(staged(functions), bag).count, 1)
+            expect(bag.isEmpty)
+        }
     }
 }

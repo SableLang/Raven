@@ -63,21 +63,49 @@ public enum CallGraph {
     /// The reachable functions, every callee before its callers: the order
     /// a target that declares before use emits them in.
     public static fn inCallOrder(_ entry: IrFunction) -> IrFunction[] {
-        var ordered: IrFunction[] = []
-        var visited = Set<IrFunction>()
-        visit(entry, &ordered, &visited)
-        return ordered
+        return walk(entry).ordered
     }
 
-    static fn visit(_ function: IrFunction, _ ordered: inout IrFunction[], _ visited: inout Set<IrFunction>) {
-        if !visited.insert(function) {
-            return
+    /// A function the entry reaches that is called in the course of itself,
+    /// or none. No target has recursion, and the binder and the lowerer
+    /// refuse it, but the module is there all the same.
+    ///
+    /// ```sable
+    /// let main = IrFunction("main", IrType.void)
+    /// assert(CallGraph.recursive(main) == none)
+    /// main.body.add(IrInstruction.Call(IrCallInstruction(none, main, [])))
+    /// assert(CallGraph.recursive(main)!.name == "main")
+    /// ```
+    public static fn recursive(_ entry: IrFunction) -> IrFunction? {
+        return walk(entry).recursive
+    }
+
+    // Depth first, the path kept here and not on the stack: a module may nest
+    // its calls as deep as it likes.
+    static fn walk(_ entry: IrFunction) -> (ordered: IrFunction[], recursive: IrFunction?) {
+        var ordered: IrFunction[] = []
+        var recursive: IrFunction? = none
+        var visited = Set([entry])
+        var open = Set([entry])
+        var path = [(entry, calls(entry.body), 0)]
+        while let (function, callees, next) = path.last {
+            if next == callees.count {
+                path.removeLast()
+                open.remove(function)
+                ordered.append(function)
+                continue
+            }
+
+            path[path.count - 1] = (function, callees, next + 1)
+            let callee = callees[next]
+            if visited.insert(callee) {
+                open.insert(callee)
+                path.append((callee, calls(callee.body), 0))
+            } else if recursive == none && open.contains(callee) {
+                recursive = callee
+            }
         }
 
-        for callee in calls(function.body) {
-            visit(callee, &ordered, &visited)
-        }
-
-        ordered.append(function)
+        return (ordered: ordered, recursive: recursive)
     }
 }

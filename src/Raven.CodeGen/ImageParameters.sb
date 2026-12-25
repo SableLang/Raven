@@ -31,12 +31,14 @@ public enum ImageParameters {
     /// when none is. One whose image is not known when compiling keeps its
     /// parameter.
     public static fn resolved(_ entryPoint: IrEntryPoint) -> IrEntryPoint {
-        let copies = ImageCopies()
-        if !copies.passesImages(entryPoint.function) {
+        let copies = ImageCopies(entryPoint.function)
+        if !copies.passing.contains(entryPoint.function) {
             return entryPoint
         }
 
-        return entryPoint.having(copies.of(entryPoint.function, []))
+        let made = copies.of(entryPoint.function, [])
+        copies.writeAll()
+        return entryPoint.having(made)
     }
 
     /// Whether a variable is a storage image.
@@ -53,29 +55,46 @@ public enum ImageParameters {
 // parameters: the image each stands for, or none.
 final class ImageCopies {
     var made: [IrFunction: (images: IrVariable?[], copy: IrFunction)[]] = [:]
-    var passes: [IrFunction: Bool] = [:]
 
-    init() { }
+    // The functions that take an image or call one that does.
+    let passing: Set<IrFunction>
 
-    // Whether it, or what it calls, takes an image.
-    fn passesImages(_ function: IrFunction) -> Bool {
-        if let known = passes[function] {
-            return known
-        }
+    // The copies that are still empty: one is written after the other, and not
+    // in the course of its caller's, as calls may nest deep.
+    var pending: (function: IrFunction, copy: IrFunction, bound: [IrVariable: IrVariable])[] = []
 
-        var found = function.parameters.contains(where: { ImageParameters.isImage($0) })
-        for callee in CallGraph.calls(function.body) {
-            if passesImages(callee) {
-                found = true
+    init(_ entry: IrFunction) {
+        var callers: [IrFunction: IrFunction[]] = [:]
+        var found: IrFunction[] = []
+        for function in CallGraph.reachable(entry) {
+            if function.parameters.contains(where: { ImageParameters.isImage($0) }) {
+                found.append(function)
+            }
+
+            for callee in CallGraph.calls(function.body) {
+                callers[callee, default: []].append(function)
             }
         }
 
-        passes[function] = found
-        return found
+        var passing = Set<IrFunction>()
+        while let function = found.popLast() {
+            if passing.insert(function) {
+                found.append(contentsOf: callers[function] ?? [])
+            }
+        }
+
+        self.passing = passing
+    }
+
+    fn writeAll() {
+        while let next = pending.popLast() {
+            var loaded: [Int: IrVariable] = [:]
+            write(next.function.body, into: next.copy.body, next.bound, &loaded)
+        }
     }
 
     fn of(_ function: IrFunction, _ images: IrVariable?[]) -> IrFunction {
-        if !passesImages(function) {
+        if !passing.contains(function) {
             return function
         }
 
@@ -97,8 +116,7 @@ final class ImageCopies {
 
         let copy = IrFunction(name, copying: function, parameters: kept)
         made[function, default: []].append((images: images, copy: copy))
-        var loaded: [Int: IrVariable] = [:]
-        write(function.body, into: copy.body, bound, &loaded)
+        pending.append((function: function, copy: copy, bound: bound))
         return copy
     }
 
@@ -165,7 +183,7 @@ final class ImageCopies {
                 return .Load(IrLoadInstruction(load.result, IrPlace(image)))
             }
             case .Call(let call) => {
-                if !passesImages(call.function) {
+                if !passing.contains(call.function) {
                     return instruction
                 }
 

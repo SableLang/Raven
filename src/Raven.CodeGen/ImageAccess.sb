@@ -64,9 +64,14 @@ public enum ImageAccess {
     /// What the entry point's reachable code does to the storage images.
     public static fn of(_ entryPoint: IrEntryPoint) -> ImageAccessResult {
         var walk = ImageWalk()
-        var walked = Set<IrFunction>()
-        var images: [Int: IrVariable] = [:]
-        walk.walk(ImageParameters.resolved(entryPoint).function.body, &walked, &images)
+        // The callees too, as a composed implementation's functions live in
+        // another shader; each once, as it does the same to the same images
+        // wherever it is called.
+        for function in CallGraph.reachable(ImageParameters.resolved(entryPoint).function) {
+            var images: [Int: IrVariable] = [:]
+            walk.walk(function.body, &images)
+        }
+
         return ImageAccessResult(walk.read, walk.written, walk.traced)
     }
 }
@@ -93,20 +98,20 @@ struct ImageWalk {
     // `images` is per function, not per walk: a value id is unique only in
     // the function that defines it, so a helper's ids would collide with its
     // caller's.
-    mutating fn walk(_ block: IrBlock, _ walked: inout Set<IrFunction>, _ images: inout [Int: IrVariable]) {
+    mutating fn walk(_ block: IrBlock, _ images: inout [Int: IrVariable]) {
         for statement in block.statements {
             match statement {
-                case .Instruction(let instruction) => walkInstruction(instruction, &walked, &images)
+                case .Instruction(let instruction) => walkInstruction(instruction, &images)
                 default => {
                     for nested in statement.blocks {
-                        walk(nested, &walked, &images)
+                        walk(nested, &images)
                     }
                 }
             }
         }
     }
 
-    mutating fn walkInstruction(_ instruction: IrInstruction, _ walked: inout Set<IrFunction>, _ images: inout [Int: IrVariable]) {
+    mutating fn walkInstruction(_ instruction: IrInstruction, _ images: inout [Int: IrVariable]) {
         match instruction {
             // `.Global` is load-bearing: a storage-image parameter is loaded by
             // the same instruction with the same type, and without it a
@@ -127,15 +132,6 @@ struct ImageWalk {
                     } else if intrinsic.intrinsic == .StoreImage {
                         note(intrinsic.arguments[0], true, images)
                     }
-                }
-            }
-            // Followed, as a composed implementation's functions live in
-            // another shader; once for a function, which does the same to the
-            // same images wherever it is called.
-            case .Call(let call) => {
-                if walked.insert(call.function) {
-                    var calleeImages: [Int: IrVariable] = [:]
-                    walk(call.function.body, &walked, &calleeImages)
                 }
             }
             default => { }
