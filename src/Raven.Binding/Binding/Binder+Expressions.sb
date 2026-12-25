@@ -805,7 +805,6 @@ extension Binder {
                 spreadOf = bound.type as? ArrayTypeSymbol
             }
 
-            let contributed = spreadOf?.elementType ?? bound.type
             elements.append(BoundCollectionElement(bound, isSpread: isSpread))
             let contribution = isSpread ? spreadOf?.length : 1
             if let total = length {
@@ -819,16 +818,34 @@ extension Binder {
                     length = none
                 }
             }
+        }
 
-            if let previous = elementType {
+        // What is no constant has a type of its own, and decides first.
+        for isConstant in [false, true] {
+            for element in elements {
+                if (element.expression.constantValue != none) != isConstant {
+                    continue
+                }
+
+                var contributed = element.expression.type
+                if element.isSpread {
+                    contributed = (contributed as? ArrayTypeSymbol)?.elementType ?? contributed
+                }
+
+                guard let previous = elementType else {
+                    elementType = contributed
+                    continue
+                }
+
+                if isConstant {
+                    contributed = Binder.type(of: element.expression, beside: previous, isConstant: false)
+                }
+
                 elementType = Conversions.findCommonType(previous, contributed)
-            } else {
-                elementType = contributed
-            }
-
-            if elementType == none {
-                report(SemanticDiagnostics.cannotConvert, given.node, [contributed.toDisplayString(), "the element type"])
-                elementType = ErrorTypeSymbol.instance
+                if elementType == none {
+                    report(SemanticDiagnostics.cannotConvert, element.expression.syntax, [contributed.toDisplayString(), "the element type"])
+                    elementType = ErrorTypeSymbol.instance
+                }
             }
         }
 
@@ -838,7 +855,7 @@ extension Binder {
             return BoundCollectionExpression(syntax.node, elements, ArrayTypeSymbol(ErrorTypeSymbol.instance, rank: 1, length: length))
         }
 
-        return BoundCollectionExpression(syntax.node, elements, ArrayTypeSymbol(type, rank: 1, length: length))
+        return Binder.collection(syntax.node, elements, ArrayTypeSymbol(type, rank: 1, length: length))
     }
 
     /// The expression's type, its diagnostics dropped: what a declaration

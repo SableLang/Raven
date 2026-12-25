@@ -121,6 +121,7 @@ extension Lowerer {
     // `[a, ..b, c]`, as one construct of the elements, spreads flattened.
     fn lowerCollection(_ collection: BoundCollectionExpression, _ type: IrType) -> IrValue {
         var elements: IrValue[] = []
+        let wanted = lowerType((collection.type as? ArrayTypeSymbol)?.elementType ?? collection.type, collection.syntax)
         for element in collection.elements {
             if !element.isSpread {
                 elements.append(lowerExpression(element.expression))
@@ -138,7 +139,13 @@ extension Lowerer {
             let elementType = lowerType(array.elementType, expression.syntax)
             for i in 0..<length {
                 let index = constant(.int, .Int(i as I32))
-                elements.append(emit(elementType, { .Extract(IrExtractInstruction($0, source, [IrAccess.Index(index)])) }))
+                var made = emit(elementType, { .Extract(IrExtractInstruction($0, source, [IrAccess.Index(index)])) })
+                if elementType != wanted {
+                    let kind: IrConversionKind = elementType.isScalar && !wanted.isScalar ? .Splat : .Numeric
+                    made = emit(wanted, { .Convert(IrConvertInstruction($0, kind, made)) })
+                }
+
+                elements.append(made)
             }
         }
 
