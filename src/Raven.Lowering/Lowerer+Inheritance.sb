@@ -74,8 +74,8 @@ extension Lowerer {
         return fields
     }
 
-    // The bodies a type inherits and does not declare, with each copy's
-    // name.
+    // The bodies a type inherits and does not declare, and those it reaches
+    // through `base`, with each copy's name.
     fn inheritedBodies(_ type: NamedTypeSymbol) -> MemberBody[] {
         let bases = Lowerer.baseChain(type)
         if bases.isEmpty {
@@ -93,12 +93,11 @@ extension Lowerer {
             for entry in memberBodies(baseType, false) {
                 // By signature, not name: two overloads are two members, and
                 // the derived type may override one.
-                if !seen.insert(Lowerer.signature(entry.member, entry.body.kind)) {
-                    continue
-                }
-
+                let isNearest = seen.insert(Lowerer.signature(entry.member, entry.body.kind))
+                let member = Lowerer.definition(of: entry.member)
                 // Overridden: the derived type's own pass emits it.
-                if Lowerer.definition(of: implementation(of: entry.member, in: type, entry.body.kind)) !== Lowerer.definition(of: entry.member) {
+                let isOwn = isNearest && Lowerer.definition(of: implementation(of: entry.member, in: type, entry.body.kind)) === member
+                if !isOwn && !reachedThroughBase.contains(FunctionKey(member, entry.body.kind)) {
                     continue
                 }
 
@@ -203,7 +202,8 @@ extension Lowerer {
             return functions[FunctionKey(canonical(member), kind)] ?? functions[FunctionKey(Lowerer.definition(of: member), kind)]
         }
 
-        let reached = implementation(of: own, in: owner, kind)
+        // `base` names a body, and not what takes its place.
+        let reached = receiver is BoundBaseExpression ? own : implementation(of: own, in: owner, kind)
         let target = emitted(reached, kind, for: owner)
         if let called = target, reached is MetadataMethodSymbol, owner.originalDefinition is SourceNamedTypeSymbol {
             inheritedCalls.append(InheritedCall(type: owner, target: called))

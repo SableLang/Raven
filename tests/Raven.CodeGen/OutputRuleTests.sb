@@ -1333,3 +1333,17 @@ fn sharedStorageComesFromABaseAndASlot() async {
         assertEqual(ids(generateWithLowering(source).lowering), ["RVN3012"])
     }
 }
+
+/// #249: `base` picks a body, and what that body calls is the type's own.
+@test
+fn aBodyCalledThroughBaseHasTheOverrides() async {
+    let types = "shader Top {\n    func K(): float => 1f\n    func G(): float => K() * 10f\n    var p: float {\n        get => K() * 100f\n    }\n}\n\nshader Mid : Top {\n    override func G(): float => base.G() + 20f\n    override func K(): float => 3f\n}\n\n"
+    let own = "shader S : Mid {\n    override func K(): float => 5f\n    override func G(): float => base.G() + 30f\n    var p: float {\n        get => base.p\n    }\n\n    [FragmentShader]\n    func Main(): float4 => float4(G(), p, 0f, 1f)\n}\n"
+    let made = await both("package A\n\n\(types)\(own)")
+    for text in ["10.0", "20.0", "30.0", "100.0", "return 5.0;"] {
+        assertEqual(times(text, made.glsl), 1, text)
+    }
+
+    expectDoesNotContain("return 1.0;", made.glsl)
+    expectDoesNotContain("return 3.0;", made.glsl)
+}
