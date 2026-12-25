@@ -379,16 +379,6 @@ public final class GlslEmitter {
         writer.blank()
     }
 
-    static fn setNumber(_ resourceSet: ResourceSet) -> Int {
-        return match resourceSet {
-            case .PerFrame    => 0
-            case .PerView     => 1
-            case .PerMaterial => 2
-            case .PerDraw     => 3
-            case .Bindless    => 4
-        }
-    }
-
     // The bindings, each with the set and binding BindingPlan assigned: the
     // plan the SPIR-V backend and the reflection read too.
     fn emitBindings() {
@@ -399,7 +389,7 @@ public final class GlslEmitter {
                 continue
             }
 
-            let layout = "set = \(GlslEmitter.setNumber(planned.resourceSet)), binding = \(planned.binding)"
+            let layout = "set = \(planned.resourceSet as Int), binding = \(planned.binding)"
             if planned.kind == .StorageBuffer {
                 if let buffer = planned.resource {
                     emitStorageBuffer(buffer, planned.declarations, layout)
@@ -446,7 +436,7 @@ public final class GlslEmitter {
 
                 // A descriptor array has an empty extent, the one place
                 // outside a storage block GLSL allows one.
-                let declaration = GlslEmitter.isDescriptorArray(resource.type) ? declareRuntime(resource.type, name, resource.name) : declare(resource.type, name, resource.name)
+                let declaration = resource.type.isDescriptorArray ? declareRuntime(resource.type, name, resource.name) : declare(resource.type, name, resource.name)
                 writer.line("layout(\(format)\(layout)) \(access)uniform \(declaration);" + GlslEmitter.comment(resource.semantic))
                 opaque = true
                 continue
@@ -652,7 +642,7 @@ public final class GlslEmitter {
     fn emitFunctions() {
         // Decided before emitting: the helper must be in the text before the
         // first call to it.
-        if functions.contains(where: { GlslEmitter.traces($0.body) }) {
+        if functions.contains(where: { $0.body.contains([.TraceRayQuery]) }) {
             rayQueryDeclared = true
             rayQueryTraced = true
             emitTraceHelper()
@@ -690,29 +680,6 @@ public final class GlslEmitter {
         }
 
         return ordered
-    }
-
-    // Whether a body runs a ray query anywhere, however deeply nested.
-    static fn traces(_ block: IrBlock) -> Bool {
-        for statement in block.statements {
-            if case .Instruction(let instruction) = statement {
-                if case .Intrinsic(let intrinsic) = instruction {
-                    if intrinsic.intrinsic == .TraceRayQuery {
-                        return true
-                    }
-                }
-
-                continue
-            }
-
-            for nested in statement.blocks {
-                if GlslEmitter.traces(nested) {
-                    return true
-                }
-            }
-        }
-
-        return false
     }
 
     // The one function that owns a `rayQueryEXT`, before anything calls it:
@@ -1212,7 +1179,7 @@ public final class GlslEmitter {
                     let written = value(index)
                     // A constant is a number in the text, and varies nowhere.
                     let isConstant = written.allSatisfy({ $0.isDigit || $0 == 'u' })
-                    if GlslEmitter.isDescriptorArray(type) && !isConstant {
+                    if type.isDescriptorArray && !isConstant {
                         nonUniformIndexing = true
                         builder.append("[nonuniformEXT(\(written))]")
                     } else {
@@ -1347,21 +1314,6 @@ public final class GlslEmitter {
         if wide {
             wideIntegers = true
         }
-    }
-
-    // A descriptor array rather than a laid-out one: an unsized array of
-    // textures. Asked here and in SpirvTypes separately on purpose, so the
-    // two backends share a rule (the IR's) rather than a bug.
-    static fn isDescriptorArray(_ type: IrType) -> Bool {
-        if case .Array(let element, let length) = type {
-            if length == none {
-                if case .Texture(_, _) = element {
-                    return true
-                }
-            }
-        }
-
-        return false
     }
 
     fn unsupported(_ type: IrType, _ what: String) -> String {

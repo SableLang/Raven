@@ -15,6 +15,7 @@ import Raven.CodeGen.Spirv
 import Raven.Diagnostics
 import Raven.IR
 import Raven.Lowering
+import Raven.Reflection
 import ReferenceTools
 import Raven.Parsing
 import RavenTestSupport
@@ -1831,4 +1832,26 @@ fn unusedWorkgroupStorageNeedsNothing() {
 
     assertEqual(needed("bf[0] = 1f"), ["Compute"])
     assertEqual(needed("wide[k] = 1d"), ["Compute", "Float64"])
+}
+
+/// #571: the rules that every target follows, asked where they are.
+@test
+fn theSharedRulesAreTheIrs() {
+    let texture = IrType.Texture(.Texture2D, IrType.Vector(.Float, 4))
+    expect(IrType.Array(texture, none).isDescriptorArray)
+    expect(!IrType.Array(texture, 4).isDescriptorArray && !IrType.Array(IrType.float, none).isDescriptorArray && !texture.isDescriptorArray)
+    let block = IrBlock()
+    let inner = IrBlock()
+    let value = IrValue(0, IrType.float)
+    inner.add(IrInstruction.Intrinsic(IrIntrinsicInstruction(value, .Sin, [value])))
+    block.add(.If(IrIfStatement(value, IrBlock(), inner)))
+    expect(block.contains([.Cos, .Sin]) && !block.contains([.Cos]))
+
+    // A vertex stage's result: what it says, and a float4.
+    let four = IrType.Vector(.Float, 4)
+    for (stage, semantic, type, isPosition) in [(ShaderStage.Vertex, none as String?, four, true), (.Vertex, "sv_position", four, true), (.Vertex, "Position", four, true), (.Vertex, "TEXCOORD0", four, false), (.Vertex, "SV_Position", IrType.Vector(.Float, 3), false), (.Fragment, none, four, false)] {
+        let output = IrStageIo("result", type, semantic)
+        let built = StreamPlan.outputBuiltIn(IrEntryPoint(stage, IrFunction("Main", type), [], [output]), output)
+        assertEqual(built.map({ $0.builtIn == .VertexPosition }) ?? false, isPosition, "\(stage) \(semantic ?? "-")")
+    }
 }

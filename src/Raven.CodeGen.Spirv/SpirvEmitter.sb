@@ -581,7 +581,7 @@ final class SpirvEmitter {
         // Found by scanning the body, as the variable must sit with the
         // locals: one query per function, reused by each trace.
         rayQueryVariable = none
-        if SpirvEmitter.traces(function.body) {
+        if function.body.contains([.TraceRayQuery]) {
             let query = spirvModule.allocateId()
             add(SpirvInstruction(.Variable, types.pointer(.Function, types.rayQuery()), query, [SpirvStorageClass.Function.operand]))
             spirvModule.addName(query, "_rayQuery")
@@ -709,32 +709,6 @@ final class SpirvEmitter {
         types.place = location.isNone ? shader.location : location
     }
 
-    /// Whether a body runs a ray query anywhere, however deep. The GLSL
-    /// emitter has its own copy, deliberately: each backend reads the rule
-    /// off the IR, not off the other backend.
-    static fn traces(_ block: IrBlock) -> Bool {
-        for statement in block.statements {
-            match statement {
-                case .Instruction(let instruction) => {
-                    if case .Intrinsic(let intrinsic) = instruction {
-                        if intrinsic.intrinsic == .TraceRayQuery {
-                            return true
-                        }
-                    }
-                }
-                default => {
-                    for nested in statement.blocks {
-                        if SpirvEmitter.traces(nested) {
-                            return true
-                        }
-                    }
-                }
-            }
-        }
-
-        return false
-    }
-
     // Whether a bool is anywhere inside a type.
     static fn containsBool(_ type: IrType) -> Bool {
         return match type {
@@ -754,7 +728,7 @@ final class SpirvEmitter {
         // Decided before the first binding: a ray-query module is 1.4, which
         // changes how a storage buffer is spelt, and the plan may put a buffer
         // before the acceleration structure.
-        usesRayQuery = used.contains(where: { $0.type == .AccelerationStructure }) || CallGraph.reachable(entryPoint.function).contains(where: { SpirvEmitter.traces($0.body) })
+        usesRayQuery = used.contains(where: { $0.type == .AccelerationStructure }) || CallGraph.reachable(entryPoint.function).contains(where: { $0.body.contains([.TraceRayQuery]) })
         emitBindings()
         emitStageInterface()
         // Callees before callers: SPIR-V is read in one pass, and a reader
