@@ -281,6 +281,14 @@ extension SpirvEmitter {
                         return
                     }
 
+                    // Release and acquire, of buffers or of images, as far as
+                    // the whole dispatch reaches.
+                    if intrinsic.intrinsic == .MemoryBarrierBuffer || intrinsic.intrinsic == .MemoryBarrierImage {
+                        let semantics: U32 = intrinsic.intrinsic == .MemoryBarrierBuffer ? 0x8 | 0x40 : 0x8 | 0x800
+                        add(SpirvInstruction(.MemoryBarrier, none, none, [SpirvOperand.id(types.constantUInt(SpirvScope.Device as U32)), SpirvOperand.id(types.constantUInt(semantics))]))
+                        return
+                    }
+
                     if intrinsic.intrinsic == .MemoryBarrierShared {
                         add(SpirvInstruction(.MemoryBarrier, none, none, [SpirvOperand.id(types.constantUInt(SpirvScope.Workgroup as U32)), SpirvOperand.id(types.constantUInt(SpirvEmitter.workgroupRelease))]))
                         return
@@ -824,8 +832,8 @@ extension SpirvEmitter {
             case .Saturate => {
                 // No saturate in SPIR-V: a clamp against constants made in
                 // the argument's type.
-                let low = SpirvOperand.id(splat(result.type, types.constantFloat(0)))
-                let high = SpirvOperand.id(splat(result.type, types.constantFloat(1)))
+                let low = SpirvOperand.id(number(result.type, 0))
+                let high = SpirvOperand.id(number(result.type, 1))
                 return extInst(.FClamp, resultType, [arguments[0], low, high])
             }
             case .SampleTexture                                        => return emitSample(intrinsic, resultType, arguments)
@@ -850,8 +858,10 @@ extension SpirvEmitter {
 
                 return emit(.Bitcast, resultType, [arguments[0]])
             }
-            case .TraceRayQuery                          => return emitTraceRayQuery(intrinsic, resultType, arguments)
-            case .FirstBitLow, .FirstBitHigh, .CountBits => return emitBitIntrinsic(intrinsic, resultType, arguments[0])
+            case .TraceRayQuery                             => return emitTraceRayQuery(intrinsic, resultType, arguments)
+            case .FirstBitLow, .FirstBitHigh, .CountBits    => return emitBitIntrinsic(intrinsic, resultType, arguments[0])
+            case .ReverseBits                               => return emitReverseBits(intrinsic, resultType, arguments[0])
+            case .DdXFine, .DdXCoarse, .DdYFine, .DdYCoarse => spirvModule.addCapability(.DerivativeControl)
             case .Dot => {
                 // OpDot is a vector instruction ("Vector 1 must be a vector
                 // of floating-point type"), and `dot` is declared on the
@@ -930,6 +940,27 @@ extension SpirvEmitter {
 
         let count = emit(.Bitcast, resultType, [countBits(bits, word)])
         return emit(.ISub, resultType, [SpirvOperand.id(count), constantWord(intrinsic.result!.type, 1)])
+    }
+
+    // The bits of each lane in the other order: neighbours swapped, then
+    // pairs, fours, bytes and halves.
+    fn emitReverseBits(_ intrinsic: IrIntrinsicInstruction, _ resultType: U32, _ argument: SpirvOperand) -> U32 {
+        if !expandsBitIntrinsics {
+            return emit(.BitReverse, resultType, [argument])
+        }
+
+        let given = intrinsic.arguments[0].type
+        let word = SpirvEmitter.componentwise(given, .UInt)
+        let type = types.of(word)
+        let isSigned = given.componentType == .Int
+        var bits = isSigned ? .id(emit(.Bitcast, type, [argument])) : argument
+        for (shift, mask) in [(U32(1), U32(0x5555_5555)), (2, 0x3333_3333), (4, 0x0F0F_0F0F), (8, 0x00FF_00FF), (16, 0x0000_FFFF)] {
+            let high = emit(.BitwiseAnd, type, [SpirvOperand.id(emit(.ShiftRightLogical, type, [bits, constantWord(word, shift)])), constantWord(word, mask)])
+            let low = emit(.ShiftLeftLogical, type, [SpirvOperand.id(emit(.BitwiseAnd, type, [bits, constantWord(word, mask)])), constantWord(word, shift)])
+            bits = .id(emit(.BitwiseOr, type, [SpirvOperand.id(high), SpirvOperand.id(low)]))
+        }
+
+        return isSigned ? emit(.Bitcast, resultType, [bits]) : bits.value
     }
 
     // How many bits of each `uint` lane are set: summed in pairs, in fours and

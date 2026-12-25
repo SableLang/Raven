@@ -39,7 +39,7 @@ public enum Intrinsics {
     }
 
     public static fn isBarrier(_ name: String) -> Bool {
-        return name == "barrier" || name == "memoryBarrierShared"
+        return name == "barrier" || (name.hasPrefix("memoryBarrier") && isIntrinsic(name))
     }
 
     public static fn isAtomic(_ name: String) -> Bool {
@@ -47,9 +47,14 @@ public enum Intrinsics {
     }
 
     // Whether an overload is one for arguments of these types, which convert
-    // to its parameters': a scalar is no vector to `mul`, and integers are no
-    // reals to a function of integers.
+    // to its parameters': a scalar is no vector to `mul`, integers are no
+    // reals to a function of integers, and a `double` is what is one already:
+    // a constant takes the type of the others, and alone is a `float`.
     static fn suits(_ method: MethodSymbol, _ arguments: BoundExpression[], _ supplied: BoundArgument[]) -> Bool {
+        if method.parameters.contains(where: { isDouble($0.type) }) && !arguments.contains(where: { isDouble(written($0, supplied).type) && written($0, supplied).constantValue == none }) {
+            return false
+        }
+
         if ["abs", "sign", "min", "max", "clamp"].contains(method.name) {
             return !isReal(method.parameters[0].type) || arguments.contains(where: { isReal(written($0, supplied).type) })
         }
@@ -63,6 +68,10 @@ public enum Intrinsics {
         }
 
         return true
+    }
+
+    static fn isDouble(_ type: TypeSymbol) -> Bool {
+        return (type as? PrimitiveTypeSymbol)?.componentSpecialType == .Double
     }
 
     static fn isReal(_ type: TypeSymbol) -> Bool {
@@ -91,7 +100,7 @@ public enum Intrinsics {
         let floatTypes: PrimitiveTypeSymbol[] = [BuiltInTypes.float, BuiltInTypes.float2, BuiltInTypes.float3, BuiltInTypes.float4]
         let intTypes: PrimitiveTypeSymbol[] = [BuiltInTypes.int, BuiltInTypes.int2, BuiltInTypes.int3, BuiltInTypes.int4, BuiltInTypes.uint, BuiltInTypes.uint2, BuiltInTypes.uint3, BuiltInTypes.uint4, BuiltInTypes.int64, BuiltInTypes.uint64]
         let boolVectors: PrimitiveTypeSymbol[] = [BuiltInTypes.bool2, BuiltInTypes.bool3, BuiltInTypes.bool4]
-        let floatUnary: String[] = ["abs", "sign", "floor", "ceil", "round", "trunc", "frac", "saturate", "sqrt", "rsqrt", "exp", "exp2", "log", "log2", "sin", "cos", "tan", "asin", "acos", "atan", "radians", "degrees", "ddx", "ddy"]
+        let floatUnary: String[] = ["abs", "sign", "floor", "ceil", "round", "trunc", "frac", "saturate", "sqrt", "rsqrt", "exp", "exp2", "log", "log2", "sin", "cos", "tan", "asin", "acos", "atan", "radians", "degrees", "ddx", "ddy", "fwidth", "ddx_fine", "ddx_coarse", "ddy_fine", "ddy_coarse", "log10", "sinh", "cosh", "tanh"]
         let floatBinary: String[] = ["min", "max", "pow", "atan2", "mod", "step"]
         let float = BuiltInTypes.float
         var methods: MethodSymbol[] = []
@@ -125,6 +134,10 @@ public enum Intrinsics {
             methods.append(method("distance", float, [("a", type), ("b", type)]))
             methods.append(method("dot", float, [("a", type), ("b", type)]))
             methods.append(method("normalize", type, [("x", type)]))
+            methods.append(method("fma", type, [("a", type), ("b", type), ("c", type)]))
+            methods.append(method("mad", type, [("a", type), ("b", type), ("c", type)]))
+            methods.append(method("faceforward", type, [("normal", type), ("incident", type), ("reference", type)]))
+            methods.append(method("ldexp", type, [("x", type), ("exponent", BuiltInTypes.vector(.Int, type.componentCount)!)]))
             methods.append(method("reflect", type, [("incident", type), ("normal", type)]))
             methods.append(method("refract", type, [("incident", type), ("normal", type), ("eta", float)]))
         }
@@ -135,6 +148,9 @@ public enum Intrinsics {
             methods.append(method("any", BuiltInTypes.bool, [("x", type)]))
         }
 
+        addDoubleIntrinsics(&methods)
+        addTestIntrinsics(&methods)
+        addPackingIntrinsics(&methods)
         addMatrixIntrinsics(&methods)
         addBitCastIntrinsics(&methods)
         addBitIntrinsics(&methods)
@@ -142,6 +158,8 @@ public enum Intrinsics {
         // Barriers.
         methods.append(method("barrier", BuiltInTypes.void, []))
         methods.append(method("memoryBarrierShared", BuiltInTypes.void, []))
+        methods.append(method("memoryBarrierBuffer", BuiltInTypes.void, []))
+        methods.append(method("memoryBarrierImage", BuiltInTypes.void, []))
         // Grouped by name, the names in the order they first appear.
         var byName: [String: MethodSymbol[]] = [:]
         for m in methods {
@@ -149,6 +167,74 @@ public enum Intrinsics {
         }
 
         return byName
+    }
+
+    // What the targets have of `double`s: no angles, no powers.
+    static fn addDoubleIntrinsics(_ methods: inout MethodSymbol[]) {
+        let double = BuiltInTypes.double
+        for type in [double, BuiltInTypes.double2, BuiltInTypes.double3, BuiltInTypes.double4] {
+            for name in ["abs", "sign", "floor", "ceil", "round", "trunc", "frac", "saturate", "sqrt", "rsqrt", "normalize"] {
+                methods.append(method(name, type, [("x", type)]))
+            }
+
+            for name in ["min", "max", "mod", "step"] {
+                methods.append(method(name, type, [("a", type), ("b", type)]))
+            }
+
+            methods.append(method("clamp", type, [("x", type), ("min", type), ("max", type)]))
+            methods.append(method("lerp", type, [("a", type), ("b", type), ("t", type)]))
+            methods.append(method("mix", type, [("a", type), ("b", type), ("t", type)]))
+            methods.append(method("smoothstep", type, [("edge0", type), ("edge1", type), ("x", type)]))
+            methods.append(method("fma", type, [("a", type), ("b", type), ("c", type)]))
+            methods.append(method("mad", type, [("a", type), ("b", type), ("c", type)]))
+            methods.append(method("length", double, [("x", type)]))
+            methods.append(method("distance", double, [("a", type), ("b", type)]))
+            methods.append(method("dot", double, [("a", type), ("b", type)]))
+        }
+    }
+
+    // What asks something of each lane.
+    static fn addTestIntrinsics(_ methods: inout MethodSymbol[]) {
+        for lanes in 1...4 {
+            let bools = BuiltInTypes.vector(.Bool, lanes)!
+            for component in [SpecialType.Float, .Double, .Int, .UInt, .Int64, .UInt64] {
+                guard let type = BuiltInTypes.vector(component, lanes) else {
+                    continue
+                }
+
+                methods.append(method("any", BuiltInTypes.bool, [("x", type)]))
+                methods.append(method("all", BuiltInTypes.bool, [("x", type)]))
+                methods.append(method("select", type, [("condition", bools), ("a", type), ("b", type)]))
+                if component == .Float || component == .Double {
+                    for name in ["isnan", "isinf", "isfinite"] {
+                        methods.append(method(name, bools, [("x", type)]))
+                    }
+                }
+            }
+        }
+    }
+
+    // Numbers in few bits: HLSL's names for the two it has, GLSL's for the
+    // rest.
+    static fn addPackingIntrinsics(_ methods: inout MethodSymbol[]) {
+        for lanes in 1...4 {
+            for component in [SpecialType.Int, .UInt] {
+                let type = BuiltInTypes.vector(component, lanes)!
+                methods.append(method("reversebits", type, [("x", type)]))
+                methods.append(method("bitfieldExtract", type, [("x", type), ("offset", BuiltInTypes.int), ("count", BuiltInTypes.int)]))
+                methods.append(method("bitfieldInsert", type, [("x", type), ("insert", type), ("offset", BuiltInTypes.int), ("count", BuiltInTypes.int)]))
+            }
+
+            let floats = BuiltInTypes.vector(.Float, lanes)!
+            let words = BuiltInTypes.vector(.UInt, lanes)!
+            methods.append(method("f32tof16", words, [("x", floats)]))
+            methods.append(method("f16tof32", floats, [("x", words)]))
+        }
+
+        for (name, type) in [("Half2x16", BuiltInTypes.float2), ("Unorm2x16", BuiltInTypes.float2), ("Snorm2x16", BuiltInTypes.float2), ("Unorm4x8", BuiltInTypes.float4), ("Snorm4x8", BuiltInTypes.float4)] {
+            methods.append(method("pack\(name)", BuiltInTypes.uint, [("x", type)]))
+            methods.append(method("unpack\(name)", type, [("x", BuiltInTypes.uint)]))
+        }
     }
 
     static fn matrices() -> PrimitiveTypeSymbol[] {
@@ -172,6 +258,12 @@ public enum Intrinsics {
                 methods.append(method("transpose", transposed, [("m", matrix)]))
             }
 
+            if matrix.rows == matrix.columns {
+                methods.append(method("determinant", BuiltInTypes.float, [("m", matrix)]))
+                methods.append(method("inverse", matrix, [("m", matrix)]))
+            }
+
+            methods.append(method("outerProduct", matrix, [("column", BuiltInTypes.vector(.Float, matrix.rows)!), ("row", BuiltInTypes.vector(.Float, matrix.columns)!)]))
             methods.append(method("mul", matrix, [("m", matrix), ("s", BuiltInTypes.float)]))
             methods.append(method("mul", matrix, [("s", BuiltInTypes.float), ("m", matrix)]))
             // mul(matRxC, vecC) -> vecR and mul(vecR, matRxC) -> vecC, named for

@@ -1634,3 +1634,36 @@ fn anIntegerStaysOneInMinAndMax() async {
     expectContains("SMin", made.spirv)
     assertEqual(times("ConvertUToF", made.spirv), 0)
 }
+
+/// #213: each of the added intrinsics, through the validators.
+@test(arguments: [
+    "val a = isnan(f) || isinf(f) || !isfinite(f)\nval b = isnan(v) == isinf(v)\nbf[0] = float(a) + float(any(isfinite(v)))",
+    "bf[0] = fma(f, f, 1f) + mad(f, f, 1f) + log10(f) + sinh(f) + cosh(f) + tanh(f) + ldexp(f, 3) + ldexp(v, int3(k)).x + faceforward(v, v, v).x + log10(v).y",
+    "bf[0] = determinant(m) + inverse(m)[0].x + inverse(mat2(m))[1].y + outerProduct(v, float2(f))[1].z + determinant(mat3(m))",
+    "bf[0] = float(any(v)) + float(all(int2(k))) + float(any(f)) + float(all(uint3(u)))",
+    "bf[0] = select(v > float3(0f), v, float3(1f)).x + select(k > 0, f, 1f)\nbi[0] = select(bool2(k > 0, f > 0f), int2(k), int2(1, 2)).y",
+    "bu[0] = reversebits(u) + bitfieldExtract(u, 3, 5) + bitfieldInsert(u, 7u, k, 4) + uint(reversebits(int2(k)).x + bitfieldExtract(k, 1, 2))",
+    "bu[0] = f32tof16(f) + f32tof16(v).z + packHalf2x16(float2(f)) + packUnorm2x16(float2(f)) + packSnorm2x16(float2(f)) + packUnorm4x8(float4(f)) + packSnorm4x8(float4(f))",
+    "bf[0] = f16tof32(u) + f16tof32(uint2(u)).y + unpackHalf2x16(u).x + unpackUnorm2x16(u).y + unpackSnorm2x16(u).x + unpackUnorm4x8(u).w + unpackSnorm4x8(u).z",
+    "memoryBarrierBuffer()\nmemoryBarrierImage()\nbf[0] = 1f",
+    "val d = double(f)\nval e = double3(d)\nbf[0] = float(sqrt(d) + abs(d) + min(d, 0.5) + clamp(d, 0, 1) + saturate(d) + rsqrt(d) + fma(d, d, d) + lerp(d, d, 0.5) + mod(d, 2) + length(e) + dot(e, e) + floor(e).x) + float(isnan(d)) + float(isfinite(e).x)",
+])
+fn anAddedIntrinsicIsValid(_ body: String) async {
+    _ = await both(program(body, members: "    var v: float3\n    var m: mat4\n    var u: uint\n    var bu: RWBuffer<uint>\n"))
+}
+
+/// #213: and the ones of a fragment stage.
+@test
+fn aDerivativeSaysHowItIsTaken() async {
+    let made = await both("package A\n\nshader S {\n    stream var x: float\n\n    [FragmentShader]\n    func F(): float4 => float4(fwidth(x), ddx_fine(x) + ddy_fine(x), ddx_coarse(x), ddy_coarse(x))\n}\n")
+    expectContains("OpCapability DerivativeControl", made.spirv)
+    expectContains("fwidth(", made.glsl)
+    assertEqual(ids(generateWithLowering(program("bf[0] = fwidth(f)"), "glsl").lowering), ids(generateWithLowering(program("bf[0] = ddx(f)"), "glsl").lowering))
+}
+
+/// #213: a constant alone is no `double` to a function.
+@test
+fn anOverloadForDoublesWantsOne() async {
+    let made = await both(program("val a = sqrt(2)\nval b = sqrt(0.5) + max(0.5, 1)\nbf[0] = a + b"))
+    expectDoesNotContain("double", made.glsl)
+}

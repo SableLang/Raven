@@ -606,16 +606,29 @@ differ.
 | `floor`, `ceil`, `round`, `trunc`, `frac` | the usual parts of a `T`; `round` takes a half to the even number, and `frac(x)` is `x - floor(x)` |
 | `saturate(x)` | `clamp(x, 0, 1)` |
 | `sqrt`, `rsqrt`, `exp`, `exp2`, `log`, `log2`, `pow(a, b)` | `rsqrt(x)` is `1 / sqrt(x)`; `pow` of a negative number is undefined |
-| `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2(y, x)`, `radians`, `degrees` | angles are in radians |
+| `log10`, `fma(a, b, c)`, `mad(a, b, c)`, `ldexp(x, n)` | `fma` is `a * b + c` rounded once, and GLSL ES has it from 3.20; `mad` is the plain sum; `ldexp` is `x * 2^n` for an `int` `n` |
+| `isnan`, `isinf`, `isfinite` | a `bool` for each lane |
+| `sinh`, `cosh`, `tanh`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2(y, x)`, `radians`, `degrees` | angles are in radians |
 | `mod(a, b)` | `a - b * floor(a / b)`, with the sign of `b`; `%` has the sign of `a` |
 | `lerp(a, b, t)` or `mix`, `step(edge, x)`, `smoothstep(edge0, edge1, x)` | `t` is a `T` as `a` and `b` are; `smoothstep` wants `edge0` below `edge1` |
-| `length`, `distance`, `dot`, `normalize`, `cross`, `reflect(incident, normal)`, `refract(incident, normal, eta)` | `cross` takes `float3`s; `normalize` of a zero vector is undefined |
+| `length`, `distance`, `dot`, `normalize`, `cross`, `reflect(incident, normal)`, `refract(incident, normal, eta)`, `faceforward(normal, incident, reference)` | `cross` takes `float3`s; `normalize` of a zero vector is undefined |
 | `float(b)`, `int3(b)`, `bool(x)`, `bool3(x)` | a truth as 1 or 0, and whether a number is not 0, lane by lane; never without being asked for |
 | `mat3(m)`, `(mat2x3)m` | the upper left part of a larger matrix; there is no conversion to a larger one |
 | `mul(a, b)`, `transpose(m)` | a matrix with a matrix, a vector or a `float`, as `*` |
-| `all(b)`, `any(b)` | of a `bool2`, `bool3` or `bool4` |
+| `determinant(m)`, `inverse(m)`, `outerProduct(column, row)` | the first two of a square matrix; `inverse` of one whose determinant is 0 is undefined |
+| `all(b)`, `any(b)` | of a vector of `bool` or of numbers, where what is not 0 is true |
+| `select(c, a, b)` | `a` where the `bool` lane of `c` is true and `b` where it is not; both are worked out |
+| `reversebits(x)`, `bitfieldExtract(x, offset, count)`, `bitfieldInsert(x, insert, offset, count)` | of an `int`, a `uint` or a vector of them; a field that ends past bit 32 is undefined |
+| `f32tof16`, `f16tof32` | a 16-bit float in the low half of a `uint`, lane by lane |
+| `packHalf2x16`, `packUnorm2x16`, `packSnorm2x16`, `packUnorm4x8`, `packSnorm4x8`, `unpackHalf2x16`, `unpackUnorm2x16`, `unpackSnorm2x16`, `unpackUnorm4x8`, `unpackSnorm4x8` | a `float2` or `float4` in a `uint`, its first lane lowest, and back |
 | `asfloat`, `asint`, `asuint` | the same bits as another type, lane by lane |
-| `ddx`, `ddy` | the change across a pixel, in a fragment stage |
+| `ddx`, `ddy`, `fwidth` | the change across a pixel, in a fragment stage; `fwidth(x)` is `abs(ddx(x)) + abs(ddy(x))` |
+| `ddx_fine`, `ddx_coarse`, `ddy_fine`, `ddy_coarse` | the same, of the two pixels themselves or of the four; the capability `DerivativeControl`, which GLSL ES has not |
+| `barrier()`, `memoryBarrierShared()`, `memoryBarrierBuffer()`, `memoryBarrierImage()` | in a compute stage: the first waits for the workgroup, the others order writes to `groupshared` variables, storage buffers and storage images |
+
+Of a `double` and its vectors there are the first two rows, `sqrt`, `rsqrt`, `mod`, `lerp`, `mix`, `step`, `smoothstep`,
+`length`, `distance`, `dot`, `normalize`, `fma`, `mad` and the tests. A constant alone is a `float` to a function:
+`sqrt(0.5)` is one.
 
 ### Inheritance
 

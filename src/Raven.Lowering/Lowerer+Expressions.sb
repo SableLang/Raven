@@ -974,6 +974,10 @@ extension Lowerer {
             return emit(type, { .Binary(IrBinaryInstruction($0, .MatrixMultiply, left, right)) })
         }
 
+        if method.containingSymbol == none, let made = lowerComposed(method.name, arguments, type) {
+            return made
+        }
+
         guard let intrinsic = Lowerer.mapIntrinsic(method.name, method.containingSymbol) else {
             reportUnsupported(invocation, "The intrinsic '\(method.name)'")
             return constant(type, none)
@@ -1002,7 +1006,7 @@ extension Lowerer {
             return none
         }
 
-        if (intrinsic == .DdX || intrinsic == .DdY) && derivatives[function] == none {
+        if IrIntrinsic.derivatives.contains(intrinsic) && derivatives[function] == none {
             derivatives[function] = invocation.syntax
         }
 
@@ -1013,6 +1017,75 @@ extension Lowerer {
         }
 
         return emit(type, { .Intrinsic(IrIntrinsicInstruction($0, intrinsic, arguments)) })
+    }
+
+    // The intrinsics that are made of others, so that each target has them.
+    fn lowerComposed(_ name: String, _ arguments: IrValue[], _ type: IrType) -> IrValue? {
+        fn call(_ intrinsic: IrIntrinsic, _ type: IrType, _ arguments: IrValue[]) -> IrValue {
+            return emit(type, { .Intrinsic(IrIntrinsicInstruction($0, intrinsic, arguments)) })
+        }
+
+        fn binary(_ op: IrBinaryOp, _ type: IrType, _ left: IrValue, _ right: IrValue) -> IrValue {
+            return emit(type, { .Binary(IrBinaryInstruction($0, op, left, right)) })
+        }
+
+        match name {
+            case "mad" => return binary(.Add, type, binary(.Multiply, type, arguments[0], arguments[1]), arguments[2])
+            // 1 / ln 10.
+            case "log10" => return binary(.Multiply, type, call(.Log, type, arguments), constant(type, .Float(0.4342944819032518)))
+            case "isfinite" => {
+                let given = arguments[0].type
+                let largest: ConstantValue = given.componentType == .Double ? .Double(F64.greatestFiniteMagnitude) : .Float(F32.greatestFiniteMagnitude)
+                return binary(.LessThanOrEqual, type, call(.Abs, given, arguments), constant(given, largest))
+            }
+            case "any", "all" => {
+                let given = arguments[0]
+                if given.type.componentType == .Bool {
+                    return none
+                }
+
+                let truth: IrType = given.type.isScalar ? .bool : .Vector(.Bool, Lowerer.laneCount(given.type))
+                let tested = emit(truth, { .Convert(IrConvertInstruction($0, .Numeric, given)) })
+                return given.type.isScalar ? tested : call(name == "any" ? .Any : .All, type, [tested])
+            }
+            // A choice for each lane: no target has one for every type.
+            case "select" => return laneByLane(arguments, type, { lanes in
+                self.emit(lanes[1].type, { .Select(IrSelectInstruction($0, lanes[0], lanes[1], lanes[2])) })
+            })
+            case "f32tof16" => return laneByLane(arguments, type, { lanes in
+                let pair = self.emit(.Vector(.Float, 2), { .Construct(IrConstructInstruction($0, [lanes[0], self.constant(.float, .Float(0))])) })
+                return call(.PackHalf2x16, .uint, [pair])
+            })
+            case "f16tof32" => return laneByLane(arguments, type, { lanes in
+                let pair = call(.UnpackHalf2x16, .Vector(.Float, 2), [lanes[0]])
+                return self.emit(.float, { .Extract(IrExtractInstruction($0, pair, [IrAccess.Swizzle([0])])) })
+            })
+            default => return none
+        }
+    }
+
+    static fn laneCount(_ type: IrType) -> Int {
+        if case .Vector(_, let size) = type {
+            return size
+        }
+
+        return 1
+    }
+
+    // What an operation gives for each lane, as one value.
+    fn laneByLane(_ arguments: IrValue[], _ type: IrType, _ of: (IrValue[]) -> IrValue) -> IrValue {
+        if type.isScalar {
+            return of(arguments)
+        }
+
+        var lanes: IrValue[] = []
+        for i in 0..<Lowerer.laneCount(type) {
+            lanes.append(of(arguments.map({ argument in
+                self.emit(.Scalar(argument.type.componentType), { .Extract(IrExtractInstruction($0, argument, [IrAccess.Swizzle([i])])) })
+            })))
+        }
+
+        return emit(type, { .Construct(IrConstructInstruction($0, lanes)) })
     }
 
     // An atomic: the first argument a place, the rest values.
@@ -1134,6 +1207,37 @@ extension Lowerer {
             case "firstbitlow"                => .FirstBitLow
             case "firstbithigh"               => .FirstBitHigh
             case "countbits"                  => .CountBits
+            case "reversebits"                => .ReverseBits
+            case "bitfieldExtract"            => .BitFieldExtract
+            case "bitfieldInsert"             => .BitFieldInsert
+            case "packHalf2x16"               => .PackHalf2x16
+            case "unpackHalf2x16"             => .UnpackHalf2x16
+            case "packUnorm2x16"              => .PackUnorm2x16
+            case "unpackUnorm2x16"            => .UnpackUnorm2x16
+            case "packSnorm2x16"              => .PackSnorm2x16
+            case "unpackSnorm2x16"            => .UnpackSnorm2x16
+            case "packUnorm4x8"               => .PackUnorm4x8
+            case "unpackUnorm4x8"             => .UnpackUnorm4x8
+            case "packSnorm4x8"               => .PackSnorm4x8
+            case "unpackSnorm4x8"             => .UnpackSnorm4x8
+            case "isnan"                      => .IsNan
+            case "isinf"                      => .IsInf
+            case "fma"                        => .Fma
+            case "ldexp"                      => .Ldexp
+            case "sinh"                       => .Sinh
+            case "cosh"                       => .Cosh
+            case "tanh"                       => .Tanh
+            case "faceforward"                => .FaceForward
+            case "fwidth"                     => .FWidth
+            case "ddx_fine"                   => .DdXFine
+            case "ddx_coarse"                 => .DdXCoarse
+            case "ddy_fine"                   => .DdYFine
+            case "ddy_coarse"                 => .DdYCoarse
+            case "determinant"                => .Determinant
+            case "inverse"                    => .Inverse
+            case "outerProduct"               => .OuterProduct
+            case "memoryBarrierBuffer"        => .MemoryBarrierBuffer
+            case "memoryBarrierImage"         => .MemoryBarrierImage
             case "barrier"                    => .ControlBarrier
             case "memoryBarrierShared"        => .MemoryBarrierShared
             case "Sample"                     => .SampleTexture
