@@ -681,6 +681,10 @@ So a package of effects, whose functions read their shader's uniforms, is compil
 - An entry point is left out, which `RVN5002` says. The rest of its shader is not.
 - A `[Permutation]` key that a function reads has its value **when the library is built**; `RVN5006` warns of
   it. `--define` in the compilation that references the library does not change it.
+- A `compose` slot of a library's shader is filled **when the library is built** too, which `RVN5017` says; a
+  `--compose` that names it with another shader is `RVN5018`.
+- A library has the hash of each library it was built against, and is refused beside another version of one
+  (`RVN5016`).
 - A shader that has bindings cannot be inherited from a library, as it carries none (`RVN5010`).
 
 ## What the language leaves out
