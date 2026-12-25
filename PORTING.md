@@ -318,8 +318,8 @@ The counts with `--doc` after phase 6: see "Not done, not verified".
 - **`object` values are `ConstantValue`**, a union (`Bool`, `Int` (I32), `UInt` (U32), `Int64`,
   `UInt64`, `Float` (F32), `Double` (F64), `String`, `Vector`): a literal's, a folded
   expression's, a const's, a permutation value's. `ConstantEvaluator` folds as C# did: integers
-  wrap, a division by zero or `int.MinValue / -1` folds to nothing, `System.Convert`'s rounding
-  (half to even) and overflow (nothing) for conversions.
+  wrap, a division by zero or `int.MinValue / -1` folds to nothing, and `System.Convert`'s
+  overflow (nothing) for conversions; but a real loses its fraction (see "Departures from C#").
 - **Diagnostic arguments are strings**: a symbol's `toDisplayString()`, a number's `"\(n)"`, an
   enum's name (C#'s `ToString()`, lower-cased where C# lower-cased it).
 - **Locations come from the compilation.** C#'s `node.GetLocation()` asked the node's tree;
@@ -408,6 +408,9 @@ Deliberate, and each tested:
   (format 3: the keys that attributes read, `Dimension`, `ComposedPermutations`, `WorkgroupSize`). The
   trees, the IR and the SPIR-V are still C#'s, byte for byte.
   `make-snapshots.sh` would write C#'s over them.
+- **A real converted to an integer is truncated** when it is folded, as every target does at run
+  time (#128). C# rounded half to even, as `System.Convert` does, so `int(2.7f)` was 3 as a constant
+  and 2 as a variable.
 - **What C# has not.** `Texture2DArray`, `TextureCubeArray` and `DepthTexture2DArray` (#67), so
   `IrType.DepthTexture` has a dimension; `firstbitlow`, `firstbithigh` and `countbits` (#66); a
   binding's `Dimension` and the keys of the shaders in the `compose` slots, `ComposedPermutations`

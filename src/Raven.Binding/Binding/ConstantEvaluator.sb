@@ -7,7 +7,8 @@ module Raven.Binding
 /// literals, consts, conversions, unary and binary operators, and vector
 /// constructions. Arithmetic is C#'s: integers wrap, a division by zero (or
 /// `int.MinValue / -1`) folds to nothing, a conversion that overflows folds
-/// to nothing, and one from a real to an integer rounds half to even.
+/// to nothing, and one from a real to an integer drops the fraction, as every
+/// target does at run time.
 public enum ConstantEvaluator {
     /// The expression's value, or none when it is not a constant. A const
     /// field still evaluating (a cycle) answers none, and the caller reports.
@@ -161,10 +162,9 @@ public enum ConstantEvaluator {
         }
     }
 
-    // ---- Conversions (System.Convert's) ------------------------------------------
+    // ---- Conversions -------------------------------------------------------------
 
-    /// The value converted to the type, as System.Convert converts it, or none
-    /// when it does not convert.
+    /// The value converted to the type, or none when it does not convert.
     package static fn convert(_ value: ConstantValue, _ type: TypeSymbol) -> ConstantValue? {
         guard let primitive = type as? PrimitiveTypeSymbol else {
             return none
@@ -196,8 +196,7 @@ public enum ConstantEvaluator {
     }
 
     // An integer in [low, high], as an I64 (a uint's range fits), or none.
-    // A real rounds half to even first, and is in range when it is within half
-    // of it, as Convert.ToInt32(double) has it.
+    // A real loses its fraction first, and is in range when what is left is.
     static fn toInteger(_ value: ConstantValue, _ low: I64, _ high: I64) -> I64? {
         var whole: I64 = 0
         if case .Bool(let v) = value {
@@ -226,11 +225,11 @@ public enum ConstantEvaluator {
     }
 
     static fn realToInteger(_ value: F64, _ low: I64, _ high: I64) -> I64? {
-        if value.isNaN || value < (low as F64) - 0.5 || value >= (high as F64) + 0.5 {
+        if value.isNaN || value <= (low as F64) - 1.0 || value >= (high as F64) + 1.0 {
             return none
         }
 
-        return value.rounded(.ToNearestOrEven) as I64
+        return value.rounded(.TowardZero) as I64
     }
 
     static fn toInt64(_ value: ConstantValue) -> I64? {
@@ -240,20 +239,20 @@ public enum ConstantEvaluator {
             case .UInt(let v)   => v as I64
             case .Int64(let v)  => v
             case .UInt64(let v) => v <= 9223372036854775807 ? v as I64 : none
-            case .Float(let v)  => roundedInt64(v as F64)
-            case .Double(let v) => roundedInt64(v)
+            case .Float(let v)  => wholeInt64(v as F64)
+            case .Double(let v) => wholeInt64(v)
             default             => none
         }
     }
 
-    // checked((long)Math.Round(value)).
-    static fn roundedInt64(_ value: F64) -> I64? {
-        let rounded = value.rounded(.ToNearestOrEven)
-        if rounded.isNaN || rounded < -9223372036854775808.0 || rounded >= 9223372036854775808.0 {
+    // The real without its fraction, where that fits.
+    static fn wholeInt64(_ value: F64) -> I64? {
+        let whole = value.rounded(.TowardZero)
+        if whole.isNaN || whole < -9223372036854775808.0 || whole >= 9223372036854775808.0 {
             return none
         }
 
-        return rounded as I64
+        return whole as I64
     }
 
     static fn toUInt64(_ value: ConstantValue) -> U64? {
@@ -263,20 +262,20 @@ public enum ConstantEvaluator {
             case .UInt(let v)   => v as U64
             case .Int64(let v)  => v >= 0 ? v as U64 : none
             case .UInt64(let v) => v
-            case .Float(let v)  => roundedUInt64(v as F64)
-            case .Double(let v) => roundedUInt64(v)
+            case .Float(let v)  => wholeUInt64(v as F64)
+            case .Double(let v) => wholeUInt64(v)
             default             => none
         }
     }
 
-    // checked((ulong)Math.Round(value)).
-    static fn roundedUInt64(_ value: F64) -> U64? {
-        let rounded = value.rounded(.ToNearestOrEven)
-        if rounded.isNaN || rounded <= -1.0 || rounded >= 18446744073709551616.0 {
+    // The real without its fraction, where that fits.
+    static fn wholeUInt64(_ value: F64) -> U64? {
+        let whole = value.rounded(.TowardZero)
+        if whole.isNaN || whole <= -1.0 || whole >= 18446744073709551616.0 {
             return none
         }
 
-        return rounded < 0 ? 0 : rounded as U64
+        return whole < 0 ? 0 : whole as U64
     }
 
     static fn toDouble(_ value: ConstantValue) -> F64? {
