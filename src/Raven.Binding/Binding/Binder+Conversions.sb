@@ -328,14 +328,32 @@ extension Binder {
         }
 
         return match kind {
-            case .Add, .Subtract, .Multiply, .Divide, .Modulo => Binder.arithmetic(left, right)
-            // The shift amount is independent of the value's type.
-            case .LeftShift, .RightShift, .UnsignedRightShift                   => Binder.isIntegral(left) && Binder.isIntegral(right) ? BinaryOperatorSignature(left, BuiltInTypes.int, left) : none
+            case .Add, .Subtract, .Multiply, .Divide, .Modulo                   => Binder.arithmetic(left, right)
+            case .LeftShift, .RightShift, .UnsignedRightShift                   => Binder.shift(left, right)
             case .BitwiseAnd, .BitwiseOr, .BitwiseXor                           => Binder.bitwise(left, right)
             case .LogicalAnd, .LogicalOr                                        => Binder.isBool(left) && Binder.isBool(right) ? BinaryOperatorSignature(BuiltInTypes.bool, BuiltInTypes.bool, BuiltInTypes.bool) : none
             case .Equal, .NotEqual                                              => Binder.comparison(left, right)
             case .LessThan, .LessThanOrEqual, .GreaterThan, .GreaterThanOrEqual => Binder.comparison(left, right)
         }
+    }
+
+    // The count's type is independent of the value's: an `int` or a `uint`,
+    // one for every lane or one for each. One of 64 bits is to be converted.
+    static fn shift(_ left: TypeSymbol, _ right: TypeSymbol) -> BinaryOperatorSignature? {
+        if !Binder.isIntegral(left) || !Binder.isIntegral(right) {
+            return none
+        }
+
+        guard let value = left as? PrimitiveTypeSymbol, let count = right as? PrimitiveTypeSymbol else {
+            return none
+        }
+
+        if count.typeKind == .Vector && (value.typeKind != .Vector || value.componentCount != count.componentCount) {
+            return none
+        }
+
+        let isNarrow = count.componentSpecialType == .Int || count.componentSpecialType == .UInt
+        return BinaryOperatorSignature(left, isNarrow ? right : BuiltInTypes.int, left)
     }
 
     static fn arithmetic(_ left: TypeSymbol, _ right: TypeSymbol) -> BinaryOperatorSignature? {
