@@ -495,3 +495,20 @@ fn whatALibrarysCodeReachesIsExported() {
         }
     }
 }
+
+/// #258: a generic says what of it the library has, and a call for a type it
+/// was not used with is reported where it is.
+@test
+fn aGenericOfALibraryHasTheInstantiationsUsedThere() {
+    let source = "package Lib\n\nstruct Gen {\n    static func Id<T>(a: T): T => a\n}\n\nstruct Box<T> {\n    var v: T\n\n    func Get(): T => v\n}\n\nstruct Plain<T> {\n    var v: T\n}\n\nstruct Use {\n    static func F(x: float): float => Gen.Id<float>(x) + Box<float>(x).Get()\n}\n"
+    let built = buildLibraryWithDiagnostics("Lib", source)
+    assertEqual(ids(built.diagnostics), ["RVN5014", "RVN5014"])
+    _ = consume(consumer("bf[0] = Gen.Id<float>(2f) + Box<float>(3f).Get() + Use.F(1f) + Plain<float>(1f).v"), [built.library])
+    // A generic that is not called needs no code.
+    _ = consume(consumer("bi[0] = Box<int>(1).v"), [built.library])
+    for call in ["Gen.Id<int>(1)", "Box<int>(1).Get()"] {
+        let said = consumeWithoutChecking(consumer("bi[0] = \(call)"), [built.library]).diagnostics
+        assertEqual(ids(said), ["RVN5015"])
+        expect(!said[0].location.path.isEmpty)
+    }
+}

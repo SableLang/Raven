@@ -257,6 +257,7 @@ final class LibraryTypeBuilder {
     }
 
     fn buildType(_ type: NamedTypeSymbol) -> LibraryType {
+        reportGeneric(type)
         // None for what has no storage, and for a struct whose IR came from a
         // referenced library, which that library exports. The key, not the
         // name: a consumer resolves it against every library's structs.
@@ -349,6 +350,32 @@ final class LibraryTypeBuilder {
 
         let function = stage != .None ? none : export(method, kind, signature, signature)
         return LibraryMethod(name: method.name, methodKind: method.methodKind, returnType: LibraryTypeBuilder.reference(method.returnType), parameters: parameters, typeParameters: typeParameters, isStatic: method.isStatic, stage: stage, semanticName: method.semanticName, irFunction: function)
+    }
+
+    // Says of a generic type, or of the generic methods of another, that
+    // their bodies stay here.
+    fn reportGeneric(_ type: NamedTypeSymbol) {
+        if type.typeKind != .Struct && type.typeKind != .Shader {
+            return
+        }
+
+        var generics: Symbol[] = []
+        for member in type.getMembers() {
+            if let method = member as? MethodSymbol, method.methodKind != .Intrinsic, !type.typeParameters.isEmpty || !method.typeParameters.isEmpty {
+                generics.append(method)
+            } else if member is PropertySymbol && !type.typeParameters.isEmpty {
+                generics.append(member)
+            }
+        }
+
+        if !type.typeParameters.isEmpty && !generics.isEmpty {
+            generics = [type]
+        }
+
+        for generic in generics {
+            let location = generic.declaringSyntax.map({ self.compilation.location(of: $0) }) ?? .nowhere
+            diagnostics.add(LibraryDiagnostics.genericNotExported, location, [generic.toDisplayString()])
+        }
     }
 
     // The key to record for a member's body, or none when there is nothing

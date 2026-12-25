@@ -676,6 +676,8 @@ A function in a library stands alone: it gets what it works on through its param
 So a package of effects, whose functions read their shader's uniforms, is compiled from source with
 `--source`; one of functions over values, such as `Library/Core`, can be a library.
 
+- A generic is in a library as its declaration, with code only for the types the library's own code uses it
+  with, which `RVN5014` says. A call for another type is `RVN5015`, so a library of generics is for `--source`.
 - An entry point is left out, which `RVN5002` says. The rest of its shader is not.
 - A `[Permutation]` key that a function reads has its value **when the library is built**; `RVN5006` warns of
   it. `--define` in the compilation that references the library does not change it.
