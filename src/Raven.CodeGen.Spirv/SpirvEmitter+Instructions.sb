@@ -1169,7 +1169,7 @@ extension SpirvEmitter {
         // llvmpipe read descriptor zero for all 64 invocations of
         // `BindlessProbe` without it. What glslang emits for `nonuniformEXT`.
         if pointer.nonUniform {
-            spirvModule.decorate(loaded, .NonUniform)
+            markNonUniform(loaded)
         }
 
         guard let lanes = pointer.swizzle else {
@@ -1403,9 +1403,10 @@ extension SpirvEmitter {
                     // A descriptor array's index is the one to decorate:
                     // without it the driver may take the number as uniform
                     // and hoist the descriptor load, wrong only here, where a
-                    // merged draw reads a texture per fragment.
-                    if SpirvTypes.isDescriptorArray(type) {
-                        spirvModule.decorate(id, .NonUniform)
+                    // merged draw reads a texture per fragment. A constant
+                    // varies nowhere, and its id is the whole module's.
+                    if SpirvTypes.isDescriptorArray(type) && constants[index.id] == none {
+                        markNonUniform(id)
                         nonUniform = true
                     }
 
@@ -1443,10 +1444,17 @@ extension SpirvEmitter {
         // draw samples one material's texture everywhere, which looks like a
         // merge that worked.
         if nonUniform {
-            spirvModule.decorate(chain, .NonUniform)
+            markNonUniform(chain)
         }
 
         return SpirvPointer(chain, type, layout, storage, trailing, nonUniform)
+    }
+
+    // Decorates an id once, however often it is used so.
+    fn markNonUniform(_ id: U32) {
+        if nonUniform.insert(id) {
+            spirvModule.decorate(id, .NonUniform)
+        }
     }
 
     /// Loads a global's value: the index a material record is read at. A

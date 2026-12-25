@@ -261,3 +261,18 @@ fn aReferenceCompilerAcceptsTheGlsl() async throws {
     let spirv = await glslToSpirv(unit.code, unit.stage)
     expect((spirv?.count ?? 0) > 0, "\(unit.name) compiled to no SPIR-V")
 }
+
+/// #273: one constant slot read twice. A constant does not vary, and its id is
+/// the whole module's, so a second decoration made the module invalid.
+@test
+fn aConstantSlotIsUniform() async {
+    let source = "package A\n\nshader S {\n    var maps: Texture2D[]\n    var smp: Sampler\n\n    [FragmentShader]\n    func F(uv: float2): float4 => maps[0].Sample(smp, uv) + maps[0].Load(int3(0, 0, 0))\n}\n"
+    let unit = single(generateClean(source, "spirv"))
+    await validate(unit)
+    expectEmpty(decoratedNonUniform(unit.code))
+    let glsl = single(generateClean(source))
+    expectDoesNotContain("nonuniformEXT", glsl.code)
+    if glslCompiler() != none {
+        _ = await glslToSpirv(glsl.code, glsl.stage)
+    }
+}
