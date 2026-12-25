@@ -765,6 +765,8 @@ An attribute of another name is ignored, with the warning `RVN2138`.
   refused with RVN4001 for more than 16384 values: read the parts that are needed.
 - A method or a setter of a struct that writes a field changes the value it is called on. A receiver
   nothing can write to, a uniform for one, is `RVN3015`.
+- A `static func` and an operator have no `self`: neither reads a field, a uniform for one, or calls a method that is
+  not static (`RVN2189`).
 - A call evaluates its receiver before its arguments, and those from left to right.
 - An `inout` argument is copied in and copied back, and so is a receiver that the call changes: the receiver
   first, then the arguments from left to right. Of two that are the same storage, or part of one another, the

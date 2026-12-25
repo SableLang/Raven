@@ -242,8 +242,22 @@ extension Binder {
 
     // Only a member of the enclosing type or one of its bases gets an implicit
     // receiver; anything else reached this scope some other way.
+    // Reports what needs an instance in a function that has none.
+    fn reportNoInstance(_ syntax: SyntaxNode, _ name: String) -> Bool {
+        guard let member = containingMember, member is MethodSymbol || member is PropertySymbol else {
+            return false
+        }
+
+        if !member.isStatic && (member as? MethodSymbol)?.methodKind != .Some(.Operator) {
+            return false
+        }
+
+        report(SemanticDiagnostics.noInstance, syntax, [name, member.name])
+        return true
+    }
+
     fn implicitReceiver(_ syntax: SyntaxNode, _ member: Symbol) -> BoundExpression? {
-        if member.isStatic {
+        if member.isStatic || ((member as? FieldSymbol)?.isPermutation ?? false) {
             return none
         }
 
@@ -255,7 +269,11 @@ extension Binder {
             return none
         }
 
-        return type.isSubtypeOf(declaring) ? BoundSelfExpression(syntax, type) : none
+        if !type.isSubtypeOf(declaring) || reportNoInstance(syntax, member.name) {
+            return none
+        }
+
+        return BoundSelfExpression(syntax, type)
     }
 
     fn bindQualifiedNameExpression(_ syntax: QualifiedNameSyntax) -> BoundExpression {
@@ -391,7 +409,7 @@ extension Binder {
             return BoundErrorExpression(syntax)
         }
 
-        return BoundSelfExpression(syntax, type)
+        return reportNoInstance(syntax, "self") ? BoundErrorExpression(syntax) : BoundSelfExpression(syntax, type)
     }
 
     fn bindBase(_ syntax: SyntaxNode) -> BoundExpression {
@@ -405,7 +423,7 @@ extension Binder {
             return BoundErrorExpression(syntax)
         }
 
-        return BoundBaseExpression(syntax, base)
+        return reportNoInstance(syntax, "base") ? BoundErrorExpression(syntax) : BoundBaseExpression(syntax, base)
     }
 
     // ---- Operators ------------------------------------------------------------
