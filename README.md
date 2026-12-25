@@ -597,12 +597,12 @@ ends there.
 ### Functions
 
 Beside those of the sections above and below, these are built in. `T` is a `float` or a vector of 2 to 4,
-each lane on its own; `I` is an `int` or a vector of them. A name is HLSL's where the two languages
+each lane on its own; `I` is an `int`, a `uint` or a vector of them, an `int64` or a `uint64`. A name is HLSL's where the two languages
 differ.
 
 | Function | What it gives |
 |---|---|
-| `abs`, `sign`, `min`, `max`, `clamp(x, min, max)` | of a `T` or an `I` |
+| `abs`, `sign`, `min`, `max`, `clamp(x, min, max)` | of a `T` or an `I`; integers of two types, as in `min(i, u)`, are refused (`RVN2031`) |
 | `floor`, `ceil`, `round`, `trunc`, `frac` | the usual parts of a `T`; `round` takes a half to the even number, and `frac(x)` is `x - floor(x)` |
 | `saturate(x)` | `clamp(x, 0, 1)` |
 | `sqrt`, `rsqrt`, `exp`, `exp2`, `log`, `log2`, `pow(a, b)` | `rsqrt(x)` is `1 / sqrt(x)`; `pow` of a negative number is undefined |
