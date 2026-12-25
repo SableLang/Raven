@@ -1166,3 +1166,23 @@ fn aChainOfStructsIsWalkedOnce() {
 
     assertNoDiagnostics("\(box)struct S {\n    var a: Box<Tag<int>>\n    var b: Tag<S>\n}\n")
 }
+
+/// #222: a boolean is found at any depth, and each struct looked at once.
+@test
+fn aBooleanIsFoundAtAnyDepth() {
+    fn nested(_ levels: Int, _ last: String) -> Compilation {
+        let types = (1...levels).map({ i in
+            "struct T\(i) {\n\((0..<10).map({ "    var a\($0): T\(i - 1)\n" }).joined())}\n"
+        }).joined(separator: "\n")
+
+        return Compilation.create("Test", [RavenSyntaxTree.parse("package A\n\nstruct T0 {\n    var a: \(last)\n}\n\n\(types)\nshader S {\n    var o: Buffer<T\(levels)>\n    var p: T\(levels)[2]\n}\n", path: "Test.rvn")])
+    }
+
+    let deep = nested(8, "int")
+    assertEqual(ids(deep.getDiagnostics()), [])
+    // The storage, the cycles and the booleans, once each.
+    expect(deep.layouts.visited <= 27, "\(deep.layouts.visited)")
+    assertEqual(ids(nested(3, "bool").getDiagnostics()), ["RVN2137", "RVN2137"])
+    let long = (1...40).map({ "struct T\($0) {\n    var a: T\($0 - 1)\n}\n" }).joined(separator: "\n")
+    assertEqual(ids(diagnose("package A\n\nstruct T0 {\n    var a: bool2\n}\n\n\(long)\nshader S {\n    var o: Buffer<T40>\n}\n")), ["RVN2137"])
+}

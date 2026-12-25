@@ -14,6 +14,8 @@ package final class StructLayouts {
     // included.
     var free: [NamedTypeSymbol: Bool] = [:]
 
+    var withoutBooleans: Set<NamedTypeSymbol> = Set()
+
     // How many structs were walked, for the tests.
     package var visited: Int = 0
 
@@ -52,6 +54,44 @@ package final class StructLayouts {
         }
 
         return fields
+    }
+
+    // Whether a value of a type has a boolean in it.
+    fn holdsBoolean(_ type: TypeSymbol) -> Bool {
+        var pending = [type]
+        var seen = Set<NamedTypeSymbol>()
+        while let next = pending.popLast() {
+            if let primitive = next as? PrimitiveTypeSymbol {
+                if primitive.componentSpecialType == .Bool {
+                    return true
+                }
+            } else if let array = next as? ArrayTypeSymbol {
+                pending.append(array.elementType)
+            } else if let buffer = next as? BufferTypeSymbol {
+                pending.append(buffer.elementType)
+            } else if let tuple = next as? TupleTypeSymbol {
+                pending.append(contentsOf: tuple.elementTypes)
+            } else if let structure = next as? NamedTypeSymbol, structure.typeKind == .Struct && !withoutBooleans.contains(structure) && seen.insert(structure) {
+                // One that holds itself has no end when it is generic, and is
+                // refused for that.
+                if seen.count > 256 && !isFree(structure) {
+                    continue
+                }
+
+                visited += 1
+                for field in storage(structure) where !field.isStatic && !field.type.isErrorType {
+                    pending.append(field.type)
+                }
+            }
+        }
+
+        // A resource is opaque and a shader or protocol is not a value: only
+        // a struct has members that reach the block.
+        for structure in seen {
+            withoutBooleans.insert(structure)
+        }
+
+        return false
     }
 
     // Whether no struct in a type leads back to itself.
