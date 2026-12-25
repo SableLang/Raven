@@ -181,6 +181,10 @@ shader Lambert {
     var albedo: Texture2D
     var albedoSampler: Sampler
 
+    // What the vertex stage gives the fragment stage.
+    stream var normal: float3
+    stream var uv: float2
+
     // Get-only, because a uniform is host state: a shader can derive a value from a binding
     // but never store back into one (RVN2119). A writable value is a local or an RWBuffer.
     var exposure: float {
@@ -194,13 +198,15 @@ shader Lambert {
 
     [VertexShader]
     [Semantic("SV_Position")]
-    func Vertex(position: float3): float4 {
+    func Vertex(position: float3, normalOS: float3, texCoord: float2): float4 {
+        normal = (world * float4(normalOS, 0)).xyz
+        uv = texCoord
         return world * float4(position, 1)
     }
 
     [FragmentShader]
     [Semantic("SV_Target")]
-    func Fragment(normal: float3, uv: float2): float4 {
+    func Fragment(): float4 {
         val sampled = albedo.Sample(albedoSampler, uv)
         val lit = Diffuse(normal)
         return float4(sampled.rgb * baseColor.rgb * lit, sampled.a)
@@ -526,7 +532,8 @@ boundary, because its location belongs to the shader that declares it.
 
 A parameter of a vertex stage is a vertex attribute, and one of a fragment stage a value from the stage
 before. Each is a scalar or a vector of 32-bit components: a struct is not taken apart, so give its parts
-as parameters, or as streams between the stages. A `[Semantic]` that starts with `SV_` names what the
+as parameters, or as streams between the stages. A vertex stage writes only its position and its streams,
+so a fragment stage of the same shader takes the rest from streams too (`RVN3022`). A `[Semantic]` that starts with `SV_` names what the
 pipeline supplies or takes instead, and one that the stage has not is an error (`RVN2180`):
 
 | Stage | `[Semantic(…)]` | Type | |

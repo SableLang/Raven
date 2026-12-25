@@ -295,6 +295,27 @@ extension Lowerer {
         }
     }
 
+    // Warns about a parameter of a fragment stage where the shader has a
+    // vertex stage, which has no way to write it but as its one result.
+    fn reportUnfedParameters() {
+        for shader in irModule.shaders {
+            guard let vertex = shader.entryPoints.first(where: { $0.stage == .Vertex }) else {
+                continue
+            }
+
+            let given = vertex.outputs.count == 1 && (vertex.outputs[0].type != .Vector(.Float, 4) || vertex.outputs[0].semantic != none && !vertex.outputs[0].semantic!.lowercased().hasSuffix("position")) ? 1 : 0
+            for entryPoint in shader.entryPoints where entryPoint.stage == .Fragment {
+                var located = 0
+                for (i, input) in entryPoint.inputs.enumerated() where StageBuiltIns.of(input.semantic, .Fragment) == none {
+                    located += 1
+                    if located > given && entryPoint.readsInput(i) {
+                        diagnostics.add(LoweringDiagnostics.parameterNotFed, input.location, [input.name, entryPoint.function.name, vertex.function.name])
+                    }
+                }
+            }
+        }
+    }
+
     // Whether the shader declares a stage that could read what this one
     // writes.
     static fn hasDownstreamStage(_ shader: IrShader, _ stage: ShaderStage) -> Bool {

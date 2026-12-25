@@ -17,6 +17,7 @@ import Raven.IR
 import Raven.Lowering
 import ReferenceTools
 import Raven.Parsing
+import RavenTestSupport
 import Sable.Collections
 import Sable.IO
 import Sable.Syntax
@@ -1252,4 +1253,32 @@ fn aFragmentKnowsItsPrimitiveAndItsSamples() async {
     for word in ["OpCapability Geometry", "OpCapability SampleRateShading", "BuiltIn PrimitiveId", "BuiltIn SampleId", "BuiltIn SampleMask"] {
         expectContains(word, made.spirv)
     }
+}
+
+/// #423: a parameter that the shader's own vertex stage cannot write.
+@test
+fn aFragmentParameterNeedsAVertexStageThatGivesIt() {
+    let vertex = "    [VertexShader]\n    func V(p: float3): float4 => float4(p, 1f)\n\n"
+    let fragment = "    [FragmentShader]\n    func F(uv: float2, unread: float, [Semantic(\"SV_Position\")] at: float4): float4 => float4(uv, at.xy)\n"
+    let found = generateWithLowering("package A\n\nshader S {\n\(vertex)\(fragment)}\n").lowering
+    assertEqual(ids(found), ["RVN3022"])
+    expect(found[0].message.hasPrefix("'uv' comes") && found[0].message.contains("'stream'"), found[0].message)
+    assertEqual(ids(generateWithLowering("package A\n\nshader S {\n\(fragment)}\n").lowering), [])
+}
+
+/// #423: the stages of each shader in the README fit together.
+@test
+fn theStagesOfTheReadmesShadersFit() {
+    var count = 0
+    for (i, part) in readFile("README.md").split("```").enumerated() where i % 2 == 1 && part.contains("[VertexShader]") && part.contains("[FragmentShader]") {
+        let source = part.dropFirst("typescript\n".count)
+        let text = source.contains("package ") ? "\(source)" : "package A\n\n\(source)"
+        let tree = RavenSyntaxTree.parse(text, path: "Readme.rvn")
+        let bag = DiagnosticBag()
+        _ = Lowerer.lower(Compilation.create("Readme", [tree]), bag)
+        expect(!bag.toArray().contains(where: { ["RVN3020", "RVN3021", "RVN3022"].contains($0.code) }), listing(bag.toArray()))
+        count += 1
+    }
+
+    expect(count >= 2, "\(count)")
 }
