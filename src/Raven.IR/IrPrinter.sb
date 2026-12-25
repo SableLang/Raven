@@ -7,7 +7,8 @@ import Raven.Binding
 import Sable.Text
 
 /// Writes a module or a function as stable, readable text: the IR's golden
-/// form, which makes a change in lowering visible in review.
+/// form, which makes a change in lowering visible in review. What is as most
+/// things are is left out: a workgroup of one, set 2, a buffer only read.
 ///
 /// ```sable
 /// let function = IrFunction("Half", IrType.float)
@@ -25,6 +26,7 @@ public enum IrPrinter {
     /// The module: its structs, its free functions, then its shaders.
     public static fn print(_ irModule: IrModule) -> String {
         let writer = IrWriter()
+        writer.nameStructs(irModule.structs)
         writer.line("module \(irModule.name)")
         for structType in irModule.structs {
             writer.blank()
@@ -52,10 +54,10 @@ public enum IrPrinter {
     }
 
     static fn printStruct(_ writer: IrWriter, _ structType: IrStructType) {
-        writer.line("struct \(structType.name)")
+        writer.line("struct \(writer.name(.Struct(structType)))")
         writer.indent()
         for field in structType.fields {
-            writer.line("\(field.name) : \(field.type.name)")
+            writer.line("\(field.name) : \(writer.name(field.type))")
         }
 
         writer.outdent()
@@ -78,23 +80,23 @@ public enum IrPrinter {
 
         for binding in shader.bindings {
             let semantic = binding.semantic == none ? "" : " semantic \"\(binding.semantic!)\""
-            writer.line("binding \("\(binding.kind)".lowercased()) \(binding.variable) : \(binding.type.name) slot \(binding.slot)\(semantic)")
+            writer.line("binding \("\(binding.kind)".lowercased()) \(binding.variable) : \(writer.name(binding.type)) slot \(binding.slot)\(semantic)\(IrPrinter.marks(binding))")
         }
 
         // The globals that are not bindings: a body names them like any
         // other, so a dump without them loads from what nothing declared.
         for stream in shader.streams {
-            writer.line("stream \(stream.variable) : \(stream.type.name)")
+            writer.line("stream \(stream.variable) : \(writer.name(stream.type))\(IrPrinter.mark(stream.interpolation))")
         }
 
         for shared in shader.sharedVariables {
-            writer.line("groupshared \(shared.variable) : \(shared.type.name)")
+            writer.line("groupshared \(shared.variable) : \(writer.name(shared.type))")
         }
 
         for entryPoint in shader.entryPoints {
-            let output = entryPoint.outputs.isEmpty ? "" : " -> " + entryPoint.outputs.map({ IrPrinter.describe($0) }).joined(separator: ", ")
-            let inputs = entryPoint.inputs.map({ IrPrinter.describe($0) }).joined(separator: ", ")
-            writer.line("entry \(entryPoint.stage.name) \(entryPoint.function.name)(\(inputs))\(output)")
+            let output = entryPoint.outputs.isEmpty ? "" : " -> " + entryPoint.outputs.map({ IrPrinter.describe($0, writer) }).joined(separator: ", ")
+            let inputs = entryPoint.inputs.map({ IrPrinter.describe($0, writer) }).joined(separator: ", ")
+            writer.line("entry \(entryPoint.stage.name) \(entryPoint.function.name)(\(inputs))\(output)\(IrPrinter.marks(entryPoint))")
         }
 
         if !shader.initializer.statements.isEmpty {
@@ -115,17 +117,70 @@ public enum IrPrinter {
         writer.line("end")
     }
 
-    static fn describe(_ io: IrStageIo) -> String {
+    static fn describe(_ io: IrStageIo, _ writer: IrWriter) -> String {
         let semantic = io.semantic == none ? "" : " \"\(io.semantic!)\""
-        return "\(io.name) : \(io.type.name)\(semantic)"
+        return "\(io.name) : \(writer.name(io.type))\(semantic)\(mark(io.interpolation))"
+    }
+
+    // What of a binding is not as most are.
+    static fn marks(_ binding: IrBinding) -> String {
+        var marks: String[] = []
+        if binding.resourceSet != .PerMaterial {
+            marks.append("set \(binding.resourceSet as Int)")
+        }
+
+        if binding.isWritable && binding.kind == .StorageBuffer {
+            marks.append("writable")
+        }
+
+        if binding.isShared {
+            marks.append("shared")
+        }
+
+        if binding.isDynamicOffset {
+            marks.append("dynamicoffset")
+        }
+
+        if binding.isMaterialIndex {
+            marks.append("materialindex")
+        }
+
+        if binding.name != binding.variable.name {
+            marks.append("name \"\(binding.name)\"")
+        }
+
+        return marks.map({ " \($0)" }).joined(separator: "")
+    }
+
+    static fn marks(_ entryPoint: IrEntryPoint) -> String {
+        var marks: String[] = []
+        if let size = entryPoint.workgroupSize, size.x != 1 || size.y != 1 || size.z != 1 {
+            marks.append("workgroup \(size.x) \(size.y) \(size.z)")
+        }
+
+        if entryPoint.isInvariant {
+            marks.append("invariant")
+        }
+
+        for (word, streams) in [("reads", entryPoint.streamInputs), ("writes", entryPoint.streamOutputs)] {
+            if !streams.isEmpty {
+                marks.append("\(word) \(streams.map({ "\($0.variable)" }).joined(separator: ", "))")
+            }
+        }
+
+        return marks.map({ " \($0)" }).joined(separator: "")
+    }
+
+    static fn mark(_ interpolation: InterpolationMode) -> String {
+        return interpolation == .Smooth ? "" : " \(interpolation)".lowercased()
     }
 
     static fn printFunction(_ writer: IrWriter, _ function: IrFunction) {
-        let parameters = function.parameters.map({ "\($0) : \($0.type.name)" }).joined(separator: ", ")
-        writer.line("func \(function.name)(\(parameters)) : \(function.returnType.name)")
+        let parameters = function.parameters.map({ "\($0) : \(writer.name($0.type))" }).joined(separator: ", ")
+        writer.line("func \(function.name)(\(parameters)) : \(writer.name(function.returnType))\(function.noContraction ? " nocontraction" : "")")
         writer.indent()
         for local in function.locals {
-            writer.line("local \(local) : \(local.type.name)")
+            writer.line("local \(local) : \(writer.name(local.type))")
         }
 
         printStatements(writer, function.body)
@@ -148,7 +203,7 @@ public enum IrPrinter {
     static fn printStatement(_ writer: IrWriter, _ statement: IrStatement) {
         match statement {
             case .Block(let block)             => printStatements(writer, block)
-            case .Instruction(let instruction) => writer.line(format(instruction))
+            case .Instruction(let instruction) => writer.line(format(instruction, writer))
             case .If(let conditional) => {
                 writer.line("if \(conditional.condition)")
                 printBlock(writer, conditional.then)
@@ -184,6 +239,10 @@ public enum IrPrinter {
 
     /// One instruction as the dump writes it: `%2 = multiply %0, %1 : f32`.
     public static fn format(_ instruction: IrInstruction) -> String {
+        return format(instruction, IrWriter())
+    }
+
+    static fn format(_ instruction: IrInstruction, _ writer: IrWriter) -> String {
         let body = match instruction {
             case .Constant(let i)    => "const \(formatConstant(i.value))"
             case .Load(let i)        => "load \(i.place)"
@@ -201,7 +260,7 @@ public enum IrPrinter {
         }
 
         if let result = instruction.result {
-            return "\(result) = \(body) : \(result.type.name)"
+            return "\(result) = \(body) : \(writer.name(result.type))"
         }
 
         return body
@@ -230,7 +289,32 @@ final class IrWriter {
     let builder: TextBuilder = TextBuilder()
     var depth: Int = 0
 
+    // The structs that are not the first of their name, with a number.
+    var numbered: [IrStructType: String] = [:]
+
     init() { }
+
+    fn nameStructs(_ structs: IrStructType[]) {
+        var counts: [String: Int] = [:]
+        for structType in structs {
+            let count = counts[structType.name, default: 0]
+            counts[structType.name] = count + 1
+            if count > 0 {
+                numbered[structType] = "\(structType.name)#\(count)"
+            }
+        }
+    }
+
+    // A type as the dump writes it: a struct by its number, and a texture
+    // with what it holds when that is not a `float`.
+    fn name(_ type: IrType) -> String {
+        return match type {
+            case .Struct(let structType)         => numbered[structType] ?? structType.name
+            case .Array(let element, let length) => length == none ? "array<\(name(element))>" : "array<\(name(element)),\(length!)>"
+            case .Texture(_, let sampled)        => sampled.componentType == .Float ? type.name : "\(type.name)<\(sampled.componentType.name)>"
+            default                              => type.name
+        }
+    }
 
     fn indent() {
         depth += 1

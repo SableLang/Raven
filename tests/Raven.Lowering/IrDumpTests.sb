@@ -1,0 +1,56 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module IrDumpTests
+
+// What the dump says beside the bodies: whatever changes the output.
+
+import LoweringTestSupport
+import Raven.IR
+import SemanticTestSupport
+import Sable.Testing
+
+/// #365: two shaders with different output have different dumps.
+@test
+fn whatChangesTheOutputIsInTheDump() {
+    fn dump(_ size: String, _ buffer: String, _ texture: String, _ mark: String) -> String {
+        return IrPrinter.print(lower("package A\n\nshader S {\n    var buf: \(buffer)\n    var t: \(texture)\n\n    \(mark)func F(x: float): float => x * 2f + 1f\n\n    [ComputeShader(\(size))]\n    func Main([Semantic(\"SV_DispatchThreadID\")] id: uint3) {\n        val y = F(buf[0])\n    }\n}\n"))
+    }
+
+    let much = dump("8, 8, 1", "RWBuffer<float>", "Texture2D", "[NoContraction] ")
+    expectContains("binding storagebuffer @buf : array<f32> slot 0 writable\n", much)
+    expectContains("binding texture @t : texture2d slot 0\n", much)
+    expectContains("\"SV_DispatchThreadID\") workgroup 8 8 1\n", much)
+    expectContains("func F($x : f32) : f32 nocontraction\n", much)
+    let little = dump("1", "Buffer<float>", "Texture2D<int4>", "")
+    expectContains("binding storagebuffer @buf : array<f32> slot 0\n", little)
+    expectContains("binding texture @t : texture2d<i32> slot 0\n", little)
+    expectContains("\"SV_DispatchThreadID\")\n", little)
+    expectContains("func F($x : f32) : f32\n", little)
+}
+
+@test
+fn aBindingAndAStageHaveTheirMarks() {
+    let text = IrPrinter.print(lower("package A\n\nshader S {\n    [PerDraw] [DynamicOffset] var world: mat4\n    [PushConstant] [MaterialIndex] var which: uint\n    [PerFrame] [Shared] var time: float\n    var tint: float4\n    [Interpolation(\"flat\")] stream var kind: float\n    stream var uv: float2\n\n    [VertexShader]\n    [Invariant]\n    func Vertex(position: float3): float4 {\n        kind = time\n        uv = position.xy\n        return world * float4(position, 1f)\n    }\n\n    [FragmentShader]\n    [Semantic(\"SV_Target\")]\n    func Fragment(): float4 => tint * kind * uv.x\n}\n"))
+    for piece in ["@world : mat<f32,4,4> slot 0 set 3 dynamicoffset", " materialindex\n", " set 0 shared", "stream @kind : f32 flat\n", "stream @uv : vec<f32,2>\n", " invariant writes @kind, @uv\n", " reads @kind, @uv\n"] {
+        expectContains(piece, text)
+    }
+}
+
+/// Two structs of one name are told apart.
+@test
+fn theSecondStructOfANameIsNumbered() {
+    let first = IrStructType("Light")
+    first.setFields([IrField("power", .float)])
+    let second = IrStructType("Light")
+    second.setFields([IrField("other", .Array(.Struct(first), 2))])
+    let irModule = IrModule("Test")
+    irModule.add(first)
+    irModule.add(second)
+    let function = IrFunction("F", .void)
+    _ = function.addParameter("x", .Array(.Struct(second), 2))
+    irModule.add(function)
+    let text = IrPrinter.print(irModule)
+    expectContains("struct Light\n  power : f32\nend\n\nstruct Light#1\n  other : array<Light,2>\nend\n", text)
+    expectContains("$x : array<Light#1,2>", text)
+}
