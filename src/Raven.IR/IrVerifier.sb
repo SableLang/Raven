@@ -531,7 +531,8 @@ final class FunctionVerifier {
 
     // Whether every path through the block returns. A discard ends the
     // invocation, so it counts. A loop tested first may not run; one tested
-    // after runs its body once, and nothing jumps past the return.
+    // after runs its body once, and nothing jumps past the return. One on
+    // `true` ends by a `break` alone.
     static fn alwaysReturns(_ block: IrBlock) -> Bool {
         for statement in block.statements {
             match statement {
@@ -549,11 +550,26 @@ final class FunctionVerifier {
                     }
                 }
                 case .Loop(let loop) => {
+                    if isEndless(loop) && !IrBlock.breaks(loop.body) {
+                        return true
+                    }
+
                     if !loop.testBeforeBody && !IrBlock.jumps(loop.body) && alwaysReturns(loop.body) {
                         return true
                     }
                 }
                 default => { }
+            }
+        }
+
+        return false
+    }
+
+    // Whether its condition is the constant `true`.
+    static fn isEndless(_ loop: IrLoopStatement) -> Bool {
+        for statement in loop.condition.statements {
+            if case .Instruction(.Constant(let constant)) = statement, constant.result.id == loop.conditionValue.id {
+                return constant.value?.asBool ?? false
             }
         }
 

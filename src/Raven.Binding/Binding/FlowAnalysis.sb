@@ -15,6 +15,9 @@ enum Exit {
     Discards
     Breaks
     Continues
+
+    // A loop that nothing leaves.
+    Stays
 }
 
 /// The questions a whole body answers: is each local assigned before it is
@@ -22,7 +25,22 @@ enum Exit {
 /// function that returns a value return on every path (RVN2129).
 public enum FlowAnalysis {
     static fn leaves(_ exit: Exit) -> Bool {
-        return exit == .Returns || exit == .Discards
+        return exit == .Returns || exit == .Discards || exit == .Stays
+    }
+
+    // Whether the condition is `true`, whatever a build is given.
+    static fn isTrue(_ condition: BoundExpression) -> Bool {
+        guard condition.constantValue?.asBool ?? false else {
+            return false
+        }
+
+        for node in condition.descendantsAndSelf() {
+            if let field = node as? BoundFieldExpression, field.field.isPermutation || field.field.isValueParameter {
+                return false
+            }
+        }
+
+        return true
     }
 
     /// Analyses the body, reporting into the bag.
@@ -98,7 +116,13 @@ final class FlowState {
 
         if let loop = statement as? BoundWhileStatement {
             read(loop.condition)
-            walkLoop(loop.body)
+            let isEndless = FlowAnalysis.isTrue(loop.condition)
+            guard let after = walkLoop(loop.body), isEndless else {
+                return isEndless ? .Stays : .FallsThrough
+            }
+
+            // Out by a `break` alone.
+            assigned = after
             return .FallsThrough
         }
 
@@ -109,7 +133,7 @@ final class FlowState {
         if let loop = statement as? BoundForStatement {
             read(loop.sequence)
             assigned.insert(loop.iterationVariable)
-            walkLoop(loop.body)
+            _ = walkLoop(loop.body)
             return .FallsThrough
         }
 
@@ -155,6 +179,7 @@ final class FlowState {
                         case .Returns  => "a 'return'"
                         case .Discards => "a 'discard'"
                         case .Breaks   => "a 'break'"
+                        case .Stays    => "a loop that nothing leaves"
                         default        => "a 'continue'"
                     }
 
@@ -184,6 +209,15 @@ final class FlowState {
         let thenExit = walk(conditional.consequence)
         let thenState = assigned
         assigned = entry
+        if FlowAnalysis.isTrue(conditional.condition) {
+            if let never = conditional.alternative {
+                _ = walk(never)
+            }
+
+            assigned = thenState
+            return thenExit
+        }
+
         guard let alternative = conditional.alternative else {
             // No else arm: nothing survives but what was assigned before.
             return .FallsThrough
@@ -252,14 +286,16 @@ final class FlowState {
     }
 
     // A body that may not run: nothing it assigns is sure to be assigned.
-    fn walkLoop(_ body: BoundStatement) {
+    // Gives what is assigned at every `break` out of it, or none without one.
+    fn walkLoop(_ body: BoundStatement) -> Set<Symbol>? {
         let entry = assigned
         breaks.append(JumpTarget())
         continues.append(JumpTarget())
         _ = walk(body)
-        breaks.removeLast()
+        let broken = breaks.removeLast()
         continues.removeLast()
         assigned = entry
+        return broken.assigned
     }
 
     // The body runs before the first test, so what it assigns on every way to
@@ -279,13 +315,15 @@ final class FlowState {
         if let atTest = tested.assigned {
             assigned = atTest
             read(loop.condition)
-            broken.reach(assigned)
+            if !FlowAnalysis.isTrue(loop.condition) {
+                broken.reach(assigned)
+            }
         } else {
             read(loop.condition)
         }
 
         guard let after = broken.assigned else {
-            return exit
+            return FlowAnalysis.leaves(exit) ? exit : .Stays
         }
 
         assigned = after
@@ -439,6 +477,10 @@ final class FlowState {
 
         if left == .Returns || right == .Returns {
             return .Returns
+        }
+
+        if left == .Stays || right == .Stays {
+            return left == .Discards || right == .Discards ? .Discards : .Stays
         }
 
         if FlowAnalysis.leaves(left) || FlowAnalysis.leaves(right) {
