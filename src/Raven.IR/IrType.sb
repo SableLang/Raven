@@ -251,6 +251,40 @@ public union IrType: Formattable {
 }
 
 extension IrType {
+    /// How many scalars a value of the type holds, counted no further than
+    /// just over the limit: a type of a few lines can hold more than there
+    /// is memory for. An unsized array holds none.
+    ///
+    /// ```sable
+    /// assert(IrType.Array(.Vector(.Float, 3), 4).valueCount(upTo: 100) == 12)
+    /// assert(IrType.Array(.float, 2147483647).valueCount(upTo: 100) == 101)
+    /// ```
+    public fn valueCount(upTo limit: Int) -> Int {
+        var count = 1
+        match self {
+            case .Vector(_, let size)              => count = size
+            case .Matrix(_, let rows, let columns) => count = rows * columns
+            case .Array(let element, let length) => {
+                let each = element.valueCount(upTo: limit)
+                count = each * (length ?? 0)
+            }
+            case .Struct(let structType) => {
+                count = 0
+                for field in structType.fields {
+                    // One at least, so that a struct of nothing is counted.
+                    let held = field.type.valueCount(upTo: limit)
+                    count += held < 1 ? 1 : held
+                    if count > limit {
+                        break
+                    }
+                }
+            }
+            default => { }
+        }
+
+        return count > limit ? limit + 1 : count
+    }
+
     public static var void: IrType => .Scalar(.Void)
     public static var bool: IrType => .Scalar(.Bool)
     public static var int: IrType => .Scalar(.Int)

@@ -599,3 +599,24 @@ fn aBufferOfMatricesIsLaidOut(_ type: String, _ stride: Int) async {
     assertEqual(lines(made.spirv).filter({ $0.contains(" 0 MatrixStride \(stride)") }).count, 2)
     assertEqual(lines(made.spirv).filter({ $0.contains(" 0 ColMajor") }).count, 2)
 }
+
+// Structs that each hold two of the one before, and what reads the zero of
+// the last.
+fn doubled(_ levels: Int) -> String {
+    let declared = (1...levels).map({ "struct S\($0) {\n    var a: S\($0 - 1)\n    var b: S\($0 - 1)\n}\n" }).joined()
+    let path = (1...levels).map({ _ in ".a" }).joined()
+    return program("var p = S\(levels)()\nbf[0] = p\(path).x", types: "struct S0 {\n    var x: float\n}\n\(declared)")
+}
+
+/// #451: the zero of a value grows with its declarations, not with its size.
+@test
+fn theZeroOfALargeValueIsShort() async {
+    let ten = (await both(doubled(10))).glsl.utf8Count
+    let twenty = (await both(doubled(20))).glsl.utf8Count
+    expect(twenty < ten * 3, "\(ten) bytes for 10 structs, \(twenty) for 20")
+    let made = await both(program("val p = P()\nbf[0] = p.a[k] + p.b[k][1]", types: "struct P {\n    var a: float[3000]\n    var b: float[300][300]\n}\n"))
+    expect(made.glsl.utf8Count < 3000, "\(made.glsl.utf8Count) bytes")
+    // A small one is spelled where it is.
+    let small = await both(program("val p = Q()\nbf[0] = p.a[k]", types: "struct Q {\n    var a: float[4]\n}\n"))
+    expectContains("Q(float[4](0.0, 0.0, 0.0, 0.0))", small.glsl)
+}

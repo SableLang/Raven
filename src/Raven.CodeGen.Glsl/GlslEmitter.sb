@@ -93,7 +93,11 @@ public final class GlslEmitter {
     let irModule: IrModule
     let options: GlslOptions
     let shader: IrShader
-    let writer: GlslWriter = GlslWriter()
+    var writer: GlslWriter = GlslWriter()
+
+    // The functions that make the zero of a large type, by the type's name.
+    let zeros: GlslWriter = GlslWriter()
+    var zeroNames: [String: String] = [:]
 
     // What this stage does to each storage image: one walk of its call graph,
     // before the declarations are emitted in one pass over the plan.
@@ -176,9 +180,12 @@ public final class GlslEmitter {
         emitStructs()
         emitBindings()
         emitStageInterface()
+        // The functions of zeros go between, and are known after the bodies.
+        let declarations = writer.text()
+        writer = GlslWriter()
         emitFunctions()
         emitMain()
-        return prologue() + writer.text()
+        return prologue() + declarations + zeros.text() + writer.text()
     }
 
     // --- Declarations ---
@@ -1461,7 +1468,51 @@ public final class GlslEmitter {
         return text.contains(".") || text.contains("e") || text.contains("E") ? text : text + ".0"
     }
 
+    // The most values that a zero is written with in place.
+    static let longestZero: Int = 64
+
+    // The function that gives the zero of a type too large to spell: it
+    // fills a variable, and has those of the fields made the same way, so
+    // the text grows with the declarations and not with the value.
+    fn zeroFunction(_ type: IrType) -> String {
+        let name = typeName(type)
+        if let made = zeroNames[name] {
+            return "\(made)()"
+        }
+
+        let function = reserve("vx_zero")
+        zeroNames[name] = function
+        var body: String[] = []
+        if let structType = type.structType {
+            for (i, field) in structType.fields.enumerated() {
+                body.append("value.\(fieldName(structType, i)) = \(zero(field.type));")
+            }
+        } else if case .Array(let element, let length) = type {
+            body.append("for (int i = 0; i < \(length ?? 0); i++) {")
+            body.append("    value[i] = \(zero(element));")
+            body.append("}")
+        }
+
+        zeros.line("\(name) \(function)() {")
+        zeros.indent()
+        zeros.line(declare(type, "value", type.sourceName) + ";")
+        for line in body {
+            zeros.line(line)
+        }
+
+        zeros.line("return value;")
+        zeros.outdent()
+        zeros.line("}")
+        zeros.blank()
+        return "\(function)()"
+    }
+
     fn zero(_ type: IrType) -> String {
+        let isAggregate = type.kind == .Struct || type.kind == .Array
+        if isAggregate && type.valueCount(upTo: GlslEmitter.longestZero) > GlslEmitter.longestZero {
+            return zeroFunction(type)
+        }
+
         // Neither has a constructor from one scalar.
         if let structType = type.structType {
             return "\(typeName(type))(\(structType.fields.map({ self.zero($0.type) }).joined(separator: ", ")))"
