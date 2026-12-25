@@ -646,3 +646,16 @@ fn aStreamAndSharedStorageAreNotInherited() {
         expectContains(said, reported[0].message)
     }
 }
+
+/// #185: overloads on integer textures, and a storage image, keep their types.
+@test
+fn aTextureOfIntegersAndAnImageKeepTheirTypes() {
+    let library = "package Lib\n\nstruct M {\n    static func Kind(t: Texture2D<int4>): float => 1f\n\n    static func Kind(t: Texture2D<uint4>): float => 2f\n}\n\nstruct N {\n    static func Get([Format(\"rgba8\")] t: RWTexture2D<float4>, p: int2): float4 => t.Load(p)\n\n    static func Deep([Format(\"rgba32ui\")] t: RWTexture3D<uint4>, p: int3): uint4 => t.Load(p)\n}\n"
+    let members = "    var a: Texture2D<uint4>\n\n    [Format(\"rgba8\")]\n    var i: RWTexture2D<float4>"
+    let source = consumer("bf[0] = M.Kind(a) + N.Get(i, int2(0)).x", members: members)
+    let made = mains(library, source)
+    assertEqualCs(made.source, made.library)
+    let wrong = consumer("bf[0] = N.Get(5f, int2(0)).x", members: members)
+    let reported = Compilation.create("Consumer", references: [throughTheContainer(buildLibrary("Lib", library))], [RavenSyntaxTree.parse(wrong, path: "Consumer.rvn")]).getDiagnostics()
+    assertEqual(ids(reported), ["RVN2031"])
+}
