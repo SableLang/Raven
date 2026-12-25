@@ -135,3 +135,20 @@ fn diagnosticsAreOrderedByPosition() {
     assertEqual(diagnostics.count, 2)
     expect(diagnostics[0].location.span.start < diagnostics[1].location.span.start)
 }
+
+/// #353: the name of a method that is called is the one that is called.
+@test
+fn aCalledNameIsTheChosenOverload() {
+    let compiled = compile("package A\n\nstruct H<T> {\n    static func P(a: float): float => a\n    static func P(a: int): float => 1f\n    static func G<U>(a: float): float => a\n}\n\nshader S {\n    func F(): float {\n        val p = H<float>.P(1f)\n        return p\n    }\n}\n")
+    assertEqual(ids(compiled.compilation.getDiagnostics()), [])
+    let model = compiled.model
+    let call = findNode(compiled.tree, .InvocationExpression)
+    let callee = InvocationExpressionSyntax.cast(call)!.expression
+    let name = callee.asMemberAccessExpression.map({ $0.name.node }) ?? callee.asQualifiedName!.right.node
+    for node in [call, callee.node, name] {
+        assertEqual(model.getSymbolInfo(node).symbol?.toDisplayString(), "A.H<float>.P(a: float): float")
+    }
+
+    assertEqual(model.getSymbolInfo(name).candidateSymbols.count, 2)
+    assertEqual(model.getDeclaredSymbol(findNode(compiled.tree, .TypeParameter))?.name, "T")
+}
