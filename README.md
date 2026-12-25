@@ -738,6 +738,13 @@ shader Totals {
 | `[Permutation]` | a shader's `val` | makes it a key that `-D` sets, a variant for each value |
 | `[NoContraction]` | a method | keeps its multiplications and additions apart, so that two shaders that compute one value agree |
 | `[Invariant]` | a vertex stage | has two shaders that compute its position by the same expressions from the same inputs give the same bits, on one device and target: for a depth pass and what is drawn over it |
+| `[Unroll]` | a `for`, a `while` or a `repeat` | asks the driver for a copy of the body for each turn |
+| `[Loop]` | a `for`, a `while` or a `repeat` | asks the driver for no such copies |
+| `[Branch]` | an `if` or a `switch` | asks the driver to run only the side that is taken |
+| `[Flatten]` | an `if` or a `switch` | asks the driver to run both sides and keep one's values |
+
+The last four are hints: a driver may do otherwise, and no value depends on it. `metal` drops them.
+One on another statement, or beside its opposite, is `RVN2201`.
 
 An attribute that stands where nothing reads it, that is given more than it takes or that is written
 twice is a warning. A second stage on a method and a `[Semantic]` without a name are errors.

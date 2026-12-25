@@ -666,6 +666,14 @@ enum LibraryJson {
         json.endObject()
     }
 
+    // Left out when there is none.
+    static fn writeHint(_ json: inout DotNetJson, _ hint: ControlHint) {
+        if hint != .None {
+            json.key("Hint")
+            json.string("\(hint)")
+        }
+    }
+
     // How many levels of JSON a block takes, itself included.
     static fn levels(_ block: LibraryIrBlock) -> Int {
         var most = 0
@@ -677,11 +685,11 @@ enum LibraryJson {
 
             var inside: LibraryIrBlock?[] = []
             var above = 1
-            if case .If(_, let then, let otherwise) = statement {
+            if case .If(_, let then, let otherwise, _) = statement {
                 inside = [then, otherwise]
-            } else if case .Loop(let head, _, let body, let step, _) = statement {
+            } else if case .Loop(let head, _, let body, let step, _, _) = statement {
                 inside = [head, body, step]
-            } else if case .Switch(_, let sections, let otherwise) = statement {
+            } else if case .Switch(_, let sections, let otherwise, _) = statement {
                 above = 3
                 inside = sections.map({ $0.body })
                 inside.append(otherwise)
@@ -843,7 +851,7 @@ enum LibraryJson {
                 writeInt(&json, "WhenTrue", whenTrue)
                 writeInt(&json, "WhenFalse", whenFalse)
             }
-            case .If(let condition, let then, let otherwise) => {
+            case .If(let condition, let then, let otherwise, let hint) => {
                 writeInt(&json, "Condition", condition)
                 json.key("Then")
                 writeBlock(&json, then, op: false)
@@ -851,8 +859,10 @@ enum LibraryJson {
                     json.key("Else")
                     writeBlock(&json, otherwise, op: false)
                 }
+
+                writeHint(&json, hint)
             }
-            case .Switch(let subject, let sections, let otherwise) => {
+            case .Switch(let subject, let sections, let otherwise, let hint) => {
                 writeInt(&json, "Subject", subject)
                 json.key("Sections")
                 json.beginArray()
@@ -875,8 +885,10 @@ enum LibraryJson {
                     json.key("Default")
                     writeBlock(&json, otherwise, op: false)
                 }
+
+                writeHint(&json, hint)
             }
-            case .Loop(let condition, let conditionValue, let body, let step, let testBeforeBody) => {
+            case .Loop(let condition, let conditionValue, let body, let step, let testBeforeBody, let hint) => {
                 json.key("Condition")
                 writeBlock(&json, condition, op: false)
                 writeInt(&json, "ConditionValue", conditionValue)
@@ -889,6 +901,7 @@ enum LibraryJson {
 
                 json.key("TestBeforeBody")
                 json.bool(testBeforeBody)
+                writeHint(&json, hint)
             }
             case .Return(let value) => {
                 writeOptional(&json, "Value", value)
@@ -1383,7 +1396,7 @@ enum LibraryJson {
         }
 
         if op == "if" {
-            return .If(condition: try intOr(object, "Condition", 0), then: try requiredBlock(object, "Then"), otherwise: try optionalBlock(object, "Else"))
+            return .If(condition: try intOr(object, "Condition", 0), then: try requiredBlock(object, "Then"), otherwise: try optionalBlock(object, "Else"), hint: try oneOf(object, "Hint", ControlHint.None))
         }
 
         if op == "switch" {
@@ -1398,11 +1411,11 @@ enum LibraryJson {
                 sections.append(LibraryIrSwitchSection(labels, try requiredBlock(section, "Body")))
             }
 
-            return .Switch(subject: try intOr(object, "Subject", 0), sections: sections, otherwise: try optionalBlock(object, "Default"))
+            return .Switch(subject: try intOr(object, "Subject", 0), sections: sections, otherwise: try optionalBlock(object, "Default"), hint: try oneOf(object, "Hint", ControlHint.None))
         }
 
         if op == "loop" {
-            return .Loop(condition: try requiredBlock(object, "Condition"), conditionValue: try intOr(object, "ConditionValue", 0), body: try requiredBlock(object, "Body"), step: try optionalBlock(object, "Continue"), testBeforeBody: try bool(object, "TestBeforeBody"))
+            return .Loop(condition: try requiredBlock(object, "Condition"), conditionValue: try intOr(object, "ConditionValue", 0), body: try requiredBlock(object, "Body"), step: try optionalBlock(object, "Continue"), testBeforeBody: try bool(object, "TestBeforeBody"), hint: try oneOf(object, "Hint", ControlHint.None))
         }
 
         if op == "return" {

@@ -148,6 +148,7 @@ public final class GlslEmitter {
     var loopCounter: Int = 0
     var discardCounter: Int = 0
     var samplerlessFetch: Bool = false
+    var hasHints: Bool = false
     var nonUniformIndexing: Bool = false
 
     // What differs between invocations, for a shader with an array of textures.
@@ -815,7 +816,7 @@ public final class GlslEmitter {
             case .Block(let block)             => emitBlock(block)
             case .Instruction(let instruction) => emitInstruction(instruction)
             case .If(let conditional) => {
-                writer.line("if (\(value(conditional.condition))) {")
+                writer.line("\(hinted(conditional.hint))if (\(value(conditional.condition))) {")
                 writer.indent()
                 emitBlock(conditional.then)
                 writer.outdent()
@@ -844,10 +845,25 @@ public final class GlslEmitter {
         }
     }
 
+    // The attribute that GL_EXT_control_flow_attributes has for a hint.
+    fn hinted(_ hint: ControlHint) -> String {
+        if hint == .None {
+            return ""
+        }
+
+        hasHints = true
+        return match hint {
+            case .Unroll => "[[unroll]] "
+            case .Loop   => "[[dont_unroll]] "
+            case .Branch => "[[dont_flatten]] "
+            default      => "[[flatten]] "
+        }
+    }
+
     // A section ends with a `break`, as GLSL's falls through, and is a scope
     // of its own.
     fn emitSwitch(_ choice: IrSwitchStatement) {
-        writer.line("switch (\(value(choice.subject))) {")
+        writer.line("\(hinted(choice.hint))switch (\(value(choice.subject))) {")
         writer.indent()
         for section in choice.sections {
             for (i, label) in section.labels.enumerated() {
@@ -908,7 +924,7 @@ public final class GlslEmitter {
             writer.line("bool \(flag) = true;")
         }
 
-        writer.line("while (true) {")
+        writer.line("\(hinted(loop.hint))while (true) {")
         writer.indent()
         if needsFlag {
             writer.line("if (\(flag)) {")
@@ -1537,6 +1553,10 @@ public final class GlslEmitter {
 
         if rayQueryDeclared {
             prologue.line("#extension GL_EXT_ray_query : require")
+        }
+
+        if hasHints {
+            prologue.line("#extension GL_EXT_control_flow_attributes : require")
         }
 
         // Only where something indexed a descriptor array.

@@ -1998,3 +1998,27 @@ fn aSwitchOnOtherLabelsIsAChainOfTests() async {
     expectContains("switch_left", made.glsl)
     expectContains("switch (", made.glsl)
 }
+
+/// #333: a hint is on the loop or the branch in what is generated.
+@test
+fn aHintReachesTheOutput() async {
+    let loop = "for (i in 0 .. 3) {\nbi[i] = 1\n}"
+    let choice = "if (k > 1) {\nbi[0] = 1\n}"
+    let several = "switch (k) {\ncase 1: bi[0] = 1\n}"
+    let cases: (String, String, String, String)[] = [
+        ("Unroll", loop, "[[unroll]] while (", " Unroll"),
+        ("Loop", loop, "[[dont_unroll]] while (", " DontUnroll"),
+        ("Branch", choice, "[[dont_flatten]] if (", " DontFlatten"),
+        ("Flatten", choice, "[[flatten]] if (", " Flatten"),
+        ("Flatten", several, "[[flatten]] switch (", " Flatten"),
+    ]
+    for (hint, statement, glsl, spirv) in cases {
+        let made = await both(program("[\(hint)] \(statement)"))
+        expectContains(glsl, made.glsl)
+        expectContains("GL_EXT_control_flow_attributes", made.glsl)
+        let merges = made.spirv.split("\n").filter({ $0.contains("OpLoopMerge") || $0.contains("OpSelectionMerge") })
+        expect(merges.contains(where: { $0.hasSuffix(spirv) }), "\(hint): \(merges)")
+        let plain = await both(program(statement))
+        expectDoesNotContain("GL_EXT_control_flow_attributes", plain.glsl)
+    }
+}

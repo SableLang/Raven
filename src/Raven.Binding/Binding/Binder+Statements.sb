@@ -10,16 +10,39 @@ import Sable.Syntax
 extension Binder {
     /// The statement bound, recorded for the semantic model.
     public fn bindStatement(_ syntax: StatementSyntax) -> BoundStatement {
-        // Nothing downstream reads statement attributes, so `[Unroll] for (…)`
-        // would be a silent no-op the author believes in.
-        let attributes = syntax.attributeLists
-        if !attributes.isEmpty {
-            report(SemanticDiagnostics.attributesOnStatementHaveNoEffect, attributes[0].node)
-        }
-
+        let hint = bindHint(syntax)
         let bound = bindStatementCore(syntax)
+        bound.hint = hint
         context.record(syntax.node, bound)
         return bound
+    }
+
+    // The hint a statement is given. An attribute that is none is told of, as
+    // the author believes in it.
+    fn bindHint(_ syntax: StatementSyntax) -> ControlHint {
+        let isLoop = syntax.asForStatement != none || syntax.asWhileStatement != none || syntax.asRepeatStatement != none
+        let isChoice = syntax.asIfStatement != none || syntax.asSwitchStatement != none
+        var hint = ControlHint.None
+        for attribute in DeclarationFacts.attributes(syntax.attributeLists) {
+            let name = DeclarationFacts.attributeName(attribute)
+            guard let rule = AttributeRule.of(name), let asked = try? ControlHint.parse(name), asked != .None else {
+                report(SemanticDiagnostics.attributesOnStatementHaveNoEffect, attribute.node, [name])
+                continue
+            }
+
+            if !(isLoop && rule.places.contains(.Loop)) && !(isChoice && rule.places.contains(.Choice)) {
+                report(SemanticDiagnostics.hintMisplaced, attribute.node, [name, "is a hint for \(rule.goesOn)"])
+            } else if hint != .None {
+                report(SemanticDiagnostics.hintMisplaced, attribute.node, [name, hint == asked ? "is there already" : "is the opposite of '\(hint)'"])
+            } else {
+                hint = asked
+                if DeclarationFacts.count(attribute).1 > 0 {
+                    report(SemanticDiagnostics.attributeArgumentsUnused, attribute.node, [name, "no arguments"])
+                }
+            }
+        }
+
+        return hint
     }
 
     /// A block, in a scope of its own.

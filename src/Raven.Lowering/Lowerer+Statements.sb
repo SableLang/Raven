@@ -27,9 +27,9 @@ extension Lowerer {
                 return
             }
 
-            emitLoop({ self.lowerExpression(loop.condition) }, { self.lowerStatement(loop.body) }, none, true)
+            emitLoop({ self.lowerExpression(loop.condition) }, { self.lowerStatement(loop.body) }, none, true, loop.hint)
         } else if let loop = statement as? BoundRepeatStatement {
-            emitLoop({ self.lowerExpression(loop.condition) }, { self.lowerStatement(loop.body) }, none, false)
+            emitLoop({ self.lowerExpression(loop.condition) }, { self.lowerStatement(loop.body) }, none, false, loop.hint)
         } else if let loop = statement as? BoundForStatement {
             lowerFor(loop)
         } else if let returned = statement as? BoundReturnStatement {
@@ -121,7 +121,7 @@ extension Lowerer {
             otherwise = emitInto({ self.lowerStatement(alternative) })
         }
 
-        emit(.If(IrIfStatement(condition, then, otherwise)))
+        emit(.If(IrIfStatement(condition, then, otherwise, conditional.hint)))
     }
 
     fn lowerLocalDeclaration(_ declaration: BoundLocalDeclarationStatement) {
@@ -138,7 +138,7 @@ extension Lowerer {
     }
 
     // A structured loop, each part emitted into its own block.
-    fn emitLoop(_ condition: () -> IrValue, _ body: () -> Void, _ step: (() -> Void)?, _ testBeforeBody: Bool) {
+    fn emitLoop(_ condition: () -> IrValue, _ body: () -> Void, _ step: (() -> Void)?, _ testBeforeBody: Bool, _ hint: ControlHint) {
         let previous = currentBlock
         // A `break` in the body is this loop's, whatever switch it is in.
         let enclosing = switchExit
@@ -166,7 +166,7 @@ extension Lowerer {
             stepBlock = emitInto(continueStep)
         }
 
-        emit(.Loop(IrLoopStatement(conditionBlock, conditionValue, bodyBlock, stepBlock, testBeforeBody)))
+        emit(.Loop(IrLoopStatement(conditionBlock, conditionValue, bodyBlock, stepBlock, testBeforeBody, hint)))
     }
 
     // `for (i in …)`: a range is a counted loop over its bounds, an array a
@@ -216,7 +216,7 @@ extension Lowerer {
                 return self.emit(.bool, { .Binary(IrBinaryInstruction($0, test, current, bound)) })
             }, { self.lowerStatement(loop.body) }, {
                 self.emit(.Store(IrStoreInstruction(IrPlace(iteration), step())))
-            }, true)
+            }, true, loop.hint)
 
             return
         }
@@ -240,7 +240,7 @@ extension Lowerer {
 
             self.emit(.Store(IrStoreInstruction(IrPlace(more), goesOn)))
             self.emit(.Store(IrStoreInstruction(IrPlace(iteration), next ?? step())))
-        }, true)
+        }, true, loop.hint)
     }
 
     // Whether the end of a range is a constant that one more can be added to,
@@ -306,7 +306,7 @@ extension Lowerer {
             let one = self.constant(.int, .Int(1))
             let next = self.emit(.int, { .Binary(IrBinaryInstruction($0, .Add, current, one)) })
             self.emit(.Store(IrStoreInstruction(IrPlace(index), next)))
-        }, true)
+        }, true, loop.hint)
     }
 
     // ---- switch -------------------------------------------------------------
@@ -348,7 +348,7 @@ extension Lowerer {
         while i >= 0 {
             let section = cases[i]
             let tail = otherwise
-            otherwise = emitInto({ self.lowerCase(section, subject, tail) })
+            otherwise = emitInto({ self.lowerCase(section, subject, tail, statement.hint) })
             i -= 1
         }
 
@@ -407,11 +407,11 @@ extension Lowerer {
             otherwise = emitInto({ self.lowerSection(last) })
         }
 
-        emit(.Switch(IrSwitchStatement(subject, sections, otherwise)))
+        emit(.Switch(IrSwitchStatement(subject, sections, otherwise, statement.hint)))
         return true
     }
 
-    fn lowerCase(_ section: BoundSwitchSection, _ subject: IrVariable, _ tail: IrBlock?) {
+    fn lowerCase(_ section: BoundSwitchSection, _ subject: IrVariable, _ tail: IrBlock?, _ hint: ControlHint) {
         // A section with no labels is never selected: dropping it says so
         // without a constant false.
         if section.labels.isEmpty {
@@ -433,7 +433,7 @@ extension Lowerer {
         }
 
         let body = emitInto({ self.lowerSection(section) })
-        emit(.If(IrIfStatement(test!, body, tail)))
+        emit(.If(IrIfStatement(test!, body, tail, hint)))
     }
 
     // A section's body, the `break`s that it ends with dropped.
