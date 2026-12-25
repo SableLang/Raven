@@ -14,7 +14,7 @@ import Sable.Testing
 
 /// What a compute shader derived from `base` leaves in its results. `body` is
 /// of its `Main`, where `id.x` is the thread's.
-fn effect(_ packages: String[], _ base: String, _ body: String, results count: Int, threads: Int = 1, permutations: String[] = [], stubs: (String, String)[] = []) throws -> F32[] {
+fn fx(_ packages: String[], _ base: String, _ body: String, results count: Int, threads: Int = 1, permutations: String[] = [], stubs: (String, String)[] = []) throws -> F32[] {
     let shader = "shader S\(base.isEmpty ? "" : " : \(base)") {\n    var results: RWBuffer<float>\n\n    [ComputeShader(1)]\n    func Main([Semantic(\"SV_DispatchThreadID\")] id: uint3) {\n\(body)\n    }\n}\n"
     var all = ["Core", "Geometry"]
     all.append(contentsOf: packages)
@@ -52,14 +52,14 @@ fn anyDeadSlotMayRespawn(_ asked: Int) throws {
 fn noTwoParticlesShareTheirNumbers() throws {
     let source = readFile("Library/Vfx/ParticleUpdate.rvn")
     expect(source.contains("Spawn(Random.Combine(uint(index), spawnSalt), emitter)"))
-    let seeds = try effect(["Vfx/ParticleSimulate.rvn"], "", "results[int(id.x)] = asfloat(Random.Combine(id.x % 64u, id.x / 64u))", results: 1024, threads: 1024).map({ $0.bits })
+    let seeds = try fx(["Vfx/ParticleSimulate.rvn"], "", "results[int(id.x)] = asfloat(Random.Combine(id.x % 64u, id.x / 64u))", results: 1024, threads: 1024).map({ $0.bits })
     let sorted = seeds.sorted()
     for i in 1..<1024 {
         expect(sorted[i - 1] != sorted[i])
     }
 
     // What a particle draws, each of a range of its own.
-    let drawn = try effect(["Vfx/ParticleSimulate.rvn"], "", """
+    let drawn = try fx(["Vfx/ParticleSimulate.rvn"], "", """
         val emitter = ParticleEmitter(float3(0f), 0f, float3(0f, 1f, 0f), 0f, 1f, 0f, 1f, 0f, 1f, 1f, float4(1f), float4(1f), 1f, 0f, 0f, 0f)
         val p = ParticleSimulate.Spawn(Random.Combine(id.x, 0u), emitter)
         val i = int(id.x) * 4
@@ -78,7 +78,7 @@ fn noTwoParticlesShareTheirNumbers() throws {
 /// The right, the up and the normal of a particle's quad, for a camera that
 /// looks along -z.
 fn basis(_ facing: Int, _ axis: String) throws -> F32[] {
-    return try effect(["Vfx/ParticleBillboard.rvn"], "ParticleBillboard", """
+    return try fx(["Vfx/ParticleBillboard.rvn"], "ParticleBillboard", """
         val basis = Basis(\(axis))
         for (i in 0 .. 2) {
             results[i] = basis.right[i]
@@ -114,7 +114,7 @@ fn aParticleAtRestIsStillDrawn() throws {
 /// at the camera.
 @test
 fn aRibbonKeepsItsWidth() throws {
-    let found = try effect(["Vfx/ParticleRibbon.rvn"], "ParticleRibbon", """
+    let found = try fx(["Vfx/ParticleRibbon.rvn"], "ParticleRibbon", """
         val toCamera = normalize(float3(1f, 2f, 3f))
         val along = id.x == 0u ? float3(0f) : (id.x == 1u ? toCamera : float3(1f, 0f, 0f))
         val across = Across(along, toCamera)
@@ -130,7 +130,7 @@ fn aRibbonKeepsItsWidth() throws {
 /// four columns and two rows.
 @test
 fn aSpriteStandsUpright() throws {
-    let found = try effect(["Vfx/ParticleBillboard.rvn"], "ParticleBillboard", """
+    let found = try fx(["Vfx/ParticleBillboard.rvn"], "ParticleBillboard", """
         val corner = float2(float(id.x % 2u) - 0.5f, float(id.x / 2u) - 0.5f)
         val at = SetFlipbook(corner, 0f)
         results[int(id.x) * 2] = at.x
@@ -149,7 +149,7 @@ fn aSpriteStandsUpright() throws {
 @test
 fn aGradientRunsInEveryDirection() throws {
     for (axis, start) in [("float2(0f, 1f)", "float2(0.3f, 0f)"), ("float2(0f, -1f)", "float2(0.3f, 1f)"), ("float2(1f, 0f)", "float2(0f, 0.3f)"), ("float2(-1f, 0f)", "float2(1f, 0.3f)"), ("float2(0.7071f, 0.7071f)", "float2(0f)"), ("float2(-3f, 1f)", "float2(1f, 0f)")] {
-        let found = try effect(["Ui"], "Gradient", "val start = \(start)\n        results[0] = Parameter(start)\n        results[1] = Parameter(float2(0.5f))\n        results[2] = Parameter(1f - start)", results: 3, stubs: [
+        let found = try fx(["Ui"], "Gradient", "val start = \(start)\n        results[0] = Parameter(start)\n        results[1] = Parameter(float2(0.5f))\n        results[2] = Parameter(1f - start)", results: 3, stubs: [
             ("    func Parameter(): float {", "    func Parameter(local: float2): float {"),
             ("Parameter()", "Parameter(local)"),
             ("    var axis: float2 = float2(0f, 1f)", "    var unused: float2"),
@@ -165,7 +165,7 @@ fn aGradientRunsInEveryDirection() throws {
 /// the glyph, at every scale, and there is none where the field is 0.
 @test(arguments: ["2f", "4f", "32f"])
 fn anOutlineHasTheScaleOfItsGlyph(_ scale: String) throws {
-    let found = try effect(["Ui"], "Msdf", "results[0] = OutlineCoverage(-0.5f, \(scale))\n        results[1] = OutlineCoverage(-0.25f, \(scale))\n        results[2] = OutlineCoverage(0f, \(scale))", results: 3, stubs: [("    var outlineWidth", "    const val outlineWidth")])
+    let found = try fx(["Ui"], "Msdf", "results[0] = OutlineCoverage(-0.5f, \(scale))\n        results[1] = OutlineCoverage(-0.25f, \(scale))\n        results[2] = OutlineCoverage(0f, \(scale))", results: 3, stubs: [("    var outlineWidth", "    const val outlineWidth")])
     assertEqual(found, [0, 0.5, 1])
 }
 
@@ -175,7 +175,7 @@ fn anOutlineHasTheScaleOfItsGlyph(_ scale: String) throws {
 fn aTransparentColourHasNoPartInAMix() throws {
     let ends = [("startColor", "float4(1f, 0f, 0f, 1f)"), ("endColor", "float4(0f)")]
     for perceptual in [false, true] {
-        let found = try effect(["Ui"], "Gradient", "val mixed = Mix(0.5f)\n        results[0] = mixed.x\n        results[1] = mixed.w", results: 2, permutations: ["Perceptual=\(perceptual)"], stubs: [
+        let found = try fx(["Ui"], "Gradient", "val mixed = Mix(0.5f)\n        results[0] = mixed.x\n        results[1] = mixed.w", results: 2, permutations: ["Perceptual=\(perceptual)"], stubs: [
             ("    var startColor: float4 = float4(0f, 0f, 0f, 1f)\n    var endColor: float4 = float4(1f, 1f, 1f, 1f)\n", ""),
             ends[0],
             ends[1],
@@ -183,7 +183,7 @@ fn aTransparentColourHasNoPartInAMix() throws {
         expect((found[0] - 0.5).abs() < 0.0001 && found[1] == 0.5, "\(perceptual): \(found)")
     }
 
-    let found = try effect(["Ui"], "RoundedRect", "val mixed = Fragment()\n        results[0] = mixed.x\n        results[1] = mixed.w", results: 2, permutations: ["Bordered=true"], stubs: [
+    let found = try fx(["Ui"], "RoundedRect", "val mixed = Fragment()\n        results[0] = mixed.x\n        results[1] = mixed.w", results: 2, permutations: ["Bordered=true"], stubs: [
         ("    stream var localPx: float2", "    const val localPx = 1f"),
         ("        localPx = texcoord * size\n", ""),
         ("BoxDistance(localPx - size * 0.5f, size * 0.5f, CornerRadius())", "-1f"),
@@ -200,7 +200,7 @@ fn aTransparentColourHasNoPartInAMix() throws {
 /// #499: a texture of premultiplied colour is taken as it is.
 @test(arguments: [("false", "float4(1f, 1f, 1f, 0.5f)"), ("true", "float4(0.5f, 0.5f, 0.5f, 0.5f)")])
 fn aTextureIsPremultipliedOnce(_ key: String, _ texel: String) throws {
-    let found = try effect(["Ui"], "UiQuad", "val drawn = Fragment()\n        results[0] = drawn.x\n        results[1] = drawn.w", results: 2, permutations: ["PremultipliedTexture=\(key)"], stubs: [
+    let found = try fx(["Ui"], "UiQuad", "val drawn = Fragment()\n        results[0] = drawn.x\n        results[1] = drawn.w", results: 2, permutations: ["PremultipliedTexture=\(key)"], stubs: [
         ("    stream var uv: float2\n    stream var color: float4\n    stream var positionPx: float2\n\n    [VertexShader]\n    [Semantic(\"SV_Position\")]\n    func Vertex(position: float2, texcoord: float2, vertexColor: float4): float4 {\n        uv = texcoord\n        color = vertexColor\n        positionPx = position\n\n", "    [VertexShader]\n    [Semantic(\"SV_Position\")]\n    func Vertex(position: float2, texcoord: float2, vertexColor: float4): float4 {\n"),
         ("color * tint", "float4(1f, 0f, 0f, 0.5f)"),
         ("atlas.Sample(atlasSampler, uv)", texel),
@@ -213,7 +213,7 @@ fn aTextureIsPremultipliedOnce(_ key: String, _ texel: String) throws {
 /// often above as below it.
 @test
 fn aDitherIsOneStepWide() throws {
-    let found = try effect(["Ui"], "Gradient", "results[int(id.x)] = (Dither(float4(0.21f, 0.2f, 0.2f, 1f), uint2(id.x % 32u, id.x / 32u)).x - 0.21f) * 255f", results: 1024, threads: 1024)
+    let found = try fx(["Ui"], "Gradient", "results[int(id.x)] = (Dither(float4(0.21f, 0.2f, 0.2f, 1f), uint2(id.x % 32u, id.x / 32u)).x - 0.21f) * 255f", results: 1024, threads: 1024)
     var sum: F32 = 0
     var least: F32 = 1
     var most: F32 = -1
@@ -248,7 +248,7 @@ fn waterStubs(_ file: String, _ values: (String, String)[]) throws -> (String, S
 /// What `Water` makes of one pixel: the surface is 10 m away at a depth of 0.5,
 /// and what is behind it is `behind` and as far away as `scene` says.
 fn water(foam: String, camera: String, normal: String, _ body: String, results: Int, values: (String, String)[] = [], permutations: String[] = ["Reflections=false"]) throws -> F32[] {
-    var stubs: (String, String)[] = [
+    var stubs = [
         ("    stream var uv: float2\n", ""),
         ("        uv = Fullscreen.Uv(vertexIndex)\n        return Fullscreen.Position(vertexIndex)", "        return Fullscreen.Position(vertexIndex)"),
         ("        if (Tiled) {\n            return TileVertex(vertexIndex, instanceIndex)\n        }\n", ""),
@@ -267,7 +267,7 @@ fn water(foam: String, camera: String, normal: String, _ body: String, results: 
         ("skyColour, behindScale)", "skyColour, float3(1f))"),
     ]
     stubs.append(contentsOf: try waterStubs("Water", values))
-    return try effect(["PostFx/Fullscreen.rvn", "Shading", "Water/WaterShading.rvn", "Water/Water.rvn"], "Water", body, results: results, permutations: permutations, stubs: stubs)
+    return try fx(["PostFx/Fullscreen.rvn", "Shading", "Water/WaterShading.rvn", "Water/Water.rvn"], "Water", body, results: results, permutations: permutations, stubs: stubs)
 }
 
 /// #500: under the default sun and sky, foam is brighter than the water, and as
@@ -296,7 +296,7 @@ fn aCausticIsAsBrightAsWhatItLiesOn() throws {
 /// its speed says.
 @test
 fn aWaveComesFromItsDirection() throws {
-    let found = try effect(["Water/Surface.rvn"], "BufferedWaterWaves", """
+    let found = try fx(["Water/Surface.rvn"], "BufferedWaterWaves", """
         // At a crest at the start, and after a quarter of a second as far along as it went.
         val speed = sqrt(WaterSurface.Gravity / (WaterMath.Tau / 10f))
         results[0] = Lift(float2(2.5f, 3f), 0f, 1f)
@@ -311,7 +311,7 @@ fn aWaveComesFromItsDirection() throws {
 /// texel `i`, for the default window of 257 texels over 512 m.
 @test
 fn theWatersFieldIsReadWhereItWasWritten() throws {
-    let found = try effect(["Water/Surface.rvn", "Water/WaterMesh.rvn"], "WaterMesh", """
+    let found = try fx(["Water/Surface.rvn", "Water/WaterMesh.rvn"], "WaterMesh", """
         val at = float(id.x)
         val uv = FieldUv(float2(-100f + at * 2f, 40f + at * 2f), float2(257f))
         results[int(id.x) * 2] = uv.x * 257f - 0.5f
@@ -356,7 +356,7 @@ fn aDiverSeesTheSky() throws {
             ("behind * behindScale * WaterVolume", "behind * WaterVolume"),
         ]
         stubs.append(contentsOf: try waterStubs("Underwater", []))
-        let through = try effect(["PostFx/Fullscreen.rvn", "Shading", "Water/WaterShading.rvn", "Water/Underwater.rvn"], "Underwater", """
+        let through = try fx(["PostFx/Fullscreen.rvn", "Shading", "Water/WaterShading.rvn", "Water/Underwater.rvn"], "Underwater", """
             var medium = WaterMedium.Coastal()
             val left = float3(\(up[0])f) * WaterVolume.Transmittance(medium, PathThroughWater(float2(0.5f), medium))
             for (i in 0 .. 2) {
@@ -375,7 +375,7 @@ fn aDiverSeesTheSky() throws {
 /// surface, and does nothing outside of its window.
 @test
 fn ripplesAreDrawn() throws {
-    let found = try effect(["Water/Surface.rvn", "Water/WaterMesh.rvn"], "WaterMesh", """
+    let found = try fx(["Water/Surface.rvn", "Water/WaterMesh.rvn"], "WaterMesh", """
         val ripple = Ripple(id.x == 0u ? float2(12.3f, 7.1f) : float2(9.9f, 7f))
         val tilted = Tilted(float3(0f, 1f, 0f), ripple.yz)
         val i = int(id.x) * 4
@@ -402,12 +402,12 @@ fn ripplesAreDrawn() throws {
 @test
 fn everyFrameOfAFlipbookIsShown() throws {
     let body = "results[int(id.x)] = FramePosition(float(id.x) / 40f, 4f)"
-    let snapped = try effect(["Vfx/ParticleBillboard.rvn"], "ParticleBillboard", body, results: 41, threads: 41, permutations: ["SubUvBlending=false"])
+    let snapped = try fx(["Vfx/ParticleBillboard.rvn"], "ParticleBillboard", body, results: 41, threads: 41, permutations: ["SubUvBlending=false"])
     for frame in 0..<4 {
         assertEqual(snapped.filter({ $0 == F32(frame) }).count, frame == 3 ? 11 : 10)
     }
 
-    let blended = try effect(["Vfx/ParticleBillboard.rvn"], "ParticleBillboard", body, results: 41, threads: 41)
+    let blended = try fx(["Vfx/ParticleBillboard.rvn"], "ParticleBillboard", body, results: 41, threads: 41)
     for i in 0..<41 {
         expect((blended[i] - F32(i) * 3 / 40).abs() < 0.0001, "\(blended)")
     }
@@ -418,7 +418,7 @@ fn everyFrameOfAFlipbookIsShown() throws {
 /// coordinates are equal.
 @test
 fn turbulenceDoesNotDependOnTheFrameRate() throws {
-    let found = try effect(["Vfx/ParticleSimulate.rvn"], "", """
+    let found = try fx(["Vfx/ParticleSimulate.rvn"], "", """
         val forces = ParticleForces(float3(0f), 0f, 10f, 1f, float3(0f), 0f, 0f)
         for (rate in 0 .. 1) {
             val steps = rate == 0 ? 30 : 480
@@ -457,7 +457,7 @@ fn turbulenceDoesNotDependOnTheFrameRate() throws {
 /// ten seconds at several frame rates.
 @test(arguments: ["30f", "60f", "144f"])
 fn anAttractorKeepsItsParticles(_ rate: String) throws {
-    let found = try effect(["Vfx/ParticleSimulate.rvn"], "", """
+    let found = try fx(["Vfx/ParticleSimulate.rvn"], "", """
         val forces = ParticleForces(float3(0f), 0f, 0f, 1f, float3(1f, 2f, 3f), 10f, 0f)
         var p: Particle
         p.position = float3(2f, 2f + float(id.x) * 0.05f, 3f)
@@ -482,7 +482,7 @@ fn anAttractorKeepsItsParticles(_ rate: String) throws {
 /// with a sharpness of 0 is there inside and not outside.
 @test
 fn noPowerOfZeroIsTaken() throws {
-    let kept = try effect(["Vfx/ParticleSimulate.rvn"], "", """
+    let kept = try fx(["Vfx/ParticleSimulate.rvn"], "", """
         results[0] = ParticleSimulate.Kept(1f, 0f)
         results[1] = ParticleSimulate.Kept(0.5f, 0f)
         results[2] = ParticleSimulate.Kept(1f, 0.1f)
@@ -491,7 +491,7 @@ fn noPowerOfZeroIsTaken() throws {
     """, results: 5)
     expect(kept[0] == 1 && kept[1] == 1 && kept[2] == 0 && (kept[3] - 0.5).abs() < 0.0001 && kept[4] == 1, "\(kept)")
 
-    let disc = try effect(["Vfx/ParticleSprite.rvn"], "ParticleSprite", """
+    let disc = try fx(["Vfx/ParticleSprite.rvn"], "ParticleSprite", """
         results[0] = Disc(float2(0.5f, 0.5f))
         results[1] = Disc(float2(1f, 0f))
         results[2] = Disc(float2(1f, 1f))
@@ -502,7 +502,7 @@ fn noPowerOfZeroIsTaken() throws {
 /// #558: where the field is 0 there is no coverage at any size of the text.
 @test
 fn smallTextHasNoBox() throws {
-    let found = try effect(["Ui"], "Msdf", """
+    let found = try fx(["Ui"], "Msdf", """
         val scale = ScreenRange(exp2(float(id.x) - 4f))
         results[int(id.x)] = saturate(-0.5f * scale + 0.5f)
         results[int(id.x) + 12] = scale
@@ -545,7 +545,7 @@ fn everySmoothstepRises() throws {
 /// #559: the clip rectangle keeps what is inside.
 @test
 fn aClipKeepsTheInside() throws {
-    let found = try effect(["Ui"], "", """
+    let found = try fx(["Ui"], "", """
         val rect = float4(10f, 20f, 30f, 40f)
         results[0] = UiCommon.ClipMask(float2(20f, 30f), rect)
         results[1] = UiCommon.ClipMask(float2(31f, 30f), rect)
@@ -559,7 +559,7 @@ fn aClipKeepsTheInside() throws {
 /// a Gaussian does.
 @test(arguments: [2, 3])
 fn aBlurIsAGaussian(_ taps: Int) throws {
-    let found = try effect(["Ui/Blur.rvn"], "Blur", "results[int(id.x)] = Fragment(float(id.x)).x", results: 8, threads: 8, permutations: ["Taps=\(taps)"], stubs: [
+    let found = try fx(["Ui/Blur.rvn"], "Blur", "results[int(id.x)] = Fragment(float(id.x)).x", results: 8, threads: 8, permutations: ["Taps=\(taps)"], stubs: [
         ("    stream var uv: float2\n", ""),
         ("        uv = texcoord\n", ""),
         ("    func Fragment(): float4 {", "    func Fragment(texel: float): float4 {"),
@@ -590,7 +590,7 @@ fn aBlurIsAGaussian(_ taps: Int) throws {
 @test
 fn waterWithoutABottomIsOpaque() throws {
     let body = "val seen = Fragment()\n        for (i in 0 .. 2) {\n            results[i] = seen[i]\n        }"
-    let nothing: (String, String)[] = [("sunColour", "float3(0f)"), ("skyColour", "float3(0f)")]
+    let nothing = [("sunColour", "float3(0f)"), ("skyColour", "float3(0f)")]
     for metres in ["0.2f", "1f", "5f", "500f"] {
         let found = try water(foam: "0f", camera: "float3(0f, \(metres), 0f)", normal: "0f, 1f, 0f", body, results: 3, values: nothing)
         for channel in found {
@@ -603,7 +603,7 @@ fn waterWithoutABottomIsOpaque() throws {
 /// the largest `g` there is.
 @test
 fn thePhaseFunctionKeepsItsPeak() throws {
-    let found = try effect(["Shading/Scattering.rvn"], "", """
+    let found = try fx(["Shading/Scattering.rvn"], "", """
         results[0] = Scattering.Phase(1f, 0.7f)
         results[1] = Scattering.Phase(1f, 0.95f)
         results[2] = Scattering.Phase(1f, 0.97f)
@@ -653,7 +653,7 @@ fn aWaveIsAsSmoothAfterAWeek() throws {
             body += "        results[\(frame)] = \(phases[frame])\n"
         }
 
-        steps.append(try effect(["Water/Surface.rvn"], "", body + "        for (i in 0 .. 7) {\n            results[i] = WaterMath.Sin(results[i])\n        }", results: 8))
+        steps.append(try fx(["Water/Surface.rvn"], "", body + "        for (i in 0 .. 7) {\n            results[i] = WaterMath.Sin(results[i])\n        }", results: 8))
     }
 
     // One frame turns the wave by the same angle, whose cosine this is.
@@ -668,7 +668,7 @@ fn aWaveIsAsSmoothAfterAWeek() throws {
 /// #566: a step of a pixel is as long across the screen as down it.
 @test
 fn theUnderwaterPatternsAreSquare() throws {
-    let found = try effect(["PostFx/Fullscreen.rvn", "Shading", "Water/WaterShading.rvn", "Water/Underwater.rvn"], "Underwater", "val step = Square(float2(1f / 1920f, 1f / 1080f))\n        results[0] = step.x * 1080f\n        results[1] = step.y * 1080f", results: 2, stubs: [
+    let found = try fx(["PostFx/Fullscreen.rvn", "Shading", "Water/WaterShading.rvn", "Water/Underwater.rvn"], "Underwater", "val step = Square(float2(1f / 1920f, 1f / 1080f))\n        results[0] = step.x * 1080f\n        results[1] = step.y * 1080f", results: 2, stubs: [
         ("sceneColourCopy.GetDimensions(0)", "int2(1920, 1080)"),
     ])
     expect((found[0] - 1).abs() < 0.0001 && (found[1] - 1).abs() < 0.0001, "\(found)")
@@ -677,7 +677,7 @@ fn theUnderwaterPatternsAreSquare() throws {
 /// #568: a particle has the size and the colour of its age.
 @test
 fn aParticleChangesOverItsLife() throws {
-    let found = try effect(["Vfx/ParticleSimulate.rvn"], "", """
+    let found = try fx(["Vfx/ParticleSimulate.rvn"], "", """
         val emitter = ParticleEmitter(float3(0f), 0f, float3(0f, 1f, 0f), 0f, 1f, 4f, 4f, 2f, 2f, 0f, float4(1f, 0f, 0f, 1f), float4(0f, 1f, 0f, 1f), 3f, 0.25f, 0f, 0.5f)
         var p = ParticleSimulate.Spawn(id.x, emitter)
         p.age = float(id.x)

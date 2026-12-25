@@ -13,7 +13,7 @@ import Sable.Testing
 
 /// What a compute shader derived from a full-screen one leaves in its results.
 /// `body` is of its `Main`, where `id.x` is the thread's.
-fn effect(_ base: String, _ body: String, results count: Int, threads: Int = 1, uniforms: F32[] = [], uses: String[] = [], permutations: String[] = [], stubs: (String, String)[] = []) throws -> F32[] {
+fn fx(_ base: String, _ body: String, results count: Int, threads: Int = 1, uniforms: F32[] = [], uses: String[] = [], permutations: String[] = [], stubs: (String, String)[] = []) throws -> F32[] {
     let shader = "shader S : \(base) {\n    var results: RWBuffer<float>\n\n    [ComputeShader(1)]\n    func Main([Semantic(\"SV_DispatchThreadID\")] id: uint3) {\n\(body)\n    }\n}\n"
     var packages = ["Core", "Geometry"]
     packages.append(contentsOf: uses)
@@ -30,7 +30,7 @@ fn effect(_ base: String, _ body: String, results count: Int, threads: Int = 1, 
 /// replaces, occlusion included.
 @test
 fn aTracedReflectionIsWeighedAsTheAmbient() throws {
-    let found = try effect("AmbientCombine", """
+    let found = try fx("AmbientCombine", """
                 val up = float3(0f, 0f, 1f)
                 val f0 = float3(0.5f)
                 results[0] = Mirrored(float4(100f, 100f, 100f, 1f), Reflectance(f0, up, 0.5f), 0.3f).x
@@ -43,7 +43,7 @@ fn aTracedReflectionIsWeighedAsTheAmbient() throws {
 /// 1920 pixels wide.
 @test(arguments: [(50, 2, 2, 1000, 17.08), (35, 2.8, 3, 20, 3.35), (85, 1.8, 3, 6, 18.36)])
 fn aLensBlursAsFarAsItsCircle(_ length: Int, _ stop: F64, _ focus: Int, _ subject: Int, _ radius: F64) throws {
-    let found = try effect("DepthOfField", "results[0] = RadiusOf(\(subject)f)", results: 1, stubs: [
+    let found = try fx("DepthOfField", "results[0] = RadiusOf(\(subject)f)", results: 1, stubs: [
         ("    var texelSize: float2 = float2(0.001f, 0.001f)", "    const val texelSize = float2(0.001f, 0.001f)"),
         ("max(texelSize.x, Const.Epsilon)", "(1f / 1920f)"),
         ("    var focusDistance: float = 0f", "    const val focusDistance: float = \(focus)f"),
@@ -59,7 +59,7 @@ fn aLensBlursAsFarAsItsCircle(_ length: Int, _ stop: F64, _ focus: Int, _ subjec
 /// away as on the circle, and a blur of 12 pixels reaches from there.
 @test
 fn aSampleReachesFromWhereTheBladesPutIt() throws {
-    let found = try effect("DepthOfField", """
+    let found = try fx("DepthOfField", """
                 val angle = Const.TwoPi / 6f
                 val offset = float2(cos(angle), sin(angle)) * BladeRadius(angle) * 20f
                 results[0] = length(offset)
@@ -72,7 +72,7 @@ fn aSampleReachesFromWhereTheBladesPutIt() throws {
 /// #401: a flat picture comes out of the first downsample as it went in.
 @test(arguments: [0.5, 10, 3000, 20000])
 fn aFlatPictureKeepsItsBrightness(_ light: F64) throws {
-    let found = try effect("Bloom", "results[0] = Downsample().x", results: 1, stubs: [
+    let found = try fx("Bloom", "results[0] = Downsample().x", results: 1, stubs: [
         ("source.Sample(sourceSampler, uv + float2(offsetX, offsetY)).rgb", "float3(\(light)f)"),
     ])
     expect((found[0] / F32(light) - 1).abs() < 0.0001, "\(found)")
@@ -83,7 +83,7 @@ fn aFlatPictureKeepsItsBrightness(_ light: F64) throws {
 @test
 fn oneBrightTexelDoesNotDragTheLargestLevel() throws {
     for (texels, low, high) in [("offsetX > 0f && offsetY > 0f", F32(0.2), F32(1)), ("true", 16999, 17001)] {
-        let found = try effect("Bloom", "results[0] = Prefilter().x", results: 1, permutations: ["Mode=0"], stubs: [
+        let found = try fx("Bloom", "results[0] = Prefilter().x", results: 1, permutations: ["Mode=0"], stubs: [
             ("source.Sample(sourceSampler, uv + float2(offsetX, offsetY)).rgb", "(\(texels) ? float3(20000f) : float3(0f))"),
             ("    var threshold: float", "    const val threshold: float"),
             ("    var knee: float", "    const val knee: float"),
@@ -97,7 +97,7 @@ fn oneBrightTexelDoesNotDragTheLargestLevel() throws {
 /// pass as such.
 @test
 fn anOverflowedTexelStaysFinite() throws {
-    let found = try effect("Bloom", """
+    let found = try fx("Bloom", """
                 results[0] = Fullscreen.Finite(float3(asfloat(0x7F800000u + (id.x & 0u)))).x
                 results[1] = Fullscreen.Finite(float3(asfloat(0x7FC00000u + (id.x & 0u)))).x
                 results[2] = Fullscreen.Finite(float3(5f)).x
@@ -115,7 +115,7 @@ fn anOverflowedTexelStaysFinite() throws {
 /// none beside it.
 @test
 fn theGlowIsThereAtFullAnisotropy() throws {
-    let found = try effect("Fog", "results[0] = Glow(1f)\n        results[1] = Glow(0f)", results: 2, uses: ["Shading", "PostFx/FroxelGrid.rvn"], stubs: [
+    let found = try fx("Fog", "results[0] = Glow(1f)\n        results[1] = Glow(0f)", results: 2, uses: ["Shading", "PostFx/FroxelGrid.rvn"], stubs: [
         ("    var sunAnisotropy: float = 0.7f", "    const val sunAnisotropy: float = 1f"),
     ])
     expect(found[0] == 1 && found[1] < 0.001, "\(found)")
@@ -124,7 +124,7 @@ fn theGlowIsThereAtFullAnisotropy() throws {
 /// #400: a pixel reads the froxels that lie along its own ray.
 @test
 fn aPixelReadsTheFroxelsOnItsRay() throws {
-    let found = try effect("Fog", """
+    let found = try fx("Fog", """
                 val at = float2(0.3f, 0.1f)
                 val pixel = Transform.UvToNdc(at)
                 val froxel = FroxelGrid.Ray(GridUv(at), float2(1f, 1f))
@@ -140,7 +140,7 @@ fn aPixelReadsTheFroxelsOnItsRay() throws {
 @test
 fn theVolumeIsReadWhereItsSumsAre() throws {
     let depths = [F32(0.51), 5, 20, 40, 60, 64, 500]
-    let found = try effect("Fog", """
+    let found = try fx("Fog", """
                 val index = int(id.x)
                 val depth = index == 0 ? 0.51f : index == 1 ? 5f : index == 2 ? 20f : index == 3 ? 40f : index == 4 ? 60f : index == 5 ? 64f : 500f
                 val slice = SliceAt(depth)
@@ -165,7 +165,7 @@ fn theVolumeIsReadWhereItsSumsAre() throws {
 /// analytic fog, and what is twice as deep has it for half its ray.
 @test
 fn theAnalyticFogBeginsWhereTheVolumeEnds() throws {
-    let found = try effect("Fog", """
+    let found = try fx("Fog", """
                 results[0] = Beyond(136.3f, 60f)
                 results[1] = Beyond(200f, 128f)
         """, results: 2, uses: ["Shading", "PostFx/FroxelGrid.rvn"], stubs: [("    var volumeFar: float", "    const val volumeFar: float")])
@@ -177,7 +177,7 @@ fn theAnalyticFogBeginsWhereTheVolumeEnds() throws {
 @test
 fn heightFogIsAlongTheRay() throws {
     let rows = [(F32(2), F32(50), F32(1000)), (2, 100, 1000), (2, 200, 1000), (200, 0, 200), (30, 30, 100), (30, 30.04, 100), (-20, 10, 40)]
-    let found = try effect("Fog", """
+    let found = try fx("Fog", """
                 val at = int(id.x)
                 val from = at < 3 ? 2f : at == 3 ? 200f : at < 6 ? 30f : -20f
                 val to = at == 0 ? 50f : at == 1 ? 100f : at == 2 ? 200f : at == 3 ? 0f : at == 4 ? 30f : at == 5 ? 30.04f : 10f
@@ -206,7 +206,7 @@ fn heightFogIsAlongTheRay() throws {
 @test
 fn theVolumeIsBeforeTheSky() throws {
     for (volumetric, value) in [("true", F32(5.9921875)), ("false", 10)] {
-        let found = try effect("Fog", "results[0] = Fragment().x", results: 1, uses: ["Shading", "PostFx/FroxelGrid.rvn"], permutations: ["Volumetric=\(volumetric)"], stubs: [
+        let found = try fx("Fog", "results[0] = Fragment().x", results: 1, uses: ["Shading", "PostFx/FroxelGrid.rvn"], permutations: ["Volumetric=\(volumetric)"], stubs: [
             ("source.Sample(linearSampler, uv).rgb", "float3(10f)"),
             ("depthBuffer.Sample(pointSampler, uv).r", "0f"),
             ("fogVolume.SampleLevel(linearSampler, float3(GridUv(uv), LayerOf(slice)), 0f)", "float4(float3(LayerOf(slice)), 0.5f)"),
@@ -228,7 +228,7 @@ fn depthIsReadWithoutAFilter() {
 @test
 fn blackIsBlackWithoutAToe() throws {
     for strength in ["0f", "0.2f"] {
-        let found = try effect("Tonemap", "results[0] = FilmicCurve(float3(0f)).x\n        results[1] = FilmicCurve(float3(1f)).x", results: 2, stubs: [
+        let found = try fx("Tonemap", "results[0] = FilmicCurve(float3(0f)).x\n        results[1] = FilmicCurve(float3(1f)).x", results: 2, stubs: [
             ("    var filmicShoulderStrength", "    const val filmicShoulderStrength"),
             ("    var filmicLinearStrength", "    const val filmicLinearStrength"),
             ("    var filmicLinearAngle", "    const val filmicLinearAngle"),
@@ -245,7 +245,7 @@ fn blackIsBlackWithoutAToe() throws {
 fn theVignetteStaysUnderDistortion() throws {
     var amounts: F32[] = []
     for intensity in ["0f", "0.5f"] {
-        amounts.append(try effect("Vignette", "results[0] = Fragment().x", results: 1, permutations: ["UseLensDistortion=true", "UseChromaticAberration=false", "UseGrain=false", "UseDither=false"], stubs: [
+        amounts.append(try fx("Vignette", "results[0] = Fragment().x", results: 1, permutations: ["UseLensDistortion=true", "UseChromaticAberration=false", "UseGrain=false", "UseDither=false"], stubs: [
             ("func Fragment(): float4 {", "func Fragment(): float4 {\n        val uv = float2(0.97f, 0.9f)"),
             ("source.Sample(linearSampler, sampleUv).rgb", "float3(1f)"),
             ("lerp(vignetteColor, color,", "lerp(float3(0f), color,"),
@@ -272,7 +272,7 @@ fn theVignetteStaysUnderDistortion() throws {
 @test
 fn motionIsThatOfTheNearestSurface() throws {
     for (depth, at) in [("(offset.x < 0f && offset.y > 0f ? 0.5f : 0.1f)", [F32(-1), 1]), ("0.1f", [0, 0])] {
-        let found = try effect("Taa", "val at = Nearest()\n        results[0] = at.x\n        results[1] = at.y", results: 2, stubs: [
+        let found = try fx("Taa", "val at = Nearest()\n        results[0] = at.x\n        results[1] = at.y", results: 2, stubs: [
             ("depthBuffer.Sample(pointSampler, uv).r", "0.1f"),
             ("depthBuffer.Sample(pointSampler, uv + offset).r", depth),
             ("float2(float(x), float(y)) * texelSize", "float2(float(x), float(y))"),
@@ -286,7 +286,7 @@ fn motionIsThatOfTheNearestSurface() throws {
 @test
 fn whatIsNotFiniteStaysOutOfTheHistory() throws {
     for (tap, history) in [("(offset.x > 0f && offset.y > 0f ? float3(asfloat(0x7F800000u)) : float3(1f))", "float3(1f)"), ("float3(1f)", "float3(asfloat(0x7FC00000u))")] {
-        let found = try effect("Taa", "val color = Fragment()\n        results[0] = color.x\n        results[1] = color.y\n        results[2] = color.z", results: 3, stubs: [
+        let found = try fx("Taa", "val color = Fragment()\n        results[0] = color.x\n        results[1] = color.y\n        results[2] = color.z", results: 3, stubs: [
             ("func Fragment(): float4 {", "func Fragment(): float4 {\n        val uv = float2(0.5f, 0.5f)"),
             ("current.Sample(linearSampler, uv).rgb", "float3(1f)"),
             ("current.Sample(pointSampler, uv + offset).rgb", tap),
@@ -306,7 +306,7 @@ fn whatIsNotFiniteStaysOutOfTheHistory() throws {
 @test
 fn theSkyIsUnoccluded() throws {
     for (bent, first) in [("false", F32(1)), ("true", 0.5)] {
-        let found = try effect("Ssao", "val found = Fragment()\n        results[0] = found.x\n        results[1] = found.w", results: 2, permutations: ["BentNormal=\(bent)"], stubs: [
+        let found = try fx("Ssao", "val found = Fragment()\n        results[0] = found.x\n        results[1] = found.w", results: 2, permutations: ["BentNormal=\(bent)"], stubs: [
             ("depthBuffer.Sample(pointSampler, centreUv).r", "0f"),
             ("normalBuffer.Sample(pointSampler, centreUv).xyz", "float3(0f)"),
         ])
@@ -321,7 +321,7 @@ fn anOpenPlaneIsUnoccluded() throws {
     // The way to a point at depth 1 through a texel, for 60 degrees and 16:9, and the plane's distance.
     let ray = "float3((at.x * 2f - 1f) * 1.0264f, (1f - at.y * 2f) * 0.57735f, -1f)"
     for normal in ["float3(0f, 1f, 0f)", "float3(0f, 0f, 1f)", "float3(0.70711f, 0f, 0.70711f)"] {
-        let found = try effect("Ssao", "results[int(id.x)] = Fragment(int(id.x)).x", results: 64, threads: 64, stubs: [
+        let found = try fx("Ssao", "results[int(id.x)] = Fragment(int(id.x)).x", results: 64, threads: 64, stubs: [
             ("    [FragmentShader]\n    [Semantic(\"SV_Target\")]\n    func Fragment(): float4 {", "    func Fragment(cell: int): float4 {\n        val uv = float2(0.52f + 0.05f * float(cell % 8), 0.62f + 0.04f * float(cell / 8))"),
             ("    func Arc(", "    func Ray(at: float2): float3 => \(ray)\n\n    func Depth(at: float2): float => -1.5f / dot(Ray((floor(at / float2(0.00052083f, 0.00092593f)) + 0.5f) * float2(0.00052083f, 0.00092593f)), \(normal))\n\n    func Arc("),
             ("depthBuffer.Sample(pointSampler, centreUv).r", "Depth(centreUv)"),
@@ -350,7 +350,7 @@ fn anOpenPlaneIsUnoccluded() throws {
 /// #420: every step of the search has a weight, which is gone at 1.
 @test
 fn everyStepOfTheSearchCounts() throws {
-    let found = try effect("Ssao", "for (s in 1 .. 6) {\n            results[s - 1] = StepAt(s, 6, 0.02f)\n        }\n\n        results[6] = StepAt(1, 1, 0.5f)", results: 7)
+    let found = try fx("Ssao", "for (s in 1 .. 6) {\n            results[s - 1] = StepAt(s, 6, 0.02f)\n        }\n\n        results[6] = StepAt(1, 1, 0.5f)", results: 7)
     expect(found[0] == 0.02 && found[6] == 0.5 && found[5] > 0.9 && found[5] < 0.95, "\(found)")
     for step in 1..<6 {
         expect(found[step] > found[step - 1], "\(found)")
@@ -367,7 +367,7 @@ fn aCrossingEndsARunOnBothSides() throws {
             for (along, side, order) in [("offsetX", "offsetY", ""), ("offsetY", "offsetX", ".yx")] {
                 let line = "(\(side) == 0 && \(along) >= -8 && \(along) <= 7 ? 1f : 0f)"
                 let cross = "(\(side) == \(across) && \(along) == \(crossing - 8) ? 1f : 0f)"
-                let found = try effect("Smaa", "val found = Weigh()\n        results[0] = found.\(order.isEmpty ? "x" : "z")\n        results[1] = found.\(order.isEmpty ? "y" : "w")", results: 2, permutations: ["Mode=1"], stubs: [
+                let found = try fx("Smaa", "val found = Weigh()\n        results[0] = found.\(order.isEmpty ? "x" : "z")\n        results[1] = found.\(order.isEmpty ? "y" : "w")", results: 2, permutations: ["Mode=1"], stubs: [
                     ("edges.Sample(pointSampler, uv + float2(float(offsetX), float(offsetY)) * texelSize).rg", "float2(\(cross), \(line))\(order)"),
                     ("area.Sample(linearSampler, (texel + float2(0.5f, 0.5f)) * areaTexelSize).rg", "texel"),
                     ("    var areaMaxDistance", "    const val areaMaxDistance"),
@@ -385,7 +385,7 @@ fn aCrossingEndsARunOnBothSides() throws {
 fn aCornerIsAsDarkAsTheIntensity() throws {
     for intensity in ["0f", "0.2f", "0.4f", "1f"] {
         for smoothness in ["0f", "0.5f", "1f"] {
-            let found = try effect("Vignette", "results[0] = VignetteAmount(float2(0.5f, 0.5f))\n        results[1] = VignetteAmount(float2(0.8f, 0.7f))\n        results[2] = VignetteAmount(float2(1f, 1f))", results: 3, stubs: [
+            let found = try fx("Vignette", "results[0] = VignetteAmount(float2(0.5f, 0.5f))\n        results[1] = VignetteAmount(float2(0.8f, 0.7f))\n        results[2] = VignetteAmount(float2(1f, 1f))", results: 3, stubs: [
                 ("at - vignetteCenter", "at - float2(0.5f, 0.5f)"),
                 ("    var vignetteIntensity: float = 0.4f", "    const val vignetteIntensity: float = \(intensity)"),
                 ("    var vignetteSmoothness: float = 0.5f", "    const val vignetteSmoothness: float = \(smoothness)"),
@@ -402,10 +402,10 @@ fn aCornerIsAsDarkAsTheIntensity() throws {
 /// `Fog` does.
 @test
 fn theVolumeGlowsTowardsTheSun() throws {
-    let volume = try effect("VolumetricFog", "val toSun = float3(0f, 0f, -1f)\n        results[0] = Scattered(float3(0f, 0f, 1f), toSun)\n        results[1] = Scattered(float3(0f, 0f, -1f), toSun)", results: 2, uses: ["Shading", "Terrain/FrameLit.rvn", "PostFx/FroxelGrid.rvn"], stubs: [("    var phaseG", "    const val phaseG")])
+    let volume = try fx("VolumetricFog", "val toSun = float3(0f, 0f, -1f)\n        results[0] = Scattered(float3(0f, 0f, 1f), toSun)\n        results[1] = Scattered(float3(0f, 0f, -1f), toSun)", results: 2, uses: ["Shading", "Terrain/FrameLit.rvn", "PostFx/FroxelGrid.rvn"], stubs: [("    var phaseG", "    const val phaseG")])
     expect((volume[0] - 1.503).abs() < 0.001 && (volume[1] - 0.0083).abs() < 0.0001, "\(volume)")
 
-    let fog = try effect("Fog", "results[0] = Glow(-1f)", results: 1, uses: ["Shading", "PostFx/FroxelGrid.rvn"], stubs: [("    var sunAnisotropy", "    const val sunAnisotropy")])
+    let fog = try fx("Fog", "results[0] = Glow(-1f)", results: 1, uses: ["Shading", "PostFx/FroxelGrid.rvn"], stubs: [("    var sunAnisotropy", "    const val sunAnisotropy")])
     assertEqual(fog[0], volume[1])
 }
 
@@ -414,7 +414,7 @@ fn theVolumeGlowsTowardsTheSun() throws {
 @test
 fn theGlowFollowsTheCamera() throws {
     for (turned, toSun) in [("way", "float3(0f, 0f, -1f)"), ("float3(-way.z, way.y, way.x)", "float3(1f, 0f, 0f)"), ("float3(-way.x, way.y, -way.z)", "float3(0f, 0f, 1f)")] {
-        let found = try effect("VolumetricFog", "results[0] = Scattered(ToCamera(float2(0.5f, 0.5f)), \(toSun))", results: 1, uses: ["Shading", "Terrain/FrameLit.rvn", "PostFx/FroxelGrid.rvn"], stubs: [
+        let found = try fx("VolumetricFog", "results[0] = Scattered(ToCamera(float2(0.5f, 0.5f)), \(toSun))", results: 1, uses: ["Shading", "Terrain/FrameLit.rvn", "PostFx/FroxelGrid.rvn"], stubs: [
             ("Math.TransformDirection(inverseView, FroxelGrid.Ray(at, tanHalfFov))", "Turned(FroxelGrid.Ray(at, float2(1f, 1f)))"),
             ("    func ToCamera(", "    func Turned(way: float3): float3 => \(turned)\n\n    func ToCamera("),
             ("    var phaseG", "    const val phaseG"),
@@ -427,7 +427,7 @@ fn theGlowFollowsTheCamera() throws {
 @test
 fn thePivotIsMiddleGrey() throws {
     for (exposure, pivot) in [("0.000025431f", F32(12.789)), ("1f", -2.474)] {
-        let found = try effect("LocalExposure", "results[0] = Pivot()", results: 1, stubs: [("exposureBuffer[0] : exposure,", "exposureBuffer[0] : \(exposure),"), ("    var exposureCompensation", "    const val exposureCompensation")])
+        let found = try fx("LocalExposure", "results[0] = Pivot()", results: 1, stubs: [("exposureBuffer[0] : exposure,", "exposureBuffer[0] : \(exposure),"), ("    var exposureCompensation", "    const val exposureCompensation")])
         expect((found[0] - pivot).abs() < 0.001, "\(exposure): \(found)")
     }
 }
@@ -437,7 +437,7 @@ fn thePivotIsMiddleGrey() throws {
 @test
 fn theSkyHasNoEdge() throws {
     for (normal, edge) in [("float3(0f)", F32(0)), ("float3(0f, 2f, 0f)", 0), ("(at.x > 0f ? float3(0f, 1f, 0f) : float3(0f))", 1)] {
-        let found = try effect("Outline", "results[0] = NormalEdge(float2(1f, 1f))", results: 1, stubs: [
+        let found = try fx("Outline", "results[0] = NormalEdge(float2(1f, 1f))", results: 1, stubs: [
             ("normalBuffer.Sample(pointSampler, at).xyz", normal),
             ("    var normalThreshold", "    const val normalThreshold"),
             ("SampleNormal(uv + float2(", "SampleNormal(float2("),
@@ -490,7 +490,7 @@ fn anEdgeIsJudgedAsTheEyeSeesIt() throws {
     for (low, high, smoothed) in [("0.003035f", "0.031896f", true), ("0.577580f", "0.672443f", false)] {
         var stubs = picture("(y < (x < 8f ? 4f : 5f) ? \(low) : \(high))")
         stubs.append(("    var subpixelQuality:", "    const val subpixelQuality:"))
-        let found = try effect("Fxaa", "results[0] = abs(Smoothed(float2(7.5f, 4.5f)).x - \(high))", results: 1, stubs: stubs)
+        let found = try fx("Fxaa", "results[0] = abs(Smoothed(float2(7.5f, 4.5f)).x - \(high))", results: 1, stubs: stubs)
         expect((found[0] > 0.0001) == smoothed, "\(low) and \(high): \(found)")
     }
 }
@@ -502,7 +502,7 @@ fn aSubpixelQualityOfNoughtLeavesTheEdges() throws {
     for (subpixel, quality) in [("false", "0.75f"), ("true", "0f")] {
         var stubs = picture("(y < (x < 8f ? 4f : 5f) ? 0f : 1f)")
         stubs.append(("    var subpixelQuality: float = 0.75f", "    const val subpixelQuality: float = \(quality)"))
-        found.append(try effect("Fxaa", "results[0] = Smoothed(float2(7.5f, 4.5f)).x", results: 1, permutations: ["Subpixel=\(subpixel)"], stubs: stubs)[0])
+        found.append(try fx("Fxaa", "results[0] = Smoothed(float2(7.5f, 4.5f)).x", results: 1, permutations: ["Subpixel=\(subpixel)"], stubs: stubs)[0])
     }
 
     expect(found[0] == found[1] && found[0] < 0.99, "\(found)")
@@ -515,7 +515,7 @@ fn aStraightEdgeStaysAndAStepIsSmoothed() throws {
     for (level, turned) in [("(x < 8f ? 0f : 1f)", false), ("(y < 8f ? 0f : 1f)", true)] {
         var stubs = picture(level)
         stubs.append(("    var subpixelQuality:", "    const val subpixelQuality:"))
-        let found = try effect("Fxaa", "val at = 6.5f + float(id.x)\n        results[int(id.x)] = Smoothed(\(turned ? "float2(20.5f, at)" : "float2(at, 20.5f)")).x", results: 4, threads: 4, stubs: stubs)
+        let found = try fx("Fxaa", "val at = 6.5f + float(id.x)\n        results[int(id.x)] = Smoothed(\(turned ? "float2(20.5f, at)" : "float2(at, 20.5f)")).x", results: 4, threads: 4, stubs: stubs)
         for (i, value) in found.enumerated() {
             expect((value - (i < 2 ? 0 : 1)).abs() < 0.1, "\(level): \(found)")
         }
@@ -524,7 +524,7 @@ fn aStraightEdgeStaysAndAStepIsSmoothed() throws {
     // The edge is under row 3 up to column 7, and under row 4 from there on.
     var stubs = picture("(y < (x < 8f ? 4f : 5f) ? 0f : 1f)")
     stubs.append(("    var subpixelQuality:", "    const val subpixelQuality:"))
-    let found = try effect("Fxaa", "val at = 4.5f + float(id.x)\n        results[int(id.x)] = Smoothed(float2(at, 4.5f)).x", results: 8, threads: 8, stubs: stubs)
+    let found = try fx("Fxaa", "val at = 4.5f + float(id.x)\n        results[int(id.x)] = Smoothed(float2(at, 4.5f)).x", results: 8, threads: 8, stubs: stubs)
     expect(found[3] < 0.75 && found[4] > 0.25, "\(found)")
     for i in 1..<8 {
         expect(found[i] <= found[i - 1] + 0.001, "\(found)")
@@ -535,7 +535,7 @@ fn aStraightEdgeStaysAndAStepIsSmoothed() throws {
 /// that a mean cannot take.
 @test
 fn everyTexelHasAFiniteLogarithm() throws {
-    let found = try effect("AutoExposure", """
+    let found = try fx("AutoExposure", """
                 results[0] = LogLuminance(float3(0f))
                 results[1] = LogLuminance(float3(asfloat(0x7F800000u + (id.x & 0u))))
                 results[2] = LogLuminance(float3(asfloat(0x7FC00000u + (id.x & 0u))))
@@ -548,7 +548,7 @@ fn everyTexelHasAFiniteLogarithm() throws {
 /// range to the other.
 @test
 fn aBinIsWithinHalfABinOfWhatIsInIt() throws {
-    let found = try effect("AutoExposure", "val at = lerp(minimumLogLuminance, maximumLogLuminance, (float(id.x) + 0.01f) / 100.01f)\n        results[int(id.x)] = (BinLuminance(BinOf(exp2(at))) - at) * 63f / (maximumLogLuminance - minimumLogLuminance)", results: 101, threads: 101, stubs: [
+    let found = try fx("AutoExposure", "val at = lerp(minimumLogLuminance, maximumLogLuminance, (float(id.x) + 0.01f) / 100.01f)\n        results[int(id.x)] = (BinLuminance(BinOf(exp2(at))) - at) * 63f / (maximumLogLuminance - minimumLogLuminance)", results: 101, threads: 101, stubs: [
         ("    var minimumLogLuminance", "    const val minimumLogLuminance"),
         ("    var maximumLogLuminance", "    const val maximumLogLuminance"),
     ])
@@ -562,7 +562,7 @@ fn aBinIsWithinHalfABinOfWhatIsInIt() throws {
 @test
 fn anEmptyWindowIsTheBinItIsAt() throws {
     for (low, high, bin) in [("0.5f", "0.5f", F32(35)), ("0.9f", "0.5f", 40), ("0f", "0f", 30), ("1f", "1f", 40), ("0f", "1f", 34)] {
-        let found = try effect("AutoExposure", "results[0] = Metered(250f)", results: 1, stubs: [
+        let found = try fx("AutoExposure", "results[0] = Metered(250f)", results: 1, stubs: [
             ("float(histogram[i])", "(i == 30 || i == 35 ? 100f : (i == 40 ? 50f : 0f))"),
             ("    var minimumLogLuminance", "    const val minimumLogLuminance"),
             ("    var maximumLogLuminance", "    const val maximumLogLuminance"),
@@ -577,7 +577,7 @@ fn anEmptyWindowIsTheBinItIsAt() throws {
 /// #521: a black frame keeps an exposure, and replaces what is none.
 @test
 fn aBlackFrameLeavesAnExposure() throws {
-    let found = try effect("AutoExposure", """
+    let found = try fx("AutoExposure", """
                 results[0] = Kept(asfloat(0x7FC00000u + (id.x & 0u)))
                 results[1] = Kept(asfloat(0x7F800000u + (id.x & 0u)))
                 results[2] = Kept(0f)
@@ -595,7 +595,7 @@ fn aFloorHasNoEdgeAndAStepHas() throws {
     // Metres of view depth, for a floor and for a wall at 20 m that stands back by 0.1 m on the right.
     for (depth, edge) in [("1.6f * 935.3f / at.y", F32(0)), ("(at.x > 0.5f ? 20.1f : 20f)", 1)] {
         for metres in ["2f", "5f", "20f", "80f"] {
-            let found = try effect("Outline", "results[0] = DepthEdge(float2(2f, 2f))", results: 1, stubs: [
+            let found = try fx("Outline", "results[0] = DepthEdge(float2(2f, 2f))", results: 1, stubs: [
                 ("depthBuffer.Sample(pointSampler, at).r", "(0.1f * 1000f / (\(depth)) - 0.1f) / (1000f - 0.1f)"),
                 ("    func DepthEdge(offset: float2): float {", "    func DepthEdge(offset: float2): float {\n        val uv = float2(0f, 1.6f * 935.3f / \(metres))"),
                 ("    var nearPlane", "    const val nearPlane"),
@@ -611,7 +611,7 @@ fn aFloorHasNoEdgeAndAStepHas() throws {
 /// own texel.
 @test
 fn aStillCameraReadsAFroxelsOwnHistory() throws {
-    let found = try effect("VolumetricFog", "val at = int(id.x) * 9\n        val history = HistoryAt(CentreOf(at, at + 3, at + 1))\n        results[int(id.x) * 4] = history.x * float(GridX)\n        results[int(id.x) * 4 + 1] = history.y * float(GridY)\n        results[int(id.x) * 4 + 2] = history.z * float(GridZ)\n        results[int(id.x) * 4 + 3] = history.w", results: 28, threads: 7, uses: ["Shading", "Terrain/FrameLit.rvn", "PostFx/FroxelGrid.rvn"], stubs: [
+    let found = try fx("VolumetricFog", "val at = int(id.x) * 9\n        val history = HistoryAt(CentreOf(at, at + 3, at + 1))\n        results[int(id.x) * 4] = history.x * float(GridX)\n        results[int(id.x) * 4 + 1] = history.y * float(GridY)\n        results[int(id.x) * 4 + 2] = history.z * float(GridZ)\n        results[int(id.x) * 4 + 3] = history.w", results: 28, threads: 7, uses: ["Shading", "Terrain/FrameLit.rvn", "PostFx/FroxelGrid.rvn"], stubs: [
         ("Math.TransformPoint(inverseView, centre)", "centre"),
         ("previousViewProjection * float4(world, 1f)", "float4(world.x, world.y, 0f, -world.z)"),
         ("fogNear, fogFar, tanHalfFov, float3(0f, 0f, 0f))", "fogNear, fogFar, float2(1f, 1f), float3(0f, 0f, 0f))"),
@@ -631,7 +631,7 @@ fn aStillCameraReadsAFroxelsOwnHistory() throws {
 @test
 fn theFogVolumeStaysFinite() throws {
     for (history, expected) in [("asfloat(0x7F800000u)", F32(5)), ("asfloat(0x7FC00000u)", 5), ("15f", 14)] {
-        let found = try effect("VolumetricFog", "results[0] = Reprojected(float3(0f), float3(5f)).x\n        results[1] = Stored(float3(87902f), 0.5f).x\n        results[2] = Stored(float3(87902f), 0.5f).w", results: 3, uses: ["Shading", "Terrain/FrameLit.rvn", "PostFx/FroxelGrid.rvn"], permutations: ["Reproject=true"], stubs: [
+        let found = try fx("VolumetricFog", "results[0] = Reprojected(float3(0f), float3(5f)).x\n        results[1] = Stored(float3(87902f), 0.5f).x\n        results[2] = Stored(float3(87902f), 0.5f).w", results: 3, uses: ["Shading", "Terrain/FrameLit.rvn", "PostFx/FroxelGrid.rvn"], permutations: ["Reproject=true"], stubs: [
             ("history.SampleLevel(volumeSampler, at.xyz, 0f)", "float4(float3(\(history)), 1f)"),
             ("val at = HistoryAt(world)", "val at = float4(1f)"),
             ("    var historyBlend: float = 0f", "    const val historyBlend: float = 0.9f"),
@@ -644,7 +644,7 @@ fn theFogVolumeStaysFinite() throws {
 /// edge. The base is a quarter as wide, and its texel 100 is the window's last.
 @test
 fn theWallBesideAWindowKeepsItsBase() throws {
-    let found = try effect("LocalExposure", "val x = (float(id.x) + 400.5f) / 1920f\n        results[int(id.x)] = Base(float2(x, 0.5f), id.x < 2u ? 13.2877f : 3.3219f)", results: 8, threads: 8, stubs: [
+    let found = try fx("LocalExposure", "val x = (float(id.x) + 400.5f) / 1920f\n        results[int(id.x)] = Base(float2(x, 0.5f), id.x < 2u ? 13.2877f : 3.3219f)", results: 8, threads: 8, stubs: [
         ("    func Base(here: float): float {", "    func Base(uv: float2, here: float): float {"),
         ("Base(here)", "Base(uv, here)"),
         ("val size = baseLuminance.GetDimensions(0)", "val size = int2(480, 270)"),
@@ -663,7 +663,7 @@ fn aStreakIsOneExponential() throws {
     var line = F32[](repeating: 0, count: 601)
     line[300] = 1
     for stride in [1, 9, 81] {
-        let weights = try effect("LightStreak", "results[int(id.x)] = Weight(int(id.x) - 8)", results: 17, threads: 17, stubs: [
+        let weights = try fx("LightStreak", "results[int(id.x)] = Weight(int(id.x) - 8)", results: 17, threads: 17, stubs: [
             ("    var attenuation", "    const val attenuation"),
             ("    var stride: float = 1f", "    const val stride: float = \(stride)f"),
         ])
@@ -694,7 +694,7 @@ fn aStreakIsOneExponential() throws {
 @test
 fn anEvenPictureStaysEvenInMotion() throws {
     for motion in ["float2(0.05f, 0f)", "float2(-0.03f, 0.04f)"] {
-        let found = try effect("MotionBlur", "results[0] = Fragment().x", results: 1, permutations: ["UseNeighbourMax=false"], stubs: [
+        let found = try fx("MotionBlur", "results[0] = Fragment().x", results: 1, permutations: ["UseNeighbourMax=false"], stubs: [
             ("    func Fragment(): float4 {", "    func Fragment(): float4 {\n        val uv = float2(0.001f, 0.999f)"),
             ("motionVectors.Sample(pointSampler, uv).xy", motion),
             ("source.Sample(sourceSampler, uv)", "float4(3f)"),
@@ -713,7 +713,7 @@ fn anEvenPictureStaysEvenInMotion() throws {
 @test
 fn noSharpnessIsNoSharpening() throws {
     for (sharpness, expected) in [("0f", F32(0.6)), ("1f", 0.977)] {
-        let found = try effect("Sharpen", "results[0] = Fragment().x", results: 1, stubs: [
+        let found = try fx("Sharpen", "results[0] = Fragment().x", results: 1, stubs: [
             ("source.Sample(pointSampler, uv + float2(offsetX, offsetY)).rgb", "(offsetX == 0f && offsetY == 0f ? float3(0.6f) : float3(0.4f))"),
             ("Tap(0f, -texelSize.y)", "Tap(0f, -1f)"),
             ("Tap(0f, texelSize.y)", "Tap(0f, 1f)"),
@@ -728,7 +728,7 @@ fn noSharpnessIsNoSharpening() throws {
 /// #515: a grade gives the colours of the ASC's own order.
 @test
 fn aGradeIsInTheOrderOfTheStandard() throws {
-    let found = try effect("Tonemap", """
+    let found = try fx("Tonemap", """
                 val color = float3(0.4f, 0.3f, 0.2f)
                 val first = ApplyRange(color, 0f, 1f, float3(1f), float3(1.2f, 1f, 0.8f), float3(0f))
                 val second = ApplyRange(color, 0.5f, 1f, float3(1.1f, 1f, 0.9f), float3(1.2f, 1f, 0.8f), float3(0.02f, 0f, -0.02f))
@@ -749,7 +749,7 @@ fn aGradeIsInTheOrderOfTheStandard() throws {
 @test
 fn aTableIsOfEncodedValues() throws {
     for (table, expected) in [("(at - offset) / scale", F32(0.003)), ("(at - offset) / scale * 2f", 0.00688)] {
-        let found = try effect("Tonemap", "results[0] = ApplyLut(float3(0.003f)).x", results: 1, stubs: [
+        let found = try fx("Tonemap", "results[0] = ApplyLut(float3(0.003f)).x", results: 1, stubs: [
             ("lut.Sample(lutSampler, at).rgb", table),
             ("    var lutSize", "    const val lutSize"),
         ])
@@ -761,7 +761,7 @@ fn aTableIsOfEncodedValues() throws {
 /// light, and black stays black.
 @test
 fn grainIsOneSizeAtEveryBrightness() throws {
-    let found = try effect("Vignette", "results[0] = GrainStep(0.01f, 0.04f)\n        results[1] = GrainStep(0.5f, 0.04f)\n        results[2] = GrainStep(0f, 0.04f)", results: 3, permutations: ["SrgbTarget=true"])
+    let found = try fx("Vignette", "results[0] = GrainStep(0.01f, 0.04f)\n        results[1] = GrainStep(0.5f, 0.04f)\n        results[2] = GrainStep(0f, 0.04f)", results: 3, permutations: ["SrgbTarget=true"])
     // The slope of the sRGB curve at the two.
     expect((found[0] * 6.4385 - 0.04).abs() < 0.0005 && (found[1] * 0.65869 - 0.04).abs() < 0.0005 && found[2] == 0, "\(found)")
 }
@@ -769,7 +769,7 @@ fn grainIsOneSizeAtEveryBrightness() throws {
 /// #518: a dark history is held to the neighbourhood of a sunlit wall.
 @test
 fn aBrightNeighbourhoodBoundsTheHistory() throws {
-    let found = try effect("Taa", "results[0] = Constrain(float3(1200f, 0f, 0f), float3(5500f, 0f, 0f)).x", results: 1, permutations: ["VarianceClipping=false"], stubs: [
+    let found = try fx("Taa", "results[0] = Constrain(float3(1200f, 0f, 0f), float3(5500f, 0f, 0f)).x", results: 1, permutations: ["VarianceClipping=false"], stubs: [
         ("current.Sample(pointSampler, uv + offset).rgb", "float3(5500f + 500f * offset.x)"),
         ("float2(float(x), float(y)) * texelSize", "float2(float(x), float(y))"),
     ])
@@ -779,7 +779,7 @@ fn aBrightNeighbourhoodBoundsTheHistory() throws {
 /// #519: where the field has no answer, a surface has the sky's light.
 @test
 fn whereNoFieldIsTheSkyIs() throws {
-    let found = try effect("IndirectDiffuse", "results[0] = Fragment().x", results: 1, uses: ["Shading", "DistanceFields", "IrradianceFields", "SurfaceCache"], stubs: [
+    let found = try fx("IndirectDiffuse", "results[0] = Fragment().x", results: 1, uses: ["Shading", "DistanceFields", "IrradianceFields", "SurfaceCache"], stubs: [
         ("depthBuffer.Sample(pointSampler, uv).r", "0.5f"),
         ("normalBuffer.Sample(pointSampler, uv).xyz", "float3(0f, 1f, 0f)"),
         ("Transform.UvDepthToWorld(inverseViewProjection, uv, deviceDepth)", "float3(0f)"),
@@ -822,7 +822,7 @@ fn aMissingPlaneIsNotRead() throws {
         stubs.append(("    var \(key): float = 0f", "    const val \(key): float = 0f"))
     }
 
-    let found = try effect("AmbientCombine", "results[0] = Fragment().x", results: 1, uses: ["Shading"], stubs: stubs)
+    let found = try fx("AmbientCombine", "results[0] = Fragment().x", results: 1, uses: ["Shading"], stubs: stubs)
     assertEqual(found, [2])
 }
 
@@ -831,7 +831,7 @@ fn aMissingPlaneIsNotRead() throws {
 /// itself.
 @test
 fn aReducedTexelStandsForOneFullOne() throws {
-    let found = try effect("Outline", "val half = (float(id.x) + 0.5f) / 540f\n        val texel = float2(1f / 1080f, 1f / 1080f)\n        val at = float2(half * 0.9999998f, half * 1.0000002f)\n        results[int(id.x)] = Fullscreen.TexelCentre(at, texel).x * 1080f\n        results[int(id.x) + 540] = Fullscreen.TexelCentre(at, texel).y * 1080f\n        results[int(id.x) + 1080] = Fullscreen.TexelCentre(float2((float(id.x) + 0.5f) / 1080f), texel).x * 1080f", results: 1620, threads: 540)
+    let found = try fx("Outline", "val half = (float(id.x) + 0.5f) / 540f\n        val texel = float2(1f / 1080f, 1f / 1080f)\n        val at = float2(half * 0.9999998f, half * 1.0000002f)\n        results[int(id.x)] = Fullscreen.TexelCentre(at, texel).x * 1080f\n        results[int(id.x) + 540] = Fullscreen.TexelCentre(at, texel).y * 1080f\n        results[int(id.x) + 1080] = Fullscreen.TexelCentre(float2((float(id.x) + 0.5f) / 1080f), texel).x * 1080f", results: 1620, threads: 540)
     for i in 0..<540 {
         let half = F32(i) * 2 + 1.5
         expect((found[i] - half).abs() < 0.01 && (found[i + 540] - half).abs() < 0.01 && (found[i + 1080] - F32(i) - 0.5).abs() < 0.01, "\(i): \(found[i]) \(found[i + 540]) \(found[i + 1080])")
@@ -842,7 +842,7 @@ fn aReducedTexelStandsForOneFullOne() throws {
 /// brighter.
 @test
 fn thePivotKnowsTheCompensation() throws {
-    let found = try effect("LocalExposure", "results[0] = Pivot()", results: 1, stubs: [
+    let found = try fx("LocalExposure", "results[0] = Pivot()", results: 1, stubs: [
         ("exposureBuffer[0] : exposure,", "exposureBuffer[0] : 1f,"),
         ("    var exposureCompensation: float = 0f", "    const val exposureCompensation: float = -2f"),
     ])
@@ -853,7 +853,7 @@ fn thePivotKnowsTheCompensation() throws {
 /// a texel of the bright pass stands for, and none outside of them is.
 @test
 fn everyPixelIsInTheBrightPass() throws {
-    let found = try effect("Outline", "results[int(id.x)] = Fullscreen.Highlights(normalBuffer, pointSampler, float2(0.5f, 0.5f), 100f, int2(int(id.x) % 6 - 1, int(id.x) / 6 - 1)).x", results: 36, threads: 36, stubs: [
+    let found = try fx("Outline", "results[int(id.x)] = Fullscreen.Highlights(normalBuffer, pointSampler, float2(0.5f, 0.5f), 100f, int2(int(id.x) % 6 - 1, int(id.x) / 6 - 1)).x", results: 36, threads: 36, stubs: [
         ("uv: float2, threshold: float): float3 {", "uv: float2, threshold: float, lit: int2): float3 {"),
         ("val size = source.GetDimensions(0)", "val size = int2(4, 4)"),
         ("source.SampleLevel(sourceSampler, uv + corner * texel, 0f).rgb", "float3(LitShare((uv + corner * texel) * 4f, lit) * 60000f)"),
@@ -868,7 +868,7 @@ fn everyPixelIsInTheBrightPass() throws {
 /// #578: a ghost is as much dimmer as it is larger, the third nearly gone.
 @test
 fn aLargeGhostIsADimOne() throws {
-    let found = try effect("LensFlare", "results[int(id.x)] = GhostGain(int(id.x))", results: 7, threads: 7, stubs: [("    var ghostSpacing", "    const val ghostSpacing")])
+    let found = try fx("LensFlare", "results[int(id.x)] = GhostGain(int(id.x))", results: 7, threads: 7, stubs: [("    var ghostSpacing", "    const val ghostSpacing")])
     for (gain, expected) in found.enumerated().map({ ($0.1, [F32(0.4225), 0.09, 0.0025, 0.16, 0.5625, 1, 1][$0.0]) }) {
         expect((gain - expected).abs() < 0.0001, "\(found)")
     }
@@ -879,7 +879,7 @@ fn aLargeGhostIsADimOne() throws {
 @test
 fn everyBladeHasItsSpikes() throws {
     for (blades, spikes) in [("5f", 10), ("6f", 6), ("7f", 14)] {
-        let found = try effect("LensFlare", "val angle = (float(id.x) + 0.3f) / 720f * 2f * Const.Pi\n        results[int(id.x)] = Spikes(float2(cos(angle) / aspectRatio, sin(angle)))", results: 720, threads: 720, stubs: [
+        let found = try fx("LensFlare", "val angle = (float(id.x) + 0.3f) / 720f * 2f * Const.Pi\n        results[int(id.x)] = Spikes(float2(cos(angle) / aspectRatio, sin(angle)))", results: 720, threads: 720, stubs: [
             ("    var starburstBlades: float = 6f", "    const val starburstBlades: float = \(blades)"),
             ("    var starburstAngle", "    const val starburstAngle"),
             ("    var aspectRatio", "    const val aspectRatio"),
@@ -896,7 +896,7 @@ fn everyBladeHasItsSpikes() throws {
 /// #581: 15 pixels to the side are longer than 11 up, though not in UV.
 @test
 fn theLongestMotionIsLongestInPixels() throws {
-    let found = try effect("MotionBlur", "val motion = Longest(float2(0f, 0f))\n        results[0] = motion.x\n        results[1] = motion.y", results: 2, stubs: [
+    let found = try fx("MotionBlur", "val motion = Longest(float2(0f, 0f))\n        results[0] = motion.x\n        results[1] = motion.y", results: 2, stubs: [
         ("motionVectors.Sample(pointSampler, at).xy", "(x > 0 ? float2(0.008f, 0f) : float2(0f, 0.010f))"),
         ("max(texelSize, float2(0.000001f))", "float2(1f / 1920f, 1f / 1080f)"),
         ("    var maxRadius", "    const val maxRadius"),
@@ -908,7 +908,7 @@ fn theLongestMotionIsLongestInPixels() throws {
 /// The object is to the left of `beside` still pixels.
 @test
 fn theSmearFadesOutBesideAnObject() throws {
-    let found = try effect("MotionBlur", "results[int(id.x)] = Longest(float2(0f, 0f), float(id.x) + 1f).x", results: 5, threads: 5, stubs: [
+    let found = try fx("MotionBlur", "results[int(id.x)] = Longest(float2(0f, 0f), float(id.x) + 1f).x", results: 5, threads: 5, stubs: [
         ("    func Longest(here: float2): float2 {", "    func Longest(here: float2, beside: float): float2 {"),
         ("Longest(motion)", "Longest(motion, 1f)"),
         ("motionVectors.Sample(pointSampler, at).xy", "(at.x < 0.5f - beside ? float2(32f, 0f) : float2(0f, 0f))"),
@@ -925,7 +925,7 @@ fn theSmearFadesOutBesideAnObject() throws {
 /// #582: a colour is as bright after its hue is turned, at every angle.
 @test
 fn aTurnedHueIsAsBright() throws {
-    let found = try effect("Tonemap", "val color = float3(id.x % 3u == 0u ? 1f : 0.1f, id.x % 3u == 1u ? 1f : 0f, id.x % 3u == 2u ? 1f : 0f)\n        val turned = RotateHue(color, float(id.x / 3u) * 0.5f)\n        results[int(id.x)] = ColorSpaces.Luminance(turned) / ColorSpaces.Luminance(color)\n        results[int(id.x) + 39] = min(turned.x, min(turned.y, turned.z))", results: 78, threads: 39)
+    let found = try fx("Tonemap", "val color = float3(id.x % 3u == 0u ? 1f : 0.1f, id.x % 3u == 1u ? 1f : 0f, id.x % 3u == 2u ? 1f : 0f)\n        val turned = RotateHue(color, float(id.x / 3u) * 0.5f)\n        results[int(id.x)] = ColorSpaces.Luminance(turned) / ColorSpaces.Luminance(color)\n        results[int(id.x) + 39] = min(turned.x, min(turned.y, turned.z))", results: 78, threads: 39)
     for i in 0..<39 {
         expect((found[i] - 1).abs() < 0.0001 && found[i + 39] >= 0, "\(i): \(found[i]) \(found[i + 39])")
     }
@@ -934,7 +934,7 @@ fn aTurnedHueIsAsBright() throws {
 /// #583: middle grey has neither tint, and what is far from it has one.
 @test
 fn middleGreyIsNotTinted() throws {
-    let found = try effect("Tonemap", "val luma = 0.18f * exp2(float(id.x) * 4f - 4f)\n        results[int(id.x) * 2] = Split(luma).x\n        results[int(id.x) * 2 + 1] = Split(luma).z", results: 6, threads: 3, stubs: [
+    let found = try fx("Tonemap", "val luma = 0.18f * exp2(float(id.x) * 4f - 4f)\n        results[int(id.x) * 2] = Split(luma).x\n        results[int(id.x) * 2 + 1] = Split(luma).z", results: 6, threads: 3, stubs: [
         ("float3(1f), shadowTint,", "float3(1f), float3(0.5f, 1f, 1f),"),
         ("float3(1f), highlightTint,", "float3(1f), float3(1f, 1f, 0.5f),"),
         ("    var splitBalance", "    const val splitBalance"),
@@ -945,7 +945,7 @@ fn middleGreyIsNotTinted() throws {
 /// #584: neither black nor middle grey moves at any contrast.
 @test
 fn blackStaysBlackAtEveryContrast() throws {
-    let found = try effect("Tonemap", "val contrast = float(id.x) * 0.5f + 0.5f\n        results[int(id.x) * 3] = Contrasted(float3(0f), contrast).x\n        results[int(id.x) * 3 + 1] = Contrasted(float3(0.18f), contrast).x\n        results[int(id.x) * 3 + 2] = Contrasted(float3(0.72f), contrast).x", results: 9, threads: 3)
+    let found = try fx("Tonemap", "val contrast = float(id.x) * 0.5f + 0.5f\n        results[int(id.x) * 3] = Contrasted(float3(0f), contrast).x\n        results[int(id.x) * 3 + 1] = Contrasted(float3(0.18f), contrast).x\n        results[int(id.x) * 3 + 2] = Contrasted(float3(0.72f), contrast).x", results: 9, threads: 3)
     for i in 0..<3 {
         expect(found[i * 3] == 0 && (found[i * 3 + 1] - 0.18).abs() < 0.0001 && (found[i * 3 + 2] - [F32(0.36), 0.72, 1.44][i]).abs() < 0.001, "\(found)")
     }

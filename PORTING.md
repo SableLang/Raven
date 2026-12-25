@@ -403,11 +403,9 @@ Deliberate, and each tested:
   3014, 3015, 5009, 5010). The tests are `LanguageRuleTests`, `OutputRuleTests`, `LibraryRuleTests`
   and `EsslRuleTests`, and a few beside those of the part they are about, each with its issue's
   number.
-- So some snapshots are no longer C#'s but this compiler's: the library's GLSL (`Library.glsl` and
-  its hashes: names, and `%` of an `int`), its essl (the header's pairs), every `.rvnlib` (format 7:
-  64-bit and vector values, an enum's values, a struct's whole name, and what is below) and the reflection and effects
-  (format 3: the keys that attributes read, `Dimension`, `ComposedPermutations`, `WorkgroupSize`). The
-  trees, the IR and the SPIR-V are still C#'s, byte for byte.
+- So the snapshots of the library are no longer C#'s but this compiler's: its shaders were changed
+  here, and with them the trees, the IR, the GLSL, the SPIR-V, the essl, the reflection (effect
+  format 4) and every `.rvnlib` (format 7).
   `make-snapshots.sh` writes C#'s beside them, in `target/snapshots/`, and over them only with `--replace-all`.
 - **A real converted to an integer is truncated** when it is folded, as every target does at run
   time (#128). C# rounded half to even, as `System.Convert` does, so `int(2.7f)` was 3 as a constant

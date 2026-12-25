@@ -627,7 +627,7 @@ fn theZeroOfALargeValueIsShort() async {
 /// #153: a copy has an instruction for each value, and a limit.
 @test
 fn aCopyOutOfABufferHasALimit() async {
-    let type = { (count: Int) -> String in "struct T {\n    var a: float[\(count)]\n}\n" }
+    let type = { (count: Int) in "struct T {\n    var a: float[\(count)]\n}\n" }
     let made = await both(program("b[0] = b[1]", members: "    var b: RWBuffer<T>", types: type(100)))
     let instructions = lines(made.spirv).count
     expect(instructions < 700, "\(instructions) lines")
@@ -700,7 +700,7 @@ final class Listings {
 @test
 fn aListingIsMadeWhenItIsRead() {
     let listings = Listings()
-    let unit = GeneratedSource(IrEntryPoint(.Compute, IrFunction("Main", IrType.void), [], []), of: IrShader("S"), binary: [3, 2, 35, 7], listing: { listings.next() })
+    let unit = GeneratedSource(IrEntryPoint(.Compute, IrFunction("Main", .void), [], []), of: IrShader("S"), binary: [3, 2, 35, 7], listing: { listings.next() })
     expect(unit.isBinary && unit.name == "S.comp" && "\(unit)" == "S.comp (Compute)")
     assertEqual(listings.made, 0)
     assertEqual(unit.code, "; SPIR-V")
@@ -815,7 +815,7 @@ fn aFunctionIsWalkedOnceHoweverOftenItIsCalled() {
 @test
 fn aCallsStreamsAreThoseOfItsPaths() {
     let head = "package A\n\nshader S {\n    var k: int\n    stream var a: float\n    stream var b: float\n\n    func Some() {\n        if (k > 0) {\n            a = 1f\n            return\n        }\n\n        a = 2f\n        b = 3f\n    }\n\n    [VertexShader]\n    func V(p: float3): float4 {\n        a = p.x\n        b = p.y\n        return float4(p, 1f)\n    }\n\n    [FragmentShader]\n    func P(): float4 {\n"
-    let inputs = { (body: String) -> String in
+    let inputs = { (body: String) in
         let units = generateWithLowering("\(head)\(body)\n    }\n}\n").units
         return lines(units.first(where: { $0.stage == .Fragment })!.code).filter({ $0.contains(") in ") }).joined()
     }
@@ -1120,7 +1120,7 @@ fn aStructOfTheNameDoesNotFillASlot() {
     let other = "package B\n\nstruct One {\n    var x: float\n}\n\nstruct Two {\n    var x: float\n}\n"
     let trees = [RavenSyntaxTree.parse(shader, path: "A.rvn"), RavenSyntaxTree.parse(other, path: "B.rvn")]
     for (name, codes) in [("One", [] as String[]), ("Two", ["RVN2075"])] {
-        let compilation = Compilation.create("Test", .empty, ComposeBindings.parse(["light=\(name)"]), trees)
+        let compilation = Compilation.create("Test", .empty, .parse(["light=\(name)"]), trees)
         assertEqual(ids(compilation.getDiagnostics()), codes)
     }
 }
@@ -1277,7 +1277,7 @@ fn theStagesOfTheReadmesShadersFit() {
         let text = source.contains("package ") ? "\(source)" : "package A\n\n\(source)"
         let tree = RavenSyntaxTree.parse(text, path: "Readme.rvn")
         let bag = DiagnosticBag()
-        _ = Lowerer.lower(Compilation.create("Readme", [tree]), bag)
+        _ = Lowerer.lower(.create("Readme", [tree]), bag)
         expect(!bag.toArray().contains(where: { ["RVN3020", "RVN3021", "RVN3022"].contains($0.code) }), listing(bag.toArray()))
         count += 1
     }
@@ -1601,7 +1601,7 @@ fn aMatrixConvertsToASmallerOne() async {
 @test
 fn aTruthConvertsToANumber() async {
     var body = "var s = 0f\nval on = k > 0\n"
-    for (type, lanes) in [("float", "xyz"), ("int", "xyz"), ("uint", "xyz")] {
+    for (type, _lanes) in [("float", "xyz"), ("int", "xyz"), ("uint", "xyz")] {
         body = "\(body)s += float(\(type)(on)) + float(\(type)3(\(type)3(\(type)(f)) > \(type)3(\(type)(k))).z)\ns += float(bool(\(type)(f))) + float(bool3(\(type)3(\(type)(f))).y) + float(bool2(\(type)2(\(type)(f))).x) + float(bool4(\(type)4(\(type)(f))).w)\n"
     }
 
@@ -1722,16 +1722,16 @@ fn namedArgumentsAreEvaluatedAsWritten() async {
 /// #321: many locals of one name are named with one or two tries each.
 @test
 fn aLocalsNameIsFoundAtOnce() {
-    let function = IrFunction("F", IrType.float)
-    _ = function.addParameter("a", IrType.float)
-    _ = function.addParameter("b#2", IrType.float)
+    let function = IrFunction("F", .float)
+    _ = function.addParameter("a", .float)
+    _ = function.addParameter("b#2", .float)
     var last = ""
     for _ in 0..<1000 {
-        last = function.addLocal("a", IrType.float).name
+        last = function.addLocal("a", .float).name
     }
 
     assertEqual(last, "a#1000")
-    assertEqual([function.addLocal("b", IrType.float).name, function.addLocal("b", IrType.float).name, function.addLocal("b", IrType.float).name], ["b", "b#1", "b#3"])
+    assertEqual([function.addLocal("b", .float).name, function.addLocal("b", .float).name, function.addLocal("b", .float).name], ["b", "b#1", "b#3"])
     expect(function.names.tries <= 2010, "\(function.names.tries)")
 }
 
@@ -1761,9 +1761,9 @@ fn theIrHashesByIdentity() {
         return hasher.finalize()
     }
 
-    let variables = (0..<200).map({ _ in IrVariable("a", IrType.float, .Local) })
+    let variables = (0..<200).map({ _ in IrVariable("a", .float, .Local) })
     let structs = (0..<200).map({ _ in IrStructType("a") })
-    let functions = (0..<200).map({ _ in IrFunction("a", IrType.float) })
+    let functions = (0..<200).map({ _ in IrFunction("a", .float) })
     assertEqual(Set(variables.map({ hash($0) })).count, 200)
     assertEqual(Set(structs.map({ hash($0) })).count, 200)
     assertEqual(Set(functions.map({ hash($0) })).count, 200)
@@ -1775,7 +1775,7 @@ fn theIrHashesByIdentity() {
 fn aChangedReceiverIsPassedToItsCallers() {
     let chain = (0..<100).map({ "    func F\($0)() {\n        F\($0 + 1)()\n    }\n" }).joined()
     let types = "struct B {\n    var v: float\n\(chain)    func F100() {\n        p = 1f\n    }\n    var p: float {\n        get => v\n        set {\n            Put(value)\n        }\n    }\n    func Put(x: float) {\n    }\n    func Read(): float => v\n}\n\nstruct D : B {\n    override func Put(x: float) {\n        v = x\n    }\n}\n"
-    let compilation = Compilation.create("Test", [RavenSyntaxTree.parse(program("var d = D()\nd.F0()\nbf[0] = d.Read()", types: types), path: "Test.rvn")])
+    let compilation = Compilation.create("Test", [.parse(program("var d = D()\nd.F0()\nbf[0] = d.Read()", types: types), path: "Test.rvn")])
     let bag = DiagnosticBag()
     let lowered = Lowerer.lowerWithLinks(compilation, bag)
     expect(bag.toArray().isEmpty)
@@ -1800,7 +1800,7 @@ fn callsNestToALimit() {
 
     for count in [400, 5000] {
         let bag = DiagnosticBag()
-        _ = Lowerer.lower(Compilation.create("Test", [RavenSyntaxTree.parse(chain(count), path: "Test.rvn")]), bag)
+        _ = Lowerer.lower(.create("Test", [.parse(chain(count), path: "Test.rvn")]), bag)
         assertEqual(ids(bag.toArray()), ["RVN3025"], "\(count)")
     }
 }
@@ -1829,7 +1829,7 @@ fn aBreakAtTheEndMakesNoFlag() async {
 fn unusedWorkgroupStorageNeedsNothing() {
     fn needed(_ body: String) -> String[] {
         let source = program(body, members: "    groupshared var wide: double[4]\n")
-        return IrCapabilities.of(Lowerer.lower(Compilation.create("Test", [RavenSyntaxTree.parse(source, path: "Test.rvn")]), DiagnosticBag()).shaders[0])
+        return IrCapabilities.of(Lowerer.lower(.create("Test", [.parse(source, path: "Test.rvn")]), DiagnosticBag()).shaders[0])
     }
 
     assertEqual(needed("bf[0] = 1f"), ["Compute"])
@@ -1839,13 +1839,13 @@ fn unusedWorkgroupStorageNeedsNothing() {
 /// #571: the rules that every target follows, asked where they are.
 @test
 fn theSharedRulesAreTheIrs() {
-    let texture = IrType.Texture(.Texture2D, IrType.Vector(.Float, 4))
+    let texture = IrType.Texture(.Texture2D, .Vector(.Float, 4))
     expect(IrType.Array(texture, none).isDescriptorArray)
     expect(!IrType.Array(texture, 4).isDescriptorArray && !IrType.Array(IrType.float, none).isDescriptorArray && !texture.isDescriptorArray)
     let block = IrBlock()
     let inner = IrBlock()
-    let value = IrValue(0, IrType.float)
-    inner.add(IrInstruction.Intrinsic(IrIntrinsicInstruction(value, .Sin, [value])))
+    let value = IrValue(0, .float)
+    inner.add(.Intrinsic(IrIntrinsicInstruction(value, .Sin, [value])))
     block.add(.If(IrIfStatement(value, IrBlock(), inner)))
     expect(block.contains([.Cos, .Sin]) && !block.contains([.Cos]))
 
@@ -1863,12 +1863,12 @@ fn theSharedRulesAreTheIrs() {
 fn aMatrixIsMultipliedByItsOwnOperation() {
     fn told(_ op: IrBinaryOp) -> String[] {
         let matrix = IrType.Matrix(.Float, 2, 2)
-        let function = IrFunction("F", IrType.void)
+        let function = IrFunction("F", .void)
         let parameter = function.addParameter("m", matrix)
         let value = function.newValue(matrix)
         let result = function.newValue(matrix)
-        function.body.add(IrInstruction.Load(IrLoadInstruction(value, IrPlace(parameter))))
-        function.body.add(IrInstruction.Binary(IrBinaryInstruction(result, op, value, value)))
+        function.body.add(.Load(IrLoadInstruction(value, IrPlace(parameter))))
+        function.body.add(.Binary(IrBinaryInstruction(result, op, value, value)))
         function.body.add(.Return(none))
         let irModule = IrModule("Test")
         irModule.add(function)
@@ -1896,7 +1896,7 @@ fn anImageOfACapitalFormatIsPassed() async {
 fn aStructWithoutFieldsHasNoValue() async {
     let types = "struct Tag {\n    static func One(): float => 1f\n    func Two(): float => 2f\n}\n\nstruct Item {\n    var tag: Tag\n    var x: float\n}\n"
     for (body, members) in [("bf[0] = item.x", "    var item: Item\n"), ("bf[0] = items[0].x", "    var items: Buffer<Item>\n"), ("bf[0] = Tag().Two()", ""), ("var t = Tag()\nbf[0] = t.Two()", ""), ("tags[0] = Tag()", "    groupshared var tags: Tag[4]\n")] {
-        let made = generateWithLowering(program(body, members: members, types: types), "glsl", PermutationValues.empty, ComposeBindings.empty)
+        let made = generateWithLowering(program(body, members: members, types: types), "glsl", .empty, .empty)
         assertEqual(ids(made.lowering), ["RVN3026"], body)
     }
 
@@ -2005,7 +2005,7 @@ fn aHintReachesTheOutput() async {
     let loop = "for (i in 0 .. 3) {\nbi[i] = 1\n}"
     let choice = "if (k > 1) {\nbi[0] = 1\n}"
     let several = "switch (k) {\ncase 1: bi[0] = 1\n}"
-    let cases: (String, String, String, String)[] = [
+    let cases = [
         ("Unroll", loop, "[[unroll]] while (", " Unroll"),
         ("Loop", loop, "[[dont_unroll]] while (", " DontUnroll"),
         ("Branch", choice, "[[dont_flatten]] if (", " DontFlatten"),

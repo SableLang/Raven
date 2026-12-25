@@ -124,7 +124,7 @@ fn aLayeredTextureAndABitIntrinsicGoThroughALibrary() {
 @test
 fn aStructThatHoldsItselfIsRefusedAsAPushConstant() {
     let library = buildLibrary("Lib", "package Lib\n\nstruct Dark {\n    var x: float3\n}\n\nstruct Light {\n    var tint: Dark\n    var power: float\n}\n")
-    let damaged: CompiledLibrary = try! CompiledLibraryReader.read(changed(CompiledLibraryWriter.write(library), "\"Struct\":\"Lib.Dark\"", "\"Struct\":\"Lib.Light\""))
+    let damaged = try! CompiledLibraryReader.read(changed(CompiledLibraryWriter.write(library), "\"Struct\":\"Lib.Dark\"", "\"Struct\":\"Lib.Light\""))
     let source = consumer("bf[0] = l.power", members: "    [PushConstant] var l: Light")
     let tree = RavenSyntaxTree.parse(source, path: "Consumer.rvn")
     let compilation = Compilation.create("Consumer", references: [throughTheContainer(damaged)], [tree])
@@ -146,7 +146,7 @@ fn aLibrarysFunctionIsReachedOnce() {
 /// #121: a vector's lanes are two to four scalars.
 @test
 fn aConstantVectorHasTwoToFourScalars() {
-    let lanes = { (count: Int) -> LibraryValue in
+    let lanes = { (count: Int) in
         LibraryValue("vector", (0..<count).map({ _ in "float 1" }).joined(separator: ";"))
     }
 
@@ -172,13 +172,13 @@ fn aPrimitiveThatIsNoneIsRefused() {
     expectContains("'Float' is not a built-in resource type", error?.message ?? "")
     // One made in the program is not read, and is the error type.
     let made = CompiledLibrary(name: "Lib", types: [LibraryType(namespace: "Lib", name: "A", kind: .Struct, fields: [LibraryField(name: "x", type: LibraryTypeReference(kind: .Primitive, special: .Texture2D))])])
-    let compilation = Compilation.create("Consumer", references: [RavenReference.fromLibrary(made)], [])
+    let compilation = Compilation.create("Consumer", references: [.fromLibrary(made)], [])
     expect((compilation.metadata!.find("Lib.A")!.getMembers("x")[0] as! FieldSymbol).type.isErrorType)
 }
 
 // A compilation of nothing against a library of those types.
 fn against(_ types: LibraryType[]) -> Compilation {
-    let compilation = Compilation.create("Consumer", references: [RavenReference.fromLibrary(CompiledLibrary(name: "Lib", types: types))], [])
+    let compilation = Compilation.create("Consumer", references: [.fromLibrary(CompiledLibrary(name: "Lib", types: types))], [])
     _ = compilation.metadata
     return compilation
 }
@@ -239,7 +239,7 @@ fn aCycleOfBaseTypesIsReportedAndCut() {
 fn buildTogether(_ name: String, _ sources: String[]) -> CompiledLibrary {
     var trees: RavenSyntaxTree[] = []
     for (i, source) in sources.enumerated() {
-        trees.append(RavenSyntaxTree.parse(source, path: "\(name)\(i).rvn"))
+        trees.append(.parse(source, path: "\(name)\(i).rvn"))
     }
 
     let compilation = Compilation.create(name, trees)
@@ -339,7 +339,7 @@ fn aTypeOfTwoLibrariesIsReported() {
     // Of one name and other parameters, they are two types.
     let plain = CompiledLibrary(name: "One", types: [LibraryType(namespace: "M", name: "Box", kind: .Struct)])
     let generic = CompiledLibrary(name: "Two", types: [LibraryType(namespace: "M", name: "Box", kind: .Struct, typeParameters: [LibraryTypeParameter(name: "T")])])
-    let both = Compilation.create("Consumer", references: [RavenReference.fromLibrary(plain), RavenReference.fromLibrary(generic)], [])
+    let both = Compilation.create("Consumer", references: [.fromLibrary(plain), .fromLibrary(generic)], [])
     assertEqual(both.metadata!.topLevelTypes.count, 2)
     expect(both.getDiagnostics().isEmpty)
 }
@@ -393,7 +393,7 @@ fn everyNameOfTheIrIsKnown() {
     let kinds = IrTypeKind.cases().map({ "\($0)" })
     expect(kinds.allSatisfy({ LibraryIrNames.scalars.contains($0) || LibraryIrNames.compounds.contains($0) }))
     assertEqual(kinds.count, LibraryIrNames.scalars.count + LibraryIrNames.compounds.count)
-    let tables: (String[], Set<String>)[] = [
+    let tables = [
         (IrTextureDimension.cases().map({ "\($0)" }), LibraryIrNames.dimensions),
         (IrUnaryOp.cases().map({ "\($0)" }), LibraryIrNames.unaryOps),
         (IrBinaryOp.cases().map({ "\($0)" }), LibraryIrNames.binaryOps),
@@ -516,7 +516,7 @@ fn aGenericOfALibraryHasTheInstantiationsUsedThere() {
 
 // A library built with values and bindings.
 fn builtWith(_ source: String, _ values: PermutationValues, _ compose: ComposeBindings = ComposeBindings.empty, _ references: RavenReference[] = []) -> BuiltLibrary {
-    let compilation = Compilation.create("Lib", values, compose, references: references, [RavenSyntaxTree.parse(source, path: "Lib.rvn")])
+    let compilation = Compilation.create("Lib", values, compose, references: references, [.parse(source, path: "Lib.rvn")])
     require(!compilation.getDiagnostics().contains(where: { $0.isError }), "the library does not bind")
     let bag = DiagnosticBag()
     let library = LibraryBuilder.build(compilation, Lowerer.lowerWithLinks(compilation, bag), bag)
@@ -537,7 +537,7 @@ let slotted = "package Lib\n\nprotocol ILight {\n    func Get(x: float): float\n
 /// #303: the hash of a library changes with what else it was built with.
 @test
 fn aLibrarysHashHasWhatItWasBuiltWith() {
-    let slow = builtWith(keyed, PermutationValues.empty).library
+    let slow = builtWith(keyed, .empty).library
     let fast = builtWith(keyed, values(["Fast=true"])).library
     assertEqual(slow.permutations, [LibrarySetting("L.Fast", "false")])
     assertEqual(fast.permutations, [LibrarySetting("L.Fast", "true")])
@@ -545,15 +545,15 @@ fn aLibrarysHashHasWhatItWasBuiltWith() {
     // A key that nothing read, and the same again, change nothing.
     assertEqual(builtWith(keyed, values(["Fast=true", "Unread=true"])).library.sourceHash, fast.sourceHash)
 
-    let one = builtWith(slotted, PermutationValues.empty, bindings(["Lit.inner=One"])).library
-    let two = builtWith(slotted, PermutationValues.empty, bindings(["Lit.inner=Two"])).library
+    let one = builtWith(slotted, .empty, bindings(["Lit.inner=One"])).library
+    let two = builtWith(slotted, .empty, bindings(["Lit.inner=Two"])).library
     assertEqual(one.compositions, [LibrarySetting("Lit.inner", "Lib.One")])
     expect(one.sourceHash != two.sourceHash)
 
     let plain = "package Lib\n\nstruct H {\n    static func F(x: float): float => x\n}\n"
-    let alone = builtWith(plain, PermutationValues.empty).library
-    let first = builtWith(plain, PermutationValues.empty, ComposeBindings.empty, [throughTheContainer(giving("One", "1f"))]).library
-    let second = builtWith(plain, PermutationValues.empty, ComposeBindings.empty, [throughTheContainer(giving("One", "2f"))]).library
+    let alone = builtWith(plain, .empty).library
+    let first = builtWith(plain, .empty, .empty, [throughTheContainer(giving("One", "1f"))]).library
+    let second = builtWith(plain, .empty, .empty, [throughTheContainer(giving("One", "2f"))]).library
     expect(alone.sourceHash != first.sourceHash && first.sourceHash != second.sourceHash)
 
     let read = try! CompiledLibraryReader.read(CompiledLibraryWriter.write(one))
@@ -573,7 +573,7 @@ fn aLibraryBuiltAgainstAnotherVersionIsRefused() {
     assertEqual(mid.references, [LibrarySetting("Base", first.sourceHash)])
     let source = "package A\n\nimport Base\nimport Lib\n\nshader S {\n    var bf: RWBuffer<float>\n\n    [ComputeShader(1)]\n    func Main() {\n        bf[0] = M.GetA(Vec(1f, 2f))\n    }\n}\n"
     _ = consume(source, [mid, base(["a", "b"])])
-    let compilation = Compilation.create("Consumer", references: [throughTheContainer(mid), throughTheContainer(base(["b", "a"]))], [RavenSyntaxTree.parse(source, path: "Consumer.rvn")])
+    let compilation = Compilation.create("Consumer", references: [throughTheContainer(mid), throughTheContainer(base(["b", "a"]))], [.parse(source, path: "Consumer.rvn")])
     let said = compilation.getDiagnostics()
     assertEqual(ids(said), ["RVN5016"])
     assertEqual(said[0].message, "The library 'Mid' was built against another version of the library 'Base'; build 'Mid' again")
@@ -582,11 +582,11 @@ fn aLibraryBuiltAgainstAnotherVersionIsRefused() {
 /// #182: a slot that a library filled stays filled.
 @test
 fn aSlotFilledInALibraryIsNotFilledAgain() {
-    let built = builtWith(slotted, PermutationValues.empty, bindings(["Lit.inner=One"]))
+    let built = builtWith(slotted, .empty, bindings(["Lit.inner=One"]))
     assertEqual(ids(built.diagnostics), ["RVN5017"])
     let source = "package A\n\nimport Lib\n\nshader S {\n    compose val lit: ILight\n    var bf: RWBuffer<float>\n\n    [ComputeShader(1)]\n    func Main() {\n        bf[0] = lit.Get(1f)\n    }\n}\n"
-    _ = consume(source, [built.library], PermutationValues.empty, bindings(["S.lit=Lit", "Lit.inner=One"]))
-    let compilation = Compilation.create("Consumer", PermutationValues.empty, bindings(["S.lit=Lit", "Lit.inner=Two"]), references: [throughTheContainer(built.library)], [RavenSyntaxTree.parse(source, path: "Consumer.rvn")])
+    _ = consume(source, [built.library], .empty, bindings(["S.lit=Lit", "Lit.inner=One"]))
+    let compilation = Compilation.create("Consumer", .empty, bindings(["S.lit=Lit", "Lit.inner=Two"]), references: [throughTheContainer(built.library)], [.parse(source, path: "Consumer.rvn")])
     let said = compilation.getDiagnostics()
     assertEqual(ids(said), ["RVN5018"])
     expectContains("'Lit.inner' was 'Lib.One' when the library 'Lib' was built, and 'Two' cannot", said[0].message)
@@ -612,12 +612,12 @@ fn anInheritedKeyOfALibraryHasTheValueGiven() {
     }
 
     fn said(_ library: CompiledLibrary, _ source: String, _ given: String) -> Diagnostic[] {
-        return Compilation.create("Consumer", values([given]), ComposeBindings.empty, references: [throughTheContainer(library)], [RavenSyntaxTree.parse(source, path: "Consumer.rvn")]).getDiagnostics()
+        return Compilation.create("Consumer", values([given]), .empty, references: [throughTheContainer(library)], [.parse(source, path: "Consumer.rvn")]).getDiagnostics()
     }
 
     assertEqual(ids(said(built, source, "K=true")), ["RVN2064"])
     // One the library's code read keeps the value it was built with.
-    let read = builtWith(keyed, PermutationValues.empty).library
+    let read = builtWith(keyed, .empty).library
     let inheriting = consumer("bf[0] = Get(1f)", base: " : L")
     assertEqual(ids(said(read, inheriting, "Fast=false")), [])
     assertEqual(ids(said(read, inheriting, "Fast=true")), ["RVN5018"])
@@ -628,7 +628,7 @@ fn anInheritedKeyOfALibraryHasTheValueGiven() {
 fn theAdviceAboutAnInheritedBindingWorks() {
     let library = "package Lib\n\nshader Base {\n    var tint: float\n\n    static func Plain(x: float): float => x * 3f\n}\n"
     let source = consumer("bf[0] = tint * Base.Plain(1f)", members: "    var tint: float", base: " : Base")
-    let refused = Compilation.create("Consumer", references: [throughTheContainer(buildLibrary("Lib", library))], [RavenSyntaxTree.parse(source, path: "Consumer.rvn")]).getDiagnostics()
+    let refused = Compilation.create("Consumer", references: [throughTheContainer(buildLibrary("Lib", library))], [.parse(source, path: "Consumer.rvn")]).getDiagnostics()
     assertEqual(ids(refused), ["RVN5010"])
     expectContains("Compile the library's source with this shader ('--source'), or do not derive from 'Lib.Base'", refused[0].message)
     _ = consume(source.replacing(" : Base", with: ""), [buildLibrary("Lib", library)])
@@ -641,7 +641,7 @@ fn theAdviceAboutAnInheritedBindingWorks() {
 fn aStreamAndSharedStorageAreNotInherited() {
     for (declared, body, said) in [("groupshared var g: float", "g = 1f\nbarrier()\nbf[0] = g", "'S' inherits the group-shared variable 'g' from 'Lib.Base'"), ("stream var n: float3", "bf[0] = 1f", "'S' inherits the stream 'n' from 'Lib.Base'"), ("var tint: float", "bf[0] = tint", "'S' inherits the binding 'tint' from 'Lib.Base'")] {
         let library = buildLibrary("Lib", "package Lib\n\nshader Base {\n    \(declared)\n}\n")
-        let reported = Compilation.create("Consumer", references: [throughTheContainer(library)], [RavenSyntaxTree.parse(consumer(body, base: " : Base"), path: "Consumer.rvn")]).getDiagnostics()
+        let reported = Compilation.create("Consumer", references: [throughTheContainer(library)], [.parse(consumer(body, base: " : Base"), path: "Consumer.rvn")]).getDiagnostics()
         assertEqual(ids(reported), ["RVN5010"])
         expectContains(said, reported[0].message)
     }
@@ -656,7 +656,7 @@ fn aTextureOfIntegersAndAnImageKeepTheirTypes() {
     let made = mains(library, source)
     assertEqualCs(made.source, made.library)
     let wrong = consumer("bf[0] = N.Get(5f, int2(0)).x", members: members)
-    let reported = Compilation.create("Consumer", references: [throughTheContainer(buildLibrary("Lib", library))], [RavenSyntaxTree.parse(wrong, path: "Consumer.rvn")]).getDiagnostics()
+    let reported = Compilation.create("Consumer", references: [throughTheContainer(buildLibrary("Lib", library))], [.parse(wrong, path: "Consumer.rvn")]).getDiagnostics()
     assertEqual(ids(reported), ["RVN2031"])
 }
 
@@ -691,15 +691,15 @@ fn anOverrideOfALibrarysMethodIsNotIgnored() {
 /// back as itself.
 @test
 fn everyCaseGoesThroughTheCodec() {
-    let function = IrFunction("F", IrType.float)
-    let value = function.newValue(IrType.float)
-    function.body.add(IrInstruction.Constant(IrConstantInstruction(value, .Float(1.0))))
+    let function = IrFunction("F", .float)
+    let value = function.newValue(.float)
+    function.body.add(.Constant(IrConstantInstruction(value, .Float(1.0))))
     for intrinsic in IrIntrinsic.cases() {
-        function.body.add(IrInstruction.Intrinsic(IrIntrinsicInstruction(function.newValue(IrType.float), intrinsic, [value])))
+        function.body.add(.Intrinsic(IrIntrinsicInstruction(function.newValue(.float), intrinsic, [value])))
     }
 
     for op in IrBinaryOp.cases() {
-        function.body.add(IrInstruction.Binary(IrBinaryInstruction(function.newValue(IrType.float), op, value, value)))
+        function.body.add(.Binary(IrBinaryInstruction(function.newValue(.float), op, value, value)))
     }
 
     function.body.add(.Return(value))
@@ -786,7 +786,7 @@ fn onlyWhatIsReachedIsRead() {
     let bytes = CompiledLibraryWriter.write(buildLibrary("Lib", "package Lib\n\nstruct H {\n\(body)    static func Twice(x: float): float => F7(x) + F8(x)\n}\n"))
     fn read(_ call: String, _ bytes: U8[]) -> (Int, String[]) {
         let library = RavenReference.fromLibrary(try! CompiledLibraryReader.read(bytes))
-        let compilation = Compilation.create("Consumer", references: [library], [RavenSyntaxTree.parse(consumer("bf[0] = \(call)"), path: "Consumer.rvn")])
+        let compilation = Compilation.create("Consumer", references: [library], [.parse(consumer("bf[0] = \(call)"), path: "Consumer.rvn")])
         assertEqual(ids(compilation.getDiagnostics()), [])
         let bag = DiagnosticBag()
         let lowered = Lowerer.lowerWithLinks(compilation, bag)
