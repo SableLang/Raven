@@ -193,6 +193,12 @@ extension Lowerer {
                 for reached in CallGraph.reachable(entryPoint.function) {
                     for instruction in reached.body.instructions() {
                         guard case .Store(let store) = instruction else {
+                            // A value of the struct made whole, by its
+                            // constructor, a constant or a read of memory.
+                            if Lowerer.makes(instruction, targets) {
+                                wholesale = true
+                            }
+
                             continue
                         }
 
@@ -216,6 +222,20 @@ extension Lowerer {
 
                 entryPoint.setOutputs(entryPoint.outputs.filter({ $0.member != none && written.contains($0.member!) }))
             }
+        }
+    }
+
+    // Whether an instruction gives a value of the struct that no variable of
+    // it was read for: what a call gives, its callee made.
+    static fn makes(_ instruction: IrInstruction, _ wanted: IrStructType) -> Bool {
+        guard let made = instruction.result, let type = made.type.structType, type.name == wanted.name else {
+            return false
+        }
+
+        return match instruction {
+            case .Call(_)        => false
+            case .Load(let load) => load.place.root.type != made.type
+            default              => true
         }
     }
 
