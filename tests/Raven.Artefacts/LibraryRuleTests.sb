@@ -307,3 +307,37 @@ fn anElementIsReadFromALibrarysTuple() {
     _ = consume(consumer("bf[0] = M.T(2f).Item2"), [library])
     _ = consume(consumer("bf[0] = M.N(2f).near\nbi[0] = M.N(2f).far"), [library])
 }
+
+// The library `name` with `M.K`, whose `V` gives the value.
+fn giving(_ name: String, _ value: String, _ package: String = "M") -> CompiledLibrary {
+    return buildLibrary(name, "package \(package)\n\nstruct K {\n    static func V(): float => \(value)\n\n    struct In {\n        var x: float\n    }\n}\n")
+}
+
+let usesK = "package A\n\nimport M\n\nshader S {\n    var bf: RWBuffer<float>\n\n    [ComputeShader(1)]\n    func Main() {\n        bf[0] = K.V()\n    }\n}\n"
+
+/// #226: one type in two libraries is an error, whichever comes first.
+@test
+fn aTypeOfTwoLibrariesIsReported() {
+    let tree = RavenSyntaxTree.parse(usesK, path: "Consumer.rvn")
+    for names in [("One", "Two"), ("Two", "One")] {
+        let compilation = Compilation.create("Consumer", references: [throughTheContainer(giving(names.0, "1f")), throughTheContainer(giving(names.1, "2f"))], [tree])
+        let said = compilation.getDiagnostics()
+        assertEqual(ids(said), ["RVN5012"])
+        assertEqual(said[0].message, "'M.K' is declared by the library '\(names.0)' and otherwise by the library '\(names.1)'; reference one of them")
+        assertEqual(compilation.getReferencedTypes().count, 2)
+    }
+
+    // The same type, built into both from one source, is one.
+    let shared = Compilation.create("Consumer", references: [throughTheContainer(giving("One", "1f")), throughTheContainer(giving("Two", "1f"))], [tree])
+    expect(shared.getDiagnostics().isEmpty)
+    let bag = DiagnosticBag()
+    _ = IrVerifier.verify(Lowerer.lower(shared, bag), bag)
+    expect(!bag.hasErrors)
+
+    // Of one name and other parameters, they are two types.
+    let plain = CompiledLibrary(name: "One", types: [LibraryType(namespace: "M", name: "Box", kind: .Struct)])
+    let generic = CompiledLibrary(name: "Two", types: [LibraryType(namespace: "M", name: "Box", kind: .Struct, typeParameters: [LibraryTypeParameter(name: "T")])])
+    let both = Compilation.create("Consumer", references: [RavenReference.fromLibrary(plain), RavenReference.fromLibrary(generic)], [])
+    assertEqual(both.metadata!.topLevelTypes.count, 2)
+    expect(both.getDiagnostics().isEmpty)
+}

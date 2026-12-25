@@ -350,7 +350,9 @@ public final class Compilation {
             importBinders[i] = ImportBinder(globalBinder, packageNamespace, unit)
         }
 
-        // Pass 2: the types.
+        // Pass 2: the types. A library's type that one hides is hidden in
+        // every library.
+        var hidden = Set<String>()
         for (i, tree) in syntaxTrees.enumerated() {
             guard let binder = importBinders[i] else {
                 continue
@@ -371,6 +373,7 @@ public final class Compilation {
                 // as silently preferring one is how a shader binds against
                 // the definition its author was not reading.
                 if let shadowed = existing as? MetadataNamedTypeSymbol {
+                    hidden.insert(MetadataLoader.identity(shadowed.declaration.qualifiedName, arity))
                     declarationDiagnostics.add(LibraryDiagnostics.referenceHiddenBySource, location(of: declaration.identifier), [shadowed.declaration.qualifiedName, shadowed.libraryName])
                     binder.packageNamespace.replaceType(shadowed, symbol)
                     declared.append(symbol)
@@ -387,6 +390,13 @@ public final class Compilation {
             }
 
             typesByTree[i] = declared
+        }
+
+        var reported = Set<String>()
+        for duplicate in loader?.duplicates ?? [] {
+            if duplicate.differs && !hidden.contains(duplicate.identity) && reported.insert(duplicate.name) {
+                declarationDiagnostics.add(LibraryDiagnostics.typeDeclaredTwice, .nowhere, [duplicate.name, duplicate.first, duplicate.second])
+            }
         }
     }
 

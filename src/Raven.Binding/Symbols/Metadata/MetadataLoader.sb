@@ -29,6 +29,13 @@ public final class MetadataLoader {
     var loadedLibraries: CompiledLibrary[] = []
     var topLevel: MetadataNamedTypeSymbol[] = []
 
+    // By qualified name and number of type parameters, which is what one
+    // type is told from another by.
+    var byIdentity: [String: MetadataNamedTypeSymbol] = [:]
+
+    // The types that a library declares and one before it did too.
+    var duplicates: DuplicateType[] = []
+
     // How deep a library's types may be nested in one another: what walks
     // them does so by calling itself.
     static let deepest: Int = 256
@@ -52,10 +59,26 @@ public final class MetadataLoader {
     /// added.
     fn load(_ library: CompiledLibrary, _ globalNamespace: NamespaceSymbol) -> MetadataNamedTypeSymbol[] {
         loadedLibraries.append(library)
-        let models = library.types
-        // A qualified name a library already took keeps its first type, which
-        // the duplicate-reference warning has told of; within this library
-        // the first of a name wins, as C#'s TryAdd let it.
+        // A type a library declared already keeps the first, and what this
+        // one has of it is left out, the types in it with it. `Compilation`
+        // reports it (RVN5012), or that both are hidden by a source type.
+        // Types of one name may differ in how many parameters they take: a
+        // name alone is then the first of them.
+        var skipped = Set<String>()
+        var comparison = TypeComparison(library.ir, loadedLibraries)
+        for model in library.types {
+            let identity = MetadataLoader.identity(model.qualifiedName, model.typeParameters.count)
+            if let first = byIdentity[identity] {
+                skipped.insert(model.qualifiedName)
+                duplicates.append(DuplicateType(identity: identity, name: model.qualifiedName, first: first.libraryName, second: library.name, differs: !comparison.same(first.declaration, model)))
+            } else if let outer = model.containingType, MetadataLoader.isIn(outer, skipped), let first = byQualifiedName[outer] {
+                // In a type the first library has, and it has not this one.
+                duplicates.append(DuplicateType(identity: outer, name: outer, first: first.libraryName, second: library.name, differs: true))
+            }
+        }
+
+        var identities = Set<String>()
+        let models = skipped.isEmpty ? library.types : library.types.filter({ !skipped.contains($0.qualifiedName) && !MetadataLoader.isIn($0.containingType, skipped) })
         var winners: [String: Int] = [:]
         for (i, model) in models.enumerated() {
             let name = model.qualifiedName
@@ -120,6 +143,13 @@ public final class MetadataLoader {
 
         for (name, i) in winners {
             byQualifiedName[name] = made[i]!
+        }
+
+        for (i, model) in models.enumerated() {
+            let identity = MetadataLoader.identity(model.qualifiedName, model.typeParameters.count)
+            if identities.insert(identity) {
+                byIdentity[identity] = made[i]!
+            }
         }
 
         var contributed: MetadataNamedTypeSymbol[] = []
@@ -202,8 +232,32 @@ public final class MetadataLoader {
         return found
     }
 
+    static fn identity(_ name: String, _ arity: Int) -> String {
+        return arity == 0 ? name : "\(name)`\(arity)"
+    }
+
+    // Whether the name is one of those, or in one of them.
+    static fn isIn(_ name: String?, _ names: Set<String>) -> Bool {
+        guard var outer = name, !outer.isEmpty else {
+            return false
+        }
+
+        while true {
+            if names.contains(outer) {
+                return true
+            }
+
+            guard let parts = outer.splitLastOnce(".") else {
+                return false
+            }
+
+            outer = String(parts.0)
+        }
+    }
+
     fn letGo() {
         byQualifiedName = [:]
+        byIdentity = [:]
         topLevel = []
     }
 
@@ -299,7 +353,7 @@ public final class MetadataLoader {
             return ErrorTypeSymbol.instance
         }
 
-        guard let definition = byQualifiedName[qualified] else {
+        guard let definition = byIdentity[MetadataLoader.identity(qualified, reference.typeArguments.count)] ?? byQualifiedName[qualified] else {
             // A missing reference is a command-line mistake: without saying
             // so, its symptom is a member that cannot be found on a type
             // whose source nobody has.
@@ -339,6 +393,85 @@ public final class MetadataLoader {
             case .DepthTexture2DArray   => BuiltInTypes.depthTexture2DArray
             default                     => ErrorTypeSymbol.instance
         }
+    }
+}
+
+// A type that two libraries declare.
+struct DuplicateType {
+    let identity: String
+    let name: String
+    let first: String
+    let second: String
+
+    // Whether the two are not the same declaration.
+    let differs: Bool
+}
+
+// Whether a type of a library being loaded is one that was loaded before: the
+// same declaration, the same storage, and the same bodies.
+struct TypeComparison {
+    let ir: LibraryIr
+    let loaded: CompiledLibrary[]
+    var ownFunctions: [String: LibraryIrFunction] = [:]
+    var ownStructs: [String: LibraryIrStruct] = [:]
+    var functions: [String: LibraryIrFunction] = [:]
+    var structs: [String: LibraryIrStruct] = [:]
+    var indexed: Bool = false
+
+    init(_ ir: LibraryIr, _ loaded: CompiledLibrary[]) {
+        self.ir = ir
+        self.loaded = loaded
+    }
+
+    // Tables of what both sides hold, made at the first type that is twice.
+    mutating fn index() {
+        if indexed {
+            return
+        }
+
+        indexed = true
+        for function in ir.functions {
+            ownFunctions[function.key] = function
+        }
+
+        for structType in ir.structs {
+            ownStructs[structType.key] = structType
+        }
+
+        for library in loaded {
+            for function in library.ir.functions where functions[function.key] == none {
+                functions[function.key] = function
+            }
+
+            for structType in library.ir.structs where structs[structType.key] == none {
+                structs[structType.key] = structType
+            }
+        }
+    }
+
+    mutating fn same(_ first: LibraryType, _ second: LibraryType) -> Bool {
+        index()
+        if LibraryJson.text(of: first) != LibraryJson.text(of: second) {
+            return false
+        }
+
+        if let key = first.irStruct, let old = structs[key], let new = ownStructs[key], LibraryJson.text(of: old) != LibraryJson.text(of: new) {
+            return false
+        }
+
+        var keys: String?[] = first.methods.map({ $0.irFunction })
+        for property in first.properties {
+            keys.append(property.irGetter)
+            keys.append(property.irSetter)
+        }
+
+        for given in keys {
+            if let key = given, let old = functions[key], let new = ownFunctions[key], LibraryJson.text(of: old) != LibraryJson.text(of: new) {
+                return false
+            }
+        }
+
+        return true
     }
 }
 
