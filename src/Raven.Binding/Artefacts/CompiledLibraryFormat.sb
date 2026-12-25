@@ -36,6 +36,9 @@ public enum CompiledLibraryFormat {
 
     /// The conventional extension (C#'s `Extension`).
     public static let fileExtension: String = ".rvnlib"
+
+    /// How deep the JSON may nest, which is as deep as the reader goes.
+    public static let deepest: Int = 512
 }
 
 /// Writes a `CompiledLibrary` as `.rvnlib`, or as indented JSON to read.
@@ -67,6 +70,19 @@ public enum CompiledLibraryWriter {
         } catch {
             throw LibraryJson.ioFailure(path, error)
         }
+    }
+
+    /// The functions whose bodies nest deeper than a reader goes: a library
+    /// with one is written, and nothing can read it.
+    ///
+    /// ```sable
+    /// let function = LibraryIrFunction(key: "One", name: "One", returnType: LibraryIrTypeReference())
+    /// let library = CompiledLibrary(name: "Lib", ir: LibraryIr(functions: [function]))
+    /// assert(CompiledLibraryWriter.functionsTooDeep(library).isEmpty)
+    /// ```
+    public static fn functionsTooDeep(_ library: CompiledLibrary) -> LibraryIrFunction[] {
+        // Four are open where a body begins.
+        return library.ir.functions.filter({ 4 + LibraryJson.levels($0.body) > CompiledLibraryFormat.deepest })
     }
 
     /// The library as indented JSON, with no container: for inspection and
@@ -648,6 +664,40 @@ enum LibraryJson {
 
         json.endArray()
         json.endObject()
+    }
+
+    // How many levels of JSON a block takes, itself included.
+    static fn levels(_ block: LibraryIrBlock) -> Int {
+        var most = 0
+        for statement in block.statements {
+            if case .Block(let inner) = statement {
+                most = [most, levels(inner)].max()!
+                continue
+            }
+
+            var inside: LibraryIrBlock?[] = []
+            var above = 1
+            if case .If(_, let then, let otherwise) = statement {
+                inside = [then, otherwise]
+            } else if case .Loop(let head, _, let body, let step, _) = statement {
+                inside = [head, body, step]
+            } else if case .Switch(_, let sections, let otherwise) = statement {
+                above = 3
+                inside = sections.map({ $0.body })
+                inside.append(otherwise)
+            }
+
+            // The lanes of a step of a place's chain are the deepest of any
+            // other statement.
+            most = [most, 5].max()!
+            for each in inside {
+                if let block = each {
+                    most = [most, above + levels(block)].max()!
+                }
+            }
+        }
+
+        return 2 + most
     }
 
     static fn writeInts(_ json: inout DotNetJson, _ values: Int[:]) {

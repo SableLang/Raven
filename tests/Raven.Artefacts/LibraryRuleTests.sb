@@ -732,3 +732,38 @@ fn aLibrarysStructIsKeptForSharedStorage() {
     let irModule = Lowerer.lower(compilation, DiagnosticBag())
     assertEqual(irModule.structs.map({ $0.name }), ["Light"])
 }
+
+// A library's function that chooses among so many, by a `switch` or by a
+// chain of `else if`.
+fn choosing(_ count: Int, bySwitch: Bool) -> String {
+    var body = bySwitch ? "        switch (k) {\n" : ""
+    for i in 0..<count {
+        body += bySwitch ? "        case \(i):\n            return \(i * 2)\n" : "        \(i == 0 ? "" : "else ")if (k == \(i)) {\n            return \(i * 2)\n        }\n"
+    }
+
+    return "package Lib\n\nstruct H {\n    static func Pick(k: int): int {\n\(body)\(bySwitch ? "        }\n" : "")\n        return -1\n    }\n}\n"
+}
+
+/// #256: a `switch` of any length goes through a library.
+@test
+fn aLongSwitchGoesThroughALibrary() {
+    let linked = consume(consumer("bi[0] = H.Pick(bi[1])"), [buildLibrary("Lib", choosing(1000, bySwitch: true))])
+    let printed = printFunction(linked.irModule, "Pick")
+    expectContains("case 999", printed)
+}
+
+/// #256: a function that a library could not be read with is refused when it
+/// is built, and one just short of that can be read.
+@test
+fn whatNestsTooDeeplyIsNotExported() {
+    let deep = buildLibraryWithDiagnostics("Lib", choosing(200, bySwitch: false))
+    assertEqual(ids(deep.diagnostics), ["RVN5021"])
+    expectThrows(ArtefactError.self) { _ = try CompiledLibraryReader.read(CompiledLibraryWriter.write(deep.library)) }
+    var most = 199
+    while !buildLibraryWithDiagnostics("Lib", choosing(most, bySwitch: false)).diagnostics.isEmpty {
+        most -= 1
+    }
+
+    expect(most > 150, "\(most)")
+    _ = try! CompiledLibraryReader.read(CompiledLibraryWriter.write(buildLibrary("Lib", choosing(most, bySwitch: false))))
+}
