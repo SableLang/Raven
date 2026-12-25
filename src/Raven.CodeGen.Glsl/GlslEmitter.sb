@@ -93,6 +93,10 @@ public final class GlslEmitter {
     let irModule: IrModule
     let options: GlslOptions
     let shader: IrShader
+
+    // What this stage writes to: any other buffer is read-only in it.
+    let written: Set<IrVariable>
+
     var writer: GlslWriter = GlslWriter()
 
     // The functions that make the zero of a large type, by the type's name.
@@ -168,6 +172,7 @@ public final class GlslEmitter {
         self.place = shader.location
         self.imageAccess = ImageAccess.of(entryPoint)
         self.used = BindingPlan.used(shader, by: entryPoint)
+        self.written = BufferAccess.written(entryPoint)
         self.functions = GlslEmitter.reachable(irModule, entryPoint)
     }
 
@@ -301,10 +306,10 @@ public final class GlslEmitter {
     // A storage buffer: a block of its own holding one unsized array, std430
     // (an array of float costs four bytes an element, not sixteen). The
     // unsized array is legal exactly here, as a storage block's last member.
-    fn emitStorageBuffer(_ buffer: IrBinding, _ layout: String) {
+    fn emitStorageBuffer(_ buffer: IrBinding, _ declarations: IrBinding[], _ layout: String) {
         let name = reserveVariable(buffer.variable)
         at(buffer.variable.location)
-        let access = buffer.isWritable ? "" : "readonly "
+        let access = declarations.contains(where: { $0.isWritable && self.written.contains($0.variable) }) ? "" : "readonly "
         // The block needs a name of its own: two unnamed blocks would collide.
         writer.line("layout(std430, \(layout)) \(access)buffer \(reserve(buffer.name + "Block")) {")
         writer.indent()
@@ -389,7 +394,7 @@ public final class GlslEmitter {
             let layout = "set = \(GlslEmitter.setNumber(planned.resourceSet)), binding = \(planned.binding)"
             if planned.kind == .StorageBuffer {
                 if let buffer = planned.resource {
-                    emitStorageBuffer(buffer, layout)
+                    emitStorageBuffer(buffer, planned.declarations, layout)
                     for aliased in planned.aliases {
                         variableNames[aliased.variable] = variableName(buffer.variable)
                     }

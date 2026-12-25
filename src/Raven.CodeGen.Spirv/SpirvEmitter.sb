@@ -96,6 +96,9 @@ final class SpirvEmitter {
     // The bindings this stage uses: the others are not declared.
     let used: Set<IrVariable>
 
+    // What this stage writes to: any other buffer is read-only in it.
+    let written: Set<IrVariable>
+
     // SpirvOptions.expandsBitIntrinsics.
     let expandsBitIntrinsics: Bool
 
@@ -131,6 +134,7 @@ final class SpirvEmitter {
         self.types = SpirvTypes(self.spirvModule, diagnostics, shader.location)
         self.imageAccess = ImageAccess.of(entryPoint)
         self.used = BindingPlan.used(shader, by: entryPoint)
+        self.written = BufferAccess.written(entryPoint)
         self.expandsBitIntrinsics = options.expandsBitIntrinsics
     }
 
@@ -186,6 +190,8 @@ final class SpirvEmitter {
             return
         }
 
+        // A device may have no writes from the vertex or the fragment stage.
+        let isReadOnly = !planned.declarations.contains(where: { $0.isWritable && self.written.contains($0.variable) })
         let block = usesRayQuery ? .Block : SpirvDecoration.BufferBlock
         let storage = usesRayQuery ? .StorageBuffer : SpirvStorageClass.Uniform
         let contents = types.runtimeArray(buffer.type, element, .Std430)
@@ -197,14 +203,14 @@ final class SpirvEmitter {
         types.decorateMatrix(structId, 0, buffer.type, .Std430)
         // Read-only on the member and the variable, as glslc emits: a driver
         // reads the first, a later pass the second.
-        if !buffer.isWritable {
+        if isReadOnly {
             spirvModule.decorateMember(structId, 0, .NonWritable)
         }
 
         let variable = spirvModule.addDeclaration(.Variable, types.pointer(storage, structId), [storage.operand])
         spirvModule.addName(variable, buffer.name)
         decorateBinding(variable, planned)
-        if !buffer.isWritable {
+        if isReadOnly {
             spirvModule.decorate(variable, .NonWritable)
         }
 

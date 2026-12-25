@@ -722,3 +722,25 @@ fn aValueThatIsNotStoredIsIndexed() async {
     let made = await both(program("bf[0] = [1f, 2f][k]\nbf[1] = (k > 0 ? m : m * 2f)[k].x\nbf[2] = [1f, f][1]\nbf[3] = float3(f, 1f, 2f)[k]", members: "    var m: mat3"))
     expectContains("indexed[", made.glsl)
 }
+
+/// #277: a stage declares what it uses, and may write only to what it does
+/// write to.
+@test
+fn aStageMayWriteOnlyToWhatItWritesTo() async {
+    let source = "package A\n\nshader S {\n    var b: RWBuffer<float4>\n    var c: RWBuffer<int>\n    [Format(\"rgba8\")] var img: RWTexture2D<float4>\n    [Format(\"r16f\")] var img2: RWTexture2D<float4>\n\n    [VertexShader]\n    func V(p: float3): float4 => float4(p, 1)\n\n    [FragmentShader]\n    func F(): float4 {\n        val x = b[0]\n        img.Store(int2(0, 0), x)\n        atomicAdd(c[0], 1)\n        return x\n    }\n}\n"
+    let units = generateClean(source, "spirv")
+    let vertex = units.first(where: { $0.stage == .Vertex })!.code
+    let fragment = units.first(where: { $0.stage == .Fragment })!.code
+    for word in ["DescriptorSet", "StorageImageExtendedFormats", "NonWritable"] {
+        expectDoesNotContain(word, vertex)
+    }
+
+    expectContains("OpDecorate \(idNamed(fragment, "b")) NonWritable", fragment)
+    expectDoesNotContain("OpDecorate \(idNamed(fragment, "c")) NonWritable", fragment)
+    let glsl = generateClean(source).first(where: { $0.stage == .Fragment })!.code
+    expectContains("readonly buffer bBlock", glsl)
+    expectDoesNotContain("readonly buffer cBlock", glsl)
+    for unit in units {
+        await validate(unit)
+    }
+}
