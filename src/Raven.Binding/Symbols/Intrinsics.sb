@@ -46,6 +46,30 @@ public enum Intrinsics {
         return name.hasPrefix("atomic") && isIntrinsic(name)
     }
 
+    // Whether an overload is one for arguments of these types, which convert
+    // to its parameters': a scalar is no vector to `mul`.
+    static fn suits(_ method: MethodSymbol, _ arguments: BoundExpression[], _ supplied: BoundArgument[]) -> Bool {
+        if method.name != "mul" {
+            return true
+        }
+
+        for (i, argument) in arguments.enumerated() where method.parameters[i].type.typeKind == .Vector && written(argument, supplied).type.typeKind == .Scalar {
+            return false
+        }
+
+        return true
+    }
+
+    // An argument before it was converted for the parameter.
+    static fn written(_ argument: BoundExpression, _ supplied: BoundArgument[]) -> BoundExpression {
+        // A cast that was written is no conversion for the parameter.
+        if supplied.contains(where: { $0.expression === argument }) {
+            return argument
+        }
+
+        return (argument as? BoundConversionExpression)?.operand ?? argument
+    }
+
     static fn method(_ name: String, _ returnType: TypeSymbol, _ parameters: (String, TypeSymbol)[:]) -> MethodSymbol {
         return SynthesizedMethodSymbol(none, name, returnType, parameters)
     }
@@ -136,6 +160,7 @@ public enum Intrinsics {
             }
 
             methods.append(method("mul", matrix, [("m", matrix), ("s", BuiltInTypes.float)]))
+            methods.append(method("mul", matrix, [("s", BuiltInTypes.float), ("m", matrix)]))
             // mul(matRxC, vecC) -> vecR and mul(vecR, matRxC) -> vecC, named for
             // their lane counts.
             if let vecC = BuiltInTypes.vector(.Float, matrix.columns) {
