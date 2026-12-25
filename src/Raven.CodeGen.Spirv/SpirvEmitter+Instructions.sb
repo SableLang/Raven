@@ -549,6 +549,16 @@ extension SpirvEmitter {
             return converted
         }
 
+        // SPIR-V has no conversion for a truth: a choice of 1 and 0, and a
+        // comparison with 0.
+        if from == .Bool {
+            return emit(.Select, types.of(target), [SpirvOperand.id(converted), SpirvOperand.id(number(target, 1)), SpirvOperand.id(number(target, 0))])
+        }
+
+        if to == .Bool {
+            return emit(SpirvEmitter.real(from) ? .FUnordNotEqual : .INotEqual, types.of(target), [SpirvOperand.id(converted), SpirvOperand.id(number(source, 0))])
+        }
+
         // Integer to integer is its own path: SPIR-V splits a width change
         // and a signedness change into two instructions.
         if SpirvEmitter.isInteger(from) && SpirvEmitter.isInteger(to) {
@@ -579,6 +589,18 @@ extension SpirvEmitter {
         }
 
         return emit(op, types.of(target), [SpirvOperand.id(converted)])
+    }
+
+    // A whole number in every lane of a type.
+    fn number(_ type: IrType, _ value: U32) -> U32 {
+        return splat(type, match type.componentType {
+            case .UInt   => types.constantUInt(value)
+            case .Int64  => types.constantLong(value as I64)
+            case .UInt64 => types.constantULong(value as U64)
+            case .Float  => types.constantFloat(value as F32)
+            case .Double => types.constantDouble(value as F64)
+            default      => types.constantInt(Int(value))
+        })
     }
 
     /// Converts between two integer types, in up to two steps.
