@@ -133,6 +133,29 @@ public enum GlslIntrinsics {
 
                 return none
             }
+            case .SampleTextureBias => {
+                if n == 4, case .Texture(let dimension, let sampled) = argumentTypes[0] {
+                    return "texture(\(paired(GlslTypes.combined(dimension, sampled), a)), \(a[2]), \(a[3]))"
+                }
+
+                return none
+            }
+            case .GatherTexture => {
+                if n == 3, case .Texture(let dimension, let sampled) = argumentTypes[0] {
+                    return "textureGather(\(paired(GlslTypes.combined(dimension, sampled), a)), \(a[2]))"
+                }
+
+                return none
+            }
+            // Here GLSL has the reference beside the coordinate.
+            case .GatherTextureCompare => {
+                if n == 4, case .DepthTexture(let dimension) = argumentTypes[0] {
+                    return "textureGather(\(paired(GlslTypes.combinedShadow(dimension), a)), \(a[2]), \(a[3]))"
+                }
+
+                return none
+            }
+            case .TextureLevels => return n == 1 ? "textureQueryLevels(\(a[0]))" : none
             // Gradients in x-then-y order, as SPIR-V's Grad operand.
             case .SampleTextureGrad => {
                 if n == 5 {
@@ -150,7 +173,7 @@ public enum GlslIntrinsics {
             case .SampleTextureCompare => {
                 if n == 4 {
                     if case .DepthTexture(let dimension) = argumentTypes[0] {
-                        return "texture(\(paired(GlslTypes.combinedShadow(dimension), a)), \(dimension.isArrayed ? "vec4" : "vec3")(\(a[2]), \(a[3])))"
+                        return "texture(\(paired(GlslTypes.combinedShadow(dimension), a)), \(dimension == .Texture2D ? "vec3" : "vec4")(\(a[2]), \(a[3])))"
                     }
                 }
 
@@ -158,13 +181,15 @@ public enum GlslIntrinsics {
             }
             // The same, at a stated level zero: a shadow map has one level,
             // and a stated level makes the lookup legal outside a fragment
-            // stage. GLSL has no textureLod of a sampler2DArrayShadow, so there
+            // stage. GLSL has no textureLod of a sampler2DArrayShadow or a
+            // samplerCubeShadow, so there
             // the level comes of gradients of zero.
             case .SampleTextureCompareLevelZero => {
                 if n == 4 {
                     if case .DepthTexture(let dimension) = argumentTypes[0] {
-                        if dimension.isArrayed {
-                            return "textureGrad(\(paired(GlslTypes.combinedShadow(dimension), a)), vec4(\(a[2]), \(a[3])), vec2(0.0), vec2(0.0))"
+                        if dimension != .Texture2D {
+                            let still = dimension == .Cube ? "vec3(0.0)" : "vec2(0.0)"
+                            return "textureGrad(\(paired(GlslTypes.combinedShadow(dimension), a)), vec4(\(a[2]), \(a[3])), \(still), \(still))"
                         }
 
                         return "textureLod(\(paired(GlslTypes.combinedShadow(dimension), a)), vec3(\(a[2]), \(a[3])), 0.0)"
@@ -183,15 +208,13 @@ public enum GlslIntrinsics {
             // No sampler: a fetch by integer coordinate does not filter. The
             // last coordinate carries the level, as in HLSL.
             case .LoadTexture => {
-                if n == 2 {
-                    if case .Texture(let dimension, _) = argumentTypes[0], dimension.isArrayed {
-                        return "texelFetch(\(a[0]), \(a[1]).xyz, \(a[1]).w)"
-                    }
-
-                    return "texelFetch(\(a[0]), \(a[1]).xy, \(a[1]).z)"
+                if n != 2 {
+                    return none
                 }
 
-                return none
+                let isWide = argumentTypes[1] == .Vector(.Int, 4)
+                let texel = isWide ? "texelFetch(\(a[0]), \(a[1]).xyz, \(a[1]).w)" : "texelFetch(\(a[0]), \(a[1]).xy, \(a[1]).z)"
+                return argumentTypes[0].kind == .DepthTexture ? texel + ".x" : texel
             }
             // A compute stage's `barrier()` is both the execution barrier and
             // the memory barrier over shared storage the opcode means.

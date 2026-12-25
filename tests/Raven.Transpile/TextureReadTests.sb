@@ -1,0 +1,126 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module TextureReadTests
+
+// #214: every way to read a texture, through each target and what checks it.
+
+import CrossCompilerRequirement
+import EsslOracle
+import MetalOracle
+import Raven.Binding
+import Raven.CodeGen
+import Raven.CodeGen.Glsl
+import Raven.CodeGen.Spirv
+import Raven.Lowering
+import Raven.Parsing
+import Raven.Transpile
+import ReferenceTools
+import Sable.Syntax
+import Sable.Testing
+
+let members = "    var flat: Texture2D\n    var volume: Texture3D\n    var cube: TextureCube\n    var layers: Texture2DArray\n    var cubes: TextureCubeArray\n    var ids: Texture2D<uint4>\n    var depth: DepthTexture2D\n    var cascades: DepthTexture2DArray\n    var around: DepthTextureCube\n    var s: Sampler\n    var c: ComparisonSampler\n"
+
+// What reads, whether only a fragment stage can, and the GLSL ES it is in
+// from; 0 for none.
+let reads: (String, Bool, Int)[] = [
+    ("flat.SampleBias(s, uv, 1f)", true, 300),
+    ("volume.SampleBias(s, float3(uv, 0f), 1f)", true, 300),
+    ("cube.SampleBias(s, float3(uv, 1f), 1f)", true, 300),
+    ("layers.SampleBias(s, float3(uv, 1f), 1f)", true, 300),
+    ("cubes.SampleBias(s, float4(uv, 1f, 1f), 1f)", true, 320),
+    ("flat.Gather(s, uv)", false, 310),
+    ("cube.Gather(s, float3(uv, 1f))", false, 310),
+    ("layers.Gather(s, float3(uv, 1f))", false, 310),
+    ("cubes.Gather(s, float4(uv, 1f, 1f))", false, 320),
+    ("volume.Load(int4(1, 2, 3, 0))", false, 300),
+    ("float4(depth.Load(int3(1, 2, 0)))", false, 0),
+    ("float4(cascades.Load(int4(1, 2, 3, 0)))", false, 0),
+    ("depth.GatherCompare(c, uv, 0.5f)", false, 310),
+    ("cascades.GatherCompare(c, float3(uv, 1f), 0.5f)", false, 310),
+    ("around.GatherCompare(c, float3(uv, 1f), 0.5f)", false, 310),
+    ("float4(around.SampleCompare(c, float3(uv, 1f), 0.5f))", true, 300),
+    ("float4(around.SampleCompareLevelZero(c, float3(uv, 1f), 0.5f))", false, 300),
+    ("float4(float(flat.GetDimensions().x + volume.GetDimensions().z + cube.GetDimensions().y))", false, 300),
+    ("float4(float(layers.GetDimensions().z + around.GetDimensions().x + around.GetDimensions(1).y + ids.GetDimensions().x))", false, 300),
+    ("float4(float(flat.GetLevelCount() + depth.GetLevelCount() + around.GetLevelCount() + ids.GetLevelCount()))", false, 0),
+]
+
+fn fragment(_ read: String) -> String {
+    return "package A\n\nshader S {\n\(members)\n    [FragmentShader]\n    [Semantic(\"SV_Target\")]\n    func Fragment(uv: float2): float4 => \(read)\n}\n"
+}
+
+fn compiled(_ source: String, _ backend: any TargetBackend) -> (units: GeneratedSource[], said: String[]) {
+    let compilation = Compilation.create("Test", [.parse(source, path: "Test.rvn")])
+    require(compilation.getDiagnostics().isEmpty, "\(compilation.getDiagnostics())")
+    let bag = DiagnosticBag()
+    let units = backend.generate(Lowerer.lower(compilation, bag), bag)
+    return (units: units, said: bag.toArray().map({ "\($0)" }))
+}
+
+@test
+fn glslAndSpirvReadEach() async throws {
+    try skip(if: glslCompiler() == none, "no GLSL compiler")
+    for (read, _, _) in reads {
+        for backend in [GlslBackend() as any TargetBackend, SpirvBackend()] {
+            let made = compiled(fragment(read), backend)
+            require(made.said.isEmpty && made.units.count == 1, "\(read): \(made.said)")
+            if backend.name == "glsl" {
+                _ = await glslToSpirv(made.units[0].code, .Fragment)
+            } else {
+                await validate(made.units[0])
+            }
+        }
+    }
+}
+
+/// Outside a fragment stage the implied level is 0, which is said.
+@test
+fn aComputeStageReadsEach() async throws {
+    try skip(if: glslCompiler() == none, "no GLSL compiler")
+    for (read, isImplied, _) in reads {
+        let source = "package A\n\nshader S {\n\(members)    var o: RWBuffer<float4>\n\n    [ComputeShader(1)]\n    func Main() {\n        val uv = float2(0.5f)\n        o[0] = \(read)\n    }\n}\n"
+        for backend in [GlslBackend() as any TargetBackend, SpirvBackend()] {
+            let made = compiled(source, backend)
+            assertEqual(made.said.map({ $0.contains("warning RVN3013") }), isImplied ? [true] : [], "\(read): \(made.said)")
+            if backend.name == "glsl" {
+                _ = await glslToSpirv(made.units[0].code, .Compute)
+            } else {
+                await validate(made.units[0])
+            }
+        }
+    }
+}
+
+@test
+fn glslEsReadsEachOrRefusesIt() async throws {
+    try requireSpirvCross()
+    let versions: (EsslBackend, Int)[] = [(EsslBackend(.Essl300), 300), (EsslBackend(.Essl310), 310), (EsslBackend(.Essl320), 320)]
+    for (read, _, from) in reads {
+        for (backend, version) in versions {
+            let made = compiled(fragment(read), backend)
+            if from == 0 || version < from {
+                expect(made.units.isEmpty && made.said.count == 1 && made.said[0].contains("RVN4001"), "\(read) at \(version): \(made.said)")
+                continue
+            }
+
+            require(made.units.count == 1, "\(read) at \(version): \(made.said)")
+            if validator() != none {
+                let verdict = await validate(made.units[0].code, .Fragment)
+                expect(verdict.accepted, "\(read) at \(version): \(verdict.log)\n\(made.units[0].code)")
+            }
+        }
+    }
+}
+
+@test
+fn metalReadsEach() throws {
+    try requireSpirvCross()
+    let device = try MetalDevice.required()
+    for (read, _, _) in reads {
+        let made = compiled(fragment(read), MetalBackend())
+        require(made.units.count == 1, "\(read): \(made.said)")
+        let refusal = device.refusal(made.units[0].code)
+        expect(refusal == none, "\(read): \(refusal ?? "")\n\(made.units[0].code)")
+    }
+}

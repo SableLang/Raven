@@ -856,8 +856,18 @@ extension SpirvEmitter {
             case .SampleTextureGrad                                    => return emitSampleGrad(intrinsic, resultType, arguments)
             case .SampleTextureCompare, .SampleTextureCompareLevelZero => return emitSampleCompare(intrinsic, resultType, arguments)
             case .LoadTexture                                          => return emitFetch(intrinsic, resultType, arguments)
-            case .TextureSize                                          => return emitQuerySize(intrinsic, resultType, arguments)
-            case .LoadImage                                            => return emit(.ImageRead, resultType, [arguments[0], arguments[1]])
+            case .SampleTextureBias                                    => return emitSampleBias(intrinsic, resultType, arguments)
+            case .GatherTexture, .GatherTextureCompare                 => return emitGather(intrinsic, resultType, arguments)
+            case .TextureLevels => {
+                if arguments.count != 1 || (intrinsic.arguments[0].type.kind != .Texture && intrinsic.arguments[0].type.kind != .DepthTexture) {
+                    return unimplemented("This form of texture level query", intrinsic.result!.type)
+                }
+
+                spirvModule.addCapability(.ImageQuery)
+                return emit(.ImageQueryLevels, resultType, arguments)
+            }
+            case .TextureSize => return emitQuerySize(intrinsic, resultType, arguments)
+            case .LoadImage   => return emit(.ImageRead, resultType, [arguments[0], arguments[1]])
             case .ImageSize => {
                 // No level operand: a storage image has one level, so this
                 // is OpImageQuerySize rather than the Lod form.
@@ -1041,6 +1051,40 @@ extension SpirvEmitter {
         return emit(.ImageSampleExplicitLod, resultType, [SpirvOperand.id(combined), arguments[2], SpirvImageOperands.Lod.operand, SpirvOperand.id(types.constantFloat(0))])
     }
 
+    /// Samples at the implied level and so much more.
+    fn emitSampleBias(_ intrinsic: IrIntrinsicInstruction, _ resultType: U32, _ arguments: SpirvOperand[:]) -> U32 {
+        if !SpirvEmitter.isSampling(intrinsic.arguments, 2) {
+            return unimplemented("This form of texture sampling", intrinsic.result!.type)
+        }
+
+        // So much from level 0, where that is the implied one.
+        if entryPoint.stage != .Fragment {
+            return emitSampleLevel(intrinsic, resultType, arguments)
+        }
+
+        let combined = paired(intrinsic.arguments[0].type, arguments)
+        return emit(.ImageSampleImplicitLod, resultType, [SpirvOperand.id(combined), arguments[2], SpirvImageOperands.Bias.operand, arguments[3]])
+    }
+
+    /// The four texels of a sample: their first component, or of a depth
+    /// image their comparisons.
+    fn emitGather(_ intrinsic: IrIntrinsicInstruction, _ resultType: U32, _ arguments: SpirvOperand[:]) -> U32 {
+        let given = intrinsic.arguments
+        if intrinsic.intrinsic == .GatherTextureCompare {
+            if given.count != 4 || given[0].type.kind != .DepthTexture || given[1].type != .ComparisonSampler {
+                return unimplemented("This form of depth comparison", intrinsic.result!.type)
+            }
+
+            return emit(.ImageDrefGather, resultType, [SpirvOperand.id(paired(given[0].type, arguments)), arguments[2], arguments[3]])
+        }
+
+        if !SpirvEmitter.isSampling(given, 1) {
+            return unimplemented("This form of texture sampling", intrinsic.result!.type)
+        }
+
+        return emit(.ImageGather, resultType, [SpirvOperand.id(paired(given[0].type, arguments)), arguments[2], SpirvOperand.id(types.constantUInt(0))])
+    }
+
     /// Compares a depth image against a reference: `OpImageSampleDref*`.
     /// The reference is its own operand, not a lane of the coordinate (GLSL
     /// packs it into `P.z`; here that is a coordinate too wide). One method
@@ -1113,11 +1157,24 @@ extension SpirvEmitter {
     /// the coordinate's last lane, as GLSL reads it.
     fn emitFetch(_ intrinsic: IrIntrinsicInstruction, _ resultType: U32, _ arguments: SpirvOperand[:]) -> U32 {
         let given = intrinsic.arguments
-        guard given.count == 2, case .Texture(let dimension, _) = given[0].type, case .Vector(let component, let size) = given[1].type else {
+        if given.count == 2, case .DepthTexture(let dimension) = given[0].type {
+            // Four components, of which a depth image has the first.
+            let texel = fetch(dimension, given[1], types.of(.Vector(.Float, 4)), arguments)
+            return texel == none ? unimplemented("This form of texel fetch", intrinsic.result!.type) : emit(.CompositeExtract, resultType, [SpirvOperand.id(texel!), SpirvOperand.literal(0)])
+        }
+
+        guard given.count == 2, case .Texture(let dimension, _) = given[0].type, let texel = fetch(dimension, given[1], resultType, arguments) else {
             return unimplemented("This form of texel fetch", intrinsic.result!.type)
         }
 
-        let source = given[1]
+        return texel
+    }
+
+    fn fetch(_ dimension: IrTextureDimension, _ source: IrValue, _ resultType: U32, _ arguments: SpirvOperand[:]) -> U32? {
+        guard case .Vector(let component, let size) = source.type else {
+            return none
+        }
+
         let wanted = dimension == .Texture2D ? 2 : 3
         if size <= wanted {
             return emit(.ImageFetch, resultType, [arguments[0], arguments[1]])

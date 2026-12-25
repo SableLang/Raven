@@ -103,6 +103,8 @@ public enum BuiltInTypes {
     unsafe static let madeTextureCubeArray: BuiltInNamedTypeSymbol = BuiltInNamedTypeSymbol("TextureCubeArray", .TextureCubeArray, .Resource, .Texture)
     public static var depthTexture2DArray: BuiltInNamedTypeSymbol => unsafe { madeDepthTexture2DArray }
     unsafe static let madeDepthTexture2DArray: BuiltInNamedTypeSymbol = BuiltInNamedTypeSymbol("DepthTexture2DArray", .DepthTexture2DArray, .Resource, .Texture)
+    public static var depthTextureCube: BuiltInNamedTypeSymbol => unsafe { madeDepthTextureCube }
+    unsafe static let madeDepthTextureCube: BuiltInNamedTypeSymbol = BuiltInNamedTypeSymbol("DepthTextureCube", .DepthTextureCube, .Resource, .Texture)
     public static var comparisonSampler: BuiltInNamedTypeSymbol => unsafe { madeComparisonSampler }
     unsafe static let madeComparisonSampler: BuiltInNamedTypeSymbol = BuiltInNamedTypeSymbol("ComparisonSampler", .ComparisonSampler, .Resource, .Sampler)
     public static var accelerationStructure: BuiltInNamedTypeSymbol => unsafe { madeAccelerationStructure }
@@ -139,7 +141,7 @@ public enum BuiltInTypes {
             all.append(type)
         }
 
-        let named: NamedTypeSymbol[] = [BuiltInTypes.sampler, BuiltInTypes.texture2D, BuiltInTypes.texture3D, BuiltInTypes.textureCube, BuiltInTypes.accelerationStructure, BuiltInTypes.depthTexture2D, BuiltInTypes.comparisonSampler, BuiltInTypes.texture2DArray, BuiltInTypes.textureCubeArray, BuiltInTypes.depthTexture2DArray]
+        let named: NamedTypeSymbol[] = [BuiltInTypes.sampler, BuiltInTypes.texture2D, BuiltInTypes.texture3D, BuiltInTypes.textureCube, BuiltInTypes.accelerationStructure, BuiltInTypes.depthTexture2D, BuiltInTypes.comparisonSampler, BuiltInTypes.texture2DArray, BuiltInTypes.textureCubeArray, BuiltInTypes.depthTexture2DArray, BuiltInTypes.depthTextureCube]
         all.append(contentsOf: named)
         return all
     }
@@ -252,70 +254,78 @@ public enum BuiltInTypes {
     // The built-in methods of a resource type, made the first time its
     // members are asked for.
     static fn resourceMembers(of type: BuiltInNamedTypeSymbol) -> Symbol[] {
+        let owner = type
         let float = BuiltInTypes.float
         let float2 = BuiltInTypes.float2
         let float3 = BuiltInTypes.float3
         let float4 = BuiltInTypes.float4
         let sampler = BuiltInTypes.sampler
         let int = BuiltInTypes.int
-        return match type.specialType {
-            case .Texture2D => [
-                SynthesizedMethodSymbol(type, "Sample", float4, [("sampler", sampler), ("uv", float2)]),
-                SynthesizedMethodSymbol(type, "SampleLevel", float4, [("sampler", sampler), ("uv", float2), ("lod", float)]),
-                SynthesizedMethodSymbol(type, "SampleGrad", float4, [("sampler", sampler), ("uv", float2), ("ddx", float2), ("ddy", float2)]),
-                SynthesizedMethodSymbol(type, "Load", float4, [("coordinate", BuiltInTypes.int3)]),
-                SynthesizedMethodSymbol(type, "GetDimensions", BuiltInTypes.int2, [("lod", int)]),
+        let compare = BuiltInTypes.comparisonSampler
+        // What a texture is asked about itself: a level's size, the first
+        // one's when none is said, and how many levels there are.
+        fn size(_ type: TypeSymbol) -> Symbol[] {
+            return [
+                SynthesizedMethodSymbol(owner, "GetDimensions", type, [("lod", int)]),
+                SynthesizedMethodSymbol(owner, "GetDimensions", type, []),
+                SynthesizedMethodSymbol(owner, "GetLevelCount", int, []),
             ]
-            case .Texture3D => [
-                SynthesizedMethodSymbol(type, "Sample", float4, [("sampler", sampler), ("uvw", float3)]),
-                SynthesizedMethodSymbol(type, "SampleLevel", float4, [("sampler", sampler), ("uvw", float3), ("lod", float)]),
-                SynthesizedMethodSymbol(type, "SampleGrad", float4, [("sampler", sampler), ("uvw", float3), ("ddx", float3), ("ddy", float3)]),
-                SynthesizedMethodSymbol(type, "GetDimensions", BuiltInTypes.int3, [("lod", int)]),
+        }
+
+        // The ways to sample one, by its coordinate and what a gradient is.
+        fn sampled(_ name: String, _ coordinate: TypeSymbol, _ gradient: TypeSymbol, gathers: Bool = true) -> Symbol[] {
+            var made: Symbol[] = [
+                SynthesizedMethodSymbol(owner, "Sample", float4, [("sampler", sampler), (name, coordinate)]),
+                SynthesizedMethodSymbol(owner, "SampleLevel", float4, [("sampler", sampler), (name, coordinate), ("lod", float)]),
+                SynthesizedMethodSymbol(owner, "SampleBias", float4, [("sampler", sampler), (name, coordinate), ("bias", float)]),
+                SynthesizedMethodSymbol(owner, "SampleGrad", float4, [("sampler", sampler), (name, coordinate), ("ddx", gradient), ("ddy", gradient)]),
             ]
-            case .TextureCube => [
-                SynthesizedMethodSymbol(type, "Sample", float4, [("sampler", sampler), ("direction", float3)]),
-                SynthesizedMethodSymbol(type, "SampleLevel", float4, [("sampler", sampler), ("direction", float3), ("lod", float)]),
-                SynthesizedMethodSymbol(type, "SampleGrad", float4, [("sampler", sampler), ("direction", float3), ("ddx", float3), ("ddy", float3)]),
-                // A cube's faces are square, so its size is two numbers, as
-                // textureSize(samplerCube) returns.
-                SynthesizedMethodSymbol(type, "GetDimensions", BuiltInTypes.int2, [("lod", int)]),
+            if gathers {
+                made.append(SynthesizedMethodSymbol(owner, "Gather", float4, [("sampler", sampler), (name, coordinate)]))
+            }
+
+            return made
+        }
+
+        // The reference is the last argument rather than folded into the
+        // coordinate, as HLSL, WGSL and SPIR-V have it; GLSL's packing is
+        // its backend's business.
+        fn compared(_ name: String, _ coordinate: TypeSymbol) -> Symbol[] {
+            return [
+                SynthesizedMethodSymbol(owner, "SampleCompare", float, [("sampler", compare), (name, coordinate), ("reference", float)]),
+                SynthesizedMethodSymbol(owner, "SampleCompareLevelZero", float, [("sampler", compare), (name, coordinate), ("reference", float)]),
+                SynthesizedMethodSymbol(owner, "GatherCompare", float4, [("sampler", compare), (name, coordinate), ("reference", float)]),
             ]
-            // The reference is the last argument rather than folded into the
-            // coordinate, as HLSL, WGSL and SPIR-V have it; GLSL's packing is
-            // its backend's business.
-            case .DepthTexture2D => [
-                SynthesizedMethodSymbol(type, "SampleCompare", float, [("sampler", BuiltInTypes.comparisonSampler), ("uv", float2), ("reference", float)]),
-                SynthesizedMethodSymbol(type, "SampleCompareLevelZero", float, [("sampler", BuiltInTypes.comparisonSampler), ("uv", float2), ("reference", float)]),
-                SynthesizedMethodSymbol(type, "GetDimensions", BuiltInTypes.int2, [("lod", int)]),
-            ]
-            // The layer is the coordinate's last lane, as every target has it;
-            // it is no direction to sample along, so a gradient has none. A
-            // size's last lane is how many layers there are (of a cube array,
-            // how many cubes).
-            case .Texture2DArray => [
-                SynthesizedMethodSymbol(type, "Sample", float4, [("sampler", sampler), ("uvLayer", float3)]),
-                SynthesizedMethodSymbol(type, "SampleLevel", float4, [("sampler", sampler), ("uvLayer", float3), ("lod", float)]),
-                SynthesizedMethodSymbol(type, "SampleGrad", float4, [("sampler", sampler), ("uvLayer", float3), ("ddx", float2), ("ddy", float2)]),
-                SynthesizedMethodSymbol(type, "Load", float4, [("coordinate", BuiltInTypes.int4)]),
-                SynthesizedMethodSymbol(type, "GetDimensions", BuiltInTypes.int3, [("lod", int)]),
-            ]
-            case .TextureCubeArray => [
-                SynthesizedMethodSymbol(type, "Sample", float4, [("sampler", sampler), ("directionLayer", float4)]),
-                SynthesizedMethodSymbol(type, "SampleLevel", float4, [("sampler", sampler), ("directionLayer", float4), ("lod", float)]),
-                SynthesizedMethodSymbol(type, "SampleGrad", float4, [("sampler", sampler), ("directionLayer", float4), ("ddx", float3), ("ddy", float3)]),
-                SynthesizedMethodSymbol(type, "GetDimensions", BuiltInTypes.int3, [("lod", int)]),
-            ]
-            case .DepthTexture2DArray => [
-                SynthesizedMethodSymbol(type, "SampleCompare", float, [("sampler", BuiltInTypes.comparisonSampler), ("uvLayer", float3), ("reference", float)]),
-                SynthesizedMethodSymbol(type, "SampleCompareLevelZero", float, [("sampler", BuiltInTypes.comparisonSampler), ("uvLayer", float3), ("reference", float)]),
-                SynthesizedMethodSymbol(type, "GetDimensions", BuiltInTypes.int3, [("lod", int)]),
-            ]
+        }
+
+        fn load(_ result: TypeSymbol, _ coordinate: TypeSymbol) -> Symbol[] {
+            return [SynthesizedMethodSymbol(owner, "Load", result, [("coordinate", coordinate)])]
+        }
+
+        // The layer is the coordinate's last lane, as every target has it; it
+        // is no direction to sample along, so a gradient has none. A size's
+        // last lane is how many layers there are (of a cube array, how many
+        // cubes). A cube's faces are square, so its size is two numbers.
+        let groups: Symbol[][] = match type.specialType {
+            case .Texture2D           => [sampled("uv", float2, float2), load(float4, BuiltInTypes.int3), size(BuiltInTypes.int2)]
+            case .Texture3D           => [sampled("uvw", float3, float3, gathers: false), load(float4, BuiltInTypes.int4), size(BuiltInTypes.int3)]
+            case .TextureCube         => [sampled("direction", float3, float3), size(BuiltInTypes.int2)]
+            case .Texture2DArray      => [sampled("uvLayer", float3, float2), load(float4, BuiltInTypes.int4), size(BuiltInTypes.int3)]
+            case .TextureCubeArray    => [sampled("directionLayer", float4, float3), size(BuiltInTypes.int3)]
+            case .DepthTexture2D      => [compared("uv", float2), load(float, BuiltInTypes.int3), size(BuiltInTypes.int2)]
+            case .DepthTexture2DArray => [compared("uvLayer", float3), load(float, BuiltInTypes.int4), size(BuiltInTypes.int3)]
+            case .DepthTextureCube    => [compared("direction", float3), size(BuiltInTypes.int2)]
             // One method, its answer packed in a float4: (t, primitive index,
             // instance id, 1) for a hit, (maxDistance, -1, -1, 0) for a miss.
-            case .AccelerationStructure => [
-                SynthesizedMethodSymbol(type, "Trace", float4, [("origin", float3), ("minDistance", float), ("direction", float3), ("maxDistance", float)]),
-            ]
-            default => []
+            case .AccelerationStructure => [[SynthesizedMethodSymbol(type, "Trace", float4, [("origin", float3), ("minDistance", float), ("direction", float3), ("maxDistance", float)])]]
+            default                     => []
         }
+
+        var members: Symbol[] = []
+        for group in groups {
+            members.append(contentsOf: group)
+        }
+
+        return members
     }
 }

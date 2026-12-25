@@ -561,7 +561,22 @@ struct Targets {
 ### Textures
 
 `Texture2D`, `Texture3D`, `TextureCube`, `Texture2DArray` and `TextureCubeArray` are sampled through a
-`Sampler`; `DepthTexture2D` and `DepthTexture2DArray` are compared through a `ComparisonSampler`.
+`Sampler`; `DepthTexture2D`, `DepthTexture2DArray` and `DepthTextureCube` are compared through a
+`ComparisonSampler`.
+
+| Method | Of | What it gives |
+|---|---|---|
+| `Sample(s, at)`, `SampleBias(s, at, bias)` | textures | a `float4` at the level that the pixels beside it imply, or `bias` levels from it; in a fragment stage |
+| `SampleLevel(s, at, level)`, `SampleGrad(s, at, ddx, ddy)` | textures | the same at a level, or by gradients; in any stage |
+| `Gather(s, at)` | textures but `Texture3D` | the first component of the four texels that a sample would mix; GLSL ES has it from 3.10 |
+| `SampleCompare(c, at, depth)`, `SampleCompareLevelZero(c, at, depth)` | depth textures | how much of it passes the comparison; the second is for any stage |
+| `GatherCompare(c, at, depth)` | depth textures | the four comparisons; GLSL ES has it from 3.10 |
+| `Load(texel)` | all but the cubes | one texel, whose level is the last lane; a `float` of a depth texture, which GLSL ES has not |
+| `GetDimensions()`, `GetDimensions(level)` | all | the size of the first level, or of that one |
+| `GetLevelCount()` | all | how many levels there are; GLSL ES has it not |
+
+`Texture2D<int4>` and the like have `Load`, `GetDimensions` and `GetLevelCount`. What a target has not is `RVN4001`
+there. There are no offsets and no multisampled textures.
 
 The layer of an array is the last lane of the coordinate, a whole number in a `float`, and a gradient has
 none:
