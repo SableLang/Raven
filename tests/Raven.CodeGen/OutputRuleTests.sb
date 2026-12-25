@@ -1428,3 +1428,12 @@ fn aStructDerivesFromAGenericOne() async {
     expectContains("return 4.0;", made.glsl)
     expectDoesNotContain("return 1.0;", made.glsl)
 }
+
+/// #359: one mistake in a body that several types have.
+@test
+fn aMistakeInAnInheritedBodyIsSaidOnce() {
+    let base = "struct Hold<T> {\n    var v: T\n    func Bad(): int {\n        val s = HoldOne(1)\n        s.Grow()\n        return s.x\n    }\n}\n\nstruct HoldOne {\n    var x: int\n    func Grow() {\n        x += 1\n    }\n}\n\nshader B {\n    func K(): int {\n        val p = HoldOne(1)\n        p.Grow()\n        return p.x\n    }\n}\n\n"
+    let derived = ["S", "S2", "S3"].map({ "shader \($0) : B {\n    [FragmentShader]\n    func F(): float4 => float4(K())\n}\n\n" }).joined(separator: "")
+    assertEqual(ids(generateWithLowering("package A\n\n\(base)\(derived)").lowering), ["RVN3015"])
+    assertEqual(ids(generateWithLowering("package A\n\n\(base)shader S {\n    [FragmentShader]\n    func F(): float4 => float4(Hold<int>(1).Bad() + Hold<float>(1f).Bad())\n}\n").lowering).count, 2)
+}
