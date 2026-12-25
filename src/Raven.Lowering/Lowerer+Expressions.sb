@@ -643,10 +643,15 @@ extension Lowerer {
         }
     }
 
-    // The type a call's receiver has here, or that of the body with none.
+    // The type a call's receiver has here, or that of the body with none. A
+    // slot's is that of what fills it.
     fn receiverType(_ receiver: BoundExpression?) -> NamedTypeSymbol? {
         guard let value = receiver, !(value is BoundSelfExpression) else {
             return currentSelfType
+        }
+
+        if let slot = value as? BoundFieldExpression, slot.field.isCompose {
+            return slot.field.composedType
         }
 
         return (substitution?.substitute(value.type) ?? value.type) as? NamedTypeSymbol
@@ -775,25 +780,21 @@ extension Lowerer {
             return lowerIntrinsic(invocation, definition, type)
         }
 
-        var receiver = invocation.receiver
+        let receiver = invocation.receiver
         // A call through a compose slot was bound against the protocol, whose
-        // method has no body: the bound shader's implementation stands in,
-        // and the receiver goes, as a slot holds no value.
+        // method has no body: the bound shader's implementation stands in.
         if let fieldExpression = receiver as? BoundFieldExpression, fieldExpression.field.isCompose {
             let slot = fieldExpression.field
             // Why it could not be resolved was reported at the declaration.
-            guard let bound = slot.composedType, let implementation = Lowerer.findImplementation(bound, definition) else {
+            guard let bound = slot.composedType, let implementation = Lowerer.findImplementation(bound, callee) else {
                 reportUnsupported(invocation, "A call to '\(method.name)' through compose slot '\(slot.name)'")
                 return none
             }
 
-            definition = implementation
             callee = implementation
-            receiver = none
-        }
-
-        // Through a constraint, what the type that is there has for it.
-        if definition.containingType?.typeKind == .Protocol, let type = receiverType(receiver), let implementation = Lowerer.findImplementation(type, definition), implementation !== definition {
+            definition = Lowerer.definition(implementation)
+        } else if definition.containingType?.typeKind == .Protocol, let type = receiverType(receiver), let implementation = Lowerer.findImplementation(type, definition), implementation !== definition {
+            // Through a constraint, what the type that is there has for it.
             callee = implementation
             definition = Lowerer.definition(implementation)
         } else if let owner = receiverType(receiver), let own = Lowerer.member(callee, of: owner) as? MethodSymbol {
