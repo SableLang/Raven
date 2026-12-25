@@ -189,7 +189,7 @@ extension Lowerer {
                 entry.entryPoint.setStreams(entry.inputs, entry.outputs.filter({ !privates.contains($0) }), privates)
                 reportUnusableStreams(shader, entry.entryPoint)
                 reportPartlyWritten(entry)
-                reportUnconsumedStreams(shader, entry.entryPoint)
+                reportUnconsumedStreams(entry)
             }
         }
     }
@@ -350,17 +350,23 @@ extension Lowerer {
         }
     }
 
-    // Warns about a stream a fragment stage writes: nothing after it reads
-    // one, so it is private, the usual case.
-    fn reportUnconsumedStreams(_ _shader: IrShader, _ entryPoint: IrEntryPoint) {
+    // Warns about a stream a fragment stage writes and does not read again,
+    // where it is written: nothing after the stage reads one.
+    fn reportUnconsumedStreams(_ entry: ResolvedStreams) {
+        let entryPoint = entry.entryPoint
         if entryPoint.stage != .Fragment {
             return
         }
 
         var all = entryPoint.streamOutputs
         all.append(contentsOf: entryPoint.privateStreams)
-        for stream in Lowerer.distinct(all) {
-            diagnostics.add(LoweringDiagnostics.streamNotConsumed, locationOf(syntaxOf(stream.variable)), [stream.name, entryPoint.function.name])
+        for stream in Lowerer.distinct(all) where !entry.uses.readBack.contains(stream.variable) {
+            var written: SyntaxNode? = none
+            for reached in CallGraph.reachable(entryPoint.function) {
+                written = written ?? streamWrites[StreamWrite(function: reached, stream: stream.variable)]
+            }
+
+            diagnostics.add(LoweringDiagnostics.streamNotConsumed, locationOf(written ?? syntaxOf(stream.variable)), [stream.name, entryPoint.function.name])
         }
     }
 
@@ -442,6 +448,13 @@ extension Lowerer {
     }
 }
 
+// A stream that a function writes.
+@derive(Equatable, Hashable)
+struct StreamWrite {
+    let function: IrFunction
+    let stream: IrVariable
+}
+
 // One stage's streams, resolved.
 struct ResolvedStreams {
     let entryPoint: IrEntryPoint
@@ -516,6 +529,11 @@ final class StreamUses {
     // none before the first.
     var returned: StreamLanes? = none
 
+    // The streams read so far, and those read after they were written, of
+    // which a turn of a loop is after the one before.
+    var reads: Set<IrVariable> = Set()
+    var readBack: Set<IrVariable> = Set()
+
     // The integer constants of the function being walked, for an index.
     var constants: [Int: Int] = [:]
 
@@ -524,8 +542,18 @@ final class StreamUses {
     }
 
     fn read(_ root: IrVariable, _ lanes: Int) {
+        note(Set([root]))
         if isReached {
             readFirst.add(root, lanes & ~assigned.of(root))
+        }
+    }
+
+    fn note(_ read: Set<IrVariable>) {
+        for stream in read {
+            reads.insert(stream)
+            if written.contains(stream) {
+                readBack.insert(stream)
+            }
         }
     }
 
@@ -611,6 +639,14 @@ final class StreamUses {
     // writes last. One tested after runs it once, whole when nothing in it
     // jumps.
     fn walkLoop(_ loop: IrLoopStatement) {
+        let before = reads
+        reads = Set()
+        walkTurn(loop)
+        note(reads)
+        reads = reads.union(before)
+    }
+
+    fn walkTurn(_ loop: IrLoopStatement) {
         let reachedBefore = isReached
         if loop.testBeforeBody {
             walk(loop.condition)
@@ -676,6 +712,8 @@ final class StreamUses {
             read(stream, lanes)
         }
 
+        note(done.reads)
+        readBack = readBack.union(done.readBack)
         written.add(done.written)
         if isReached {
             assigned.add(done.assigned)
@@ -697,6 +735,9 @@ final class StreamUses {
 
         let caller = (readFirst, written, assigned, isReached, returned)
         let known = constants
+        let read = (reads, readBack)
+        reads = Set()
+        readBack = Set()
         readFirst = StreamLanes()
         written = StreamLanes()
         assigned = StreamLanes()
@@ -708,9 +749,10 @@ final class StreamUses {
             join(atReturn, true)
         }
 
-        let made = StreamEffect(readFirst: readFirst, written: written, assigned: assigned, returns: isReached)
+        let made = StreamEffect(readFirst: readFirst, written: written, assigned: assigned, reads: reads, readBack: readBack, returns: isReached)
         (readFirst, written, assigned, isReached, returned) = caller
         constants = known
+        (reads, readBack) = read
         active.remove(callee)
         effects[callee] = made
         return made
@@ -719,10 +761,12 @@ final class StreamUses {
 
 // What a function does to the streams: the lanes some path reads before it
 // has written them, those written at all, those written on every path out,
-// and whether there is one.
+// the streams read and those read back, and whether there is a way out.
 struct StreamEffect {
     let readFirst: StreamLanes
     let written: StreamLanes
     let assigned: StreamLanes
+    let reads: Set<IrVariable>
+    let readBack: Set<IrVariable>
     let returns: Bool
 }

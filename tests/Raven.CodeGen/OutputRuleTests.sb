@@ -1200,3 +1200,19 @@ fn aStreamWrittenByLanesIsNoInput() async {
     expectDoesNotContain("in vec2 in_uv", partly.units[0].code)
     assertEqual(ids(generateWithLowering(drawn("uv[i] = 1f")).lowering), [])
 }
+
+/// #428: a stream that a fragment stage reads back is used; one that it only
+/// writes is said where it is written.
+@test
+fn aStreamReadBackIsUsed() {
+    let members = "    func Darken() {\n        uv = uv * 0.5f\n    }\n"
+    for body in ["Darken()\nreturn float4(uv, 0f, 1f)", "uv = float2(1f)\nreturn float4(uv, 0f, 1f)", "var a = 0f\nfor (n in 0 .. 3) {\na += uv.x\nuv = float2(a)\n}\nreturn float4(a)", "Darken()\nDarken()\nreturn float4(1f)"] {
+        assertEqual(ids(generateWithLowering(drawn("uv = p.xy", body, members: members)).lowering), [])
+    }
+
+    for (body, line) in [("val a = uv.x\nuv = float2(1f)\nreturn float4(a)", 19), ("val a = uv\nDarken()\nreturn float4(a, 0f, 1f)", 7)] {
+        let found = generateWithLowering(drawn("uv = p.xy", body, members: members)).lowering
+        assertEqual(ids(found), ["RVN3005"])
+        expect("\(found[0])".contains("(\(line),"), "\(found[0])")
+    }
+}
