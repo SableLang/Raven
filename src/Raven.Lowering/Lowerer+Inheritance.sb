@@ -93,24 +93,123 @@ extension Lowerer {
             for entry in memberBodies(baseType, false) {
                 // By signature, not name: two overloads are two members, and
                 // the derived type may override one.
-                guard let method = entry.member as? MethodSymbol, seen.insert(Lowerer.signature(method)) else {
+                if !seen.insert(Lowerer.signature(entry.member, entry.body.kind)) {
                     continue
                 }
 
-                if let implementation = Lowerer.findImplementation(type, method), implementation !== method {
-                    // Overridden: the derived type's own pass emits it.
+                // Overridden: the derived type's own pass emits it.
+                if Lowerer.definition(of: implementation(of: entry.member, in: type, entry.body.kind)) !== Lowerer.definition(of: entry.member) {
                     continue
                 }
 
-                result.append(MemberBody(name: Lowerer.unique(&taken, "\(type.name)_\(functionName(baseType, method))"), member: entry.member, body: entry.body))
+                let name = (entry.member as? MethodSymbol).map({ functionName(baseType, $0) }) ?? entry.name
+                result.append(MemberBody(name: Lowerer.unique(&taken, "\(type.name)_\(name)"), member: entry.member, body: entry.body))
             }
         }
 
         return result
     }
 
-    static fn signature(_ method: MethodSymbol) -> String {
+    static fn signature(_ member: Symbol, _ kind: BoundBodyKind) -> String {
+        guard let method = member as? MethodSymbol else {
+            return kind == .PropertyGetter ? "get \(member.name)" : "set \(member.name)"
+        }
+
         return "\(method.name)(\(method.parameters.map({ $0.type.toDisplayString() }).joined(separator: ",")))"
+    }
+
+    // The member that a view of it is of.
+    static fn definition(of member: Symbol) -> Symbol {
+        if let method = member as? SubstitutedMethodSymbol {
+            return method.originalDefinition
+        }
+
+        if let property = member as? SubstitutedPropertySymbol {
+            return property.originalDefinition
+        }
+
+        if let field = member as? SubstitutedFieldSymbol {
+            return field.originalDefinition
+        }
+
+        return member
+    }
+
+    // A member as a type sees it that has it or inherits it, or none for a
+    // type that does not.
+    static fn member(_ member: Symbol, of type: NamedTypeSymbol) -> Symbol? {
+        let wanted = definition(of: member)
+        guard let declaring = wanted.containingType?.originalDefinition else {
+            return none
+        }
+
+        var candidates = [type]
+        candidates.append(contentsOf: baseChain(type))
+        for candidate in candidates where candidate.originalDefinition.equals(declaring) {
+            if !candidate.isConstructed {
+                return wanted
+            }
+
+            for own in candidate.getMembers(wanted.name) where definition(of: own) === wanted {
+                return own
+            }
+        }
+
+        return none
+    }
+
+    // What a type has for a member of it or of a base: the override nearest
+    // to it, or the member. An accessor that an overriding property leaves out
+    // is still the base's.
+    fn implementation(of member: Symbol, in type: NamedTypeSymbol, _ kind: BoundBodyKind) -> Symbol {
+        if let method = member as? MethodSymbol {
+            return Lowerer.findImplementation(type, method) ?? method
+        }
+
+        var candidates = [type]
+        candidates.append(contentsOf: Lowerer.baseChain(type))
+        for candidate in candidates {
+            for own in candidate.getMembers(member.name) {
+                guard let property = own as? PropertySymbol else {
+                    continue
+                }
+
+                let isLinked = Lowerer.definition(of: property) is MetadataPropertySymbol && (kind == .PropertyGetter ? property.hasGetter : property.hasSetter)
+                if isLinked || findBody(property, kind) != none {
+                    return property
+                }
+            }
+        }
+
+        return member
+    }
+
+    // The function that a type has for a member: the copy emitted for it, or
+    // the member's own.
+    fn emitted(_ member: Symbol, _ kind: BoundBodyKind, for type: NamedTypeSymbol) -> IrFunction? {
+        return inherited[InheritedKey(type, canonical(member), kind)] ?? functions[FunctionKey(canonical(member), kind)]
+    }
+
+    // The function that a call or an access reaches. The type that decides is
+    // the receiver's static one, or with no receiver the one the body is
+    // emitted for: `override` is chosen once per derived type.
+    fn resolve(_ member: Symbol, _ kind: BoundBodyKind, _ receiver: BoundExpression?) -> IrFunction? {
+        // An instantiation of a generic method has its own symbol.
+        if let method = member as? SubstitutedMethodSymbol, !method.typeArguments.isEmpty {
+            return functions[FunctionKey(canonical(method), kind)]
+        }
+
+        guard let owner = receiverType(receiver), let own = Lowerer.member(member, of: owner) else {
+            return functions[FunctionKey(canonical(member), kind)] ?? functions[FunctionKey(Lowerer.definition(of: member), kind)]
+        }
+
+        let reached = implementation(of: own, in: owner, kind)
+        let target = emitted(reached, kind, for: owner)
+        if let called = target, reached is MetadataMethodSymbol, owner.originalDefinition is SourceNamedTypeSymbol {
+            inheritedCalls.append(InheritedCall(type: owner, target: called))
+        }
+
+        return target
     }
 
     fn declareInheritedFunctions(_ type: NamedTypeSymbol) {

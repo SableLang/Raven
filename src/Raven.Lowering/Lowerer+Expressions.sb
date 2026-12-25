@@ -652,59 +652,6 @@ extension Lowerer {
         return (substitution?.substitute(value.type) ?? value.type) as? NamedTypeSymbol
     }
 
-    // A generic type's own method called on what is of it: `self` is typed as
-    // the definition, and what is called is the member of the instantiation.
-    fn instantiated(_ callee: MethodSymbol, _ receiver: BoundExpression?) -> MethodSymbol? {
-        guard !(callee is SubstitutedMethodSymbol), let owner = receiverType(receiver), owner.isConstructed else {
-            return none
-        }
-
-        for member in owner.getMembers(callee.name) {
-            if let made = member as? SubstitutedMethodSymbol, made.originalDefinition === callee {
-                return made
-            }
-        }
-
-        return none
-    }
-
-    // The function a call reaches: the instantiation's, the override the
-    // receiver's type has, an inherited copy, or the member's own.
-    fn resolveFunction(_ callee: MethodSymbol, _ definition: MethodSymbol, _ receiver: BoundExpression?) -> IrFunction? {
-        // An instantiation's member has its own symbol, found first.
-        if callee is SubstitutedMethodSymbol {
-            if let instantiated = functions[FunctionKey(canonical(callee), .Method)] {
-                return instantiated
-            }
-        }
-
-        // Which type's copy a call reaches is the receiver's static type, or
-        // with no receiver the type the body is emitted for: `override`
-        // chosen once per derived type at compile time. `self` is typed as
-        // the declaring type in a body, so a copy reads it as its own.
-        var owner = currentSelfType
-        if let value = receiver, !(value is BoundSelfExpression) {
-            owner = value.type as? NamedTypeSymbol
-        }
-
-        if let type = owner, Lowerer.isSelfOrBase(definition.containingType, type) {
-            if let implementation = Lowerer.findImplementation(type, definition), implementation !== definition, let overridden = functions[FunctionKey(implementation, .Method)] {
-                return overridden
-            }
-
-            if let copy = inherited[InheritedKey(type, definition, .Method)] {
-                return copy
-            }
-        }
-
-        let target = functions[FunctionKey(definition, .Method)]
-        if let called = target, let type = owner, definition is MetadataMethodSymbol, type.originalDefinition is SourceNamedTypeSymbol {
-            inheritedCalls.append(InheritedCall(type: type, target: called))
-        }
-
-        return target
-    }
-
     // ---- Short circuits -----------------------------------------------------
 
     // `a && b` or `a || b` as a branch, so the right operand runs only when
@@ -849,11 +796,13 @@ extension Lowerer {
         if definition.containingType?.typeKind == .Protocol, let type = receiverType(receiver), let implementation = Lowerer.findImplementation(type, definition), implementation !== definition {
             callee = implementation
             definition = Lowerer.definition(implementation)
-        } else if let member = instantiated(callee, receiver) {
-            callee = member
+        } else if let owner = receiverType(receiver), let own = Lowerer.member(callee, of: owner) as? MethodSymbol {
+            // `self` is typed as the definition in a generic type's body, and
+            // what is called is the instantiation's.
+            callee = method.typeParameters.isEmpty ? own : callee
         }
 
-        guard let target = resolveFunction(callee, definition, receiver) else {
+        guard let target = resolve(callee, .Method, receiver) else {
             if let declared = definition as? MetadataMethodSymbol {
                 let library = (declared.containingType as? MetadataNamedTypeSymbol)?.libraryName ?? ""
                 diagnostics.add(LibraryDiagnostics.bodyNotInLibrary, compilation.location(of: invocation.syntax), [method.toDisplayString(), library])

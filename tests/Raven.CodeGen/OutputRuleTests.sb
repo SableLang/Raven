@@ -1282,3 +1282,20 @@ fn theStagesOfTheReadmesShadersFit() {
 
     expect(count >= 2, "\(count)")
 }
+
+/// #141: a type has its own copy of the accessors it inherits.
+@test
+fn anInheritedPropertyIsTheDerivedTypes() async {
+    let types = "struct P {\n    var x: float\n    func Scale(): float => 1f\n    var v: float {\n        get => x * Scale()\n        set {\n            x = value\n        }\n    }\n}\n\nstruct D: P {\n    var y: float\n    override func Scale(): float => 2f\n}\n\nstruct D2: D {\n    var z: float\n    var v: float {\n        get => y\n    }\n    func Set() {\n        base.v = 3f\n    }\n}\n"
+    let made = await both(program("var d = D()\nd.v = 4f\nd.v += 1f\nbf[1] = d.v", types: types.replacing("    func Set() {\n        base.v = 3f\n    }\n", with: "")))
+    expectContains("float D_get_v(D self)", made.glsl)
+    expectContains("void D_set_v(inout D self, float value)", made.glsl)
+    expectContains("= D_Scale(", made.glsl)
+    expectDoesNotContain("P_Scale", made.glsl)
+
+    let shader = "package A\n\nshader Base {\n    func F(): float => 1f\n    var p: float {\n        get => F()\n    }\n}\n\nshader Mid : Base {\n    override func F(): float => G()\n    func G(): float => 3f\n}\n\nshader S : Mid {\n    override func G(): float => 2f\n\n    [FragmentShader]\n    func Main(): float4 => float4(p)\n}\n"
+    let drawn = await both(shader)
+    expectContains("return 2.0;", drawn.glsl)
+    expectDoesNotContain("return 1.0;", drawn.glsl)
+    expectDoesNotContain("return 3.0;", drawn.glsl)
+}
