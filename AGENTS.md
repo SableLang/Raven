@@ -53,8 +53,9 @@ things.
 - `tests/snapshots/` was written by the C# compiler, and what departs from it
   since is Raven's own: the departures in PORTING.md, and every change made to
   the library here.
-- **Do not run `tools/snapshots/make-snapshots.sh` to make a test pass.** It
-  deletes `tests/snapshots/` and writes C#'s output over Raven's.
+- **Do not run `tools/snapshots/make-snapshots.sh --replace-all` to make a test
+  pass.** It writes C#'s output over Raven's. Without an option the script
+  writes only `target/snapshots/`, to compare with.
 - `sable test --bless Snapshot Golden MutantTests theCheckedInReflection
   everyDiagnosticIsInItsList` writes Raven's own snapshots, and
   `docs/diagnostics.md`, from the tree as it is. Without `--bless`, a library

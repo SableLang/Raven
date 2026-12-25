@@ -113,7 +113,7 @@ RAVEN_SPIRV_CROSS=.../libspirv-cross.dylib nice $SABLE test   # the essl tests n
 nice $SABLE test --coverage   # lines and branches of src/
 nice $SABLE fmt src tests     # format; --check to check
 nice $SABLE build             # the raven executable: target/dev/raven (--release: target/release/raven)
-tools/snapshots/make-snapshots.sh   # write tests/snapshots/ again from the C# compiler (trees, IR, GLSL, SPIR-V, artefacts)
+tools/snapshots/make-snapshots.sh   # write target/snapshots/ from the C# compiler (trees, IR, GLSL, SPIR-V, artefacts)
 ```
 
 ### The snapshots
@@ -408,7 +408,7 @@ Deliberate, and each tested:
   64-bit and vector values, an enum's values, a struct's whole name, and what is below) and the reflection and effects
   (format 3: the keys that attributes read, `Dimension`, `ComposedPermutations`, `WorkgroupSize`). The
   trees, the IR and the SPIR-V are still C#'s, byte for byte.
-  `make-snapshots.sh` would write C#'s over them.
+  `make-snapshots.sh` writes C#'s beside them, in `target/snapshots/`, and over them only with `--replace-all`.
 - **A real converted to an integer is truncated** when it is folded, as every target does at run
   time (#128). C# rounded half to even, as `System.Convert` does, so `int(2.7f)` was 3 as a constant
   and 2 as a variable.
