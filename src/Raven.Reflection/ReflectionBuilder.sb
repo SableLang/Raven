@@ -148,7 +148,7 @@ public enum ReflectionBuilder {
     // are a struct's fields.
     static fn member(_ binding: IrBinding, _ offset: Int, _ rule: LayoutRule, _ members: inout MemberInfo[]) {
         let top = members.count
-        ReflectionBuilder.flatten(binding.name, binding.type, offset, rule, &members, 0)
+        ReflectionBuilder.flatten(binding.name, binding.type, offset, rule, &members, [])
         if let declared = binding.defaultValue {
             members[top] = members[top].withDefault(ReflectionBuilder.format(declared))
         }
@@ -186,7 +186,7 @@ public enum ReflectionBuilder {
         var stride = 0
         if case .Array(let element, _) = buffer.type {
             stride = ShaderLayout.arrayStride(buffer.type, .Std430)
-            ReflectionBuilder.flatten(buffer.name, element, 0, .Std430, &members, 0)
+            ReflectionBuilder.flatten(buffer.name, element, 0, .Std430, &members, [])
         }
 
         return BindingInfo(planned.binding, buffer.name, .StorageBuffer, 0, stages, members, size: stride, isWritable: buffer.isWritable)
@@ -232,35 +232,34 @@ public enum ReflectionBuilder {
 
     // A member into the flat list, through structs, so a nested value has its
     // own absolute offset. An array of structs is descended into once, under
-    // `name[].field`, with element zero's offsets and the element's stride on
-    // each leaf (element i's field is at offset + i * stride): a
-    // `PunctualLight[64]` would otherwise be 512 entries saying the same
-    // eight things.
-    static fn flatten(_ path: String, _ type: IrType, _ offset: Int, _ rule: LayoutRule, _ members: inout MemberInfo[], _ enclosingStride: Int) {
-        var stride = enclosingStride
-        if case .Array(_, _) = type {
-            stride = ShaderLayout.arrayStride(type, rule)
+    // `name[].field`, with element zero's offsets, and each leaf has the
+    // dimensions of every array it is in (element i's field is at offset +
+    // i * stride): a `PunctualLight[64]` would otherwise be 512 entries
+    // saying the same eight things. `enclosing` is those outside this member.
+    static fn flatten(_ path: String, _ type: IrType, _ offset: Int, _ rule: LayoutRule, _ members: inout MemberInfo[], _ enclosing: ArrayDimension[]) {
+        var dimensions = enclosing
+        var element = type
+        var inside = path
+        while case .Array(let inner, let length) = element {
+            dimensions.append(ArrayDimension(length ?? 0, ShaderLayout.arrayStride(element, rule)))
+            inside += "[]"
+            element = inner
         }
 
         var matrixStride = 0
-        if case .Matrix(_, _, _) = type {
-            matrixStride = ShaderLayout.matrixStride(type, rule)
+        if case .Matrix(_, _, _) = element {
+            matrixStride = ShaderLayout.matrixStride(element, rule)
         }
 
-        members.append(MemberInfo(path, .from(type), offset, ShaderLayout.size(type, rule), stride, matrixStride))
-        if case .Struct(let structType) = type {
-            ReflectionBuilder.fields(path, structType, offset, rule, &members, enclosingStride)
-        } else if case .Array(let element, _) = type {
-            if case .Struct(let structType) = element {
-                ReflectionBuilder.fields("\(path)[]", structType, offset, rule, &members, stride)
+        // The outermost of its own, or the nearest around it.
+        let isArray = dimensions.count > enclosing.count
+        let stride = isArray ? dimensions[enclosing.count].stride : enclosing.last?.stride ?? 0
+        members.append(MemberInfo(path, .from(type), offset, ShaderLayout.size(type, rule), stride, matrixStride, dimensions: dimensions))
+        if case .Struct(let structType) = element {
+            let (offsets, _) = ShaderLayout.members(structType.fields.map({ $0.type }), rule)
+            for (i, field) in structType.fields.enumerated() {
+                ReflectionBuilder.flatten("\(inside).\(field.name)", field.type, offset + offsets[i], rule, &members, dimensions)
             }
-        }
-    }
-
-    static fn fields(_ path: String, _ structType: IrStructType, _ offset: Int, _ rule: LayoutRule, _ members: inout MemberInfo[], _ enclosingStride: Int) {
-        let (offsets, _) = ShaderLayout.members(structType.fields.map({ $0.type }), rule)
-        for (i, field) in structType.fields.enumerated() {
-            ReflectionBuilder.flatten("\(path).\(field.name)", field.type, offset + offsets[i], rule, &members, enclosingStride)
         }
     }
 
@@ -320,7 +319,7 @@ public enum ReflectionBuilder {
                         continue
                     }
 
-                    parameters.append(ParameterInfo(member.name, member.type, described.resourceSet, binding.binding, member.offset, member.size, member.arrayStride, member.matrixStride, defaultValue: member.defaultValue))
+                    parameters.append(ParameterInfo(member.name, member.type, described.resourceSet, binding.binding, member.offset, member.size, member.arrayStride, member.matrixStride, defaultValue: member.defaultValue, dimensions: member.dimensions))
                 }
             }
         }

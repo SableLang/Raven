@@ -600,6 +600,9 @@ An attribute of another name is ignored, with the warning `RVN2138`.
   round. A transform of a position is `m * v`.
 - In a buffer a matrix is its columns, one after the other. Each takes 8 bytes for two rows and 16 for three
   or four; in a uniform block it always takes 16. The reflection has the number as `MatrixStride`.
+- The reflection has each member of a block with its `Offset`, and with `Dimensions` for the arrays around it,
+  the outermost first: the `Length` and the `Stride` of each. In `lights[].bones[].m` there are two, and `m` of
+  bone `j` of light `i` is `i` times the first stride and `j` times the second past the offset.
 - A matrix made from one scalar has it in **every** element: `mat4(2f)` is not twice the identity.
 - `%` keeps the sign of the dividend, for integers and floats, on every target.
 - A method or a setter of a struct that writes a field changes the value it is called on. A receiver

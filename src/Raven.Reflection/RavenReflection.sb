@@ -166,8 +166,8 @@ public struct ShaderDataType {
     /// Matrix columns; 1 for a scalar or vector.
     public var columns: Int
 
-    /// The array length: 0 for a runtime-sized array, none when not an
-    /// array.
+    /// The length of the outermost dimension: 0 for a runtime-sized array,
+    /// none when not an array.
     public var arrayLength: Int?
 
     /// The name of the struct this describes, when it is one.
@@ -209,6 +209,26 @@ public struct ShaderDataType {
     }
 }
 
+/// One dimension of an array: element `i` is `i * stride` bytes on.
+///
+/// ```sable
+/// let dimension = ArrayDimension(4, 16)
+/// assert(dimension.length == 4 && dimension.stride == 16)
+/// ```
+@derive(Equatable, Hashable, Debug)
+public struct ArrayDimension {
+    /// How many elements, or 0 where the host decides.
+    public let length: Int
+
+    /// The bytes from one element to the next.
+    public let stride: Int
+
+    public init(_ length: Int, _ stride: Int) {
+        self.length = length
+        self.stride = stride
+    }
+}
+
 /// One member of a uniform or storage block, with everything the host needs
 /// to write it without asking the driver.
 ///
@@ -229,17 +249,25 @@ public struct MemberInfo {
     /// The bytes it occupies: a `float3` is 12 though it aligns to 16.
     public let size: Int
 
-    /// The bytes between array elements, or 0 when not an array.
+    /// The bytes between the elements of the array it is, by its outermost
+    /// dimension, or else of the nearest array it is in; 0 without either.
+    /// `dimensions` has them all.
     public let arrayStride: Int
 
-    /// The bytes between matrix columns, or 0 when not a matrix.
+    /// The bytes between matrix columns, or 0 when it is no matrix and no
+    /// array of them.
     public let matrixStride: Int
+
+    /// Every array around the value, the outermost first: those of the
+    /// structs it is in, then its own. A scalar of it at indices `i`, `j` is
+    /// at `offset + i * dimensions[0].stride + j * dimensions[1].stride`.
+    public let dimensions: ArrayDimension[]
 
     /// The initialiser the author wrote, as text, or empty. Only a top-level
     /// block member has one: a nested field's default is its struct's.
     public let defaultValue: String
 
-    public init(_ name: String, _ type: ShaderDataType, _ offset: Int, _ size: Int, _ arrayStride: Int, _ matrixStride: Int, defaultValue: String = "") {
+    public init(_ name: String, _ type: ShaderDataType, _ offset: Int, _ size: Int, _ arrayStride: Int, _ matrixStride: Int, defaultValue: String = "", dimensions: ArrayDimension[:] = []) {
         self.name = name
         self.type = type
         self.offset = offset
@@ -247,11 +275,12 @@ public struct MemberInfo {
         self.arrayStride = arrayStride
         self.matrixStride = matrixStride
         self.defaultValue = defaultValue
+        self.dimensions = dimensions.toArray()
     }
 
     /// The same member with another default: C#'s `with { DefaultValue }`.
     public fn withDefault(_ defaultValue: String) -> MemberInfo {
-        return MemberInfo(name, type, offset, size, arrayStride, matrixStride, defaultValue: defaultValue)
+        return MemberInfo(name, type, offset, size, arrayStride, matrixStride, defaultValue: defaultValue, dimensions: dimensions)
     }
 }
 
@@ -545,13 +574,16 @@ public struct ParameterInfo {
     public let arrayStride: Int
     public let matrixStride: Int
 
+    /// Every array around the value, as `MemberInfo.dimensions` has them.
+    public let dimensions: ArrayDimension[]
+
     /// What the author initialised it to, as text, or empty. The host's
     /// default, not the shader's: a uniform block arrives filled, so an
     /// initialiser never runs, and a writer that filled only what somebody
     /// set would give `var exposure: float = 1f` the value zero.
     public let defaultValue: String
 
-    public init(_ name: String, _ type: ShaderDataType, _ resourceSet: Int, _ binding: Int, _ offset: Int, _ size: Int, _ arrayStride: Int, _ matrixStride: Int, defaultValue: String = "") {
+    public init(_ name: String, _ type: ShaderDataType, _ resourceSet: Int, _ binding: Int, _ offset: Int, _ size: Int, _ arrayStride: Int, _ matrixStride: Int, defaultValue: String = "", dimensions: ArrayDimension[:] = []) {
         self.name = name
         self.type = type
         self.resourceSet = resourceSet
@@ -561,6 +593,7 @@ public struct ParameterInfo {
         self.arrayStride = arrayStride
         self.matrixStride = matrixStride
         self.defaultValue = defaultValue
+        self.dimensions = dimensions.toArray()
     }
 }
 
