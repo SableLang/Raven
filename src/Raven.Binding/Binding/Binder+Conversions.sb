@@ -233,6 +233,11 @@ extension Binder {
         return (primitive.typeKind == .Scalar || primitive.typeKind == .Vector) && primitive.componentSpecialType == .Bool
     }
 
+    // A number, a vector or a matrix of them.
+    static fn isNumber(_ type: TypeSymbol) -> Bool {
+        return type.isNumericLike && (type as? PrimitiveTypeSymbol)?.componentSpecialType != .Bool
+    }
+
     static fn isIntegral(_ type: TypeSymbol) -> Bool {
         guard let primitive = type as? PrimitiveTypeSymbol else {
             return false
@@ -291,6 +296,20 @@ extension Binder {
             return BinaryOperatorSignature(left, right, ErrorTypeSymbol.instance)
         }
 
+        // No target has the remainder or an order of a matrix, nor any
+        // arithmetic or order of a bool.
+        let isOrdering = kind == .LessThan || kind == .LessThanOrEqual || kind == .GreaterThan || kind == .GreaterThanOrEqual
+        let isArithmetic = kind == .Add || kind == .Subtract || kind == .Multiply || kind == .Divide || kind == .Modulo
+        if isOrdering || isArithmetic {
+            if !Binder.isNumber(left) || !Binder.isNumber(right) {
+                return none
+            }
+
+            if (isOrdering || kind == .Modulo) && (left.typeKind == .Matrix || right.typeKind == .Matrix) {
+                return none
+            }
+        }
+
         if kind == .Multiply {
             if let product = Binder.resolveLinearAlgebraMultiply(left, right) {
                 return product
@@ -304,15 +323,11 @@ extension Binder {
             case .BitwiseAnd, .BitwiseOr, .BitwiseXor                           => Binder.bitwise(left, right)
             case .LogicalAnd, .LogicalOr                                        => Binder.isBool(left) && Binder.isBool(right) ? BinaryOperatorSignature(BuiltInTypes.bool, BuiltInTypes.bool, BuiltInTypes.bool) : none
             case .Equal, .NotEqual                                              => Binder.comparison(left, right)
-            case .LessThan, .LessThanOrEqual, .GreaterThan, .GreaterThanOrEqual => left.isNumericLike && right.isNumericLike ? Binder.comparison(left, right) : none
+            case .LessThan, .LessThanOrEqual, .GreaterThan, .GreaterThanOrEqual => Binder.comparison(left, right)
         }
     }
 
     static fn arithmetic(_ left: TypeSymbol, _ right: TypeSymbol) -> BinaryOperatorSignature? {
-        if !left.isNumericLike || !right.isNumericLike {
-            return none
-        }
-
         guard let common = Conversions.findCommonType(left, right) else {
             return none
         }
@@ -354,10 +369,10 @@ extension Binder {
         }
 
         let fits = match kind {
-            case .Plus, .Minus                                                => operand.isNumericLike
+            case .Plus, .Minus                                                => Binder.isNumber(operand)
             case .BitwiseNot                                                  => Binder.isIntegral(operand)
             case .LogicalNot                                                  => Binder.isBoolLike(operand)
-            case .PreIncrement, .PreDecrement, .PostIncrement, .PostDecrement => operand.isNumericLike
+            case .PreIncrement, .PreDecrement, .PostIncrement, .PostDecrement => Binder.isNumber(operand)
         }
 
         return fits ? operand : none
