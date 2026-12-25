@@ -680,7 +680,8 @@ So a package of effects, whose functions read their shader's uniforms, is compil
   with, which `RVN5014` says. A call for another type is `RVN5015`, so a library of generics is for `--source`.
 - An entry point is left out, which `RVN5002` says. The rest of its shader is not.
 - A `[Permutation]` key that a function reads has its value **when the library is built**; `RVN5006` warns of
-  it. `--define` in the compilation that references the library does not change it.
+  it, and a shader that inherits the key and is given another value is `RVN5018`. A key that no function of the
+  library reads varies the shader that inherits it, as from source.
 - A `compose` slot of a library's shader is filled **when the library is built** too, which `RVN5017` says; a
   `--compose` that names it with another shader is `RVN5018`.
 - A library has the hash of each library it was built against, and is refused beside another version of one

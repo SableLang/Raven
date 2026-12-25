@@ -33,6 +33,7 @@ extension SourceNamedTypeSymbol {
             }
 
             if !(base.originalDefinition is SourceNamedTypeSymbol) {
+                reportInheritedPermutations(base)
                 for member in base.getMembers() {
                     if let field = member as? FieldSymbol {
                         if field.isBinding {
@@ -43,6 +44,33 @@ extension SourceNamedTypeSymbol {
             }
 
             current = base.baseType
+        }
+    }
+
+    // A value given for a key of a library's shader this one derives from: it
+    // has to fit the key, and to be the one the library's code was built with
+    // when that read it.
+    fn reportInheritedPermutations(_ base: NamedTypeSymbol) {
+        guard let declared = base.originalDefinition as? MetadataNamedTypeSymbol else {
+            return
+        }
+
+        let compilation = outerBinder.compilation
+        for member in base.getMembers() {
+            guard let key = member as? FieldSymbol, key.isPermutation, let given = compilation.permutationValues.value(of: compilation.permutationDefine(key.name, of: base)) else {
+                continue
+            }
+
+            let location = outerBinder.location(declaration.identifier)
+            guard let value = SuppliedValue.coerce(key.type, given), let text = LibraryValue.from(value)?.text else {
+                add(SemanticDiagnostics.permutationValueTypeMismatch, location, [key.name, SourceNamedTypeSymbol.supplied(given), SourceNamedTypeSymbol.taken(key.type)])
+                continue
+            }
+
+            let name = "\(base.name).\(key.name)"
+            for setting in declared.library.permutations where setting.name == name && setting.value != text {
+                add(LibraryDiagnostics.alreadySetInLibrary, location, [name, setting.value, declared.libraryName, text])
+            }
         }
     }
 

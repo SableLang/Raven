@@ -15,6 +15,7 @@ import Raven.Diagnostics
 import Raven.IR
 import Raven.Lowering
 import Raven.Parsing
+import Raven.Reflection
 import Sable.Collections
 import Sable.Syntax
 import SemanticTestSupport
@@ -589,4 +590,35 @@ fn aSlotFilledInALibraryIsNotFilledAgain() {
     let said = compilation.getDiagnostics()
     assertEqual(ids(said), ["RVN5018"])
     expectContains("'Lit.inner' was 'Lib.One' when the library 'Lib' was built, and 'Two' cannot", said[0].message)
+}
+
+/// #424: a key inherited from a library has the value that is given.
+@test
+fn anInheritedKeyOfALibraryHasTheValueGiven() {
+    let library = "package Lib\n\nshader Base {\n    [Permutation]\n    val K: int = 7\n}\n"
+    let source = consumer("bi[0] = K", base: " : Base")
+    let built = buildLibrary("Lib", library)
+    let trees = [RavenSyntaxTree.parse(library, path: "Lib.rvn"), RavenSyntaxTree.parse(source, path: "Consumer.rvn")]
+    let choices: String[][] = [[], ["K=3"], ["Base.K=3"]]
+    for given in choices {
+        let linked = consume(source, [built], values(given))
+        let together = Compilation.create("Consumer", values(given), trees)
+        _ = together.getDiagnostics()
+        let irModule = Lowerer.lower(together, DiagnosticBag())
+        assertEqualCs(printFunction(irModule, "S_Main"), printFunction(linked.irModule, "S_Main"))
+        assertEqual(linked.compilation.usedPermutationKeys, together.usedPermutationKeys)
+        let shader = irModule.shaders.filter({ $0.name == "S" })[0]
+        assertEqual(ReflectionBuilder.describe(linked.irModule.shaders[0]).permutations.map({ $0.name }), ReflectionBuilder.describe(shader).permutations.map({ $0.name }))
+    }
+
+    fn said(_ library: CompiledLibrary, _ source: String, _ given: String) -> Diagnostic[] {
+        return Compilation.create("Consumer", values([given]), ComposeBindings.empty, references: [throughTheContainer(library)], [RavenSyntaxTree.parse(source, path: "Consumer.rvn")]).getDiagnostics()
+    }
+
+    assertEqual(ids(said(built, source, "K=true")), ["RVN2064"])
+    // One the library's code read keeps the value it was built with.
+    let read = builtWith(keyed, PermutationValues.empty).library
+    let inheriting = consumer("bf[0] = Get(1f)", base: " : L")
+    assertEqual(ids(said(read, inheriting, "Fast=false")), [])
+    assertEqual(ids(said(read, inheriting, "Fast=true")), ["RVN5018"])
 }
