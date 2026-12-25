@@ -977,3 +977,29 @@ fn integersOfTwoTypesAreNotCompared() {
     accepts("bi[0] = min(k, 2) + max(1, 2)")
     accepts("bf[0] = min(float(k), float(k + 1)) + max((float)k, 2f)")
 }
+
+/// #215: a protocol's members, its own and those it inherits.
+@test
+fn aTypeHasWhatItsProtocolAsksFor() {
+    let head = "package A\n\nprotocol Q {\n    func N(): int\n}\n\nprotocol P : Q {\n    func M(x: float): float\n    var tint: float3\n}\n\n"
+    fn told(_ body: String, _ kind: String = "shader") -> Diagnostic[] {
+        return diagnose("\(head)\(kind) I : P {\n\(body)}\n")
+    }
+
+    let n = "    func N(): int => 1\n"
+    let tint = "    var tint: float3 {\n        get => float3(1f)\n    }\n"
+    let m = "    func M(x: float): float => x\n"
+    for kind in ["shader", "struct"] {
+        assertEqual(ids(told("\(m)\(n)\(tint)", kind)), [])
+        for body in ["\(n)\(tint)", "\(m)\(tint)", "\(m)\(n)", "\(n)\(tint)    func M(x: float2): float => 1f\n", "\(n)\(tint)    func M(x: float): int => 3\n", "\(n)\(tint)    func M(inout x: float): float => 3f\n"] {
+            let found = told(body, kind)
+            assertEqual(ids(found), ["RVN2185"], body)
+            expect("\(found[0])".contains("(12,"), "\(found[0])")
+        }
+    }
+
+    expectContains("its 'M(x: float): int' is not the protocol's 'M(x: float): float'", told("\(n)\(tint)    func M(x: float): int => 3\n")[0].message)
+    // From a base, from a field, and of an instantiation.
+    assertNoDiagnostics("\(head)shader Base {\n\(m)\(n)    var tint: float3\n}\n\nshader I : Base, P {\n}\n")
+    assertNoDiagnostics("package A\n\nprotocol P<T> {\n    func M<U>(x: T, y: U): U\n}\n\nstruct I : P<float> {\n    var a: float\n    func M<V>(x: float, y: V): V => y\n}\n")
+}

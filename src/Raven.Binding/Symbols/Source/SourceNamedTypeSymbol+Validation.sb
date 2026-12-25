@@ -582,6 +582,92 @@ extension SourceNamedTypeSymbol {
 
     // A struct's own fields: an initializer nothing would run, and a name one
     // of its bases has, which is a field of the same struct on the targets.
+    // What a protocol that the type names asks for, and those that protocol
+    // inherits, and the type has not.
+    fn reportMissingMembers() {
+        if typeKind != .Shader && typeKind != .Struct {
+            return
+        }
+
+        var pending = interfaces
+        var seen = Set<NamedTypeSymbol>()
+        var next = 0
+        while next < pending.count {
+            let proto = pending[next]
+            next += 1
+            if proto.isErrorType || !seen.insert(proto) {
+                continue
+            }
+
+            pending.append(contentsOf: proto.interfaces)
+            for member in proto.getMembers() {
+                if let reason = lack(of: member) {
+                    add(SemanticDiagnostics.notImplemented, outerBinder.location(declaration.identifier), [name, proto.toDisplayString(), reason])
+                }
+            }
+        }
+    }
+
+    // Why the type does not have a protocol's member, or none when it has.
+    fn lack(of wanted: Symbol) -> String? {
+        var types: NamedTypeSymbol[] = [self]
+        while let base = types[types.count - 1].baseType, !types.contains(where: { $0.equals(base) }) {
+            types.append(base)
+        }
+
+        let named = types.flatMap({ $0.getMembers(wanted.name) }).filter({ $0.isStatic == wanted.isStatic })
+        if let method = wanted as? MethodSymbol {
+            if method.isWritten || method.methodKind != .Ordinary {
+                return none
+            }
+
+            let text = SourceNamedTypeSymbol.signature(method)
+            let methods = named.compactMap({ $0 as? MethodSymbol })
+            guard let own = methods.first(where: { $0.takesTheSame(as: method) }) else {
+                return methods.isEmpty ? "it has no '\(text)'" : "its '\(SourceNamedTypeSymbol.signature(methods[0]))' is not the protocol's '\(text)'"
+            }
+
+            return own.givesTheSame(as: method) || own.returnType.isErrorType || method.returnType.isErrorType ? none : "its '\(SourceNamedTypeSymbol.signature(own))' is not the protocol's '\(text)'"
+        }
+
+        guard let type = SourceNamedTypeSymbol.valueType(wanted) else {
+            return none
+        }
+
+        if type.isErrorType {
+            return none
+        }
+
+        let text = "\(wanted.name): \(type.toDisplayString())"
+        for own in named {
+            guard let ownType = SourceNamedTypeSymbol.valueType(own) else {
+                continue
+            }
+
+            if !ownType.equals(type) && !ownType.isErrorType {
+                return "its '\(own.name): \(ownType.toDisplayString())' is not the protocol's '\(text)'"
+            }
+
+            if let property = wanted as? PropertySymbol, let given = own as? PropertySymbol, property.hasSetter && !given.hasSetter {
+                return "its '\(own.name)' has no 'set'"
+            }
+
+            return none
+        }
+
+        return "it has no '\(text)'"
+    }
+
+    static fn valueType(_ member: Symbol) -> TypeSymbol? {
+        return (member as? PropertySymbol)?.type ?? (member as? FieldSymbol)?.type
+    }
+
+    // A method as it is declared, without the type it is in.
+    static fn signature(_ method: MethodSymbol) -> String {
+        let parameters = method.parameters.map({ "\($0.refKind == .InOut ? "inout " : "")\($0.name): \($0.type.toDisplayString())" }).joined(separator: ", ")
+        return "\(method.name)(\(parameters)): \(method.returnType.toDisplayString())"
+    }
+
     fn reportStructFieldIssues() {
         if typeKind != .Struct {
             return
