@@ -720,6 +720,9 @@ shader Totals {
 | `[Permutation]` | a shader's `val` | makes it a key that `-D` sets, a variant for each value |
 | `[NoContraction]` | a method | keeps its multiplications and additions apart, so that two shaders that compute one value agree |
 
+An attribute that stands where nothing reads it, that is given more than it takes or that is written
+twice is a warning. A second stage on a method and a `[Semantic]` without a name are errors.
+
 ```typescript
 shader Blur {
     [PerFrame] var time: float

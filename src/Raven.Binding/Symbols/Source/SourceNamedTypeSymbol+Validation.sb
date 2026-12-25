@@ -466,6 +466,7 @@ extension SourceNamedTypeSymbol {
             }
 
             let markers = DeclarationFacts.resourceSets(field.attributeLists)
+            reportBindingMarkers(field)
             let location = locationOf(field)
             reportImageFormatIssues(field.attributeLists, field.type, field.name, location)
             if field.isPushConstant {
@@ -477,12 +478,37 @@ extension SourceNamedTypeSymbol {
                 continue
             }
 
-            if markers.count > 1 {
-                add(SemanticDiagnostics.resourceSetConflict, location, [field.name, markers[0].0, markers[1].0])
+            if let other = markers.first(where: { $0.0 != markers[0].0 }) {
+                add(SemanticDiagnostics.resourceSetConflict, location, [field.name, markers[0].0, other.0])
             }
 
             if field.resourceKind == .None {
                 add(SemanticDiagnostics.resourceSetOnNonBinding, location, [field.name, markers[0].0])
+            }
+        }
+    }
+
+    // The marks of a binding on what is none, or on one of a kind they say
+    // nothing of.
+    fn reportBindingMarkers(_ field: SourceFieldSymbol) {
+        for attribute in DeclarationFacts.attributes(field.attributeLists) {
+            let given = DeclarationFacts.attributeName(attribute)
+            let takesOffset = field.isBinding && !field.isPushConstant && (field.resourceKind == .Uniform || field.resourceKind == .StorageBuffer)
+            if (given == "Shared" && !field.isBinding && !field.isGroupShared && !field.type.isErrorType) || (given == "DynamicOffset" && !takesOffset && !field.type.isErrorType) {
+                add(SemanticDiagnostics.attributeHasNoEffect, outerBinder.location(attribute.node), [given, "field", field.name, AttributeRule.of(given)!.goesOn])
+            }
+        }
+
+        if let key = DeclarationFacts.materialIndexCondition(field.attributeLists), typeKind == .Shader {
+            var owner: NamedTypeSymbol? = self
+            var isKey = false
+            while let type = owner, !isKey && !type.isErrorType {
+                isKey = type.getMembers(key).contains(where: { ($0 as? FieldSymbol)?.isPermutation ?? false })
+                owner = type.baseType
+            }
+
+            if !isKey {
+                add(SemanticDiagnostics.materialIndexKeyUnknown, locationOf(field), [key, name, field.name])
             }
         }
     }
@@ -968,41 +994,85 @@ extension SourceNamedTypeSymbol {
     }
 
     fn reportAttributeIssues() {
-        reportUnknownAttributes(declaration.attributeLists)
+        reportAttributes(declaration.attributeLists, .Type, name)
+        for parameter in typeParameters {
+            if let syntax = parameter.declaringSyntax, let declared = TypeParameterSyntax.cast(syntax) {
+                reportAttributes(declared.attributeLists, .TypeParameter, parameter.name)
+            }
+        }
+
         for member in memberList! {
             if member is NamedTypeSymbol {
                 continue
             }
 
-            if let syntax = member.declaringSyntax {
-                if let declared = MemberDeclarationSyntax.cast(syntax) {
-                    reportUnknownAttributes(declared.attributeLists)
+            if let syntax = member.declaringSyntax, let declared = MemberDeclarationSyntax.cast(syntax) {
+                let method = member as? MethodSymbol
+                let place: AttributePlace = if typeKind == .Enum {
+                    .EnumMember
+                } else if method == none {
+                    member is PropertySymbol ? .Property : .Field
+                } else {
+                    method!.methodKind == .Constructor ? .Constructor : method!.methodKind == .Operator ? .Operator : .Method
+                }
+
+                reportAttributes(declared.attributeLists, place, member.name)
+                for accessor in PropertyDeclarationSyntax.cast(declared.node)?.accessorList?.accessors.toArray() ?? [] {
+                    reportAttributes(accessor.attributeLists, .Accessor, "\(member.name).\(accessor.keyword.text)")
                 }
             }
 
-            guard let method = member as? MethodSymbol else {
-                continue
-            }
-
-            for parameter in method.parameters {
+            for parameter in (member as? MethodSymbol)?.parameters ?? [] {
                 if let source = parameter as? SourceParameterSymbol {
                     reportImageFormatIssues(source.attributeLists, source.type, source.name, locationOf(source))
-                }
-
-                if let syntax = parameter.declaringSyntax {
-                    if let declared = ParameterSyntax.cast(syntax) {
-                        reportUnknownAttributes(declared.attributeLists)
-                    }
+                    reportAttributes(source.attributeLists, .Parameter, source.name)
                 }
             }
         }
     }
 
-    fn reportUnknownAttributes(_ attributeLists: SyntaxList<AttributeListSyntax>) {
+    // What an attribute says against its rule. A name that is missing from a
+    // `[Format]` or an `[Interpolation]` is told of by what reads it.
+    fn reportAttributes(_ attributeLists: SyntaxList<AttributeListSyntax>, _ place: AttributePlace, _ on: String) {
+        var seen: String[] = []
+        var stage: String? = none
         for attribute in DeclarationFacts.attributes(attributeLists) {
             let attributeName = DeclarationFacts.attributeName(attribute)
-            if !DeclarationFacts.isKnownAttributeName(attributeName) {
-                add(SemanticDiagnostics.attributeNotRecognised, outerBinder.location(attribute.node), [attributeName, DeclarationFacts.knownAttributeNamesText])
+            let location = outerBinder.location(attribute.node)
+            guard let rule = AttributeRule.of(attributeName) else {
+                add(SemanticDiagnostics.attributeNotRecognised, location, [attributeName, DeclarationFacts.knownAttributeNamesText])
+                continue
+            }
+
+            if !rule.places.contains(place) {
+                add(SemanticDiagnostics.attributeHasNoEffect, location, [attributeName, place.words, on, rule.goesOn])
+                continue
+            }
+
+            if rule.arguments == .Size {
+                if let first = stage {
+                    add(SemanticDiagnostics.severalStages, location, [on, first])
+                }
+
+                stage = stage ?? attributeName
+                continue
+            }
+
+            if seen.contains(attributeName) {
+                add(SemanticDiagnostics.attributeRepeated, location, [attributeName, place.words, on])
+                continue
+            }
+
+            seen.append(attributeName)
+            let (strings, count) = DeclarationFacts.count(attribute)
+            if rule.arguments == .None {
+                if count > 0 {
+                    add(SemanticDiagnostics.attributeArgumentsUnused, location, [attributeName, "no arguments"])
+                }
+            } else if strings == 0 && (attributeName == "Semantic" || (rule.arguments == .NameOrNothing && count > 0)) {
+                add(SemanticDiagnostics.attributeNeedsName, location, [attributeName, attributeName == "Semantic" ? "SV_Target" : "Key"])
+            } else if count > 1 {
+                add(SemanticDiagnostics.attributeArgumentsUnused, location, [attributeName, "one name"])
             }
         }
     }
