@@ -831,3 +831,31 @@ fn aGenericShaderIsNoBase() {
     let found = assertDiagnostics("package A\n\nshader Base<T> {\n    var tint: float4\n}\n\nshader S: Base<float> {\n}\n", ["RVN2183"])
     expect(found[0].message.contains("generic"), found[0].message)
 }
+
+/// #347: a field of a constructed type is what its definition is.
+@test
+fn aFieldThroughAConstructedTypeKeepsWhatItIs() {
+    let source = "package A\n\nprotocol P {\n}\n\nshader Fill : P {\n}\n\nshader Base<T, val N: int> {\n    [Permutation] const val Key: bool = true\n    compose val slot: P = Fill\n    stream var s: float\n    [NoInterpolation] stream var flat: int\n    groupshared var g: float\n    [PerFrame] var tint: float4 = float4(1f)\n    [PushConstant] var push: float\n    [Shared] var sun: float\n    [DynamicOffset] var moved: Buffer<float>\n    [Format(\"rgba8\")] var image: RWTexture2D<float4>\n    [Semantic(\"X\")] var marked: float\n    static val fixed: int = 1\n}\n"
+    let compilation = Compilation.create("Test", .parse(["N=2"]), [.parse(source, path: "Test.rvn")])
+    let base = compilation.getAllTypes().first(where: { $0.name == "Base" })!
+    let through = ConstructedNamedTypeSymbol(base, [BuiltInTypes.float]).getMembers()
+    fn answers(_ member: Symbol) -> String {
+        let f = require(member as? FieldSymbol)
+        var said: String[] = ["\(f.isReadOnly) \(f.isConst) \(f.isStatic) \(f.isPermutation) \(f.isUnsupplied) \(f.isValueParameter) \(f.isCompose) \(f.isStream) \(f.isGroupShared)"]
+        said.append("\(f.isBinding) \(f.isPushConstant) \(f.isShared) \(f.isDynamicOffset) \(f.isMaterialIndex) \(f.materialIndexDefine) \(f.imageFormat) \(f.semanticName)")
+        said.append("\(f.constantValue) \(f.knownValue) \(f.declaredValue) \(f.composedType?.name) \(f.resourceKind) \(f.resourceSet) \(f.interpolation)")
+        return said.joined(separator: " ")
+    }
+
+    var told: String[] = []
+    for (i, own) in base.getMembers().enumerated() {
+        let seen = through[i]
+        assertEqual(answers(seen), answers(own), own.name)
+        if !told.contains(answers(own)) {
+            told.append(answers(own))
+        }
+    }
+
+    // Each of them is told from the others by some answer.
+    expect(told.count >= 11, "\(told.count)")
+}
