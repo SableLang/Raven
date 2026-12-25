@@ -361,7 +361,7 @@ public final class SourceEnumMemberSymbol: FieldSymbol {
 
     fn evaluate() -> ConstantValue {
         guard let initializer = syntax.value else {
-            return ordinal == 0 ? .Int(0) : successor(previousMember()?.constantValue)
+            return ordinal == 0 ? .Int(0) : counted()
         }
 
         if let folded = ConstantEvaluator.evaluate(binder.bindValue(initializer.value)) {
@@ -385,16 +385,25 @@ public final class SourceEnumMemberSymbol: FieldSymbol {
         return .Int(0)
     }
 
-    fn previousMember() -> SourceEnumMemberSymbol? {
-        for member in (containingSymbol as! NamedTypeSymbol).getMembers() {
-            if let candidate = member as? SourceEnumMemberSymbol {
-                if candidate.ordinal == ordinal - 1 {
-                    return candidate
-                }
+    // The value of a case that is written without one: counted on from the
+    // last before it that has one, filling in those between.
+    fn counted() -> ConstantValue {
+        let members = (containingSymbol as! NamedTypeSymbol).getMembers()
+        var from = ordinal - 1
+        while from > 0, let candidate = members[from] as? SourceEnumMemberSymbol, !candidate.constantComputed && candidate.syntax.value == none {
+            from -= 1
+        }
+
+        var previous = (members[from] as? SourceEnumMemberSymbol)?.constantValue
+        for i in (from + 1)..<ordinal {
+            if let between = members[i] as? SourceEnumMemberSymbol {
+                previous = between.successor(previous)
+                between.value = previous
+                between.constantComputed = true
             }
         }
 
-        return none
+        return successor(previous)
     }
 
     fn successor(_ previous: ConstantValue?) -> ConstantValue {
