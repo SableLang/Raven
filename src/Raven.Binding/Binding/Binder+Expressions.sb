@@ -147,7 +147,8 @@ extension Binder {
         }
 
         if let defaultExpression = syntax.asDefaultExpression {
-            return BoundLiteralExpression(node, bindType(defaultExpression.type), none)
+            let made = BoundLiteralExpression(node, bindType(defaultExpression.type), none)
+            return refusesResource(made) ? BoundErrorExpression(node, []) : made
         }
 
         if let range = syntax.asRangeExpression {
@@ -645,7 +646,7 @@ extension Binder {
             return
         }
 
-        if target is BoundParameterExpression && target.type is BufferTypeSymbol {
+        if target is BoundParameterExpression && Binder.holdsResource(target.type) {
             report(SemanticDiagnostics.notAssignable, syntax, [target.syntax.text])
             return
         }
@@ -813,6 +814,10 @@ extension Binder {
         let condition = bindCondition(syntax.condition)
         let whenTrue = bindValue(syntax.whenTrue)
         let whenFalse = bindValue(syntax.whenFalse)
+        if refusesResource(whenTrue) || refusesResource(whenFalse) {
+            return BoundErrorExpression(syntax.node, [whenTrue, whenFalse])
+        }
+
         var common: TypeSymbol = ErrorTypeSymbol.instance
         if let found = Binder.commonType(whenTrue, whenFalse) {
             common = found
@@ -821,6 +826,16 @@ extension Binder {
         }
 
         return BoundConditionalExpression(syntax.node, condition, convert(whenTrue, common, syntax.whenTrue.node), convert(whenFalse, common, syntax.whenFalse.node), common)
+    }
+
+    // An expression that is a resource where it cannot be, reported.
+    fn refusesResource(_ expression: BoundExpression) -> Bool {
+        if !Binder.holdsResource(expression.type) {
+            return false
+        }
+
+        report(SemanticDiagnostics.resourceIsNoValue, expression.syntax, [expression.syntax.text, expression.type.toDisplayString()])
+        return true
     }
 
     fn bindRange(_ syntax: RangeExpressionSyntax) -> BoundExpression {
@@ -847,7 +862,11 @@ extension Binder {
         var types: TypeSymbol[] = []
         var names: String?[] = []
         for argument in syntax.arguments {
-            let bound = bindValue(argument.expression)
+            var bound = bindValue(argument.expression)
+            if refusesResource(bound) {
+                bound = BoundErrorExpression(argument.node, [bound])
+            }
+
             elements.append(bound)
             types.append(bound.type)
             names.append(argument.nameColon?.name?.identifier?.text)
@@ -879,7 +898,11 @@ extension Binder {
                 continue
             }
 
-            let bound = bindValue(given)
+            var bound = bindValue(given)
+            if refusesResource(bound) {
+                bound = BoundErrorExpression(given.node, [bound])
+            }
+
             // A spread contributes its element type and its own count.
             var spreadOf: ArrayTypeSymbol? = none
             if isSpread {
