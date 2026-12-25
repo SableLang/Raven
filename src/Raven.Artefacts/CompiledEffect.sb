@@ -102,8 +102,10 @@ public struct CompiledEffect {
     /// backend's name, the units the backend made for it, its reflection,
     /// every permutation value supplied, and the sources, hashed in the order
     /// given; `compositions` are the lowered shader's, and `references` the
-    /// libraries it was compiled against.
-    public static fn create(_ name: String, _ target: String, _ generated: GeneratedSource[:], _ reflection: RavenReflection, _ permutationValues: PermutationValues? = none, _ sources: String[:]? = none, compositions: [String: String] = [:], references: RavenReference[:] = []) -> CompiledEffect {
+    /// libraries it was compiled against. For many shaders of one compilation
+    /// `sourceHash`, made once by `hash`, stands for the sources and the
+    /// libraries.
+    public static fn create(_ name: String, _ target: String, _ generated: GeneratedSource[:], _ reflection: RavenReflection, _ permutationValues: PermutationValues? = none, _ sources: String[:]? = none, compositions: [String: String] = [:], references: RavenReference[:] = [], sourceHash: String? = none) -> CompiledEffect {
         var modules: EffectModule[] = []
         var reflection = reflection
         for unit in generated {
@@ -120,7 +122,7 @@ public struct CompiledEffect {
             key[slot] = bound
         }
 
-        return CompiledEffect(name: name, target: target, reflection: reflection, modules: modules, permutationKey: key, sourceHash: CompiledEffect.hashSources(sources, references))
+        return CompiledEffect(name: name, target: target, reflection: reflection, modules: modules, permutationKey: key, sourceHash: sourceHash ?? CompiledEffect.hash(sources, references))
     }
 
     // The cache key: only the keys the compilation read, with the values it
@@ -149,16 +151,17 @@ public struct CompiledEffect {
         return "\(value)"
     }
 
-    // The SHA-256 of the sources joined by newlines, each library's own hash a
-    // line after them: content-addressed, the same on any machine.
-    static fn hashSources(_ sources: String[:]?, _ references: RavenReference[:]) -> String {
+    /// The SHA-256 of the sources joined by newlines, each library's own hash a
+    /// line after them: content-addressed, the same on any machine. Empty
+    /// when there are none.
+    public static fn hash(_ sources: String[:]?, _ references: RavenReference[:]) -> String {
         guard let sources = sources else {
             return ""
         }
 
         var parts = sources.toArray()
         for reference in references {
-            parts.append("\(Sha256.hash(CompiledLibraryWriter.write(reference.library)))")
+            parts.append(reference.contentHash)
         }
 
         let joined = parts.joined(separator: "\n")
