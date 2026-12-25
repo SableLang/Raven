@@ -418,7 +418,8 @@ extension Lowerer {
     // for, when the field is that type's definition's or a base's (an
     // inherited copy, an instantiation); else its declaring type's.
     fn structOf(_ field: FieldSymbol) -> IrStructType? {
-        if let named = field.containingSymbol as? NamedTypeSymbol {
+        if let declaring = field.containingSymbol as? NamedTypeSymbol {
+            let named = (substitution?.substitute(declaring) as? NamedTypeSymbol) ?? declaring
             if let receiving = currentSelfType, Lowerer.redirects(named, receiving) {
                 return structs[receiving]
             }
@@ -437,15 +438,18 @@ extension Lowerer {
     }
 
     // Whether a member of the declaring type resolves against the type a
-    // body is emitted for.
+    // body is emitted for: that type, a base of it, or the definition of one,
+    // as the body names it.
     static fn redirects(_ declaring: NamedTypeSymbol, _ receiving: NamedTypeSymbol) -> Bool {
-        if let constructed = receiving as? ConstructedNamedTypeSymbol {
-            if constructed.originalDefinition.equals(declaring) {
-                return true
-            }
+        if isSelfOrBase(declaring, receiving) {
+            return true
         }
 
-        return isSelfOrBase(declaring, receiving)
+        if declaring.isConstructed || declaring.typeParameters.isEmpty {
+            return false
+        }
+
+        return receiving.originalDefinition.equals(declaring) || baseChain(receiving).contains(where: { $0.originalDefinition.equals(declaring) })
     }
 
     // ---- Operators ----------------------------------------------------------

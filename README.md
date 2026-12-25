@@ -614,6 +614,7 @@ A struct has at most one struct as its base, a shader at most one shader, and ei
 (`RVN2183`). A type has what its base has, and `override` replaces a method or a property: a call in the base's own
 code reaches the replacement too, as does one through a `compose` slot. `base.F()` runs the base's version, and what
 that calls is again the type's own. In a struct `base` is the value itself, so it reads and writes the same fields.
+A struct can derive from an instantiation, `struct D : Box<float2>`; a shader cannot derive from a generic one.
 
 A shader also has its base's stages. One it declares itself takes the place of the base's, and a shader with a compute
 stage takes no vertex or fragment stage, nor the other way round.
