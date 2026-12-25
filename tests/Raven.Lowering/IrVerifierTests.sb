@@ -347,3 +347,141 @@ fn twoStructsThatOnlyShareANameAreNotACycle() {
 
     expectEmpty(verify(moduleWith(structs: [outer, inner])))
 }
+
+// A function of one body, whose values are the constants given and then what
+// `make` adds to it.
+fn body(_ constants: (IrType, ConstantValue?)[], _ make: (IrFunction, IrValue[]) -> ()) -> String[] {
+    let function = IrFunction("F", IrType.void)
+    var values: IrValue[] = []
+    for (type, value) in constants {
+        let made = function.newValue(type)
+        function.body.add(IrInstruction.Constant(IrConstantInstruction(made, value)))
+        values.append(made)
+    }
+
+    make(function, values)
+    let found = verify(moduleWith(function))
+    expect(found.allSatisfy({ $0.code == "RVN3010" }), "\(found)")
+    return found.map({ $0.message })
+}
+
+fn refuses(_ said: String, _ constants: (IrType, ConstantValue?)[], _ make: (IrFunction, IrValue[]) -> ()) {
+    let found = body(constants, make)
+    expect(found.contains(where: { $0.contains(said) }), "\(said): \(found)")
+}
+
+/// #259: an access that is no step of the type.
+@test
+fn anAccessOutsideItsTypeIsRejected() {
+    let pair = IrType.Vector(.Float, 2)
+    refuses("access '.w' is not valid on vec<f32,2>", [(pair, none)], { function, v in
+        function.body.add(IrInstruction.Extract(IrExtractInstruction(function.newValue(.float), v[0], [.Swizzle([3])])))
+    })
+
+    refuses("is an index of 'F' and a f32", [(pair, none), (.float, .Float(1.0))], { function, v in
+        function.body.add(IrInstruction.Extract(IrExtractInstruction(function.newValue(.float), v[0], [.Index(v[1])])))
+    })
+
+    refuses("is index 9 of a vec<f32,4>", [(.int, .Int(9))], { function, v in
+        let local = function.addLocal("x", .Vector(.Float, 4))
+        function.body.add(IrInstruction.Load(IrLoadInstruction(function.newValue(.float), IrPlace(local, [.Index(v[0])]))))
+    })
+
+    refuses("is index -1 of a array<f32,2>", [(.int, .Int(-1))], { function, v in
+        let local = function.addLocal("x", .Array(.float, 2))
+        function.body.add(IrInstruction.Load(IrLoadInstruction(function.newValue(.float), IrPlace(local, [.Index(v[0])]))))
+    })
+}
+
+/// #259: an operator on what it is not of.
+@test
+fn anOperatorOfTheWrongTypeIsRejected() {
+    let ops: (IrBinaryOp, IrType, IrType, String)[] = [
+        (.LogicalAnd, .float, .float, "is 'LogicalAnd' of a f32"),
+        (.BitwiseXor, .float, .float, "is 'BitwiseXor' of a f32"),
+        (.Add, .bool, .bool, "is 'Add' of a bool"),
+        (.LessThan, .bool, .bool, "is 'LessThan' of a bool"),
+        (.MatrixMultiply, .float, .float, "multiplies f32 by f32"),
+        (.MatrixMultiply, .Matrix(.Float, 2, 3), .Matrix(.Float, 2, 3), "multiplies mat<f32,2,3> by mat<f32,2,3>"),
+        (.MatrixMultiply, .Matrix(.Float, 2, 3), .Vector(.Float, 3), "'MatrixMultiply' result: mat<f32,2,3> does not match vec<f32,2>"),
+        (.ShiftLeft, .int, .float, "shifts a i32 by a f32"),
+    ]
+    for (op, left, right, said) in ops {
+        refuses(said, [(left, none), (right, none)], { function, v in
+            function.body.add(IrInstruction.Binary(IrBinaryInstruction(function.newValue(op.isComparison ? .bool : left), op, v[0], v[1])))
+        })
+    }
+
+    for (op, type) in [(IrUnaryOp.Not, IrType.float), (.Negate, .bool), (.BitwiseNot, .float)] {
+        refuses("is '\(op)' of a \(type.name)", [(type, none)], { function, v in
+            function.body.add(IrInstruction.Unary(IrUnaryInstruction(function.newValue(type), op, v[0])))
+        })
+    }
+}
+
+/// #259: a constant of another kind than its type.
+@test(arguments: [ConstantValue.Int(1), .Bool(true), .String("x"), .Double(1.5), .UInt64(7)])
+fn aConstantOfAnotherKindIsRejected(_ value: ConstantValue) {
+    refuses("is a constant that no f32 can be", [(.float, value)], { _, _ in })
+}
+
+/// #259: a value built or converted from what does not make it.
+@test
+fn aValueOfTheWrongPartsIsRejected() {
+    let light = IrStructType("Light")
+    light.setFields([IrField("power", .float), IrField("on", .bool)])
+    let builds: (IrType, String)[] = [
+        (.Struct(light), "field 'on' of 'Light': bool does not match f32"),
+        (.Vector(.Int, 2), "builds a vec<i32,2> from a f32"),
+        (.Matrix(.Float, 2, 2), "builds a mat<f32,2,2> from f32, f32"),
+        (.Array(.float, 3), "builds a array<f32,3> from 2 values"),
+        (.Array(.int, 2), "array element: i32 does not match f32"),
+        (.float, "builds a f32, which is not built from parts"),
+    ]
+    for (type, said) in builds {
+        refuses(said, [(.float, none), (.float, none)], { function, v in
+            function.body.add(IrInstruction.Construct(IrConstructInstruction(function.newValue(type), v)))
+        })
+    }
+
+    let conversions: (IrConversionKind, IrType, IrType)[] = [(.Numeric, .float, .Vector(.Float, 3)), (.Splat, .Vector(.Float, 2), .Vector(.Float, 3)), (.Numeric, .Vector(.Float, 2), .Vector(.Int, 3))]
+    for (kind, from, to) in conversions {
+        refuses("is a '\(kind)' conversion of a \(from.name) to a \(to.name)", [(from, none)], { function, v in
+            function.body.add(IrInstruction.Convert(IrConvertInstruction(function.newValue(to), kind, v[0])))
+        })
+    }
+}
+
+/// #259: a local of a type that no target has a local of.
+@test
+fn aLocalOfNoTypeIsRejected() {
+    for type in [IrType.Array(.float, -4), .void, .Sampler, .Vector(.Float, 9), .Array(.float, none), .Array(.Vector(.Float, 1), 2), .Matrix(.Int, 2, 2)] {
+        refuses("local 'x' of 'F' is a ", [], { function, _ in _ = function.addLocal("x", type) })
+    }
+}
+
+/// #259: a jump out of what a loop tests, which is no place to jump from.
+@test
+fn aJumpInALoopsConditionIsRejected() {
+    for (statement, said) in [(IrStatement.Return(none), "a 'return' in the condition"), (.Break, "'break' outside a loop"), (.Discard, "a 'discard' in the condition")] {
+        refuses(said, [(.bool, .Bool(true))], { function, v in
+            let condition = IrBlock()
+            condition.add(statement)
+            function.body.add(IrStatement.Loop(IrLoopStatement(condition, v[0], IrBlock(), none, true)))
+        })
+    }
+}
+
+/// #259: a function that calls itself, straight or by way of another.
+@test
+fn aFunctionThatCallsItselfIsRejected() {
+    let a = IrFunction("A", .void)
+    let b = IrFunction("B", .void)
+    a.body.add(IrInstruction.Call(IrCallInstruction(none, b, [])))
+    b.body.add(IrInstruction.Call(IrCallInstruction(none, a, [])))
+    let irModule = moduleWith(a)
+    irModule.add(b)
+    let found = single(verify(irModule))
+    assertEqual(found.message, "function 'A' calls itself, by way of 'B'")
+    assertEqual(found.code, "RVN3010")
+}

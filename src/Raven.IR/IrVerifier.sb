@@ -32,6 +32,10 @@ public enum IrVerifier {
                 if !names.insert(field.name) {
                     report(diagnostics, "struct '\(structType.name)' declares '\(field.name)' more than once")
                 }
+
+                if let wrong = malformed(field.type) {
+                    report(diagnostics, "'\(field.name)' of struct '\(structType.name)' is \(wrong)")
+                }
             }
         }
 
@@ -40,6 +44,7 @@ public enum IrVerifier {
             FunctionVerifier(function, diagnostics).verify()
         }
 
+        reportRecursion(irModule, diagnostics)
         for shader in irModule.shaders {
             verifyShader(shader, diagnostics)
         }
@@ -61,6 +66,56 @@ public enum IrVerifier {
         let found = DiagnosticBag()
         StructLayoutWalk(found).run(irModule)
         return found.isEmpty
+    }
+
+    // What is wrong with a type that no target has; none when nothing is.
+    // Lanes are counted from two, as one is a scalar.
+    static fn malformed(_ type: IrType) -> String? {
+        let isWrong: Bool = match type {
+            case .Vector(let component, let size)              => component == .Void || size < 2 || size > 4
+            case .Matrix(let component, let rows, let columns) => (component != .Float && component != .Double) || rows < 2 || rows > 4 || columns < 2 || columns > 4
+            case .Array(let element, let length)               => element.isVoid || (length ?? 1) < 1
+            default                                            => false
+        }
+
+        if isWrong {
+            return "a \(type.name), which there is not"
+        }
+
+        if case .Array(let element, _) = type {
+            return malformed(element)
+        }
+
+        return none
+    }
+
+    // Every function that is called in the course of itself, once for each
+    // cycle. The path is kept here and not on the stack: a library can nest
+    // its calls as deep as it likes.
+    static fn reportRecursion(_ irModule: IrModule, _ diagnostics: DiagnosticBag) {
+        var settled = Set<IrFunction>()
+        var open = Set<IrFunction>()
+        for start in irModule.allFunctions where !settled.contains(start) {
+            var path: (IrFunction, IrFunction[], Int)[] = [(start, CallGraph.calls(start.body), 0)]
+            open.insert(start)
+            while let (function, callees, next) = path.last {
+                if next == callees.count {
+                    path.removeLast()
+                    open.remove(function)
+                    settled.insert(function)
+                    continue
+                }
+
+                path[path.count - 1] = (function, callees, next + 1)
+                let callee = callees[next]
+                if open.contains(callee) {
+                    report(diagnostics, "function '\(callee.name)' calls itself, by way of '\(function.name)'")
+                } else if !settled.contains(callee) {
+                    open.insert(callee)
+                    path.append((callee, CallGraph.calls(callee.body), 0))
+                }
+            }
+        }
     }
 
     static fn verifyShader(_ shader: IrShader, _ diagnostics: DiagnosticBag) {
@@ -231,16 +286,45 @@ final class FunctionVerifier {
     var everDefined: Set<Int> = Set()
     var loopDepth: Int = 0
 
+    // The integers that values are known to be, for an index out of range.
+    var known: [Int: Int] = [:]
+
+    // How many conditions and steps of loops this is in, which a function
+    // cannot be left from.
+    var headDepth: Int = 0
+
     init(_ function: IrFunction, _ diagnostics: DiagnosticBag) {
         self.function = function
         self.diagnostics = diagnostics
     }
 
     fn verify() {
+        for parameter in function.parameters {
+            if let wrong = IrVerifier.malformed(parameter.type) {
+                report("parameter '\(parameter.name)' of '\(function.name)' is \(wrong)")
+            }
+        }
+
+        for local in function.locals {
+            if let wrong = IrVerifier.malformed(local.type) {
+                report("local '\(local.name)' of '\(function.name)' is \(wrong)")
+            } else if FunctionVerifier.isUnstorable(local.type) {
+                report("local '\(local.name)' of '\(function.name)' is a \(local.type.name), which no local can be")
+            }
+        }
+
         verifyBlock(function.body)
         if !function.returnType.isVoid && !FunctionVerifier.alwaysReturns(function.body) {
             report("function '\(function.name)' can finish without returning a \(function.returnType.name)")
         }
+    }
+
+    static fn isUnstorable(_ type: IrType) -> Bool {
+        if case .Array(let element, let length) = type {
+            return length == none || isUnstorable(element)
+        }
+
+        return type.isVoid || type.isOpaque
     }
 
     // Values defined in a block go out of scope when it closes: structured
@@ -271,24 +355,37 @@ final class FunctionVerifier {
             case .Loop(let loop) => {
                 // The condition's values live long enough to test them.
                 var conditionValues: Int[] = []
+                let outside = loopDepth
+                loopDepth = 0
+                headDepth += 1
                 for nested in loop.condition.statements {
                     verifyStatement(nested, &conditionValues)
                 }
+
+                headDepth -= 1
+                loopDepth = outside
 
                 requireDefined(loop.conditionValue)
                 requireType(loop.conditionValue, .bool, "loop condition")
                 loopDepth += 1
                 verifyBlock(loop.body)
+                loopDepth = 0
+                headDepth += 1
                 if let step = loop.step {
                     verifyBlock(step)
                 }
 
-                loopDepth -= 1
+                headDepth -= 1
+                loopDepth = outside
                 for id in conditionValues {
                     defined.remove(id)
                 }
             }
             case .Return(let returned) => {
+                if headDepth > 0 {
+                    report("a 'return' in the condition or the step of a loop of '\(function.name)'")
+                }
+
                 if let value = returned {
                     requireDefined(value)
                     requireType(value, function.returnType, "return from '\(function.name)'")
@@ -306,7 +403,11 @@ final class FunctionVerifier {
                     report("'continue' outside a loop")
                 }
             }
-            case .Discard => { }
+            case .Discard => {
+                if headDepth > 0 {
+                    report("a 'discard' in the condition or the step of a loop of '\(function.name)'")
+                }
+            }
         }
     }
 
@@ -344,12 +445,28 @@ final class FunctionVerifier {
                 if let value = constant.value, !FunctionVerifier.holds(constant.result.type, value) {
                     report("\(constant.result) is a constant that no \(constant.result.type.name) can be")
                 }
+
+                known[constant.result.id] = constant.value == none ? 0 : constant.value!.asCount
             }
             case .Binary(let binary) => verifyBinary(binary)
-            case .Unary(let unary)   => requireSame(unary.result.type, unary.operand.type, "'\(unary.op)'")
+            case .Unary(let unary) => {
+                requireSame(unary.result.type, unary.operand.type, "'\(unary.op)'")
+                let component = unary.operand.type.componentType
+                let fits: Bool = match unary.op {
+                    case .Negate     => component != .Void && component != .Bool
+                    case .Not        => component == .Bool
+                    case .BitwiseNot => component.isInteger
+                }
+
+                if !fits {
+                    report("\(unary.result) is '\(unary.op)' of a \(unary.operand.type.name)")
+                }
+            }
             case .Convert(let convert) => {
                 if convert.result.type == convert.operand.type {
                     report("\(convert.result) converts \(convert.operand.type.name) to itself")
+                } else if !FunctionVerifier.converts(convert) {
+                    report("\(convert.result) is a '\(convert.conversionKind)' conversion of a \(convert.operand.type.name) to a \(convert.result.type.name)")
                 }
             }
             case .Select(let select) => {
@@ -362,7 +479,11 @@ final class FunctionVerifier {
             case .Extract(let extract) => {
                 var type = extract.source.type
                 for access in extract.chain {
-                    type = access.resultType(type)
+                    guard let next = step(access, type) else {
+                        return
+                    }
+
+                    type = next
                 }
 
                 requireSame(extract.result.type, type, "'extract' result")
@@ -419,17 +540,45 @@ final class FunctionVerifier {
     fn verifyBinary(_ binary: IrBinaryInstruction) {
         let op = binary.op
         if op == .MatrixMultiply {
-            // The binder checked the shapes; here only the components agree.
-            if binary.left.type.componentType != binary.right.type.componentType {
+            guard let product = FunctionVerifier.product(binary.left.type, binary.right.type) else {
                 report("\(binary.result) multiplies \(binary.left.type.name) by \(binary.right.type.name)")
+                return
             }
-        } else if op.isComparison {
+
+            requireSame(binary.result.type, product, "'\(op)' result")
+            return
+        }
+
+        // What it is of. An operator of integers is of no truths, and only
+        // equality is of anything.
+        let component = binary.left.type.componentType
+        let fits: Bool = match op {
+            case .BitwiseAnd, .BitwiseOr, .BitwiseXor, .ShiftLeft, .ShiftRight, .UnsignedShiftRight => component.isInteger
+            case .LogicalAnd, .LogicalOr                                                            => component == .Bool
+            case .Equal, .NotEqual                                                                  => component != .Void
+            default                                                                                 => component != .Void && component != .Bool
+        }
+
+        if !fits {
+            report("\(binary.result) is '\(op)' of a \(binary.left.type.name)")
+            return
+        }
+
+        if op.isComparison {
             requireSame(binary.left.type, binary.right.type, "'\(op)' operands")
             if binary.result.type.componentType != .Bool {
                 report("\(binary.result) compares but does not produce a boolean")
+            } else if case .Vector(_, let lanes) = binary.left.type {
+                requireSame(binary.result.type, .Vector(.Bool, lanes), "'\(op)' result")
+            } else {
+                requireSame(binary.result.type, .bool, "'\(op)' result")
             }
         } else if op == .ShiftLeft || op == .ShiftRight || op == .UnsignedShiftRight {
             requireSame(binary.result.type, binary.left.type, "'\(op)' result")
+            let by = binary.right.type
+            if !by.componentType.isInteger || !(by.isScalar || FunctionVerifier.lanes(by) == FunctionVerifier.lanes(binary.left.type)) {
+                report("\(binary.result) shifts a \(binary.left.type.name) by a \(by.name)")
+            }
         } else {
             if op == .Multiply && (binary.left.type.kind == .Matrix || binary.right.type.kind == .Matrix) {
                 report("\(binary.result) is the product of a matrix, which is a 'MatrixMultiply'")
@@ -472,11 +621,77 @@ final class FunctionVerifier {
         }
     }
 
+    // How many lanes, one of a scalar.
+    static fn lanes(_ type: IrType) -> Int {
+        if case .Vector(_, let size) = type {
+            return size
+        }
+
+        return 1
+    }
+
+    // The type of a product with a matrix in it, or none if there is none.
+    static fn product(_ left: IrType, _ right: IrType) -> IrType? {
+        if left.componentType != right.componentType {
+            return none
+        }
+
+        let component = left.componentType
+        if case .Matrix(_, let rows, let columns) = left {
+            return match right {
+                case .Matrix(_, let height, let width) => height == columns ? .Matrix(component, rows, width) : none
+                case .Vector(_, let size)              => size == columns ? .Vector(component, rows) : none
+                case .Scalar(_)                        => left
+                default                                => none
+            }
+        }
+
+        if case .Matrix(_, let rows, let columns) = right {
+            return match left {
+                case .Vector(_, let size) => size == rows ? .Vector(component, columns) : none
+                case .Scalar(_)           => right
+                default                   => none
+            }
+        }
+
+        return none
+    }
+
+    // Lane by lane, or one scalar into every lane.
+    static fn converts(_ convert: IrConvertInstruction) -> Bool {
+        let from = convert.operand.type
+        let to = convert.result.type
+        if from.componentType == .Void || to.componentType == .Void {
+            return false
+        }
+
+        if convert.conversionKind == .Splat {
+            return from.isScalar && !to.isScalar
+        }
+
+        return match from {
+            case .Vector(_, let size)              => to == .Vector(to.componentType, size)
+            case .Matrix(_, let rows, let columns) => to == .Matrix(to.componentType, rows, columns)
+            default                                => to.isScalar
+        }
+    }
+
     fn verifyConstruct(_ construct: IrConstructInstruction) {
         match construct.result.type {
-            case .Vector(_, let size) => {
+            case .Matrix(let component, let rows, let columns) => {
+                let parts = construct.arguments
+                let areColumns = parts.count == columns && parts.allSatisfy({ $0.type == .Vector(component, rows) })
+                if !areColumns && !(parts.count == rows * columns && parts.allSatisfy({ $0.type == .Scalar(component) })) {
+                    report("\(construct.result) builds a \(construct.result.type.name) from \(parts.map({ $0.type.name }).joined(separator: ", "))")
+                }
+            }
+            case .Vector(let component, let size) => {
                 var lanes = 0
                 for argument in construct.arguments {
+                    if argument.type != .Scalar(component) && argument.type != .Vector(component, FunctionVerifier.lanes(argument.type)) {
+                        report("\(construct.result) builds a \(construct.result.type.name) from a \(argument.type.name)")
+                    }
+
                     if case .Vector(_, let part) = argument.type {
                         lanes += part
                     } else {
@@ -491,28 +706,68 @@ final class FunctionVerifier {
             case .Struct(let structType) => {
                 if construct.arguments.count != structType.fields.count {
                     report("\(construct.result) builds '\(structType.name)' from \(construct.arguments.count) values but it has \(structType.fields.count) fields")
+                    return
+                }
+
+                for (i, argument) in construct.arguments.enumerated() {
+                    requireSame(structType.fields[i].type, argument.type, "field '\(structType.fields[i].name)' of '\(structType.name)'")
                 }
             }
-            case .Array(let element, _) => {
+            case .Array(let element, let length) => {
+                if construct.arguments.count != length {
+                    report("\(construct.result) builds a \(construct.result.type.name) from \(construct.arguments.count) values")
+                }
+
                 for argument in construct.arguments {
                     requireSame(element, argument.type, "array element")
                 }
             }
-            default => { }
+            default => report("\(construct.result) builds a \(construct.result.type.name), which is not built from parts")
         }
     }
 
     fn verifyPlace(_ place: IrPlace) {
         var type = place.root.type
         for access in place.chain {
-            let next = access.resultType(type)
-            if next.isVoid && !type.isVoid {
-                report("access '\(access)' is not valid on \(type.name) in '\(function.name)'")
+            guard let next = step(access, type) else {
                 return
             }
 
             type = next
         }
+    }
+
+    // The type one step of a chain leads to, or none when it is no step of
+    // that type, which is reported.
+    fn step(_ access: IrAccess, _ type: IrType) -> IrType? {
+        var isValid = !access.resultType(type).isVoid
+        if case .Swizzle(let lanes) = access {
+            isValid = isValid && !lanes.isEmpty && lanes.count <= 4 && lanes.allSatisfy({ $0 >= 0 && $0 < FunctionVerifier.lanes(type) })
+        } else if case .Index(let value) = access {
+            if isValid && !value.type.isInteger {
+                report("\(value) is an index of '\(function.name)' and a \(value.type.name)")
+                return none
+            }
+
+            let count: Int? = match type {
+                case .Vector(_, let size)       => size
+                case .Matrix(_, _, let columns) => columns
+                case .Array(_, let length)      => length
+                default                         => none
+            }
+
+            if let index = known[value.id] ?? none, let limit = count, index < 0 || index >= limit {
+                report("access '\(access)' of '\(function.name)' is index \(index) of a \(type.name)")
+                return none
+            }
+        }
+
+        if !isValid {
+            report("access '\(access)' is not valid on \(type.name) in '\(function.name)'")
+            return none
+        }
+
+        return access.resultType(type)
     }
 
     fn requireDefined(_ value: IrValue) {
