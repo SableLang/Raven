@@ -403,8 +403,8 @@ Deliberate, and each tested:
   and `EsslRuleTests`, and a few beside those of the part they are about, each with its issue's
   number.
 - So some snapshots are no longer C#'s but this compiler's: the library's GLSL (`Library.glsl` and
-  its hashes: names, and `%` of an `int`), its essl (the header's pairs), every `.rvnlib` (format 6:
-  64-bit and vector values, an enum's values, and what is below) and the reflection and effects
+  its hashes: names, and `%` of an `int`), its essl (the header's pairs), every `.rvnlib` (format 7:
+  64-bit and vector values, an enum's values, a struct's whole name, and what is below) and the reflection and effects
   (format 3: the keys that attributes read, `Dimension`, `ComposedPermutations`, `WorkgroupSize`). The
   trees, the IR and the SPIR-V are still C#'s, byte for byte.
   `make-snapshots.sh` would write C#'s over them.

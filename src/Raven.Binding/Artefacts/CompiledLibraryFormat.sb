@@ -4,6 +4,7 @@
 module Raven.Binding
 
 import Raven.Json
+import Sable.Collections
 import Sable.IO
 import Sable.Serialize.Json
 
@@ -17,12 +18,12 @@ import Sable.Serialize.Json
 /// The version: 2 added parameter direction (`inout`); 3 split a function's
 /// identity (its key) from its name; 4 did the same for a struct; 5 added
 /// 64-bit and vector values and wrote the values of an enum's members; 6
-/// added the textures of several layers and the bit intrinsics. A reader
-/// refuses any other version rather than misread it.
+/// added the textures of several layers and the bit intrinsics; 7 made a
+/// struct's key its whole name. A reader refuses any other version rather than misread it.
 ///
 /// ```sable
 /// assert(CompiledLibraryFormat.magic == [0x52, 0x56, 0x4E, 0x4C, 0x49, 0x42, 0x1A])
-/// assert(CompiledLibraryFormat.version == 6 && CompiledLibraryFormat.fileExtension == ".rvnlib")
+/// assert(CompiledLibraryFormat.version == 7 && CompiledLibraryFormat.fileExtension == ".rvnlib")
 /// ```
 public enum CompiledLibraryFormat {
     /// `RVNLIB` and `0x1A`, the DOS end-of-file character, as PNG and
@@ -30,7 +31,7 @@ public enum CompiledLibraryFormat {
     public static let magic: U8[] = [0x52, 0x56, 0x4E, 0x4C, 0x49, 0x42, 0x1A]
 
     /// The format's version.
-    public static let version: Int = 6
+    public static let version: Int = 7
 
     /// The conventional extension (C#'s `Extension`).
     public static let fileExtension: String = ".rvnlib"
@@ -1057,6 +1058,7 @@ enum LibraryJson {
     static fn libraryIr(_ value: JsonValue) throws(ArtefactError) -> LibraryIr {
         let object = try members(value, "the IR")
         var structs: LibraryIrStruct[] = []
+        var keys = Set<String>()
         for item in try items(object, "Structs") {
             let structObject = try members(item, "a struct")
             var fields: LibraryIrField[] = []
@@ -1065,7 +1067,12 @@ enum LibraryJson {
                 fields.append(LibraryIrField(try requiredText(field, "Name"), try irTypeOf(field, "Type")))
             }
 
-            structs.append(LibraryIrStruct(key: try requiredText(structObject, "Key"), name: try requiredText(structObject, "Name"), fields: fields))
+            let key = try requiredText(structObject, "Key")
+            if !keys.insert(key) {
+                throw unreadable("the struct '\(key)' is there twice")
+            }
+
+            structs.append(LibraryIrStruct(key: key, name: try requiredText(structObject, "Name"), fields: fields))
         }
 
         var functions: LibraryIrFunction[] = []

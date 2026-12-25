@@ -122,7 +122,7 @@ fn aLayeredTextureAndABitIntrinsicGoThroughALibrary() {
 @test
 fn aStructThatHoldsItselfIsRefusedAsAPushConstant() {
     let library = buildLibrary("Lib", "package Lib\n\nstruct Dark {\n    var x: float3\n}\n\nstruct Light {\n    var tint: Dark\n    var power: float\n}\n")
-    let damaged: CompiledLibrary = try! CompiledLibraryReader.read(changed(CompiledLibraryWriter.write(library), "\"Struct\":\"Lib::Dark\"", "\"Struct\":\"Lib::Light\""))
+    let damaged: CompiledLibrary = try! CompiledLibraryReader.read(changed(CompiledLibraryWriter.write(library), "\"Struct\":\"Lib.Dark\"", "\"Struct\":\"Lib.Light\""))
     let source = consumer("bf[0] = l.power", members: "    [PushConstant] var l: Light")
     let tree = RavenSyntaxTree.parse(source, path: "Consumer.rvn")
     let compilation = Compilation.create("Consumer", references: [throughTheContainer(damaged)], [tree])
@@ -231,4 +231,37 @@ fn aCycleOfBaseTypesIsReportedAndCut() {
         assertEqual(ids(compilation.getDiagnostics()).filter({ $0 == "RVN5011" }).count, 1)
         _ = Lowerer.lower(compilation, DiagnosticBag())
     }
+}
+
+// A library of several files, each with a package of its own.
+fn buildTogether(_ name: String, _ sources: String[]) -> CompiledLibrary {
+    var trees: RavenSyntaxTree[] = []
+    for (i, source) in sources.enumerated() {
+        trees.append(RavenSyntaxTree.parse(source, path: "\(name)\(i).rvn"))
+    }
+
+    let compilation = Compilation.create(name, trees)
+    let bag = DiagnosticBag()
+    let library = LibraryBuilder.build(compilation, Lowerer.lowerWithLinks(compilation, bag), bag)
+    require(!bag.hasErrors && !compilation.getDiagnostics().contains(where: { $0.isError }), "the library does not build")
+    return library
+}
+
+/// #120: two structs of one name in two packages, and one in a type.
+@test
+fn structsOfOneNameKeepTheirFields() {
+    let a = "package A\n\nstruct Pair {\n    var x: float\n    var y: float\n}\n\nstruct Out {\n    var p: Pair\n\n    struct Pair {\n        var z: float\n    }\n}\n"
+    let b = "package B\n\nstruct Pair {\n    var y: float\n    var x: float\n\n    static func Make(v: float): Pair {\n        var p = Pair(0f, 0f)\n        p.x = v\n        return p\n    }\n}\n"
+    let library = buildTogether("Both", [a, b])
+    assertEqual(library.ir.structs.map({ $0.key }), ["A.Pair", "A.Out", "A.Out.Pair", "B.Pair"])
+    let source = "package Main\n\nimport B\n\nshader S {\n    var bf: RWBuffer<float>\n\n    [ComputeShader(1)]\n    func Main() {\n        bf[0] = Pair.Make(3f).x\n    }\n}\n"
+    let linked = consume(source, [library])
+    let together = lowerTogether([("A.rvn", a), ("B.rvn", b), ("Consumer.rvn", source)])
+    for name in ["Main", "Make"] {
+        assertEqualCs(printFunction(together, name).replacing("Pair#2", with: "Pair"), printFunction(linked.irModule, name).replacing("Pair#2", with: "Pair"))
+    }
+
+    let bytes = CompiledLibraryWriter.write(library)
+    let error = expectThrows(ArtefactError.self) { _ = try CompiledLibraryReader.read(changed(bytes, "\"Key\":\"A.Pair\"", "\"Key\":\"B.Pair\"")) }
+    expectContains("'B.Pair' is there twice", error?.message ?? "")
 }
