@@ -507,6 +507,7 @@ extension Binder {
 
     fn checkAssignable(_ target: BoundExpression, _ syntax: SyntaxNode) {
         checkBindingIsWritable(target, syntax)
+        checkContainers(target, syntax)
         if let local = target as? BoundLocalExpression {
             if local.local.isReadOnly {
                 report(SemanticDiagnostics.notAssignable, syntax, [local.local.name])
@@ -544,6 +545,49 @@ extension Binder {
         }
 
         report(SemanticDiagnostics.notAnLValue, syntax)
+    }
+
+    // What a part is written in has to be writable too, up to the variable at
+    // its root. A binding is `checkBindingIsWritable`'s.
+    fn checkContainers(_ target: BoundExpression, _ syntax: SyntaxNode) {
+        var current = Binder.container(target)
+        while let outer = current {
+            if let local = outer as? BoundLocalExpression {
+                if local.local.isReadOnly {
+                    report(SemanticDiagnostics.notAssignable, syntax, [local.local.name])
+                }
+
+                return
+            }
+
+            if let field = outer as? BoundFieldExpression {
+                if field.field.isBinding {
+                    return
+                }
+
+                if field.field.isReadOnly && !isInsideInitializerOf(field.field) {
+                    report(SemanticDiagnostics.notAssignable, syntax, [field.field.name])
+                    return
+                }
+            }
+
+            if outer is BoundInvocationExpression || outer is BoundObjectCreationExpression || outer is BoundConditionalExpression || outer is BoundTupleExpression || outer is BoundCollectionExpression {
+                report(SemanticDiagnostics.notAnLValue, syntax)
+                return
+            }
+
+            current = Binder.container(outer)
+        }
+    }
+
+    // What a field, a lane or an element is part of, or none for what is no
+    // part.
+    static fn container(_ expression: BoundExpression) -> BoundExpression? {
+        if let field = expression as? BoundFieldExpression {
+            return field.field.isStatic || field.field.isBinding ? none : field.receiver
+        }
+
+        return (expression as? BoundArrayAccessExpression)?.receiver
     }
 
     fn checkBindingIsWritable(_ target: BoundExpression, _ syntax: SyntaxNode) {
