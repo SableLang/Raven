@@ -44,6 +44,10 @@ extension Lowerer {
         } else if statement is BoundBreakStatement {
             // Out of a switch, which is no construct of the IR's: the rest of
             // the section is skipped by a flag (`lowerStatements`).
+            if endingBreaks.contains(ObjectIdentity(statement)) {
+                return
+            }
+
             if let exit = switchExit {
                 emit(.Store(IrStoreInstruction(IrPlace(exit.leave(function)), constant(.bool, .Bool(true)))))
             } else {
@@ -84,7 +88,7 @@ extension Lowerer {
                 continue
             }
 
-            let rest = statements.toArray().dropFirst(i + 1)
+            let rest = statements.toArray().dropFirst(i + 1).filter({ !($0 is BoundNoOpStatement) })
             if !(statement is BoundBreakStatement) && !rest.isEmpty {
                 let gone = load(IrPlace(left.flag!))
                 let staying = emit(.bool, { .Unary(IrUnaryInstruction($0, .Not, gone)) })
@@ -378,15 +382,26 @@ extension Lowerer {
         emit(.If(IrIfStatement(test!, body, tail)))
     }
 
-    // A section's body, its trailing `break` dropped.
+    // A section's body, the `break`s that it ends with dropped.
     fn lowerSection(_ section: BoundSwitchSection) {
-        let statements = section.statements
-        var count = statements.count
-        if count > 0 && statements[count - 1] is BoundBreakStatement {
-            count -= 1
+        findEndingBreaks(section.statements)
+        lowerStatements(section.statements)
+    }
+
+    // The breaks after which nothing of the statements is left to run.
+    fn findEndingBreaks(_ statements: BoundStatement[]) {
+        guard let last = statements.last(where: { !($0 is BoundNoOpStatement) }) else {
+            return
         }
 
-        lowerStatements(statements[0..<count])
+        if last is BoundBreakStatement {
+            endingBreaks.insert(ObjectIdentity(last))
+        } else if let block = last as? BoundBlockStatement {
+            findEndingBreaks(block.statements)
+        } else if let conditional = last as? BoundIfStatement {
+            findEndingBreaks([conditional.consequence])
+            findEndingBreaks(conditional.alternative.map({ [$0] }) ?? [])
+        }
     }
 }
 
