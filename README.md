@@ -638,6 +638,9 @@ An attribute of another name is ignored, with the warning `RVN2138`.
 - A method or a setter of a struct that writes a field changes the value it is called on. A receiver
   nothing can write to, a uniform for one, is `RVN3015`.
 - A call evaluates its receiver before its arguments, and those from left to right.
+- An `inout` argument is copied in and copied back, and so is a receiver that the call changes: the receiver
+  first, then the arguments from left to right. Of two that are the same storage, or part of one another, the
+  later one stays.
 - An assignment to a property runs its `willSet`, `set` and `didSet`, in that order. A `return` that
   would skip one of them is `RVN2153`.
 - A struct field has no initializer (`RVN2150`): `P()` is zeroed, or as its `init` makes it. A struct
