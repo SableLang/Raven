@@ -1011,3 +1011,22 @@ fn aHundredErrorsArePrintedAndTheRestCounted() {
     expect(scratch.errors.contains("4900 more are not shown\nerror: compilation failed with 5000 errors"))
     scratch.remove()
 }
+
+/// #126: recursion that is only there once a slot is filled or an override
+/// stands in is refused before a target is given it, on each target.
+@test
+fn recursionThatLoweringMakesIsRefused() {
+    let user = "shader S {\n    compose var s: IX = X\n    var o: RWBuffer<int>\n\n    [ComputeShader(1)]\n    func Main() {\n        o[0] = s.V(1)\n    }\n}\n"
+    let slot = "package A\n\nprotocol IX {\n    func V(x: int): int\n}\n\nshader X : IX {\n    compose var next: IX = X\n\n    func V(x: int): int => next.V(x) + 1\n}\n\n\(user)"
+    let pair = "package A\n\nprotocol IX {\n    func V(x: int): int\n}\n\nshader X : IX {\n    compose var next: IX = Y\n\n    func V(x: int): int => next.V(x) + 1\n}\n\nshader Y : IX {\n    compose var next: IX = X\n\n    func V(x: int): int => next.V(x) + 1\n}\n\n\(user)"
+    let overriding = "package A\n\nshader Base {\n    var o: RWBuffer<int>\n\n    func G(x: int): int => x\n    func F(x: int): int => G(x) + 1\n}\n\nshader Der : Base {\n    override func G(x: int): int => F(x) + 1\n\n    [ComputeShader(1)]\n    func Main() {\n        o[0] = F(1)\n    }\n}\n"
+    for source in [slot, pair, overriding] {
+        for target in ["glsl", "spirv", "metal"] {
+            let scratch = Scratch()
+            assertEqual(scratch.invoke(["compile", "--target", target, scratch.write("a.rvn", source), scratch.at("out")]), 1)
+            assertEqual(occurrences(scratch.errors, "error RVN2139"), 1, scratch.errors)
+            expectContains(scratch.errors, "a.rvn(")
+            scratch.remove()
+        }
+    }
+}

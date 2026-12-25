@@ -315,6 +315,47 @@ extension Lowerer {
         return result
     }
 
+    // Refuses functions that reach themselves again. RecursionCheck finds
+    // those the source spells out; an override or what fills a slot is known
+    // here, and a library's functions are only here.
+    fn reportRecursion() {
+        var finished = Set<IrFunction>()
+        for root in irModule.allFunctions {
+            if finished.contains(root) {
+                continue
+            }
+
+            var path: IrFunction[] = [root]
+            var pending: IrFunction[][] = [CallGraph.calls(root.body)]
+            while !path.isEmpty {
+                let last = path.count - 1
+                guard let callee = pending[last].popLast() else {
+                    finished.insert(path[last])
+                    path.removeLast()
+                    pending.removeLast()
+                    continue
+                }
+
+                if let start = path.firstIndex(where: { $0 === callee }) {
+                    var names = path[start...].map({ $0.name })
+                    names.append(callee.name)
+                    diagnostics.add(SemanticDiagnostics.recursiveCall, callee.location, [callee.name, names.joined(separator: " → ")])
+                    // Once for a cycle: what is in it is not entered again.
+                    for function in path {
+                        finished.insert(function)
+                    }
+
+                    break
+                }
+
+                if !finished.contains(callee) {
+                    path.append(callee)
+                    pending.append(CallGraph.calls(callee.body))
+                }
+            }
+        }
+    }
+
     // Refuses a `discard` a stage other than fragment reaches.
     fn reportDiscardsOutsideFragmentStages() {
         var said = Set<IrFunction>()
@@ -489,31 +530,31 @@ final class StreamUses {
     }
 
     fn walkCall(_ callee: IrFunction) {
-        guard let effect = effect(of: callee) else {
+        guard let done = whatItDoes(callee) else {
             return
         }
 
-        for stream in effect.readFirst {
+        for stream in done.readFirst {
             read(stream)
         }
 
-        for stream in effect.written {
+        for stream in done.written {
             written.insert(stream)
         }
 
         if isReached {
-            for stream in effect.assigned {
+            for stream in done.assigned {
                 assigned.insert(stream)
             }
 
-            isReached = effect.returns
+            isReached = done.returns
         }
     }
 
     // A function walked by itself, as if nothing were assigned before it: what
     // is assigned at a call only takes away from what it reads first, and is
     // assigned after it too. None for one that is being walked.
-    fn effect(of callee: IrFunction) -> StreamEffect? {
+    fn whatItDoes(_ callee: IrFunction) -> StreamEffect? {
         if let known = effects[callee] {
             return known
         }
