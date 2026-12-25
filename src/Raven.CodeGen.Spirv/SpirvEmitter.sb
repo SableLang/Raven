@@ -42,6 +42,9 @@ struct SpirvGlobal {
 struct SpirvStageVariable {
     let io: IrStageIo
     let variable: U32?
+
+    // Whether it is an array of which the first word is the value.
+    var isMask: Bool = false
 }
 
 // Where `break` and `continue` go in the innermost loop.
@@ -380,22 +383,33 @@ final class SpirvEmitter {
                 continue
             }
 
-            let variable = declareStageVariable(input, .Input, "in_" + input.name, builtIn == none)
+            let isMask = builtIn?.builtIn == .Coverage
+            let variable = declareStageVariable(input, .Input, "in_" + input.name, builtIn == none, isMask: isMask)
             // `Location` and `BuiltIn` exclude each other.
             if let supplied = builtIn {
                 spirvModule.decorate(variable, .BuiltIn, [SpirvBuiltIn.of(supplied.builtIn).operand])
+                if entryPoint.stage == .Fragment && StageInterface.mustBeFlat(input.type) {
+                    spirvModule.decorate(variable, .Flat)
+                }
+
+                match supplied.builtIn {
+                    case .PrimitiveId => spirvModule.addCapability(.Geometry)
+                    case .SampleIndex => spirvModule.addCapability(.SampleRateShading)
+                    default           => { }
+                }
             } else {
                 spirvModule.decorate(variable, .Location, [SpirvOperand.literal(locations[i]!)])
             }
 
-            inputs.append(SpirvStageVariable(io: input, variable: variable))
+            inputs.append(SpirvStageVariable(io: input, variable: variable, isMask: isMask))
         }
 
         let outputLocations = StreamPlan.outputLocations(shader, entryPoint)
         for (i, output) in entryPoint.outputs.enumerated() {
             let builtIn = StreamPlan.outputBuiltIn(entryPoint, output)
-            let variable = declareStageVariable(output, .Output, "out_" + output.name, builtIn == none)
-            outputs.append(SpirvStageVariable(io: output, variable: variable))
+            let isMask = builtIn?.builtIn == .Coverage
+            let variable = declareStageVariable(output, .Output, "out_" + output.name, builtIn == none, isMask: isMask)
+            outputs.append(SpirvStageVariable(io: output, variable: variable, isMask: isMask))
             if let given = builtIn {
                 spirvModule.decorate(variable, .BuiltIn, [SpirvBuiltIn.of(given.builtIn).operand])
             } else {
@@ -455,6 +469,16 @@ final class SpirvEmitter {
         return variable
     }
 
+    // Where the value of a stage variable is: the first word of a sample
+    // mask, which is an array.
+    fn word(_ of: SpirvStageVariable, _ variable: U32, _ storage: SpirvStorageClass) -> U32 {
+        if !of.isMask {
+            return variable
+        }
+
+        return emit(.AccessChain, types.pointer(storage, types.of(of.io.type)), [SpirvOperand.id(variable), SpirvOperand.id(types.constantInt(0))])
+    }
+
     /// A stage variable: what it carries, which side it is on, its debug
     /// name, and whether it takes a `Location` (a built-in does not, and is
     /// exempt from the check, as GLSL declares nothing for it).
@@ -463,7 +487,7 @@ final class SpirvEmitter {
     /// located fragment input of integer type (VUID-StandaloneSpirv-Flat-
     /// 04744), and when only `declareStream` applied it, `func PSMain(uv:
     /// int)` emitted an undecorated `Input %int`.
-    fn declareStageVariable(_ io: IrStageIo, _ storage: SpirvStorageClass, _ name: String, _ located: Bool) -> U32 {
+    fn declareStageVariable(_ io: IrStageIo, _ storage: SpirvStorageClass, _ name: String, _ located: Bool, isMask: Bool = false) -> U32 {
         at(io.location)
         // No boolean interface type, and an aggregate needs a location per
         // leaf: both refused, by the predicate GLSL shares.
@@ -471,7 +495,8 @@ final class SpirvEmitter {
             report(BackendDiagnostics.notExpressible, StageInterface.describe(io.type, io.name, storage == .Input))
         }
 
-        let variable = spirvModule.addDeclaration(.Variable, types.pointer(storage, types.of(io.type)), [storage.operand])
+        let type = isMask ? IrType.Array(io.type, 1) : io.type
+        let variable = spirvModule.addDeclaration(.Variable, types.pointer(storage, types.of(type)), [storage.operand])
         spirvModule.addName(variable, name)
         interfaceIds.append(variable)
         // The input only, and only a located one: a decoration says how a
@@ -610,7 +635,7 @@ final class SpirvEmitter {
         var arguments: SpirvOperand[] = []
         for input in inputs {
             if let declared = input.variable {
-                arguments.append(.id(emit(.Load, types.of(input.io.type), [SpirvOperand.id(declared)])))
+                arguments.append(.id(emit(.Load, types.of(input.io.type), [SpirvOperand.id(word(input, declared, .Input))])))
             } else {
                 arguments.append(.id(types.constantNull(input.io.type)))
             }
@@ -629,7 +654,7 @@ final class SpirvEmitter {
                 value = emit(.CompositeExtract, types.of(output.io.type), [SpirvOperand.id(call), SpirvOperand.literal(member)])
             }
 
-            add(SpirvInstruction(.Store, none, none, [SpirvOperand.id(output.variable!), SpirvOperand.id(value)]))
+            add(SpirvInstruction(.Store, none, none, [SpirvOperand.id(word(output, output.variable!, .Output)), SpirvOperand.id(value)]))
         }
 
         add(SpirvInstruction(.Return, none, none))

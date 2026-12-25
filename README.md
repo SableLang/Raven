@@ -535,8 +535,10 @@ pipeline supplies or takes instead, and one that the stage has not is an error (
 | vertex, result | `SV_Position` | `float4` | what a `float4` without a semantic is too |
 | fragment, parameter | `SV_Position` | `float4` | the pixel, its depth and 1/w |
 | fragment, parameter | `SV_IsFrontFace` | `bool` | |
+| fragment, parameter | `SV_PrimitiveID`, `SV_SampleIndex`, `SV_Coverage` | `int` | in GLSL ES from 3.20 |
 | fragment, result | `SV_Target0` to `SV_Target7` | a scalar or vector | `SV_Target` is the first |
 | fragment, result | `SV_Depth` | `float` | in place of the depth of the triangle |
+| fragment, result | `SV_Coverage` | `int` | the samples that are written, a bit each; in GLSL ES from 3.20 |
 
 A fragment stage gives one value, or a struct with one in each field. A field without a semantic is the
 render target after the one before it, and two at one target are `RVN2181`.

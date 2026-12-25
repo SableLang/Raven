@@ -455,3 +455,28 @@ fn aBindingPointIsNotSharedBySets() async throws {
         expect(verdict.accepted, "\(verdict.log)\n\(made.code)")
     }
 }
+
+/// #224: the depth is in every version, and the rest from 3.20.
+@test
+fn theBuiltInsOfAFragmentStageHaveAVersion() async throws {
+    try requireSpirvCross()
+    for (semantic, member, versions) in [("SV_Depth", "gl_FragDepth", [300, 320]), ("SV_Coverage", "gl_SampleMask", [320])] {
+        let type = semantic == "SV_Depth" ? "float" : "int"
+        let compilation = Compilation.create("Test", [.parse("package A\n\nstruct T {\n    var color: float4\n    [Semantic(\"\(semantic)\")] var own: \(type)\n}\n\nshader S {\n    [FragmentShader]\n    func F(uv: float2): T => T(float4(uv, 0f, 1f), \(type)(uv.x))\n}\n", path: "Test.rvn")])
+        for version in [300, 320] {
+            let bag = DiagnosticBag()
+            let backend = version == 300 ? EsslBackend(.Essl300) : EsslBackend(.Essl320)
+            let units = backend.generate(Lowerer.lower(compilation, bag), bag)
+            if versions.contains(version) {
+                require(!bag.hasErrors && units.count == 1, "\(bag.toArray())")
+                expect(units[0].code.contains(member), units[0].code)
+                if validator() != none {
+                    let verdict = await validate(units[0].code, .Fragment)
+                    expect(verdict.accepted, "\(verdict.log)\n\(units[0].code)")
+                }
+            } else {
+                assertEqual(bag.toArray().map({ $0.code }), ["RVN4001"])
+            }
+        }
+    }
+}
