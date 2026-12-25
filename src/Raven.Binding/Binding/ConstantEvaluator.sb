@@ -62,6 +62,52 @@ public enum ConstantEvaluator {
         return none
     }
 
+    /// Why an expression is no compile-time constant, or none when it is one:
+    /// it folds, or it is made of constants by what a target does itself (an
+    /// array, a matrix, a struct without an `init`). A const in it is one,
+    /// or is reported where it is declared.
+    package static fn whyNotConstant(_ expression: BoundExpression) -> String? {
+        if evaluate(expression) != none || expression is BoundErrorExpression || expression is BoundLiteralExpression {
+            return none
+        }
+
+        if let field = expression as? BoundFieldExpression, field.field.isConst {
+            return none
+        }
+
+        if let binary = expression as? BoundBinaryExpression, binary.operatorKind == .Divide || binary.operatorKind == .Modulo {
+            let isZero = match evaluate(binary.right) {
+                case .Some(.Int(0)), .Some(.UInt(0)), .Some(.Int64(0)), .Some(.UInt64(0)) => true
+                default                                                                   => false
+            }
+
+            if isZero {
+                return "its initializer divides by zero"
+            }
+        }
+
+        var isMade = expression is BoundConversionExpression || expression is BoundCollectionExpression || expression is BoundTupleExpression || expression is BoundBinaryExpression || expression is BoundArrayAccessExpression
+        if let creation = expression as? BoundObjectCreationExpression {
+            isMade = creation.constructor == none
+        } else if let unary = expression as? BoundUnaryExpression {
+            isMade = Binder.hasEffect(unary) == false
+        } else if let field = expression as? BoundFieldExpression {
+            isMade = field.receiver != none
+        }
+
+        if !isMade {
+            return "its initializer is not a compile-time constant"
+        }
+
+        for child in expression.children {
+            if let part = child as? BoundExpression, let reason = whyNotConstant(part) {
+                return reason
+            }
+        }
+
+        return none
+    }
+
     static fn evaluateVector(_ vector: PrimitiveTypeSymbol, _ arguments: BoundExpression[]) -> ConstantValue? {
         let lanes = vector.componentCount
         if arguments.count != lanes && arguments.count != 1 {
