@@ -199,7 +199,7 @@ final class FlowState {
         var common: Set<Symbol>? = none
         let hasDefault = switchStatement.sections.contains(where: { $0.isDefault })
         var everySectionLeaves = !switchStatement.sections.isEmpty
-        var anySectionReturns = false
+        var leaving: Exit? = none
         for section in switchStatement.sections {
             assigned = entry
             for label in section.labels {
@@ -210,12 +210,14 @@ final class FlowState {
             breaks.append(after)
             let sectionExit = walkBlock(section.statements)
             breaks.removeLast()
-            // A section that leaves by a `break`, wherever in it, or by running
-            // out, reaches the code after the switch.
-            if FlowAnalysis.leaves(sectionExit) {
-                anySectionReturns = anySectionReturns || sectionExit == .Returns
-            } else {
+            // A section reaches the code after the switch by running out, and
+            // by each `break`, which has added what is assigned there.
+            if sectionExit == .FallsThrough {
                 after.reach(assigned)
+            } else if let others = leaving {
+                leaving = FlowState.combine(others, sectionExit)
+            } else {
+                leaving = sectionExit
             }
 
             guard let reaching = after.assigned else {
@@ -245,7 +247,7 @@ final class FlowState {
             return .FallsThrough
         }
 
-        return anySectionReturns ? .Returns : .Discards
+        return leaving ?? .FallsThrough
     }
 
     // A body that may not run: nothing it assigns is sure to be assigned.
