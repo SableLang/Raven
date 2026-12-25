@@ -8,11 +8,16 @@ module OutputRuleTests
 // issue's (github.com/SableLang/Raven).
 
 import CodeGenTestSupport
+import Raven.Binding
 import Raven.CodeGen
+import Raven.CodeGen.Glsl
 import Raven.Diagnostics
 import Raven.IR
 import Raven.Lowering
 import ReferenceTools
+import Raven.Parsing
+import Sable.Collections
+import Sable.IO
 import Sable.Syntax
 import SemanticTestSupport
 import Sable.Testing
@@ -415,4 +420,56 @@ fn glslangsOwnWordsAreAvoided() async {
     _ = await both(program("bf[0] = \(words.joined(separator: " + "))", members: members))
     let locals = words.map({ "var \($0) = f" }).joined(separator: "\n")
     _ = await both(program("\(locals)\nbf[0] = \(words.joined(separator: " + "))"))
+}
+
+/// #465: a local called after the function that the body goes on to call.
+@test
+fn aLocalDoesNotHideTheBitFunctions() async {
+    let made = await both(program("val bitCount = countbits(bi[1])\nval findLSB = firstbitlow(bi[1])\nval findMSB = firstbithigh(bi[1])\nbi[0] = bitCount + countbits(bi[2]) + findLSB + firstbitlow(bi[2]) + findMSB + firstbithigh(bi[2])"))
+    expectContains("int bitCount_;", made.glsl)
+}
+
+/// #465: every function that the emitter can call is one that a local is kept
+/// from, read from the text that writes the calls.
+@test
+fn everyFunctionTheEmitterCallsIsAvoided() {
+    var called = Set<String>()
+    for file in ["GlslIntrinsics", "GlslEmitter"] {
+        let source = try! File.read("src/Raven.CodeGen.Glsl/\(file).sb")
+        for line in source.split("\n") {
+            if line.trimmed().hasPrefix("//") {
+                continue
+            }
+
+            // What stands in a string literal is every other piece.
+            for (i, piece) in line.split("\"").enumerated() {
+                if i % 2 == 0 {
+                    continue
+                }
+
+                var word = ""
+                for c in piece {
+                    if c.isLetter || c.isDigit || c == '_' {
+                        word += "\(c)"
+                        continue
+                    }
+
+                    if c == '(' && !word.isEmpty && GlslBuiltIns.isFunctionName(word) {
+                        called.insert(word)
+                    }
+
+                    word = ""
+                }
+
+                if file == "GlslIntrinsics" && GlslBuiltIns.isFunctionName(piece) {
+                    called.insert(piece)
+                }
+            }
+        }
+    }
+
+    expect(called.count > 60, "\(called.count) functions")
+    for name in called {
+        assertEqual(GlslTypes.declared(name), name + "_")
+    }
 }
