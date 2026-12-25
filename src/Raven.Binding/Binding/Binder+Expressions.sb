@@ -411,8 +411,27 @@ extension Binder {
         return BoundInvocationExpression(syntax, none, best.method, best.arguments)
     }
 
+    // `-2147483648` and `-9223372036854775808`: the number alone is too large
+    // for the type that holds it with its sign, as in C#.
+    static fn smallest(_ syntax: SyntaxNode, _ operand: ExpressionSyntax) -> BoundExpression? {
+        guard let literal = operand.asLiteralExpression, literal.kind == .NumericLiteralExpression else {
+            return none
+        }
+
+        let digits = literal.token.text.replacing("_", with: "")
+        if digits == "2147483648" {
+            return BoundLiteralExpression(syntax, BuiltInTypes.int, .Int(I32.min))
+        }
+
+        return digits == "9223372036854775808" ? BoundLiteralExpression(syntax, BuiltInTypes.int64, .Int64(I64.min)) : none
+    }
+
     fn bindUnary(_ syntax: SyntaxNode, _ operandSyntax: ExpressionSyntax, _ kind: UnaryOperatorKind?) -> BoundExpression {
         let operand = bindValue(operandSyntax)
+        if kind == .Minus, let number = Binder.smallest(syntax, operandSyntax) {
+            return number
+        }
+
         guard let operatorKind = kind else {
             report(SemanticDiagnostics.unaryOperatorNotDefined, syntax, [syntax.text, operand.type.toDisplayString()])
             return BoundErrorExpression(syntax, [operand])
