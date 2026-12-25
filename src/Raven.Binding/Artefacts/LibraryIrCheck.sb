@@ -14,15 +14,23 @@ struct LibraryIrCheck {
     let function: LibraryIrFunction
     let rootCount: Int
 
+    // The type of each value.
+    let types: [Int: LibraryIrTypeReference]
+
     static fn check(_ ir: LibraryIr) throws(ArtefactError) {
         for structType in ir.structs {
             for field in structType.fields {
-                try LibraryIrCheck.type(field.type, "the struct '\(structType.name)'")
+                try LibraryIrCheck.stored(field.type, "the struct '\(structType.name)'")
             }
         }
 
         for function in ir.functions {
-            let check = LibraryIrCheck(function: function, rootCount: function.parameters.count + function.locals.count)
+            var types: [Int: LibraryIrTypeReference] = [:]
+            for value in function.values {
+                types[value.id] = value.type
+            }
+
+            let check = LibraryIrCheck(function: function, rootCount: function.parameters.count + function.locals.count, types: types)
             if function.valueCount < 0 {
                 throw check.damaged("a count of \(function.valueCount) values")
             }
@@ -30,18 +38,31 @@ struct LibraryIrCheck {
             let subject = "the function '\(function.name)'"
             try LibraryIrCheck.type(function.returnType, subject)
             for variable in [function.parameters, function.locals].joined() {
-                try LibraryIrCheck.type(variable.type, subject)
+                try LibraryIrCheck.stored(variable.type, subject)
             }
 
             for value in function.values {
-                try LibraryIrCheck.type(value.type, subject)
+                try LibraryIrCheck.stored(value.type, subject)
             }
 
             try check.block(function.body)
         }
     }
 
-    // Refuses a type with a name Raven does not have.
+    // A type something is of: `void` is a function's only.
+    static fn stored(_ type: LibraryIrTypeReference, _ subject: String) throws(ArtefactError) {
+        if type.kind == "Void" {
+            throw LibraryIrCheck.cannotBe(subject, "something of type 'void'")
+        }
+
+        try LibraryIrCheck.type(type, subject)
+    }
+
+    static fn cannotBe(_ subject: String, _ what: String) -> ArtefactError {
+        return ArtefactError("Compiled library is damaged: \(subject) has \(what), which cannot be.")
+    }
+
+    // Refuses a type with a name Raven does not have, or one it cannot make.
     static fn type(_ type: LibraryIrTypeReference, _ subject: String) throws(ArtefactError) {
         fn known(_ name: String, _ names: Set<String>, _ what: String) throws(ArtefactError) {
             if !names.contains(name) {
@@ -62,10 +83,41 @@ struct LibraryIrCheck {
             try known(type.dimension, LibraryIrNames.dimensions, "dimension")
         }
 
-        for inner in [type.element, type.sampled] {
-            if let held = inner {
-                try LibraryIrCheck.type(held, subject)
+        let lanes = 2...4
+        if type.kind == "Vector" && !lanes.contains(type.size) {
+            throw cannotBe(subject, "a vector of \(type.size) lanes")
+        }
+
+        if type.kind == "Matrix" && !(lanes.contains(type.rows) && lanes.contains(type.columns) && (type.component == "Float" || type.component == "Double")) {
+            throw cannotBe(subject, "a matrix of \(type.rows) by \(type.columns) '\(type.component)'")
+        }
+
+        if type.kind == "Array" {
+            guard let element = type.element else {
+                throw cannotBe(subject, "an array of nothing")
             }
+
+            if let length = type.length, length < 1 {
+                throw cannotBe(subject, "an array of \(length) elements")
+            }
+
+            try stored(element, subject)
+        }
+
+        if type.kind == "Struct" && (type.`struct` ?? "").isEmpty {
+            throw cannotBe(subject, "a struct with no name")
+        }
+
+        if type.kind == "Texture" || type.kind == "StorageImage" {
+            guard let sampled = type.sampled, LibraryIrNames.scalars.contains(sampled.kind) || sampled.kind == "Vector" else {
+                throw cannotBe(subject, "a texture of no number")
+            }
+
+            try stored(sampled, subject)
+        }
+
+        if type.kind == "StorageImage" && ImageFormats.lookup(type.format) == none {
+            throw cannotBe(subject, "a storage image of the format '\(type.format ?? "")'")
         }
     }
 
@@ -104,8 +156,9 @@ struct LibraryIrCheck {
             try known(op, LibraryIrNames.binaryOps.contains(op), "operator")
         } else if case .Convert(_, let kind, _) = statement {
             try known(kind, LibraryIrNames.conversionKinds.contains(kind), "conversion")
-        } else if case .Intrinsic(_, let name, _) = statement {
+        } else if case .Intrinsic(let result, let name, let arguments) = statement {
             try known(name, LibraryIrNames.intrinsics[name] != none, "intrinsic")
+            try intrinsic(result, name, arguments)
         } else if case .Call(_, _, let arguments) = statement {
             for argument in arguments {
                 try self.argument(argument)
@@ -117,6 +170,42 @@ struct LibraryIrCheck {
             try block(condition)
             try block(body)
             try block(step)
+        }
+    }
+
+    // How many arguments it has, whether it gives a value, and what its first
+    // is. A value the table lacks is `IrVerifier`'s.
+    fn intrinsic(_ result: Int?, _ name: String, _ arguments: Int[]) throws(ArtefactError) {
+        let wanted = LibraryIrNames.intrinsics[name]!
+        if arguments.count != wanted {
+            throw damaged("the intrinsic '\(name)' with \(arguments.count) arguments, and it takes \(wanted)")
+        }
+
+        let gives = !(wanted == 0 || name == "StoreImage")
+        if (result != none) != gives {
+            throw damaged("the intrinsic '\(name)' \(gives ? "without its" : "with a") result")
+        }
+
+        guard let first = arguments.first, let type = types[first] else {
+            return
+        }
+
+        let isNumber = LibraryIrNames.scalars.contains(type.kind) || type.kind == "Vector"
+        let fits = match name {
+            case "SampleTexture", "SampleTextureLevel", "SampleTextureGrad" => type.kind == "Texture"
+            case "SampleTextureCompare", "SampleTextureCompareLevelZero"    => type.kind == "DepthTexture"
+            case "LoadTexture", "TextureSize"                               => type.kind == "Texture" || type.kind == "DepthTexture"
+            case "LoadImage", "StoreImage", "ImageSize"                     => type.kind == "StorageImage"
+            case "TraceRayQuery"                                            => type.kind == "AccelerationStructure"
+            case "Transpose"                                                => type.kind == "Matrix"
+            case "Cross"                                                    => type.kind == "Vector" && type.size == 3
+            case "ArrayLength"                                              => type.kind == "Array"
+            case "DdX", "DdY"                                               => isNumber
+            default                                                         => isNumber
+        }
+
+        if !fits {
+            throw damaged("the intrinsic '\(name)' of a '\(type.kind)'")
         }
     }
 

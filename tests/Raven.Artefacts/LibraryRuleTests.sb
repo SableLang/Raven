@@ -414,3 +414,42 @@ fn everyNameOfTheIrIsKnown() {
         expectContains(said, error?.message ?? "")
     }
 }
+
+/// #148: a type no shader can have, and an intrinsic called as it cannot be.
+@test
+fn aTypeOrACallThatCannotBeIsRefused() {
+    let library = "package Lib\n\nstruct P {\n    var a: float\n}\n\nstruct H {\n    static func F(v: float3, m: mat3, p: P, a: float[2], [Format(\"rgba8\")] t: RWTexture2D<float4>): float {\n        val c = clamp(v, v, v)\n        val d = dot(c, v)\n        return d + saturate(m[0].x) + p.a + a[1] + t.Load(int2(0)).x\n    }\n}\n"
+    let bytes = CompiledLibraryWriter.write(buildLibrary("Lib", library))
+    let types = [
+        ("\"Size\":3", "\"Size\":1000000000", "a vector of 1000000000 lanes"),
+        ("\"Size\":3", "\"Size\":1", "a vector of 1 lanes"),
+        ("\"Size\":3", "\"Size\":-3", "a vector of -3 lanes"),
+        ("\"Rows\":3", "\"Rows\":0", "a matrix of 0 by 3 'Float'"),
+        ("\"Struct\":\"Lib.P\"", "\"Struct\":\"\"", "a struct with no name"),
+        ("\"Length\":2", "\"Length\":0", "an array of 0 elements"),
+        ("\"Format\":\"rgba8\"", "\"Format\":\"rgba9\"", "a storage image of the format 'rgba9'"),
+        ("\"Sampled\":", "\"Sample\":", "a texture of no number"),
+    ]
+    for (old, new, said) in types {
+        let error = expectThrows(ArtefactError.self) { _ = try CompiledLibraryReader.read(changed(bytes, old, new)) }
+        expectContains(said, error?.message ?? "")
+    }
+
+    let calls = [
+        ("\"Intrinsic\":\"Clamp\"", "\"Intrinsic\":\"Lerp\",\"Arguments\":[],\"Old\":0", "'Lerp' with 0 arguments, and it takes 3"),
+        ("\"Intrinsic\":\"Dot\"", "\"Intrinsic\":\"Normalize\"", "'Normalize' with 2 arguments, and it takes 1"),
+        ("\"Intrinsic\":\"Saturate\"", "\"Intrinsic\":\"Transpose\"", "'Transpose' of a 'Float'"),
+        ("\"Intrinsic\":\"Saturate\"", "\"Intrinsic\":\"ImageSize\"", "'ImageSize' of a 'Float'"),
+        ("\"Intrinsic\":\"Dot\"", "\"Intrinsic\":\"LoadImage\"", "'LoadImage' of a 'Vector'"),
+        ("\"Intrinsic\":\"Clamp\"", "\"Intrinsic\":\"StoreImage\"", "'StoreImage' with a result"),
+    ]
+    for (old, new, said) in calls {
+        let error = expectThrows(ArtefactError.self) { _ = try CompiledLibraryReader.read(changed(bytes, old, new)) }
+        expectContains(said, error?.message ?? "")
+    }
+
+    for name in ["Clamp", "Dot", "Saturate", "LoadImage"] {
+        let error = expectThrows(ArtefactError.self) { _ = try CompiledLibraryReader.read(changed(bytes, "\"Intrinsic\":\"\(name)\",\"Arguments\":[", "\"Intrinsic\":\"\(name)\",\"Arguments\":[],\"Old\":[")) }
+        expectContains("'\(name)' with 0 arguments", error?.message ?? "")
+    }
+}
