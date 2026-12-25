@@ -99,6 +99,11 @@ public final class GlslEmitter {
     // before the declarations are emitted in one pass over the plan.
     let imageAccess: ImageAccessResult
 
+    // The entry point and what it calls, in module order. Reachability, not
+    // membership, excludes the other stages: a `compose` slot puts the
+    // implementation's functions in another shader.
+    let functions: IrFunction[]
+
     var functionNames: [IrFunction: String] = [:]
     var globalNames: Set<String> = Set()
     var inputNames: String[] = []
@@ -149,6 +154,7 @@ public final class GlslEmitter {
         self.options = options
         self.diagnostics = diagnostics
         self.imageAccess = ImageAccess.of(entryPoint)
+        self.functions = GlslEmitter.reachable(irModule, entryPoint)
     }
 
     /// The whole unit. The body is emitted first and the prologue put before
@@ -168,15 +174,69 @@ public final class GlslEmitter {
     // --- Declarations ---
 
     fn emitStructs() {
-        for structType in irModule.structs {
+        let used = usedStructs()
+        let structs = irModule.structs.filter({ used.contains($0) })
+        for structType in structs {
             if !structType.fields.isEmpty {
                 structNames[structType] = reserve(structType.name)
             }
         }
 
         var declared = Set<IrStructType>()
-        for structType in irModule.structs {
+        for structType in structs {
             emitStruct(structType, &declared)
+        }
+    }
+
+    // The structs that something this unit declares or works out is of, and
+    // those of their fields. A place needs no look: its root is a variable
+    // that is declared.
+    fn usedStructs() -> Set<IrStructType> {
+        var used = Set<IrStructType>()
+        for binding in shader.bindings {
+            GlslEmitter.use(binding.type, &used)
+        }
+
+        for shared in entryPoint.sharedVariables {
+            GlslEmitter.use(shared.type, &used)
+        }
+
+        for stream in shader.streams {
+            GlslEmitter.use(stream.type, &used)
+        }
+
+        for function in functions {
+            GlslEmitter.use(function.returnType, &used)
+            for variable in function.parameters {
+                GlslEmitter.use(variable.type, &used)
+            }
+
+            for variable in function.locals {
+                GlslEmitter.use(variable.type, &used)
+            }
+
+            for instruction in function.body.instructions() {
+                if let result = instruction.result {
+                    GlslEmitter.use(result.type, &used)
+                }
+            }
+        }
+
+        return used
+    }
+
+    static fn use(_ type: IrType, _ used: inout Set<IrStructType>) {
+        var element = type
+        while case .Array(let inner, _) = element {
+            element = inner
+        }
+
+        if let structType = element.structType {
+            if used.insert(structType) {
+                for field in structType.fields {
+                    GlslEmitter.use(field.type, &used)
+                }
+            }
         }
     }
 
@@ -557,7 +617,6 @@ public final class GlslEmitter {
     // --- Functions ---
 
     fn emitFunctions() {
-        let functions = reachable()
         // Decided before emitting: the helper must be in the text before the
         // first call to it.
         if functions.contains(where: { GlslEmitter.traces($0.body) }) {
@@ -584,10 +643,7 @@ public final class GlslEmitter {
         }
     }
 
-    // The entry point and what it calls, in module order. Reachability, not
-    // membership, excludes the other stages: a `compose` slot puts the
-    // implementation's functions in another shader.
-    fn reachable() -> IrFunction[] {
+    static fn reachable(_ irModule: IrModule, _ entryPoint: IrEntryPoint) -> IrFunction[] {
         var reached = Set<IrFunction>()
         for function in CallGraph.reachable(entryPoint.function) {
             reached.insert(function)

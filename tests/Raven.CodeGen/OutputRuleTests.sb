@@ -505,3 +505,21 @@ fn everyTargetSaysThatDefaultsStayWithTheHost() {
         assertEqual(generate(source, target).diagnostics.map({ "\($0.code) \($0.message)" }), ["RVN4003 Binding defaults in shader 'D' stay host-side data: a uniform cannot carry an initializer"])
     }
 }
+
+/// #544: a unit declares the structs it uses, wherever the use is.
+@test
+fn aUnitDeclaresOnlyTheStructsItUses() async {
+    let types = ["Unused", "InField", "InLocal", "InBuffer", "InShared", "InResult", "InOther"].map({ name in
+        return "struct \(name) {\n    var a: float\(name == "InBuffer" ? "\n    var b: InField[2]" : "")\n}\n"
+    }).joined(separator: "\n")
+
+    let members = "    var records: RWBuffer<InBuffer>\n    groupshared var shared0: InShared[2]\n\n    static func Make(): InResult => InResult(1f)\n\n    static func Other(): InOther => InOther(1f)\n"
+    let made = await both(program("var local = InLocal(f)\nshared0[1].a = local.a\nrecords[0].a = Make().a + shared0[0].a", members: members, types: types))
+    for name in ["InField", "InLocal", "InBuffer", "InShared", "InResult"] {
+        expectContains("struct \(name) {", made.glsl)
+    }
+
+    for name in ["Unused", "InOther"] {
+        expectDoesNotContain("struct \(name) {", made.glsl)
+    }
+}
