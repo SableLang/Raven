@@ -137,10 +137,21 @@ public enum ReflectionBuilder {
         let (offsets, size) = ShaderLayout.members(constants.map({ $0.type }), .Std430)
         var members: MemberInfo[] = []
         for (i, constant) in constants.enumerated() {
-            ReflectionBuilder.flatten(constant.name, constant.type, offsets[i], .Std430, &members, 0)
+            ReflectionBuilder.member(constant, offsets[i], .Std430, &members)
         }
 
         return [PushConstantInfo(BindingPlan.pushConstantBlockName(shader), 0, size, stages, members)]
+    }
+
+    // A member of a block and those in it. The declared default is the
+    // member's the author wrote, the first entry `flatten` adds: its leaves
+    // are a struct's fields.
+    static fn member(_ binding: IrBinding, _ offset: Int, _ rule: LayoutRule, _ members: inout MemberInfo[]) {
+        let top = members.count
+        ReflectionBuilder.flatten(binding.name, binding.type, offset, rule, &members, 0)
+        if let declared = binding.defaultValue {
+            members[top] = members[top].withDefault(ReflectionBuilder.format(declared))
+        }
     }
 
     // A set's uniform block: the loose uniforms gathered as the backends emit
@@ -154,13 +165,7 @@ public enum ReflectionBuilder {
         let (offsets, size) = ShaderLayout.members(uniforms.map({ $0.type }), rule)
         var members: MemberInfo[] = []
         for (i, uniform) in uniforms.enumerated() {
-            let top = members.count
-            ReflectionBuilder.flatten(uniform.name, uniform.type, offsets[i], rule, &members, 0)
-            // The declared default is the member's the author wrote, the
-            // first entry `flatten` adds: its leaves are a struct's fields.
-            if let declared = uniform.defaultValue {
-                members[top] = members[top].withDefault(ReflectionBuilder.format(declared))
-            }
+            ReflectionBuilder.member(uniform, offsets[i], rule, &members)
         }
 
         // A record is a storage buffer (a uniform-buffer descriptor against a
