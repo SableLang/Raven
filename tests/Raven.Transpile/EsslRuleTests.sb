@@ -275,3 +275,17 @@ fn aBufferThatAVariantDoesNotReadIsNotRefused() async throws {
     let made = await stages("package A\n\nshader Caster {\n    [Permutation] val Skinned: bool = false\n    var bones: Buffer<mat4>\n\n    [VertexShader]\n    [Semantic(\"SV_Position\")]\n    func Vertex(position: float3): float4 {\n        if (Skinned) {\n            return bones[0] * float4(position, 1f)\n        }\n\n        return float4(position, 1f)\n    }\n\n    [FragmentShader]\n    func Fragment(): float4 => float4(1)\n}\n")
     expect(!made.vertex.contains("buffer"), made.vertex)
 }
+
+/// #469: the records that a `[MaterialIndex]` picks from are a storage buffer.
+@test
+fn aMaterialRecordIsRefusedBefore310() async throws {
+    try requireSpirvCross()
+    let source = "package A\n\nshader T3 {\n    [PerMaterial] var tint: float4\n    [PushConstant] [MaterialIndex] var idx: uint\n\n    [FragmentShader]\n    func F(): float4 => tint\n}\n"
+    assertEqual(compute(source, EsslBackend()).errors.map({ $0.message }), ["'T3.frag', which reads a storage buffer, cannot be expressed in ESSL 3.00"])
+    let later = compute(source, EsslBackend(.Essl310))
+    expect(later.errors.isEmpty, "\(later.errors)")
+    if validator() != none {
+        let verdict = await validate(later.code, .Fragment)
+        expect(verdict.accepted, "\(verdict.log)\n\(later.code)")
+    }
+}
