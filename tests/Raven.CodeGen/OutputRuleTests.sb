@@ -1463,3 +1463,15 @@ fn aGenericMethodIsCalledOnAValue() async {
     expectContains("return 6.0;", drawn.glsl)
     expectDoesNotContain("return 1.0;", drawn.glsl)
 }
+
+/// #250: what a generic body names of generic types.
+@test
+fn aGenericBodyUsesGenericTypes() async {
+    let types = "struct Box<T> {\n    var v: T\n    init(given: T) {\n        v = given\n    }\n    func Get(): T => v\n    func Twice(): T => Get()\n    var P: T {\n        get => Get()\n        set {\n            v = value\n        }\n    }\n    func Fill(x: T) {\n        P = x\n        self.P = x\n    }\n    static func operator +(a: Box<T>, b: Box<T>): Box<T> => a\n}\n\nstruct Two<T> {\n    var b: Box<T>\n    func Of(): T => b.Get()\n    func Raw(): T => b.v\n    func Sum(): Box<T> => b + b\n}\n"
+    let members = "    static func Id<T>(x: T): T => x\n    static func All<T>(x: T): T {\n        val made = Box<T>(x)\n        val t = (x, 2f)\n        val pair = (Id<T>(made.v), t.Item2)\n        return Two<T>(made).Of() == Two<T>(made).Raw() ? pair.Item1 : t.Item1\n    }\n    static func Second<T>(x: T): float {\n        val t = (x, 2f)\n        return t.Item2\n    }\n"
+    let body = "var o = Box<float>(1f)\no.Fill(4f)\nbf[0] = o.Twice() + o.P + All<float>(f) + Second<int2>(int2(1))\nbi[0] = All<int>(k) + Two<int>(Box<int>(3)).Sum().v"
+    let made = await both(program(body.replacing("static func operator", with: "operator"), members: members, types: types.replacing("    static func operator +(a: Box<T>, b: Box<T>): Box<T> => a\n", with: "    Box<T> operator +(a: Box<T>, b: Box<T>) => a\n")))
+    expectContains("Box_int_Get(", made.glsl)
+    expectContains("void set_P(inout Box_float self", made.glsl)
+    expectContains("Id_int(", made.glsl)
+}
