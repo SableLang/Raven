@@ -85,9 +85,11 @@ fn theIndexThePointerAndTheLoadedImageAreAllNonUniform() async throws {
     let listing = await one(source).code
     let decorated = decoratedNonUniform(listing)
 
-    assertEqual(decorated.count, 3)
+    // #274: and the image with its sampler, which the sample takes.
+    assertEqual(decorated.count, 4)
 
     let all = lines(listing)
+    expectContains(single(results(all, "OpSampledImage")), decorated)
 
     // Named by what they are rather than counted. The decorated access chain:
     // reading `albedoIndex` out of its block is a chain too, and only the
@@ -272,6 +274,21 @@ fn aConstantSlotIsUniform() async {
     expectEmpty(decoratedNonUniform(unit.code))
     let glsl = single(generateClean(source))
     expectDoesNotContain("nonuniformEXT", glsl.code)
+    if glslCompiler() != none {
+        _ = await glslToSpirv(glsl.code, glsl.stage)
+    }
+}
+
+/// #274: every form of a sample takes a pair that varies, and a fetch takes
+/// the image alone.
+@test(arguments: [("Sample(smp, uv)", 4), ("SampleLevel(smp, uv, 0f)", 4), ("SampleGrad(smp, uv, uv, uv)", 4), ("Load(int3(0, 0, 0))", 3)])
+fn whatASampleTakesIsNonUniform(_ read: String, _ count: Int) async {
+    let source = "package A\n\nshader S {\n    var maps: Texture2D[]\n    var smp: Sampler\n    var m: int\n\n    [FragmentShader]\n    func F(uv: float2): float4 => maps[m].\(read)\n}\n"
+    let unit = single(generateClean(source, "spirv"))
+    await validate(unit)
+    assertEqual(decoratedNonUniform(unit.code).count, count)
+    let glsl = single(generateClean(source))
+    assertEqual(glsl.code.contains("nonuniformEXT(sampler2D(maps[nonuniformEXT("), count == 4)
     if glslCompiler() != none {
         _ = await glslToSpirv(glsl.code, glsl.stage)
     }
