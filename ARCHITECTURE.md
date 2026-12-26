@@ -178,12 +178,16 @@ file; `time-library.py <raven-a> <raven-b>` times two executables. Neither is a 
 
 ## Sable gaps
 
-A gap that Raven works around is marked `// GAP: <name>` where it is, and described here. One is open:
+A gap that Raven works around is marked `// GAP: <name>` where it is, and described here. Two are open:
 
 - `token-stream-split` (#280): Sable.Syntax's `TokenStream.split` inserts the second half of a token
   into its array, which moves every token after it, so n nested type arguments closed by a `>>` take n
   times the file. There is no way round it here that is not a stream of our own; it could keep the
   half beside the array until it is taken. `RavenParser.expectCloseAngle` is the one use.
+- `coalesced-let-of-held-object` (#591, Rikarin/Sable#6309): `a ?? b.c`, with `a` a `let` of the object
+  and `c` a `let` of an object it holds, fails verification when it is optimized, which stops the
+  `sable test` of a package that depends on Raven. `RavenReference.format` spells it out with `if let`.
+  `SABLE_VERIFY_PASSES=1 sable build --release` says whether another place needs it.
 
 Not gaps:
 
