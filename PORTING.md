@@ -770,7 +770,13 @@ where it is used, marked `// GAP: <name>`, and described here.
 
 ## Not done, not verified
 
-- Raven is pinned to Sable 0.25.0 (`sable-toolchain`), which holds a static to being safe to share
+- Raven is pinned to Sable 0.26.0 (`sable-toolchain`), whose `Mutex` gives out only what is safe to
+  share (S3207): the members of the built-in types and SPIRV-Cross's functions are vouched for with
+  `unsafe`, and a factory given to `TargetBackends.register` is `@Sendable`. A full path and a flush
+  can fail there: `raven` whose output could not be written says so and ends with 1. Checked on macOS:
+  4141 passing and 1 skipped with `--doc` and `RAVEN_SPIRV_CROSS`; the release build. Not run for this
+  pin: the comparison with the C# command line, Linux and Windows.
+- Before that it was pinned to Sable 0.25.0, which holds a static to being safe to share
   (S3211): the built-in types, the intrinsics and the stage built-ins are `unsafe`, with the members
   a built-in type makes when asked behind a lock in it. Checked on macOS: 3366 passing and 1 skipped
   with `--doc` and `RAVEN_SPIRV_CROSS`; the release build. Not run for this pin: the comparison with

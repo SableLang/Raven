@@ -55,7 +55,13 @@ public final class PrimitiveTypeSymbol: NamedTypeSymbol {
             return []
         }
 
-        if let cached = swizzles.withLock({ $0[name] }) {
+        // 'unsafe' as in `BuiltInTypes`: a symbol does not change once made, so
+        // the lock is for the table alone.
+        let known = unsafe {
+            swizzles.withLock({ $0[name] })
+        }
+
+        if let cached = known {
             return [cached]
         }
 
@@ -98,15 +104,17 @@ public final class PrimitiveTypeSymbol: NamedTypeSymbol {
         // A swizzle over distinct components is assignable; `v.xx` is not.
         let writable = used.count == count
         let symbol = SynthesizedFieldSymbol(self, name, type, isReadOnly: !writable)
-        return [swizzles.withLock { known in
-            // Another task may have made it meanwhile: the first one stays.
-            if let first = known[name] {
-                return first
-            }
+        unsafe {
+            return [swizzles.withLock { known in
+                // Another task may have made it meanwhile: the first one stays.
+                if let first = known[name] {
+                    return first
+                }
 
-            known[name] = symbol
-            return symbol
-        }]
+                known[name] = symbol
+                return symbol
+            }]
+        }
     }
 }
 
@@ -127,20 +135,27 @@ public final class BuiltInNamedTypeSymbol: NamedTypeSymbol {
     }
 
     public override fn getMembers() -> Symbol[] {
-        if let known = members.withLock({ $0 }) {
+        // 'unsafe' as for a vector's swizzles.
+        let kept = unsafe {
+            members.withLock({ $0 })
+        }
+
+        if let known = kept {
             return known
         }
 
         // Made outside the lock: another task may do so too, and the first
         // one's stay, so a member is one symbol.
         let made = BuiltInTypes.resourceMembers(of: self)
-        return members.withLock { known in
-            if let first = known {
-                return first
-            }
+        unsafe {
+            return members.withLock { known in
+                if let first = known {
+                    return first
+                }
 
-            known = made
-            return made
+                known = made
+                return made
+            }
         }
     }
 

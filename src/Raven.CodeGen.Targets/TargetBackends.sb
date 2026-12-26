@@ -11,6 +11,11 @@ import Raven.CodeGen.Glsl
 import Raven.CodeGen.Spirv
 import Sable.Concurrency
 
+// What makes a backend, on whichever task asks for one.
+struct BackendFactory: Sendable {
+    let make: @Sendable () -> any TargetBackend
+}
+
 /// The backends this compiler knows: two built in, and more registered from
 /// outside (Vixen's transpiler adds `essl`). Names are matched ignoring
 /// case. The table is the process's: a caller that lists `names` registers
@@ -22,12 +27,12 @@ import Sable.Concurrency
 /// assert(TargetBackends.create("hlsl") == none)
 /// ```
 public enum TargetBackends {
-    static let factories: Mutex<[String: () -> any TargetBackend]> = Mutex(TargetBackends.builtIn())
+    static let factories: Mutex<[String: BackendFactory]> = Mutex(TargetBackends.builtIn())
 
-    static fn builtIn() -> [String: () -> any TargetBackend] {
-        var table: [String: () -> any TargetBackend] = [:]
-        table["glsl"] = { GlslBackend() }
-        table["spirv"] = { SpirvBackend() }
+    static fn builtIn() -> [String: BackendFactory] {
+        var table: [String: BackendFactory] = [:]
+        table["glsl"] = BackendFactory(make: { GlslBackend() })
+        table["spirv"] = BackendFactory(make: { SpirvBackend() })
         return table
     }
 
@@ -50,15 +55,16 @@ public enum TargetBackends {
             return none
         }
 
-        return factory()
+        return factory.make()
     }
 
     /// Adds a backend this module cannot name. The last registration wins,
     /// and registering a name twice is not an error (a host that registers on
     /// every compile works), so a name may replace `glsl` or `spirv`. The
-    /// factory is called per compilation.
-    public static fn register(_ name: String, _ factory: @escaping () -> any TargetBackend) {
+    /// factory is called per compilation, by any task.
+    public static fn register(_ name: String, _ factory: @escaping @Sendable () -> any TargetBackend) {
         precondition(!name.trimmed().isEmpty, "a backend needs a name")
-        TargetBackends.factories.withLock { $0[name.lowercased()] = factory }
+        let made = BackendFactory(make: factory)
+        TargetBackends.factories.withLock { $0[name.lowercased()] = made }
     }
 }
