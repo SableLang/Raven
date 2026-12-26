@@ -2,21 +2,19 @@
 # SPDX-FileCopyrightText: Copyright (c) Rikarin
 # SPDX-License-Identifier: Apache-2.0
 #
-# Compiles the whole shader library (Library/) with a `raven` executable, the way Vixen's build
-# compiles shaders (build/Build.Shaders.cs, CheckShaders): a shader's import closure is one
-# compilation, given with `--source`, and `--shader` picks what is written. Three kinds of job:
+# Compiles the whole shader library (Library/) with a `raven` executable, the way a build
+# compiles shaders: a shader's import closure is one compilation, given with `--source`, and `--shader` picks what is written. Three kinds of job:
 #
 #   whole/<target>     every Library/**/*.rvn as one compilation (LibraryCompileWorkTests'
 #                      compilation, with LibraryTreeTests' compose bindings), for spirv, glsl,
-#                      essl and metal (which need SPIRV-Cross's C library: the Sable raven finds
-#                      it by RAVEN_SPIRV_CROSS or the system loader, the C# one beside itself),
+#                      essl and metal (which need SPIRV-Cross's C library, found by
+#                      RAVEN_SPIRV_CROSS or the system loader),
 #                      with --emit-effect --emit-reflection --emit-ir (and --emit-listing for spirv)
 #   lib/<Package>      each package's closure as a .rvnlib (--emit-library)
-#   fx/<Package>/<F>   each Library/<Package>/<F>.rvn, as CheckShaders compiles one: its package's
+#   fx/<Package>/<F>   each Library/<Package>/<F>.rvn by itself: its package's
 #                      import closure, --target spirv --shader <F> --emit-effect --emit-reflection
 #
-# Every job binds the compose slots as LibraryTreeTests does (a binding no slot takes is ignored);
-# CheckShaders binds none, as the shaders it compiles have no slot, but Pipeline's do.
+# Every job binds the compose slots as LibraryTreeTests does (a binding no slot takes is ignored).
 #
 # Every job's exit status and both streams are kept in log/, so two compilers' trees can be compared
 # whole (`--compare`), failures included. Run from the package's root, so the paths the
@@ -42,7 +40,7 @@ COMPOSE = (
 
 
 def package_files():
-    """Library/<directory>/*.rvn, as CheckShaders' glob (`*/*.rvn`) finds them, sorted."""
+    """Library/<directory>/*.rvn, sorted."""
     found = []
     for directory in sorted(os.listdir(LIBRARY)):
         path = os.path.join(LIBRARY, directory)
@@ -52,7 +50,7 @@ def package_files():
 
 
 def closure(package, files):
-    """Every file of the packages `package` reaches by its import lines (CheckShaders' SourcesFor)."""
+    """Every file of the packages `package` reaches by its import lines."""
     declared, imports = {}, {}
     for file in files:
         directory = os.path.basename(os.path.dirname(file))

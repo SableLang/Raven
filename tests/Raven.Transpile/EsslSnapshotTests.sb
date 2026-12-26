@@ -3,11 +3,9 @@
 
 module EsslSnapshotTests
 
-// The C# essl target is the oracle, as the C# backends are for
-// CodeGenSnapshotTests: tools/snapshots/ (--essl) wrote what it makes,
-// through the same SPIRV-Cross (Silk.NET.SPIRV.Cross.Native 2.23.0's
-// library, the one RAVEN_SPIRV_CROSS names here), of each corpus file whose
-// code it wrote (tests/snapshots/essl/<file>.essl) and of the whole library
+// What the essl target makes, as it was last blessed through SPIRV-Cross 2.23.0
+// (Silk.NET.SPIRV.Cross.Native's library, the one RAVEN_SPIRV_CROSS names in
+// CI), of each corpus file that generates code (tests/snapshots/essl/<file>.essl) and of the whole library
 // in the first variant (Library.essl): each unit, "== <name> <stage>" and its
 // GLSL ES, then each backend diagnostic after a `!`. A unit to transpile
 // needs SPIRV-Cross, so without it the comparison is skipped (or fails, if
@@ -29,7 +27,7 @@ import Sable.Syntax
 import Sable.Testing
 import Sable.Text
 
-// What the essl target makes of a compilation, as the C# tool writes it;
+// What the essl target makes of a compilation, in the snapshots' form;
 // none when lowering or the verifier reported an error.
 fn transpiled(_ compilation: Compilation) -> String? {
     let bag = DiagnosticBag()
@@ -63,25 +61,25 @@ fn hasUnits(_ snapshot: String) -> Bool {
 }
 
 @test(arguments: corpusOutsideTheLibrary())
-fn aFileThatLowersTranspilesAsTheCSharpCompilerTranspilesIt(_ path: String) throws {
+fn aFileThatLowersTranspilesAsItsSnapshot(_ path: String) throws {
     let tree = RavenSyntaxTree.parse(readFile(path), path: path)
     let compilation = Compilation.create("Test", [tree])
     let snapshot = "tests/snapshots/essl/\(path).essl"
     if compilation.getDiagnostics().contains(where: { $0.isError }) {
-        expect(!File.exists(snapshot), "\(path) does not bind here, but the C# compiler transpiled it")
+        expect(!File.exists(snapshot), "\(path) does not bind, but has a snapshot: remove it")
         return
     }
 
     let bag = DiagnosticBag()
     _ = IrVerifier.verify(Lowerer.lower(compilation, bag), bag)
     if bag.hasErrors {
-        expect(!File.exists(snapshot), "\(path) does not lower cleanly here, but the C# compiler transpiled it")
+        expect(!File.exists(snapshot), "\(path) does not lower cleanly, but has a snapshot: remove it")
         return
     }
 
-    require(File.exists(snapshot), "\(path) lowers here, but the C# compiler transpiled nothing: run tools/snapshots/make-snapshots.sh")
-    let expected = readFile(snapshot)
-    if hasUnits(expected) {
+    require(blessing() || File.exists(snapshot), "\(path) lowers, but has no snapshot: run `sable test --bless`")
+    // One that has no snapshot yet may have units: it is not blessed without.
+    if !File.exists(snapshot) || hasUnits(readFile(snapshot)) {
         try requireSpirvCross()
     }
 
@@ -94,7 +92,7 @@ fn aFileThatLowersTranspilesAsTheCSharpCompilerTranspilesIt(_ path: String) thro
 }
 
 @test
-fn theLibraryTranspilesAsTheCSharpCompilerTranspilesIt() throws {
+fn theLibraryTranspilesAsItsSnapshot() throws {
     try requireSpirvCross()
     let variant = variants()[0]
     let compilation = Compilation.create("Library", PermutationValues.parse(variant.permutations), composition(variant.composition), libraryTrees())

@@ -3,9 +3,8 @@
 
 module ReflectionSnapshotTests
 
-// The C# reflection and .rvnfx writer are the oracle, as the C# backends are
-// for CodeGenSnapshotTests: tools/snapshots/ wrote (tests/snapshots/
-// artefacts/), for each file of the corpus whose code it generated,
+// The reflection and the .rvnfx as they were last blessed (tests/snapshots/
+// artefacts/): for each file of the corpus that generates code,
 // <file>.effects: for each target (glsl, then spirv) and each shader,
 // "== <shader> <target> <SHA-256 of the .rvnfx bytes>" and the .rvnfx's
 // JSON header on a line. And for the library, in its first variant, each
@@ -33,8 +32,8 @@ import Sable.Syntax
 import Sable.Testing
 import Sable.Text
 
-// Each shader's reflection, "== <shader>" and its JSON on a line, as the C#
-// tool writes it.
+// Each shader's reflection, "== <shader>" and its JSON on a line, in the
+// snapshots' form.
 fn reflected(_ irModule: IrModule, _ compilation: Compilation) -> String {
     let builder = TextBuilder()
     for shader in irModule.shaders {
@@ -78,12 +77,12 @@ fn effects(_ irModule: IrModule, _ compilation: Compilation, _ target: String, _
 }
 
 @test(arguments: corpusOutsideTheLibrary())
-fn aFileThatGeneratesWritesTheEffectsTheCSharpCompilerWrites(_ path: String) {
+fn aFileThatGeneratesWritesTheEffectsOfItsSnapshot(_ path: String) {
     let tree = RavenSyntaxTree.parse(readFile(path), path: path)
     let compilation = Compilation.create("Test", [tree])
     let snapshot = "tests/snapshots/artefacts/\(path).effects"
     if compilation.getDiagnostics().contains(where: { $0.isError }) {
-        expect(!File.exists(snapshot), "\(path) does not bind here, but the C# compiler wrote its effects")
+        expect(!File.exists(snapshot), "\(path) does not bind, but has a snapshot: remove it")
         return
     }
 
@@ -91,12 +90,12 @@ fn aFileThatGeneratesWritesTheEffectsTheCSharpCompilerWrites(_ path: String) {
     let irModule = Lowerer.lower(compilation, bag)
     _ = IrVerifier.verify(irModule, bag)
     if bag.hasErrors {
-        expect(!File.exists(snapshot), "\(path) does not lower cleanly here, but the C# compiler wrote its effects")
+        expect(!File.exists(snapshot), "\(path) does not lower cleanly, but has a snapshot: remove it")
         return
     }
 
-    require(File.exists(snapshot), "\(path) lowers here, but the C# compiler wrote no effects: run tools/snapshots/make-snapshots.sh")
-    // The tool lowers afresh for its effects, unverified; the same module.
+    require(blessing() || File.exists(snapshot), "\(path) lowers, but has no snapshot: run `sable test --bless`")
+    // Lowered afresh for the effects, unverified; the same module.
     let fresh = Lowerer.lower(compilation, DiagnosticBag())
     let text = effects(fresh, compilation, "glsl", PermutationValues.empty) + effects(fresh, compilation, "spirv", PermutationValues.empty)
     expectSnapshot(text, snapshot)
@@ -116,7 +115,7 @@ fn expectedHash(_ name: String, _ what: String) -> String? {
 // A variant's reflection and each target's effects, compared with their
 // hashes: one case per variant, which is lowered once for the three.
 @test(arguments: variantNames())
-fn theLibraryReflectsAndWritesEffectsAsTheCSharpCompilerDoes(_ name: String) {
+fn theLibraryReflectsAndWritesEffectsAsItsHashes(_ name: String) {
     if blessing() {
         return
     }
@@ -134,7 +133,7 @@ fn theLibraryReflectsAndWritesEffectsAsTheCSharpCompilerDoes(_ name: String) {
 
 fn compare(_ name: String, _ what: String, _ text: String) {
     guard let expected = expectedHash(name, what) else {
-        expect(false, "no hash for the variant \(name)'s \(what): run tools/snapshots/make-snapshots.sh")
+        expect(false, "no hash for the variant \(name)'s \(what): run `sable test --bless`")
         return
     }
 
@@ -155,7 +154,7 @@ fn compare(_ name: String, _ what: String, _ text: String) {
 
 // The first variant's reflection in full, so a difference names its line.
 @test
-fn theLibrarysFirstVariantReflectsAsTheCSharpCompilerReflectsIt() {
+fn theLibrarysFirstVariantReflectsAsItsSnapshot() {
     let variant = variants()[0]
     let compilation = Compilation.create("Library", PermutationValues.parse(variant.permutations), composition(variant.composition), libraryTrees())
     require(compilation.getDiagnostics().isEmpty, "the library does not bind in \(variant.name)")

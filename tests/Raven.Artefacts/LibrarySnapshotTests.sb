@@ -3,9 +3,8 @@
 
 module LibrarySnapshotTests
 
-// The C# artefact writers are the oracle, as the C# lowerer is for
-// IrSnapshotTests: tools/snapshots/ wrote (tests/snapshots/artefacts/), for
-// each corpus file whose IR it wrote, LibraryBuilder's library of it named
+// The libraries as they were last blessed (tests/snapshots/artefacts/): for
+// each corpus file that has an IR snapshot, LibraryBuilder's library of it named
 // Test (<file>.library: the SHA-256 of its .rvnlib bytes, each diagnostic
 // after a `!`, then the library's indented JSON); the whole library's in the
 // first variant (Library.library: the hash and the diagnostics); the library
@@ -33,7 +32,7 @@ import Sable.Syntax
 import Sable.Testing
 import Sable.Text
 
-// A compilation's library as the C# tool writes it: the hash of its bytes,
+// A compilation's library in the snapshots' form: the hash of its bytes,
 // each diagnostic, and (when asked) its indented JSON.
 fn libraryText(_ compilation: Compilation, _ withJson: Bool) -> String {
     let bag = DiagnosticBag()
@@ -53,21 +52,21 @@ fn libraryText(_ compilation: Compilation, _ withJson: Bool) -> String {
 }
 
 @test(arguments: corpusOutsideTheLibrary())
-fn aFileThatLowersExportsAsTheCSharpCompilerExportsIt(_ path: String) {
+fn aFileThatLowersExportsAsItsSnapshot(_ path: String) {
     let tree = RavenSyntaxTree.parse(readFile(path), path: path)
     let compilation = Compilation.create("Test", [tree])
     let snapshot = "tests/snapshots/artefacts/\(path).library"
     if compilation.getDiagnostics().contains(where: { $0.isError }) {
-        expect(!File.exists(snapshot), "\(path) does not bind here, but the C# compiler exported it")
+        expect(!File.exists(snapshot), "\(path) does not bind, but has a snapshot: remove it")
         return
     }
 
-    require(File.exists(snapshot), "\(path) binds here, but the C# compiler did not export it: run tools/snapshots/make-snapshots.sh")
+    require(blessing() || File.exists(snapshot), "\(path) binds, but has no snapshot: run `sable test --bless`")
     expectSnapshot(libraryText(compilation, true), snapshot)
 }
 
 @test
-fn theLibraryExportsAsTheCSharpCompilerExportsIt() {
+fn theLibraryExportsAsItsSnapshot() {
     let variant = variants()[0]
     let compilation = Compilation.create("Library", PermutationValues.parse(variant.permutations), composition(variant.composition), libraryTrees())
     let diagnostics = compilation.getDiagnostics()
@@ -104,7 +103,7 @@ fn expectedBytes() -> U8[] {
 }
 
 @test
-fn theExportedLibraryIsTheCSharpCompilersByteForByte() {
+fn theExportedLibraryIsItsSnapshotByteForByte() {
     let bytes = CompiledLibraryWriter.write(exported("Exported"))
     if blessing() {
         try! File.writeBytes("tests/snapshots/artefacts/Exported.rvnlib", bytes)
@@ -123,20 +122,20 @@ fn theExportedLibraryIsTheCSharpCompilersByteForByte() {
         at += 1
     }
 
-    expect(false, "the exported library's bytes differ from byte \(at) (of \(bytes.count), the C# compiler's \(expected.count)): the Sable bytes are target/artefacts/Exported.rvnlib")
+    expect(false, "the exported library's bytes differ from byte \(at) (of \(bytes.count), the snapshot's \(expected.count)): the bytes are target/artefacts/Exported.rvnlib")
 }
 
 @test
-fn theExportedLibraryWritesTheCSharpCompilersJson() {
+fn theExportedLibraryWritesItsSnapshotsJson() {
     expectSnapshot(CompiledLibraryWriter.writeJson(exported("Exported")) + "\n", "tests/snapshots/artefacts/Exported.json")
 }
 
 @test
-fn theCSharpCompilersBytesReadAndWriteBackUnchanged() throws {
+fn theSnapshotsBytesReadAndWriteBackUnchanged() throws {
     let expected = expectedBytes()
     let library = try CompiledLibraryReader.read(expected)
     expect(library.name == "Exported" && !library.types.isEmpty)
-    expect(CompiledLibraryWriter.write(library) == expected, "the C# compiler's .rvnlib does not write back as it was read")
+    expect(CompiledLibraryWriter.write(library) == expected, "the snapshot's .rvnlib does not write back as it was read")
 }
 
 fn exportedHashes() -> (String, String)[] {
@@ -152,7 +151,7 @@ fn exportedHashes() -> (String, String)[] {
 }
 
 @test(arguments: exportedHashes().map({ $0.0 }))
-fn theLibraryNamedForAnExportedFileIsTheCSharpCompilers(_ name: String) {
+fn theLibraryNamedForAnExportedFileHasItsHash(_ name: String) {
     if blessing() {
         return
     }
@@ -175,7 +174,7 @@ fn dump(_ compilation: Compilation) -> String {
     return builder.build()
 }
 
-// What a backend generates from a compilation, as the C# tool writes it
+// What a backend generates from a compilation, in the snapshots' form
 // (CodeGenSnapshotTests' form); none when lowering or the verifier reported
 // an error.
 fn generated(_ compilation: Compilation, _ target: String) -> String? {
@@ -210,7 +209,7 @@ fn generated(_ compilation: Compilation, _ target: String) -> String? {
 }
 
 @test
-fn theConsumerLinksAgainstTheLibraryFilesAsTheCSharpCompilerLinksIt() throws {
+fn theConsumerLinksAgainstTheLibraryFilesAsItsSnapshot() throws {
     let directory = try Temp.directory(startingWith: "raven-artefacts-")
     var references: RavenReference[] = []
     for (name, _) in exportedHashes() {

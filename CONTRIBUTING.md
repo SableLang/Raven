@@ -6,14 +6,14 @@
 |---|---|
 | `package.sb` | the manifest: the two executables, `raven` and `sable-raven` |
 | `sable-toolchain` | the toolchain version this repository is built with |
-| `src/<Module>/` | one directory per module, named after it; [PORTING.md](PORTING.md) has a table of them and the order they import each other in |
+| `src/<Module>/` | one directory per module, named after it; [ARCHITECTURE.md](ARCHITECTURE.md) has a table of them and the order they import each other in |
 | `src/bin/raven.sb` | the executable's `main` |
 | `Library/` | the shader library, and the reflection (`.reflect.json`) of the shaders that publish theirs |
 | `tests/<Module>/` | the tests of that module, and the `…TestSupport.sb` they share |
 | `tests/fixtures/` | shaders with their expected tree, IR, GLSL and SPIR-V |
 | `tests/cases/` | small inputs, most of them broken on purpose |
-| `tests/snapshots/` | what the compiler makes of the library, the fixtures and the cases |
-| `tools/snapshots/` | writes the snapshots from the C# compiler: read [AGENTS.md](AGENTS.md) before running it |
+| `tests/snapshots/` | what the compiler makes of the library, the fixtures and the cases: read [AGENTS.md](AGENTS.md) before writing them |
+| `tests/library-variants.txt` | the variants the whole library is compiled in |
 | `tools/library-build/` | builds the whole library with a `raven`, compares two builds, and times two compilers |
 
 The way from source to output:
@@ -50,7 +50,7 @@ The rest of the tests skip, with the reason, until they find:
   or later, with nothing to install. Xcode's Metal toolchain is not needed, as it is Metal's
   run-time compiler that is asked.
 
-`VIXEN_REQUIRE_SPIRV_CROSS=1` and `RAVEN_REQUIRE_METAL=1` make a test that would skip for want of
+`RAVEN_REQUIRE_SPIRV_CROSS=1` and `RAVEN_REQUIRE_METAL=1` make a test that would skip for want of
 either fail instead, as CI does on macOS.
 
 ## The commands
@@ -93,8 +93,8 @@ master.
 3. Run the tests with SPIRV-Cross and the validators installed.
 4. If a snapshot differs, read the difference. It is either a mistake or part
    of the change, and then the commit message says so.
-5. If Raven now differs from the C# compiler, add it to "Departures from C#"
-   in PORTING.md. If a user would notice, change the README.
+5. If a user would notice, change the README; if it changes a choice that
+   ARCHITECTURE.md describes, change that too.
 
 ## Adding a diagnostic
 
@@ -108,7 +108,7 @@ master.
 
 1. Make `src/<Module>/`, and start each file with its SPDX lines and
    `module <Module>`. `package.sb` does not list modules.
-2. Import only modules that come before it in PORTING.md's order, and add it
+2. Import only modules that come before it in ARCHITECTURE.md's order, and add it
    to the drawing and the table there.
 3. Put its tests in `tests/<Module>/`.
 

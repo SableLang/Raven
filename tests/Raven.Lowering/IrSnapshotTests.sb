@@ -3,10 +3,9 @@
 
 module IrSnapshotTests
 
-// The C# lowerer is the oracle, as the C# parser is for SnapshotTests:
-// tools/snapshots/ wrote what it lowers of each file of the corpus that
+// The lowered IR as it was last blessed: of each file of the corpus that
 // binds on its own (tests/snapshots/ir/<file>.ir) and of variants of the
-// whole library (tools/snapshots/library-variants.txt: the first dumped in
+// whole library (tests/library-variants.txt: the first dumped in
 // full, Library.ir, each hashed, Library.hashes). A dump is IrPrinter's text
 // of the module, then each lowering or verifier diagnostic, a line each
 // after a `!`. A variant that differs is written to target/ir/ to be
@@ -25,7 +24,7 @@ import Sable.Testing
 import Sable.Text
 
 // The dump of a compilation's lowered module and what lowering and the
-// verifier reported, as the C# tool writes it.
+// verifier reported, in the snapshots' form.
 fn lowered(_ compilation: Compilation) -> String {
     let bag = DiagnosticBag()
     let irModule = Lowerer.lower(compilation, bag)
@@ -43,16 +42,16 @@ public fn corpusOutsideTheLibrary() -> String[] {
 }
 
 @test(arguments: corpusOutsideTheLibrary())
-fn aFileThatBindsLowersAsTheCSharpCompilerLowersIt(_ path: String) {
+fn aFileThatBindsLowersAsItsSnapshot(_ path: String) {
     let tree = RavenSyntaxTree.parse(readFile(path), path: path)
     let compilation = Compilation.create("Test", [tree])
     let snapshot = "tests/snapshots/ir/\(path).ir"
     if compilation.getDiagnostics().contains(where: { $0.isError }) {
-        expect(!File.exists(snapshot), "\(path) does not bind here, but the C# compiler lowered it")
+        expect(!File.exists(snapshot), "\(path) does not bind, but has a snapshot: remove it")
         return
     }
 
-    require(File.exists(snapshot), "\(path) binds here, but the C# compiler did not lower it: run tools/snapshots/make-snapshots.sh")
+    require(blessing() || File.exists(snapshot), "\(path) binds, but has no snapshot: run `sable test --bless`")
     expectSnapshot(lowered(compilation), snapshot)
 }
 
@@ -66,7 +65,7 @@ public struct Variant {
 
 public fn variants() -> Variant[] {
     var found: Variant[] = []
-    for line in readFile("tools/snapshots/library-variants.txt").split(separator: '\n') {
+    for line in readFile("tests/library-variants.txt").split(separator: '\n') {
         if line.isEmpty || line.hasPrefix("#") {
             continue
         }
@@ -113,7 +112,7 @@ public fn composition(_ spec: String) -> ComposeBindings {
 }
 
 // The library's files, a tree each named by its file name, in the order of
-// their paths: the packages of Vixen's LibraryTreeTests.
+// their paths: the packages of LibraryTreeTests.
 public fn libraryTrees() -> RavenSyntaxTree[] {
     let packages = ["Core", "Shading", "Geometry", "DistanceFields", "IrradianceFields", "PunctualShadows", "VirtualShadows", "ScreenProbes", "SurfaceCache", "Reflections", "Material", "Pipeline", "Ui", "PostFx", "Vfx", "Terrain", "Water"]
     var paths: String[] = []
@@ -137,7 +136,7 @@ fn expectedHash(_ name: String) -> String? {
 }
 
 @test(arguments: variantNames())
-fn theLibraryLowersAsTheCSharpCompilerLowersIt(_ name: String) {
+fn theLibraryLowersAsItsHashes(_ name: String) {
     if blessing() {
         return
     }
@@ -148,7 +147,7 @@ fn theLibraryLowersAsTheCSharpCompilerLowersIt(_ name: String) {
     require(diagnostics.isEmpty, "the library does not bind in \(name):\n\(diagnostics.map({ "\($0)" }).joined(separator: "\n"))")
     let text = lowered(compilation)
     guard let expected = expectedHash(name) else {
-        require(false, "no hash for the variant \(name): run tools/snapshots/make-snapshots.sh")
+        require(false, "no hash for the variant \(name): run `sable test --bless`")
         return
     }
 
@@ -174,13 +173,13 @@ public fn firstDifference(_ actual: String, _ expected: String) -> String {
     var i = 0
     while i < left.count && i < right.count {
         if left[i] != right[i] {
-            return "; line \(i + 1) is\n  \(left[i])\nwhere the C# compiler's is\n  \(right[i])"
+            return "; line \(i + 1) is\n  \(left[i])\nwhere the snapshot's is\n  \(right[i])"
         }
 
         i += 1
     }
 
-    return "; it has \(left.count) lines where the C# compiler's has \(right.count)"
+    return "; it has \(left.count) lines where the snapshot has \(right.count)"
 }
 
 // `sable test --bless` writes the library's dump and hashes here, in one

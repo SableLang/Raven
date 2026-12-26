@@ -5,20 +5,19 @@ module Raven.Json
 
 import Sable.Serialize.Json
 
-/// JSON written as .NET's `System.Text.Json` writes it, byte for byte: the
-/// artefacts (`.rvnfx`, `.rvnlib`) are compared by the tools that read them,
-/// so the Sable compiler's must be the C# compiler's.
+/// The JSON of the artefacts (`.rvnfx`, `.rvnlib`, `.reflect.json`), which is
+/// the same bytes for the same value: they are hashed, and committed files are
+/// compared with them.
 ///
 /// The layout is Sable.Serialize.Json's `JsonWriter`'s (compact, or indented by
-/// two spaces with `"key": value`, which is .NET's `Utf8JsonWriter`'s); what
-/// differs is a string's escaping, which is .NET's default encoder's:
+/// two spaces with `"key": value`); what differs is a string's escaping:
 /// everything outside ASCII as `\uXXXX` (UTF-16 units, upper-case hex), and
 /// so the characters HTML gives a meaning to (`"`, `&`, `'`, `+`, `<`, `>`,
 /// `` ` ``), DEL, and the control characters but `\b`, `\t`, `\n`, `\f` and
 /// `\r`.
 ///
 /// ```sable
-/// var writer = DotNetJson()
+/// var writer = ArtefactJson()
 /// writer.beginObject()
 /// writer.key("Name")
 /// writer.string("a<b> é")
@@ -30,7 +29,7 @@ import Sable.Serialize.Json
 /// writer.endObject()
 /// assert(writer.text() == "{\"Name\":\"a\\u003Cb\\u003E \\u00E9\",\"Count\":2,\"Empty\":[]}")
 ///
-/// var indented = DotNetJson(indented: true)
+/// var indented = ArtefactJson(indented: true)
 /// indented.beginObject()
 /// indented.key("A")
 /// indented.beginArray()
@@ -42,11 +41,11 @@ import Sable.Serialize.Json
 /// indented.endObject()
 /// assert(indented.text() == "{\n  \"A\": [\n    1\n  ],\n  \"B\": {}\n}")
 /// ```
-public struct DotNetJson {
+public struct ArtefactJson {
     var writer: JsonWriter
 
-    /// A writer of compact JSON, or of JSON indented as .NET's
-    /// `WriteIndented` indents it.
+    /// A writer of compact JSON, or of JSON indented by two
+    /// spaces.
     public init(indented: Bool = false) {
         writer = JsonWriter(options: indented ? pretty(2) : compact())
     }
@@ -77,15 +76,15 @@ public struct DotNetJson {
         writer.writeEndArray()
     }
 
-    /// A member's name. The artefacts' names are C# property names, ASCII
+    /// A member's name. The artefacts' names are in PascalCase, ASCII
     /// letters, which need no escaping.
     public mutating fn key(_ name: String) {
         writer.writeKey(name)
     }
 
-    /// A string, escaped as .NET escapes it.
+    /// A string, escaped as `quoted` escapes it.
     public mutating fn string(_ value: String) {
-        writer.writeRaw(DotNetJson.quoted(value))
+        writer.writeRaw(ArtefactJson.quoted(value))
     }
 
     /// A string, or `null`.
@@ -118,12 +117,12 @@ public struct DotNetJson {
         writer.writeNull()
     }
 
-    /// A string in quotes, escaped as .NET's default encoder escapes it.
+    /// A string in quotes, everything but plain ASCII escaped.
     ///
     /// ```sable
-    /// assert(DotNetJson.quoted("plain") == "\"plain\"")
-    /// assert(DotNetJson.quoted("\"\\\n+") == "\"\\u0022\\\\\\n\\u002B\"")
-    /// assert(DotNetJson.quoted("😀") == "\"\\uD83D\\uDE00\"")
+    /// assert(ArtefactJson.quoted("plain") == "\"plain\"")
+    /// assert(ArtefactJson.quoted("\"\\\n+") == "\"\\u0022\\\\\\n\\u002B\"")
+    /// assert(ArtefactJson.quoted("😀") == "\"\\uD83D\\uDE00\"")
     /// ```
     public static fn quoted(_ value: String) -> String {
         if !needsEscaping(value) {
@@ -159,7 +158,7 @@ public struct DotNetJson {
     }
 }
 
-// Whether .NET's default encoder escapes the scalar.
+// Whether the scalar is escaped.
 fn isEscaped(_ code: Int) -> Bool {
     if code < 0x20 || code >= 0x7F {
         return true

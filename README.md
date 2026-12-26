@@ -169,7 +169,7 @@ let units = TargetBackends.create("glsl")!.generate(lowered, bag)
 ## The language
 
 ```typescript
-package Vixen.Shaders
+package Game.Shaders
 
 shader Lambert {
     const val Ambient = 0.1
