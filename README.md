@@ -792,6 +792,10 @@ An attribute of another name is ignored, with the warning `RVN2138`.
 - `%` keeps the sign of the dividend, for integers and floats, on every target.
 - A struct or an array is copied whole between a buffer and a local. On `spirv`, `essl` and `metal` that is
   refused with RVN4001 for more than 16384 values: read the parts that are needed.
+- An array, or a struct that holds one, is passed by value but not copied where nothing can tell: a function that
+  only reads its parameter reads a uniform, a push constant or a read-only `Buffer` where it is. It is written once for
+  each that it is called with (`Term_cascades`). What the function writes to, and what comes from a `RWBuffer`, is
+  copied for the call.
 - A method or a setter of a struct that writes a field changes the value it is called on. A receiver
   nothing can write to, a uniform or the result of a call for one, is `RVN3015`. `Rng(seed).Next()`, where the
   result is used and only the changed value is lost, is the warning `RVN3024`.

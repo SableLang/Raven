@@ -618,3 +618,25 @@ fn modAndDotOfIntegersAreExact() throws {
     let results = device.run(code, workgroup: size(1), groups: size(1), buffers: [(set: 2, id: 0, words: words), (set: 2, id: 1, words: U32[](repeating: 0, count: 18))])
     assertEqual(results[1].toArray(), wanted)
 }
+
+/// #589: an array read where it is has the values its copy had, through every
+/// index on the way, and one that changes in the call has those from before.
+@test
+fn anArrayPassedToAFunctionHasTheSameValues() throws {
+    try requireSpirvCross()
+    let types = "struct Sheet {\n    var n: int\n    var rows: int[4]\n\n    func At(i: int): int => rows[i] * n\n}\n\n"
+    let source = compute("    var i: Buffer<Sheet>\n    var o: RWBuffer<int>\n    var w: RWBuffer<Sheet>", """
+                for (n in 0 ..< 4) {
+                    o[n] = Twice(i[n % 2].rows, n % 3)
+                    o[n + 4] = i[n % 2].At(n)
+                }
+                o[8] = Late(w[1].rows, 2)
+                o[9] = w[1].rows[2]
+                o[10] = Changed(i[1].rows, 3)
+        """).replacing("shader S {", with: types + "shader S {\n    func Pick(rows: int[4], i: int): int => rows[i]\n\n    func Twice(rows: int[4], i: int): int => Pick(rows, i) * 100 + Pick(rows, i + 1)\n\n    func Late(rows: int[4], i: int): int {\n        w[1].rows[i] = 77\n        return rows[i]\n    }\n\n    func Changed(rows: int[4], i: int): int {\n        var own = rows\n        own[i] += 1\n        return own[i] * 10 + rows[i]\n    }\n")
+    let code = metal(source).code("S.comp")
+    let sheets: U32[] = [2, 1, 2, 3, 4, 3, 5, 6, 7, 8]
+    let device = try MetalDevice.required()
+    let results = device.run(code, workgroup: size(1), groups: size(1), buffers: [(set: 2, id: 0, words: sheets), (set: 2, id: 1, words: U32[](repeating: 0, count: 11)), (set: 2, id: 2, words: sheets)])
+    assertEqual(results[1].toArray(), [102, 607, 304, 506, 2, 18, 6, 24, 7, 77, 98])
+}

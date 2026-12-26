@@ -34028,14 +34028,14 @@ bool Cutout(float alpha, float cutoff, vec2 pixel, float fade);
 float DepthOf(vec3 positionVS);
 vec4 Tile(int index, int count);
 bool Contains(ShadowCascade cascade, vec4 tile, vec3 offset);
-int Containing(ShadowCascade cascades1[4], int count, vec3 offset);
-float Sample(texture2D map, sampler s, ShadowCascade cascades1[4], int count, int index, vec3 offset, float NdotL, vec2 texel, float constantBias, float slopeBias);
-float Edge(ShadowCascade cascades1[4], int count, int index, vec3 offset);
-float Term(texture2D map, sampler s, ShadowCascade cascades1[4], int count, vec3 positionWS, vec3 n, float NdotL, float viewDepth, vec2 texel, float constantBias, float slopeBias, float fadeRange);
-vec3 Sun(texture2D shadowMap1, sampler shadowSampler1, ShadowCascade cascades1[4], int cascadeCount1, vec3 world, vec3 n, float viewDepth, vec3 direction, vec3 color, vec2 texelSize, float constantBias, float slopeBias, float fadeRange);
 vec3 Sky(vec3 n, vec3 albedo, ShCoefficients environment, float intensity);
-TerrainTargets FoliageLit_Fragment(vec4 fragment_);
 bool FoliageLit_Cutout(float alpha, vec2 pixel);
+int Containing_cascades(int count, vec3 offset);
+float Sample_cascades(texture2D map, sampler s, int count, int index, vec3 offset, float NdotL, vec2 texel, float constantBias, float slopeBias);
+float Edge_cascades(int count, int index, vec3 offset);
+float Term_cascades(texture2D map, sampler s, int count, vec3 positionWS, vec3 n, float NdotL, float viewDepth, vec2 texel, float constantBias, float slopeBias, float fadeRange);
+vec3 Sun_cascades(texture2D shadowMap1, sampler shadowSampler1, int cascadeCount1, vec3 world, vec3 n, float viewDepth, vec3 direction, vec3 color, vec2 texelSize, float constantBias, float slopeBias, float fadeRange);
+TerrainTargets FoliageLit_Fragment(vec4 fragment_);
 
 vec3 SafeNormalize(vec3 v) {
     float lengthSquared;
@@ -34488,7 +34488,28 @@ bool Contains(ShadowCascade cascade, vec4 tile, vec3 offset) {
     return _42;
 }
 
-int Containing(ShadowCascade cascades1[4], int count, vec3 offset) {
+vec3 Sky(vec3 n, vec3 albedo, ShCoefficients environment, float intensity) {
+    vec3 _0 = n;
+    ShCoefficients _1 = environment;
+    vec3 _2 = IrradianceSh9(_0, _1);
+    vec3 _3 = albedo;
+    vec3 _5 = Diffuse(_2, _3, 1.0);
+    float _6 = intensity;
+    vec3 _7 = vec3(_6);
+    vec3 _8 = (_5 * _7);
+    return _8;
+}
+
+bool FoliageLit_Cutout(float alpha, vec2 pixel) {
+    float _0 = alpha;
+    float _1 = alphaCutoff;
+    vec2 _2 = pixel;
+    float _3 = in_fade;
+    bool _4 = Cutout(_0, _1, _2, _3);
+    return _4;
+}
+
+int Containing_cascades(int count, vec3 offset) {
     int found;
     int i;
     int i_limit;
@@ -34523,7 +34544,7 @@ int Containing(ShadowCascade cascades1[4], int count, vec3 offset) {
         bool _14 = and_;
         if (_14) {
             int _15 = i;
-            ShadowCascade _16 = cascades1[_15];
+            ShadowCascade _16 = cascades[_15];
             int _17 = i;
             int _18 = count;
             vec4 _19 = Tile(_17, _18);
@@ -34541,7 +34562,7 @@ int Containing(ShadowCascade cascades1[4], int count, vec3 offset) {
     return _27;
 }
 
-float Sample(texture2D map, sampler s, ShadowCascade cascades1[4], int count, int index, vec3 offset, float NdotL, vec2 texel, float constantBias, float slopeBias) {
+float Sample_cascades(texture2D map, sampler s, int count, int index, vec3 offset, float NdotL, vec2 texel, float constantBias, float slopeBias) {
     vec4 clip;
     vec3 ndc;
     vec2 uv;
@@ -34551,7 +34572,7 @@ float Sample(texture2D map, sampler s, ShadowCascade cascades1[4], int count, in
     vec2 tap;
 
     int _0 = index;
-    mat4 _1 = cascades1[_0].viewProjection;
+    mat4 _1 = cascades[_0].viewProjection;
     vec3 _2 = offset;
     vec4 _4 = vec4(_2, 1.0);
     vec4 _5 = (_1 * _4);
@@ -34571,7 +34592,7 @@ float Sample(texture2D map, sampler s, ShadowCascade cascades1[4], int count, in
     float _15 = slopeBias;
     float _16 = ShadowBias(_13, _14, _15);
     int _17 = index;
-    float _18 = cascades1[_17].depthScale;
+    float _18 = cascades[_17].depthScale;
     float _19 = (_16 * _18);
     bias = _19;
     vec2 _20 = texel;
@@ -34598,7 +34619,7 @@ float Sample(texture2D map, sampler s, ShadowCascade cascades1[4], int count, in
     return _41;
 }
 
-float Edge(ShadowCascade cascades1[4], int count, int index, vec3 offset) {
+float Edge_cascades(int count, int index, vec3 offset) {
     vec4 clip;
     vec3 ndc;
     vec4 tile;
@@ -34606,7 +34627,7 @@ float Edge(ShadowCascade cascades1[4], int count, int index, vec3 offset) {
     vec2 fromCentre;
 
     int _0 = index;
-    mat4 _1 = cascades1[_0].viewProjection;
+    mat4 _1 = cascades[_0].viewProjection;
     vec3 _2 = offset;
     vec4 _4 = vec4(_2, 1.0);
     vec4 _5 = (_1 * _4);
@@ -34643,7 +34664,7 @@ float Edge(ShadowCascade cascades1[4], int count, int index, vec3 offset) {
     return _37;
 }
 
-float Term(texture2D map, sampler s, ShadowCascade cascades1[4], int count, vec3 positionWS, vec3 n, float NdotL, float viewDepth, vec2 texel, float constantBias, float slopeBias, float fadeRange) {
+float Term_cascades(texture2D map, sampler s, int count, vec3 positionWS, vec3 n, float NdotL, float viewDepth, vec2 texel, float constantBias, float slopeBias, float fadeRange) {
     vec3 offset;
     int index;
     float shadow;
@@ -34658,16 +34679,14 @@ float Term(texture2D map, sampler s, ShadowCascade cascades1[4], int count, vec3
     float _5 = (_3 * 64.0);
     vec3 _6 = NormalOffset(_0, _1, _2, _5);
     offset = _6;
-    ShadowCascade _7[4] = cascades1;
     int _8 = count;
     vec3 _9 = offset;
-    int _10 = Containing(_7, _8, _9);
+    int _10 = Containing_cascades(_8, _9);
     index = _10;
     shadow = 1.0;
     int _12 = index;
     bool _14 = (_12 >= 0);
     if (_14) {
-        ShadowCascade _17[4] = cascades1;
         int _18 = count;
         int _19 = index;
         vec3 _20 = offset;
@@ -34675,13 +34694,12 @@ float Term(texture2D map, sampler s, ShadowCascade cascades1[4], int count, vec3
         vec2 _22 = texel;
         float _23 = constantBias;
         float _24 = slopeBias;
-        float _25 = Sample(map, s, _17, _18, _19, _20, _21, _22, _23, _24);
+        float _25 = Sample_cascades(map, s, _18, _19, _20, _21, _22, _23, _24);
         shadow = _25;
-        ShadowCascade _26[4] = cascades1;
         int _27 = count;
         int _28 = index;
         vec3 _29 = offset;
-        float _30 = Edge(_26, _27, _28, _29);
+        float _30 = Edge_cascades(_27, _28, _29);
         edge = _30;
         float _31 = edge;
         bool _33 = (_31 > 0.0);
@@ -34693,7 +34711,7 @@ float Term(texture2D map, sampler s, ShadowCascade cascades1[4], int count, vec3
         if (_39) {
             int _40 = index;
             int _42 = (_40 + 1);
-            ShadowCascade _43 = cascades1[_42];
+            ShadowCascade _43 = cascades[_42];
             int _44 = index;
             int _46 = (_44 + 1);
             int _47 = count;
@@ -34701,7 +34719,6 @@ float Term(texture2D map, sampler s, ShadowCascade cascades1[4], int count, vec3
             vec3 _49 = offset;
             bool _50 = Contains(_43, _48, _49);
             if (_50) {
-                ShadowCascade _53[4] = cascades1;
                 int _54 = count;
                 int _55 = index;
                 int _57 = (_55 + 1);
@@ -34710,7 +34727,7 @@ float Term(texture2D map, sampler s, ShadowCascade cascades1[4], int count, vec3
                 vec2 _60 = texel;
                 float _61 = constantBias;
                 float _62 = slopeBias;
-                float _63 = Sample(map, s, _53, _54, _57, _58, _59, _60, _61, _62);
+                float _63 = Sample_cascades(map, s, _54, _57, _58, _59, _60, _61, _62);
                 next = _63;
                 float _64 = shadow;
                 float _65 = next;
@@ -34737,7 +34754,7 @@ float Term(texture2D map, sampler s, ShadowCascade cascades1[4], int count, vec3
     int _82 = count;
     int _84 = (_82 - 1);
     int _87 = clamp(_84, 0, 3);
-    float _88 = cascades1[_87].split;
+    float _88 = cascades[_87].split;
     float _89 = fadeRange;
     float _90 = CascadeFade(_81, _88, _89);
     fade = _90;
@@ -34747,7 +34764,7 @@ float Term(texture2D map, sampler s, ShadowCascade cascades1[4], int count, vec3
     return _94;
 }
 
-vec3 Sun(texture2D shadowMap1, sampler shadowSampler1, ShadowCascade cascades1[4], int cascadeCount1, vec3 world, vec3 n, float viewDepth, vec3 direction, vec3 color, vec2 texelSize, float constantBias, float slopeBias, float fadeRange) {
+vec3 Sun_cascades(texture2D shadowMap1, sampler shadowSampler1, int cascadeCount1, vec3 world, vec3 n, float viewDepth, vec3 direction, vec3 color, vec2 texelSize, float constantBias, float slopeBias, float fadeRange) {
     LightSample sun;
     float NdotL;
     float visibility;
@@ -34767,7 +34784,6 @@ vec3 Sun(texture2D shadowMap1, sampler shadowSampler1, ShadowCascade cascades1[4
         vec3 _11 = vec3(0.0);
         return _11;
     }
-    ShadowCascade _14[4] = cascades1;
     int _15 = cascadeCount1;
     vec3 _16 = world;
     vec3 _17 = n;
@@ -34777,7 +34793,7 @@ vec3 Sun(texture2D shadowMap1, sampler shadowSampler1, ShadowCascade cascades1[4
     float _21 = constantBias;
     float _22 = slopeBias;
     float _23 = fadeRange;
-    float _24 = Term(shadowMap1, shadowSampler1, _14, _15, _16, _17, _18, _19, _20, _21, _22, _23);
+    float _24 = Term_cascades(shadowMap1, shadowSampler1, _15, _16, _17, _18, _19, _20, _21, _22, _23);
     visibility = _24;
     vec3 _26 = vec3(0.31830987);
     vec3 _27 = sun.radiance;
@@ -34789,18 +34805,6 @@ vec3 Sun(texture2D shadowMap1, sampler shadowSampler1, ShadowCascade cascades1[4
     vec3 _33 = vec3(_32);
     vec3 _34 = (_31 * _33);
     return _34;
-}
-
-vec3 Sky(vec3 n, vec3 albedo, ShCoefficients environment, float intensity) {
-    vec3 _0 = n;
-    ShCoefficients _1 = environment;
-    vec3 _2 = IrradianceSh9(_0, _1);
-    vec3 _3 = albedo;
-    vec3 _5 = Diffuse(_2, _3, 1.0);
-    float _6 = intensity;
-    vec3 _7 = vec3(_6);
-    vec3 _8 = (_5 * _7);
-    return _8;
 }
 
 TerrainTargets FoliageLit_Fragment(vec4 fragment_) {
@@ -34837,7 +34841,6 @@ TerrainTargets FoliageLit_Fragment(vec4 fragment_) {
     vec3 _16 = TransformPoint(_14, _15);
     float _17 = DepthOf(_16);
     viewDepth = _17;
-    ShadowCascade _20[4] = cascades;
     int _21 = cascadeCount;
     vec3 _22 = world;
     vec3 _23 = n;
@@ -34848,7 +34851,7 @@ TerrainTargets FoliageLit_Fragment(vec4 fragment_) {
     float _28 = shadowConstantBias;
     float _29 = shadowSlopeBias;
     float _30 = shadowFadeRange;
-    vec3 _31 = Sun(shadowMap, shadowSampler, _20, _21, _22, _23, _24, _25, _26, _27, _28, _29, _30);
+    vec3 _31 = Sun_cascades(shadowMap, shadowSampler, _21, _22, _23, _24, _25, _26, _27, _28, _29, _30);
     sun = _31;
     vec3 _32 = albedo;
     vec3 _33 = sun;
@@ -34869,15 +34872,6 @@ TerrainTargets FoliageLit_Fragment(vec4 fragment_) {
     return _45;
     TerrainTargets _discarded0;
     return _discarded0;
-}
-
-bool FoliageLit_Cutout(float alpha, vec2 pixel) {
-    float _0 = alpha;
-    float _1 = alphaCutoff;
-    vec2 _2 = pixel;
-    float _3 = in_fade;
-    bool _4 = Cutout(_0, _1, _2, _3);
-    return _4;
 }
 
 void main() {
@@ -36414,14 +36408,14 @@ bool Cutout(float alpha, float cutoff, vec2 pixel, float fade);
 float DepthOf(vec3 positionVS);
 vec4 Tile(int index, int count);
 bool Contains(ShadowCascade cascade, vec4 tile, vec3 offset);
-int Containing(ShadowCascade cascades1[4], int count, vec3 offset);
-float Sample(texture2D map, sampler s, ShadowCascade cascades1[4], int count, int index, vec3 offset, float NdotL, vec2 texel, float constantBias, float slopeBias);
-float Edge(ShadowCascade cascades1[4], int count, int index, vec3 offset);
-float Term(texture2D map, sampler s, ShadowCascade cascades1[4], int count, vec3 positionWS, vec3 n, float NdotL, float viewDepth, vec2 texel, float constantBias, float slopeBias, float fadeRange1);
-vec3 Sun(texture2D shadowMap1, sampler shadowSampler1, ShadowCascade cascades1[4], int cascadeCount1, vec3 world, vec3 n, float viewDepth, vec3 direction, vec3 color, vec2 texelSize, float constantBias, float slopeBias, float fadeRange1);
 vec3 Sky(vec3 n, vec3 albedo, ShCoefficients environment, float intensity);
-TerrainTargets GrassLit_Fragment(vec4 fragment_);
 bool GrassLit_Cutout(float alpha, vec2 pixel);
+int Containing_cascades(int count, vec3 offset);
+float Sample_cascades(texture2D map, sampler s, int count, int index, vec3 offset, float NdotL, vec2 texel, float constantBias, float slopeBias);
+float Edge_cascades(int count, int index, vec3 offset);
+float Term_cascades(texture2D map, sampler s, int count, vec3 positionWS, vec3 n, float NdotL, float viewDepth, vec2 texel, float constantBias, float slopeBias, float fadeRange1);
+vec3 Sun_cascades(texture2D shadowMap1, sampler shadowSampler1, int cascadeCount1, vec3 world, vec3 n, float viewDepth, vec3 direction, vec3 color, vec2 texelSize, float constantBias, float slopeBias, float fadeRange1);
+TerrainTargets GrassLit_Fragment(vec4 fragment_);
 
 vec3 SafeNormalize(vec3 v) {
     float lengthSquared;
@@ -36874,7 +36868,28 @@ bool Contains(ShadowCascade cascade, vec4 tile, vec3 offset) {
     return _42;
 }
 
-int Containing(ShadowCascade cascades1[4], int count, vec3 offset) {
+vec3 Sky(vec3 n, vec3 albedo, ShCoefficients environment, float intensity) {
+    vec3 _0 = n;
+    ShCoefficients _1 = environment;
+    vec3 _2 = IrradianceSh9(_0, _1);
+    vec3 _3 = albedo;
+    vec3 _5 = Diffuse(_2, _3, 1.0);
+    float _6 = intensity;
+    vec3 _7 = vec3(_6);
+    vec3 _8 = (_5 * _7);
+    return _8;
+}
+
+bool GrassLit_Cutout(float alpha, vec2 pixel) {
+    float _0 = alpha;
+    float _1 = alphaCutoff;
+    vec2 _2 = pixel;
+    float _3 = in_fade;
+    bool _4 = Cutout(_0, _1, _2, _3);
+    return _4;
+}
+
+int Containing_cascades(int count, vec3 offset) {
     int found;
     int i;
     int i_limit;
@@ -36909,7 +36924,7 @@ int Containing(ShadowCascade cascades1[4], int count, vec3 offset) {
         bool _14 = and_;
         if (_14) {
             int _15 = i;
-            ShadowCascade _16 = cascades1[_15];
+            ShadowCascade _16 = cascades[_15];
             int _17 = i;
             int _18 = count;
             vec4 _19 = Tile(_17, _18);
@@ -36927,7 +36942,7 @@ int Containing(ShadowCascade cascades1[4], int count, vec3 offset) {
     return _27;
 }
 
-float Sample(texture2D map, sampler s, ShadowCascade cascades1[4], int count, int index, vec3 offset, float NdotL, vec2 texel, float constantBias, float slopeBias) {
+float Sample_cascades(texture2D map, sampler s, int count, int index, vec3 offset, float NdotL, vec2 texel, float constantBias, float slopeBias) {
     vec4 clip;
     vec3 ndc;
     vec2 uv;
@@ -36937,7 +36952,7 @@ float Sample(texture2D map, sampler s, ShadowCascade cascades1[4], int count, in
     vec2 tap;
 
     int _0 = index;
-    mat4 _1 = cascades1[_0].viewProjection;
+    mat4 _1 = cascades[_0].viewProjection;
     vec3 _2 = offset;
     vec4 _4 = vec4(_2, 1.0);
     vec4 _5 = (_1 * _4);
@@ -36957,7 +36972,7 @@ float Sample(texture2D map, sampler s, ShadowCascade cascades1[4], int count, in
     float _15 = slopeBias;
     float _16 = ShadowBias(_13, _14, _15);
     int _17 = index;
-    float _18 = cascades1[_17].depthScale;
+    float _18 = cascades[_17].depthScale;
     float _19 = (_16 * _18);
     bias = _19;
     vec2 _20 = texel;
@@ -36984,7 +36999,7 @@ float Sample(texture2D map, sampler s, ShadowCascade cascades1[4], int count, in
     return _41;
 }
 
-float Edge(ShadowCascade cascades1[4], int count, int index, vec3 offset) {
+float Edge_cascades(int count, int index, vec3 offset) {
     vec4 clip;
     vec3 ndc;
     vec4 tile;
@@ -36992,7 +37007,7 @@ float Edge(ShadowCascade cascades1[4], int count, int index, vec3 offset) {
     vec2 fromCentre;
 
     int _0 = index;
-    mat4 _1 = cascades1[_0].viewProjection;
+    mat4 _1 = cascades[_0].viewProjection;
     vec3 _2 = offset;
     vec4 _4 = vec4(_2, 1.0);
     vec4 _5 = (_1 * _4);
@@ -37029,7 +37044,7 @@ float Edge(ShadowCascade cascades1[4], int count, int index, vec3 offset) {
     return _37;
 }
 
-float Term(texture2D map, sampler s, ShadowCascade cascades1[4], int count, vec3 positionWS, vec3 n, float NdotL, float viewDepth, vec2 texel, float constantBias, float slopeBias, float fadeRange1) {
+float Term_cascades(texture2D map, sampler s, int count, vec3 positionWS, vec3 n, float NdotL, float viewDepth, vec2 texel, float constantBias, float slopeBias, float fadeRange1) {
     vec3 offset;
     int index;
     float shadow;
@@ -37044,16 +37059,14 @@ float Term(texture2D map, sampler s, ShadowCascade cascades1[4], int count, vec3
     float _5 = (_3 * 64.0);
     vec3 _6 = NormalOffset(_0, _1, _2, _5);
     offset = _6;
-    ShadowCascade _7[4] = cascades1;
     int _8 = count;
     vec3 _9 = offset;
-    int _10 = Containing(_7, _8, _9);
+    int _10 = Containing_cascades(_8, _9);
     index = _10;
     shadow = 1.0;
     int _12 = index;
     bool _14 = (_12 >= 0);
     if (_14) {
-        ShadowCascade _17[4] = cascades1;
         int _18 = count;
         int _19 = index;
         vec3 _20 = offset;
@@ -37061,13 +37074,12 @@ float Term(texture2D map, sampler s, ShadowCascade cascades1[4], int count, vec3
         vec2 _22 = texel;
         float _23 = constantBias;
         float _24 = slopeBias;
-        float _25 = Sample(map, s, _17, _18, _19, _20, _21, _22, _23, _24);
+        float _25 = Sample_cascades(map, s, _18, _19, _20, _21, _22, _23, _24);
         shadow = _25;
-        ShadowCascade _26[4] = cascades1;
         int _27 = count;
         int _28 = index;
         vec3 _29 = offset;
-        float _30 = Edge(_26, _27, _28, _29);
+        float _30 = Edge_cascades(_27, _28, _29);
         edge = _30;
         float _31 = edge;
         bool _33 = (_31 > 0.0);
@@ -37079,7 +37091,7 @@ float Term(texture2D map, sampler s, ShadowCascade cascades1[4], int count, vec3
         if (_39) {
             int _40 = index;
             int _42 = (_40 + 1);
-            ShadowCascade _43 = cascades1[_42];
+            ShadowCascade _43 = cascades[_42];
             int _44 = index;
             int _46 = (_44 + 1);
             int _47 = count;
@@ -37087,7 +37099,6 @@ float Term(texture2D map, sampler s, ShadowCascade cascades1[4], int count, vec3
             vec3 _49 = offset;
             bool _50 = Contains(_43, _48, _49);
             if (_50) {
-                ShadowCascade _53[4] = cascades1;
                 int _54 = count;
                 int _55 = index;
                 int _57 = (_55 + 1);
@@ -37096,7 +37107,7 @@ float Term(texture2D map, sampler s, ShadowCascade cascades1[4], int count, vec3
                 vec2 _60 = texel;
                 float _61 = constantBias;
                 float _62 = slopeBias;
-                float _63 = Sample(map, s, _53, _54, _57, _58, _59, _60, _61, _62);
+                float _63 = Sample_cascades(map, s, _54, _57, _58, _59, _60, _61, _62);
                 next = _63;
                 float _64 = shadow;
                 float _65 = next;
@@ -37123,7 +37134,7 @@ float Term(texture2D map, sampler s, ShadowCascade cascades1[4], int count, vec3
     int _82 = count;
     int _84 = (_82 - 1);
     int _87 = clamp(_84, 0, 3);
-    float _88 = cascades1[_87].split;
+    float _88 = cascades[_87].split;
     float _89 = fadeRange1;
     float _90 = CascadeFade(_81, _88, _89);
     fade = _90;
@@ -37133,7 +37144,7 @@ float Term(texture2D map, sampler s, ShadowCascade cascades1[4], int count, vec3
     return _94;
 }
 
-vec3 Sun(texture2D shadowMap1, sampler shadowSampler1, ShadowCascade cascades1[4], int cascadeCount1, vec3 world, vec3 n, float viewDepth, vec3 direction, vec3 color, vec2 texelSize, float constantBias, float slopeBias, float fadeRange1) {
+vec3 Sun_cascades(texture2D shadowMap1, sampler shadowSampler1, int cascadeCount1, vec3 world, vec3 n, float viewDepth, vec3 direction, vec3 color, vec2 texelSize, float constantBias, float slopeBias, float fadeRange1) {
     LightSample sun;
     float NdotL;
     float visibility;
@@ -37153,7 +37164,6 @@ vec3 Sun(texture2D shadowMap1, sampler shadowSampler1, ShadowCascade cascades1[4
         vec3 _11 = vec3(0.0);
         return _11;
     }
-    ShadowCascade _14[4] = cascades1;
     int _15 = cascadeCount1;
     vec3 _16 = world;
     vec3 _17 = n;
@@ -37163,7 +37173,7 @@ vec3 Sun(texture2D shadowMap1, sampler shadowSampler1, ShadowCascade cascades1[4
     float _21 = constantBias;
     float _22 = slopeBias;
     float _23 = fadeRange1;
-    float _24 = Term(shadowMap1, shadowSampler1, _14, _15, _16, _17, _18, _19, _20, _21, _22, _23);
+    float _24 = Term_cascades(shadowMap1, shadowSampler1, _15, _16, _17, _18, _19, _20, _21, _22, _23);
     visibility = _24;
     vec3 _26 = vec3(0.31830987);
     vec3 _27 = sun.radiance;
@@ -37175,18 +37185,6 @@ vec3 Sun(texture2D shadowMap1, sampler shadowSampler1, ShadowCascade cascades1[4
     vec3 _33 = vec3(_32);
     vec3 _34 = (_31 * _33);
     return _34;
-}
-
-vec3 Sky(vec3 n, vec3 albedo, ShCoefficients environment, float intensity) {
-    vec3 _0 = n;
-    ShCoefficients _1 = environment;
-    vec3 _2 = IrradianceSh9(_0, _1);
-    vec3 _3 = albedo;
-    vec3 _5 = Diffuse(_2, _3, 1.0);
-    float _6 = intensity;
-    vec3 _7 = vec3(_6);
-    vec3 _8 = (_5 * _7);
-    return _8;
 }
 
 TerrainTargets GrassLit_Fragment(vec4 fragment_) {
@@ -37229,7 +37227,6 @@ TerrainTargets GrassLit_Fragment(vec4 fragment_) {
     vec3 _20 = TransformPoint(_18, _19);
     float _21 = DepthOf(_20);
     viewDepth = _21;
-    ShadowCascade _24[4] = cascades;
     int _25 = cascadeCount;
     vec3 _26 = world;
     vec3 _27 = n;
@@ -37240,7 +37237,7 @@ TerrainTargets GrassLit_Fragment(vec4 fragment_) {
     float _32 = shadowConstantBias;
     float _33 = shadowSlopeBias;
     float _34 = shadowFadeRange;
-    vec3 _35 = Sun(shadowMap, shadowSampler, _24, _25, _26, _27, _28, _29, _30, _31, _32, _33, _34);
+    vec3 _35 = Sun_cascades(shadowMap, shadowSampler, _25, _26, _27, _28, _29, _30, _31, _32, _33, _34);
     sun = _35;
     vec3 _36 = albedo;
     vec3 _37 = sun;
@@ -37261,15 +37258,6 @@ TerrainTargets GrassLit_Fragment(vec4 fragment_) {
     return _49;
     TerrainTargets _discarded0;
     return _discarded0;
-}
-
-bool GrassLit_Cutout(float alpha, vec2 pixel) {
-    float _0 = alpha;
-    float _1 = alphaCutoff;
-    vec2 _2 = pixel;
-    float _3 = in_fade;
-    bool _4 = Cutout(_0, _1, _2, _3);
-    return _4;
 }
 
 void main() {
@@ -41992,17 +41980,11 @@ float CascadeFade(float viewDepth, float cascadeEnd, float fadeRange);
 float DepthOf(vec3 positionVS);
 vec4 Tile(int index, int count);
 bool Contains(ShadowCascade cascade, vec4 tile, vec3 offset);
-int Containing(ShadowCascade cascades1[4], int count, vec3 offset);
-float Sample(texture2D map, sampler s, ShadowCascade cascades1[4], int count, int index, vec3 offset, float NdotL, vec2 texel, float constantBias, float slopeBias);
-float Edge(ShadowCascade cascades1[4], int count, int index, vec3 offset);
-float Term(texture2D map, sampler s, ShadowCascade cascades1[4], int count, vec3 positionWS, vec3 n, float NdotL, float viewDepth, vec2 texel, float constantBias, float slopeBias, float fadeRange);
-vec3 Sun(texture2D shadowMap1, sampler shadowSampler1, ShadowCascade cascades1[4], int cascadeCount1, vec3 world, vec3 n, float viewDepth, vec3 direction, vec3 color, vec2 texelSize, float constantBias, float slopeBias, float fadeRange);
 vec3 Sky(vec3 n, vec3 albedo, ShCoefficients environment, float intensity);
 vec2 Uv(TerrainAtlas atlas, vec2 sample_);
 bool Hole(texture2D holes, sampler s, TerrainAtlas atlas, vec2 sample_);
 float Channel(vec4 texel, int channel);
 vec3 TerrainLit_Punctual(vec3 world, vec3 viewSpace, vec3 n, vec3 albedo);
-TerrainTargets TerrainLit_Fragment();
 TerrainAtlas TerrainLit_Atlas();
 vec3 TerrainLit_Albedo(TerrainFootprint footprint);
 vec4 TerrainLit_LayerAlbedo(int layer, TerrainFootprint footprint);
@@ -42012,6 +41994,12 @@ TerrainFootprint TerrainLit_Footprint();
 float TerrainLit_Contribution(int layer, float weight, float peak, TerrainFootprint footprint);
 bool TerrainLit_Hole(vec2 sample_);
 float TerrainLit_Weight(int layer, TerrainFootprint footprint);
+int Containing_cascades(int count, vec3 offset);
+float Sample_cascades(texture2D map, sampler s, int count, int index, vec3 offset, float NdotL, vec2 texel, float constantBias, float slopeBias);
+float Edge_cascades(int count, int index, vec3 offset);
+float Term_cascades(texture2D map, sampler s, int count, vec3 positionWS, vec3 n, float NdotL, float viewDepth, vec2 texel, float constantBias, float slopeBias, float fadeRange);
+vec3 Sun_cascades(texture2D shadowMap1, sampler shadowSampler1, int cascadeCount1, vec3 world, vec3 n, float viewDepth, vec3 direction, vec3 color, vec2 texelSize, float constantBias, float slopeBias, float fadeRange);
+TerrainTargets TerrainLit_Fragment();
 
 vec3 SafeNormalize(vec3 v) {
     float lengthSquared;
@@ -42434,309 +42422,6 @@ bool Contains(ShadowCascade cascade, vec4 tile, vec3 offset) {
     return _42;
 }
 
-int Containing(ShadowCascade cascades1[4], int count, vec3 offset) {
-    int found;
-    int i;
-    int i_limit;
-    bool and_;
-
-    int _1 = -1;
-    found = _1;
-    i = 0;
-    i_limit = 3;
-    bool _loop2_first = true;
-    while (true) {
-        if (_loop2_first) {
-            _loop2_first = false;
-        } else {
-            int _24 = i;
-            int _26 = (_24 + 1);
-            i = _26;
-        }
-        int _4 = i;
-        int _5 = i_limit;
-        bool _6 = (_4 <= _5);
-        if (!(_6)) {
-            break;
-        }
-        int _7 = found;
-        bool _9 = (_7 < 0);
-        int _10 = i;
-        int _11 = count;
-        bool _12 = (_10 < _11);
-        bool _13 = (_9 && _12);
-        and_ = _13;
-        bool _14 = and_;
-        if (_14) {
-            int _15 = i;
-            ShadowCascade _16 = cascades1[_15];
-            int _17 = i;
-            int _18 = count;
-            vec4 _19 = Tile(_17, _18);
-            vec3 _20 = offset;
-            bool _21 = Contains(_16, _19, _20);
-            and_ = _21;
-        }
-        bool _22 = and_;
-        if (_22) {
-            int _23 = i;
-            found = _23;
-        }
-    }
-    int _27 = found;
-    return _27;
-}
-
-float Sample(texture2D map, sampler s, ShadowCascade cascades1[4], int count, int index, vec3 offset, float NdotL, vec2 texel, float constantBias, float slopeBias) {
-    vec4 clip;
-    vec3 ndc;
-    vec2 uv;
-    vec4 tile;
-    float bias;
-    vec2 margin;
-    vec2 tap;
-
-    int _0 = index;
-    mat4 _1 = cascades1[_0].viewProjection;
-    vec3 _2 = offset;
-    vec4 _4 = vec4(_2, 1.0);
-    vec4 _5 = (_1 * _4);
-    clip = _5;
-    vec4 _6 = clip;
-    vec3 _7 = ClipToNdc(_6);
-    ndc = _7;
-    vec3 _8 = ndc;
-    vec2 _9 = NdcToUv(_8);
-    uv = _9;
-    int _10 = index;
-    int _11 = count;
-    vec4 _12 = Tile(_10, _11);
-    tile = _12;
-    float _13 = NdotL;
-    float _14 = constantBias;
-    float _15 = slopeBias;
-    float _16 = ShadowBias(_13, _14, _15);
-    int _17 = index;
-    float _18 = cascades1[_17].depthScale;
-    float _19 = (_16 * _18);
-    bias = _19;
-    vec2 _20 = texel;
-    vec2 _22 = vec2(1.5);
-    vec2 _23 = (_20 * _22);
-    margin = _23;
-    vec2 _24 = uv;
-    vec2 _25 = tile.xy;
-    vec2 _26 = margin;
-    vec2 _27 = (_25 + _26);
-    vec2 _28 = tile.xy;
-    vec2 _29 = tile.zw;
-    vec2 _30 = (_28 + _29);
-    vec2 _31 = margin;
-    vec2 _32 = (_30 - _31);
-    vec2 _33 = clamp(_24, _27, _32);
-    tap = _33;
-    vec2 _36 = tap;
-    float _37 = ndc.z;
-    float _38 = bias;
-    float _39 = (_37 + _38);
-    vec2 _40 = texel;
-    float _41 = ShadowPcf3x3(map, s, _36, _39, _40);
-    return _41;
-}
-
-float Edge(ShadowCascade cascades1[4], int count, int index, vec3 offset) {
-    vec4 clip;
-    vec3 ndc;
-    vec4 tile;
-    vec2 local;
-    vec2 fromCentre;
-
-    int _0 = index;
-    mat4 _1 = cascades1[_0].viewProjection;
-    vec3 _2 = offset;
-    vec4 _4 = vec4(_2, 1.0);
-    vec4 _5 = (_1 * _4);
-    clip = _5;
-    vec4 _6 = clip;
-    vec3 _7 = ClipToNdc(_6);
-    ndc = _7;
-    int _8 = index;
-    int _9 = count;
-    vec4 _10 = Tile(_8, _9);
-    tile = _10;
-    vec3 _11 = ndc;
-    vec2 _12 = NdcToUv(_11);
-    vec2 _13 = tile.xy;
-    vec2 _14 = (_12 - _13);
-    vec2 _15 = tile.zw;
-    vec2 _18 = vec2(0.0001, 0.0001);
-    vec2 _19 = max(_15, _18);
-    vec2 _20 = (_14 / _19);
-    local = _20;
-    vec2 _21 = local;
-    vec2 _24 = vec2(0.5, 0.5);
-    vec2 _25 = (_21 - _24);
-    vec2 _26 = abs(_25);
-    vec2 _28 = vec2(2.0);
-    vec2 _29 = (_26 * _28);
-    fromCentre = _29;
-    float _30 = fromCentre.x;
-    float _31 = fromCentre.y;
-    float _32 = max(_30, _31);
-    float _34 = (_32 - 0.8);
-    float _36 = (_34 / 0.2);
-    float _37 = clamp(_36, float(0.0), float(1.0));
-    return _37;
-}
-
-float Term(texture2D map, sampler s, ShadowCascade cascades1[4], int count, vec3 positionWS, vec3 n, float NdotL, float viewDepth, vec2 texel, float constantBias, float slopeBias, float fadeRange) {
-    vec3 offset;
-    int index;
-    float shadow;
-    float edge;
-    float next;
-    float fade;
-
-    vec3 _0 = positionWS;
-    vec3 _1 = n;
-    float _2 = NdotL;
-    float _3 = texel.x;
-    float _5 = (_3 * 64.0);
-    vec3 _6 = NormalOffset(_0, _1, _2, _5);
-    offset = _6;
-    ShadowCascade _7[4] = cascades1;
-    int _8 = count;
-    vec3 _9 = offset;
-    int _10 = Containing(_7, _8, _9);
-    index = _10;
-    shadow = 1.0;
-    int _12 = index;
-    bool _14 = (_12 >= 0);
-    if (_14) {
-        ShadowCascade _17[4] = cascades1;
-        int _18 = count;
-        int _19 = index;
-        vec3 _20 = offset;
-        float _21 = NdotL;
-        vec2 _22 = texel;
-        float _23 = constantBias;
-        float _24 = slopeBias;
-        float _25 = Sample(map, s, _17, _18, _19, _20, _21, _22, _23, _24);
-        shadow = _25;
-        ShadowCascade _26[4] = cascades1;
-        int _27 = count;
-        int _28 = index;
-        vec3 _29 = offset;
-        float _30 = Edge(_26, _27, _28, _29);
-        edge = _30;
-        float _31 = edge;
-        bool _33 = (_31 > 0.0);
-        int _34 = index;
-        int _36 = (_34 + 1);
-        int _37 = count;
-        bool _38 = (_36 < _37);
-        bool _39 = (_33 && _38);
-        if (_39) {
-            int _40 = index;
-            int _42 = (_40 + 1);
-            ShadowCascade _43 = cascades1[_42];
-            int _44 = index;
-            int _46 = (_44 + 1);
-            int _47 = count;
-            vec4 _48 = Tile(_46, _47);
-            vec3 _49 = offset;
-            bool _50 = Contains(_43, _48, _49);
-            if (_50) {
-                ShadowCascade _53[4] = cascades1;
-                int _54 = count;
-                int _55 = index;
-                int _57 = (_55 + 1);
-                vec3 _58 = offset;
-                float _59 = NdotL;
-                vec2 _60 = texel;
-                float _61 = constantBias;
-                float _62 = slopeBias;
-                float _63 = Sample(map, s, _53, _54, _57, _58, _59, _60, _61, _62);
-                next = _63;
-                float _64 = shadow;
-                float _65 = next;
-                float _66 = edge;
-                float _67 = mix(_64, _65, _66);
-                shadow = _67;
-            }
-        }
-        float _68 = edge;
-        bool _70 = (_68 > 0.0);
-        int _71 = index;
-        int _73 = (_71 + 1);
-        int _74 = count;
-        bool _75 = (_73 >= _74);
-        bool _76 = (_70 && _75);
-        if (_76) {
-            float _77 = shadow;
-            float _79 = edge;
-            float _80 = mix(_77, 1.0, _79);
-            shadow = _80;
-        }
-    }
-    float _81 = viewDepth;
-    int _82 = count;
-    int _84 = (_82 - 1);
-    int _87 = clamp(_84, 0, 3);
-    float _88 = cascades1[_87].split;
-    float _89 = fadeRange;
-    float _90 = CascadeFade(_81, _88, _89);
-    fade = _90;
-    float _92 = shadow;
-    float _93 = fade;
-    float _94 = mix(1.0, _92, _93);
-    return _94;
-}
-
-vec3 Sun(texture2D shadowMap1, sampler shadowSampler1, ShadowCascade cascades1[4], int cascadeCount1, vec3 world, vec3 n, float viewDepth, vec3 direction, vec3 color, vec2 texelSize, float constantBias, float slopeBias, float fadeRange) {
-    LightSample sun;
-    float NdotL;
-    float visibility;
-
-    vec3 _0 = direction;
-    vec3 _1 = color;
-    LightSample _2 = Directional(_0, _1);
-    sun = _2;
-    vec3 _3 = n;
-    vec3 _4 = sun.l;
-    float _5 = dot(_3, _4);
-    float _6 = clamp(_5, float(0.0), float(1.0));
-    NdotL = _6;
-    float _7 = NdotL;
-    bool _9 = (_7 <= 0.0);
-    if (_9) {
-        vec3 _11 = vec3(0.0);
-        return _11;
-    }
-    ShadowCascade _14[4] = cascades1;
-    int _15 = cascadeCount1;
-    vec3 _16 = world;
-    vec3 _17 = n;
-    float _18 = NdotL;
-    float _19 = viewDepth;
-    vec2 _20 = texelSize;
-    float _21 = constantBias;
-    float _22 = slopeBias;
-    float _23 = fadeRange;
-    float _24 = Term(shadowMap1, shadowSampler1, _14, _15, _16, _17, _18, _19, _20, _21, _22, _23);
-    visibility = _24;
-    vec3 _26 = vec3(0.31830987);
-    vec3 _27 = sun.radiance;
-    vec3 _28 = (_26 * _27);
-    float _29 = NdotL;
-    vec3 _30 = vec3(_29);
-    vec3 _31 = (_28 * _30);
-    float _32 = visibility;
-    vec3 _33 = vec3(_32);
-    vec3 _34 = (_31 * _33);
-    return _34;
-}
-
 vec3 Sky(vec3 n, vec3 albedo, ShCoefficients environment, float intensity) {
     vec3 _0 = n;
     ShCoefficients _1 = environment;
@@ -42803,10 +42488,10 @@ bool Hole(texture2D holes, sampler s, TerrainAtlas atlas, vec2 sample_) {
     quad = _11;
     i = 0;
     i_limit = 3;
-    bool _loop3_first = true;
+    bool _loop2_first = true;
     while (true) {
-        if (_loop3_first) {
-            _loop3_first = false;
+        if (_loop2_first) {
+            _loop2_first = false;
         } else {
             int _39 = i;
             int _41 = (_39 + 1);
@@ -42873,83 +42558,6 @@ vec3 TerrainLit_Punctual(vec3 world, vec3 viewSpace, vec3 n, vec3 albedo) {
     return _4;
 }
 
-TerrainTargets TerrainLit_Fragment() {
-    TerrainFootprint footprint;
-    vec3 n;
-    vec3 albedo;
-    vec3 world;
-    vec3 viewSpace;
-    float viewDepth;
-    vec3 sun;
-    vec3 colour;
-    TerrainTargets targets;
-
-    TerrainFootprint _0 = TerrainLit_Footprint();
-    footprint = _0;
-    vec2 _1 = in_sampleCoord;
-    bool _2 = TerrainLit_Hole(_1);
-    if (_2) {
-        discard;
-    }
-    vec3 _3 = in_normalWS;
-    vec3 _4 = SafeNormalize(_3);
-    n = _4;
-    TerrainFootprint _5 = footprint;
-    vec3 _6 = TerrainLit_Albedo(_5);
-    albedo = _6;
-    vec3 _7 = in_positionWS;
-    vec3 _8 = originWS;
-    vec3 _9 = (_7 + _8);
-    world = _9;
-    mat4 _10 = view;
-    vec3 _11 = world;
-    vec3 _12 = TransformPoint(_10, _11);
-    viewSpace = _12;
-    vec3 _13 = viewSpace;
-    float _14 = DepthOf(_13);
-    viewDepth = _14;
-    ShadowCascade _17[4] = cascades;
-    int _18 = cascadeCount;
-    vec3 _19 = world;
-    vec3 _20 = n;
-    float _21 = viewDepth;
-    vec3 _22 = lightDirection;
-    vec3 _23 = lightColor;
-    vec2 _24 = shadowTexelSize;
-    float _25 = shadowConstantBias;
-    float _26 = shadowSlopeBias;
-    float _27 = shadowFadeRange;
-    vec3 _28 = Sun(shadowMap, shadowSampler, _17, _18, _19, _20, _21, _22, _23, _24, _25, _26, _27);
-    sun = _28;
-    vec3 _29 = albedo;
-    vec3 _30 = sun;
-    vec3 _31 = (_29 * _30);
-    colour = _31;
-    vec3 _32 = colour;
-    vec3 _33 = world;
-    vec3 _34 = viewSpace;
-    vec3 _35 = n;
-    vec3 _36 = albedo;
-    vec3 _37 = TerrainLit_Punctual(_33, _34, _35, _36);
-    vec3 _38 = (_32 + _37);
-    colour = _38;
-    vec3 _39 = colour;
-    vec3 _40 = n;
-    vec3 _41 = albedo;
-    ShCoefficients _42 = environmentSh;
-    float _43 = ambientIntensity;
-    vec3 _44 = Sky(_40, _41, _42, _43);
-    vec3 _45 = (_39 + _44);
-    colour = _45;
-    vec3 _46 = colour;
-    vec4 _48 = vec4(_46, 1.0);
-    targets.color = _48;
-    TerrainTargets _49 = targets;
-    return _49;
-    TerrainTargets _discarded0;
-    return _discarded0;
-}
-
 TerrainAtlas TerrainLit_Atlas() {
     vec2 _0 = atlasTiles;
     float _1 = tileQuads;
@@ -42983,10 +42591,10 @@ vec3 TerrainLit_Albedo(TerrainFootprint footprint) {
     layer = 0;
     int _6 = (4 - 1);
     layer_limit = _6;
-    bool _loop4_first = true;
+    bool _loop3_first = true;
     while (true) {
-        if (_loop4_first) {
-            _loop4_first = false;
+        if (_loop3_first) {
+            _loop3_first = false;
         } else {
             int _18 = layer;
             int _20 = (_18 + 1);
@@ -43018,10 +42626,10 @@ vec3 TerrainLit_Albedo(TerrainFootprint footprint) {
     layer_1 = 0;
     int _29 = (4 - 1);
     layer_1_limit = _29;
-    bool _loop5_first = true;
+    bool _loop4_first = true;
     while (true) {
-        if (_loop5_first) {
-            _loop5_first = false;
+        if (_loop4_first) {
+            _loop4_first = false;
         } else {
             int _59 = layer_1;
             int _61 = (_59 + 1);
@@ -43078,10 +42686,10 @@ vec3 TerrainLit_Albedo(TerrainFootprint footprint) {
     layer_2 = 0;
     int _72 = (4 - 1);
     layer_2_limit = _72;
-    bool _loop6_first = true;
+    bool _loop5_first = true;
     while (true) {
-        if (_loop6_first) {
-            _loop6_first = false;
+        if (_loop5_first) {
+            _loop5_first = false;
         } else {
             int _83 = layer_2;
             int _85 = (_83 + 1);
@@ -43255,6 +42863,380 @@ float TerrainLit_Weight(int layer, TerrainFootprint footprint) {
     int _26 = (_24 - 4 * (_24 / 4));
     float _27 = Channel(_23, _26);
     return _27;
+}
+
+int Containing_cascades(int count, vec3 offset) {
+    int found;
+    int i;
+    int i_limit;
+    bool and_;
+
+    int _1 = -1;
+    found = _1;
+    i = 0;
+    i_limit = 3;
+    bool _loop6_first = true;
+    while (true) {
+        if (_loop6_first) {
+            _loop6_first = false;
+        } else {
+            int _24 = i;
+            int _26 = (_24 + 1);
+            i = _26;
+        }
+        int _4 = i;
+        int _5 = i_limit;
+        bool _6 = (_4 <= _5);
+        if (!(_6)) {
+            break;
+        }
+        int _7 = found;
+        bool _9 = (_7 < 0);
+        int _10 = i;
+        int _11 = count;
+        bool _12 = (_10 < _11);
+        bool _13 = (_9 && _12);
+        and_ = _13;
+        bool _14 = and_;
+        if (_14) {
+            int _15 = i;
+            ShadowCascade _16 = cascades[_15];
+            int _17 = i;
+            int _18 = count;
+            vec4 _19 = Tile(_17, _18);
+            vec3 _20 = offset;
+            bool _21 = Contains(_16, _19, _20);
+            and_ = _21;
+        }
+        bool _22 = and_;
+        if (_22) {
+            int _23 = i;
+            found = _23;
+        }
+    }
+    int _27 = found;
+    return _27;
+}
+
+float Sample_cascades(texture2D map, sampler s, int count, int index, vec3 offset, float NdotL, vec2 texel, float constantBias, float slopeBias) {
+    vec4 clip;
+    vec3 ndc;
+    vec2 uv;
+    vec4 tile;
+    float bias;
+    vec2 margin;
+    vec2 tap;
+
+    int _0 = index;
+    mat4 _1 = cascades[_0].viewProjection;
+    vec3 _2 = offset;
+    vec4 _4 = vec4(_2, 1.0);
+    vec4 _5 = (_1 * _4);
+    clip = _5;
+    vec4 _6 = clip;
+    vec3 _7 = ClipToNdc(_6);
+    ndc = _7;
+    vec3 _8 = ndc;
+    vec2 _9 = NdcToUv(_8);
+    uv = _9;
+    int _10 = index;
+    int _11 = count;
+    vec4 _12 = Tile(_10, _11);
+    tile = _12;
+    float _13 = NdotL;
+    float _14 = constantBias;
+    float _15 = slopeBias;
+    float _16 = ShadowBias(_13, _14, _15);
+    int _17 = index;
+    float _18 = cascades[_17].depthScale;
+    float _19 = (_16 * _18);
+    bias = _19;
+    vec2 _20 = texel;
+    vec2 _22 = vec2(1.5);
+    vec2 _23 = (_20 * _22);
+    margin = _23;
+    vec2 _24 = uv;
+    vec2 _25 = tile.xy;
+    vec2 _26 = margin;
+    vec2 _27 = (_25 + _26);
+    vec2 _28 = tile.xy;
+    vec2 _29 = tile.zw;
+    vec2 _30 = (_28 + _29);
+    vec2 _31 = margin;
+    vec2 _32 = (_30 - _31);
+    vec2 _33 = clamp(_24, _27, _32);
+    tap = _33;
+    vec2 _36 = tap;
+    float _37 = ndc.z;
+    float _38 = bias;
+    float _39 = (_37 + _38);
+    vec2 _40 = texel;
+    float _41 = ShadowPcf3x3(map, s, _36, _39, _40);
+    return _41;
+}
+
+float Edge_cascades(int count, int index, vec3 offset) {
+    vec4 clip;
+    vec3 ndc;
+    vec4 tile;
+    vec2 local;
+    vec2 fromCentre;
+
+    int _0 = index;
+    mat4 _1 = cascades[_0].viewProjection;
+    vec3 _2 = offset;
+    vec4 _4 = vec4(_2, 1.0);
+    vec4 _5 = (_1 * _4);
+    clip = _5;
+    vec4 _6 = clip;
+    vec3 _7 = ClipToNdc(_6);
+    ndc = _7;
+    int _8 = index;
+    int _9 = count;
+    vec4 _10 = Tile(_8, _9);
+    tile = _10;
+    vec3 _11 = ndc;
+    vec2 _12 = NdcToUv(_11);
+    vec2 _13 = tile.xy;
+    vec2 _14 = (_12 - _13);
+    vec2 _15 = tile.zw;
+    vec2 _18 = vec2(0.0001, 0.0001);
+    vec2 _19 = max(_15, _18);
+    vec2 _20 = (_14 / _19);
+    local = _20;
+    vec2 _21 = local;
+    vec2 _24 = vec2(0.5, 0.5);
+    vec2 _25 = (_21 - _24);
+    vec2 _26 = abs(_25);
+    vec2 _28 = vec2(2.0);
+    vec2 _29 = (_26 * _28);
+    fromCentre = _29;
+    float _30 = fromCentre.x;
+    float _31 = fromCentre.y;
+    float _32 = max(_30, _31);
+    float _34 = (_32 - 0.8);
+    float _36 = (_34 / 0.2);
+    float _37 = clamp(_36, float(0.0), float(1.0));
+    return _37;
+}
+
+float Term_cascades(texture2D map, sampler s, int count, vec3 positionWS, vec3 n, float NdotL, float viewDepth, vec2 texel, float constantBias, float slopeBias, float fadeRange) {
+    vec3 offset;
+    int index;
+    float shadow;
+    float edge;
+    float next;
+    float fade;
+
+    vec3 _0 = positionWS;
+    vec3 _1 = n;
+    float _2 = NdotL;
+    float _3 = texel.x;
+    float _5 = (_3 * 64.0);
+    vec3 _6 = NormalOffset(_0, _1, _2, _5);
+    offset = _6;
+    int _8 = count;
+    vec3 _9 = offset;
+    int _10 = Containing_cascades(_8, _9);
+    index = _10;
+    shadow = 1.0;
+    int _12 = index;
+    bool _14 = (_12 >= 0);
+    if (_14) {
+        int _18 = count;
+        int _19 = index;
+        vec3 _20 = offset;
+        float _21 = NdotL;
+        vec2 _22 = texel;
+        float _23 = constantBias;
+        float _24 = slopeBias;
+        float _25 = Sample_cascades(map, s, _18, _19, _20, _21, _22, _23, _24);
+        shadow = _25;
+        int _27 = count;
+        int _28 = index;
+        vec3 _29 = offset;
+        float _30 = Edge_cascades(_27, _28, _29);
+        edge = _30;
+        float _31 = edge;
+        bool _33 = (_31 > 0.0);
+        int _34 = index;
+        int _36 = (_34 + 1);
+        int _37 = count;
+        bool _38 = (_36 < _37);
+        bool _39 = (_33 && _38);
+        if (_39) {
+            int _40 = index;
+            int _42 = (_40 + 1);
+            ShadowCascade _43 = cascades[_42];
+            int _44 = index;
+            int _46 = (_44 + 1);
+            int _47 = count;
+            vec4 _48 = Tile(_46, _47);
+            vec3 _49 = offset;
+            bool _50 = Contains(_43, _48, _49);
+            if (_50) {
+                int _54 = count;
+                int _55 = index;
+                int _57 = (_55 + 1);
+                vec3 _58 = offset;
+                float _59 = NdotL;
+                vec2 _60 = texel;
+                float _61 = constantBias;
+                float _62 = slopeBias;
+                float _63 = Sample_cascades(map, s, _54, _57, _58, _59, _60, _61, _62);
+                next = _63;
+                float _64 = shadow;
+                float _65 = next;
+                float _66 = edge;
+                float _67 = mix(_64, _65, _66);
+                shadow = _67;
+            }
+        }
+        float _68 = edge;
+        bool _70 = (_68 > 0.0);
+        int _71 = index;
+        int _73 = (_71 + 1);
+        int _74 = count;
+        bool _75 = (_73 >= _74);
+        bool _76 = (_70 && _75);
+        if (_76) {
+            float _77 = shadow;
+            float _79 = edge;
+            float _80 = mix(_77, 1.0, _79);
+            shadow = _80;
+        }
+    }
+    float _81 = viewDepth;
+    int _82 = count;
+    int _84 = (_82 - 1);
+    int _87 = clamp(_84, 0, 3);
+    float _88 = cascades[_87].split;
+    float _89 = fadeRange;
+    float _90 = CascadeFade(_81, _88, _89);
+    fade = _90;
+    float _92 = shadow;
+    float _93 = fade;
+    float _94 = mix(1.0, _92, _93);
+    return _94;
+}
+
+vec3 Sun_cascades(texture2D shadowMap1, sampler shadowSampler1, int cascadeCount1, vec3 world, vec3 n, float viewDepth, vec3 direction, vec3 color, vec2 texelSize, float constantBias, float slopeBias, float fadeRange) {
+    LightSample sun;
+    float NdotL;
+    float visibility;
+
+    vec3 _0 = direction;
+    vec3 _1 = color;
+    LightSample _2 = Directional(_0, _1);
+    sun = _2;
+    vec3 _3 = n;
+    vec3 _4 = sun.l;
+    float _5 = dot(_3, _4);
+    float _6 = clamp(_5, float(0.0), float(1.0));
+    NdotL = _6;
+    float _7 = NdotL;
+    bool _9 = (_7 <= 0.0);
+    if (_9) {
+        vec3 _11 = vec3(0.0);
+        return _11;
+    }
+    int _15 = cascadeCount1;
+    vec3 _16 = world;
+    vec3 _17 = n;
+    float _18 = NdotL;
+    float _19 = viewDepth;
+    vec2 _20 = texelSize;
+    float _21 = constantBias;
+    float _22 = slopeBias;
+    float _23 = fadeRange;
+    float _24 = Term_cascades(shadowMap1, shadowSampler1, _15, _16, _17, _18, _19, _20, _21, _22, _23);
+    visibility = _24;
+    vec3 _26 = vec3(0.31830987);
+    vec3 _27 = sun.radiance;
+    vec3 _28 = (_26 * _27);
+    float _29 = NdotL;
+    vec3 _30 = vec3(_29);
+    vec3 _31 = (_28 * _30);
+    float _32 = visibility;
+    vec3 _33 = vec3(_32);
+    vec3 _34 = (_31 * _33);
+    return _34;
+}
+
+TerrainTargets TerrainLit_Fragment() {
+    TerrainFootprint footprint;
+    vec3 n;
+    vec3 albedo;
+    vec3 world;
+    vec3 viewSpace;
+    float viewDepth;
+    vec3 sun;
+    vec3 colour;
+    TerrainTargets targets;
+
+    TerrainFootprint _0 = TerrainLit_Footprint();
+    footprint = _0;
+    vec2 _1 = in_sampleCoord;
+    bool _2 = TerrainLit_Hole(_1);
+    if (_2) {
+        discard;
+    }
+    vec3 _3 = in_normalWS;
+    vec3 _4 = SafeNormalize(_3);
+    n = _4;
+    TerrainFootprint _5 = footprint;
+    vec3 _6 = TerrainLit_Albedo(_5);
+    albedo = _6;
+    vec3 _7 = in_positionWS;
+    vec3 _8 = originWS;
+    vec3 _9 = (_7 + _8);
+    world = _9;
+    mat4 _10 = view;
+    vec3 _11 = world;
+    vec3 _12 = TransformPoint(_10, _11);
+    viewSpace = _12;
+    vec3 _13 = viewSpace;
+    float _14 = DepthOf(_13);
+    viewDepth = _14;
+    int _18 = cascadeCount;
+    vec3 _19 = world;
+    vec3 _20 = n;
+    float _21 = viewDepth;
+    vec3 _22 = lightDirection;
+    vec3 _23 = lightColor;
+    vec2 _24 = shadowTexelSize;
+    float _25 = shadowConstantBias;
+    float _26 = shadowSlopeBias;
+    float _27 = shadowFadeRange;
+    vec3 _28 = Sun_cascades(shadowMap, shadowSampler, _18, _19, _20, _21, _22, _23, _24, _25, _26, _27);
+    sun = _28;
+    vec3 _29 = albedo;
+    vec3 _30 = sun;
+    vec3 _31 = (_29 * _30);
+    colour = _31;
+    vec3 _32 = colour;
+    vec3 _33 = world;
+    vec3 _34 = viewSpace;
+    vec3 _35 = n;
+    vec3 _36 = albedo;
+    vec3 _37 = TerrainLit_Punctual(_33, _34, _35, _36);
+    vec3 _38 = (_32 + _37);
+    colour = _38;
+    vec3 _39 = colour;
+    vec3 _40 = n;
+    vec3 _41 = albedo;
+    ShCoefficients _42 = environmentSh;
+    float _43 = ambientIntensity;
+    vec3 _44 = Sky(_40, _41, _42, _43);
+    vec3 _45 = (_39 + _44);
+    colour = _45;
+    vec3 _46 = colour;
+    vec4 _48 = vec4(_46, 1.0);
+    targets.color = _48;
+    TerrainTargets _49 = targets;
+    return _49;
+    TerrainTargets _discarded0;
+    return _discarded0;
 }
 
 void main() {

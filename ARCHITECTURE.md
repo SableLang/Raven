@@ -26,7 +26,7 @@ Raven.Json  ←  Raven.Binding                               Raven.Lowering, Rav
 | `Raven.Parsing` | `RavenTokenKind`, `RavenLexer`, `RavenParser` (on Sable.Syntax's `TokenStream`), `MemberReuse` (with `ReuseContext`, on `SyntaxReuse`), `RavenSyntaxTree`, `ParseOptions` |
 | `Raven.Json` | `ArtifactJson`: the JSON of the artifacts, the same bytes for the same value (its escaping over Sable.Serialize's `JsonWriter`) |
 | `Raven.Binding` | The symbols (`Symbols/`: the hierarchy, built-in types, intrinsics, conversions, source symbols and their checks in `Symbols/Source/`, the symbols read from a library in `Symbols/Metadata/`), the binder and bound trees (`Binding/`), `Compilation` (with its references), `RavenReference`, `SemanticModel`, `SymbolInfo`/`TypeInfo`, `PermutationValues`, `ComposeBindings`, `GlslBuiltIns`'s names, and the library artifact's model and format (`Artifacts/`: `CompiledLibrary`, `LibraryIr`, `CompiledLibraryFormat`, `ArtifactError`) |
-| `Raven.IR` | The IR: `IrType`, `IrValue`, `IrVariable`, `IrAccess`, `IrPlace`, `IrInstruction` and its structs, `IrStatement`, `IrBlock`, `IrFunction`, `IrModule`, `IrShader` and its interface, the ops, `IrIntrinsic`, `IrPrinter`, `IrVerifier`, `IrCapabilities`; and `CallGraph` |
+| `Raven.IR` | The IR: `IrType`, `IrValue`, `IrVariable`, `IrAccess`, `IrPlace`, `IrInstruction` and its structs, `IrStatement`, `IrBlock`, `IrFunction`, `IrModule`, `IrShader` and its interface, the ops, `IrIntrinsic`, `IrPrinter`, `IrVerifier`, `IrCapabilities`; `CallGraph`; and `BoundParameters`, which takes images and arrays out of the calls of a stage |
 | `Raven.Reflection` | `ShaderLayout` and `LayoutRule` (std140/std430; lowering's push-constant check measures with them too); `BindingPlan`, `StreamPlan`, `StageInterface`, which both backends read; `RavenReflection` and its parts, `ReflectionBuilder` |
 | `Raven.Lowering` | `Lowerer` (in parts: `+Types`, `+Statements`, `+Expressions`, `+Inheritance`, `+Stages`, `+Linking`), `Monomorphizer`, `ImportPruner`, `LoweringResult`, `LibraryIrCodec` (`LibraryIrEncoder`, `LibraryIrDecoder`), and the compilation's entry points (`Compilation+Lowering.sb`) |
 | `Raven.CodeGen` | `GeneratedSource`, `ShaderStageNames`, the `TargetBackend` protocol, `ImageAccess` |
@@ -117,6 +117,10 @@ exits with the status.
   needs the types of the resources, which its C API has no way to say. And the dispatch base is
   divided by the workgroup size: SPIRV-Cross adds `[[grid_origin]]` as groups, and the host gives
   threads. Text that is not as expected is an error (RVN4002), not passed on.
+- **A backend emits the entry point that `BoundParameters.resolved` makes**: a function that takes a
+  storage image, or an array of a binding nothing writes to, is copied for each one it is called with, and the
+  copy names it (#589). At most `maxArrayCopies` are made for arrays; past them the array is passed. The
+  reflection reads the IR as it was lowered, so a parameter that is not read stays, and with it the binding.
 - Generated text ends its lines with `\n` on every host.
 
 ### Artifacts and the command line

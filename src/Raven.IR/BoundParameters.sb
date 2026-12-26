@@ -1,0 +1,503 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.IR
+
+import Sable.Collections
+
+/// Takes out of the parameters of the functions a stage calls what can be read
+/// where it is: a function is copied for each storage image, and for each array
+/// of a uniform or a read-only buffer, that it is called with, and the copy
+/// names the original itself.
+///
+/// No source target has an image parameter that fits every image: GLSL has no
+/// format on one, and MSL's type says whether the image is read or written. An
+/// array passed by value is copied whole for each call, and drivers do not take
+/// that away (#589).
+///
+/// ```sable
+/// let type = IrType.StorageImage(.Texture2D, IrType.Vector(.Float, 4), "rgba16f")
+/// let target = IrVariable("target", type, .Global)
+/// let clear = IrFunction("Clear", IrType.void)
+/// _ = clear.addParameter("image", type)
+/// let main = IrFunction("Main", IrType.void)
+/// let handle = main.newValue(type)
+/// main.body.add(IrInstruction.Load(IrLoadInstruction(handle, IrPlace(target))))
+/// main.body.add(IrInstruction.Call(IrCallInstruction(none, clear, [IrArgument.of(handle)])))
+/// let resolved = BoundParameters.resolved(IrEntryPoint(.Compute, main, [], []))
+/// let called = CallGraph.reachable(resolved.function)[1]
+/// assert(called.name == "Clear_target" && called.parameters.isEmpty)
+/// ```
+public enum BoundParameters {
+    /// How many copies are made for the arrays of one stage. Functions that
+    /// pass several arrays on in another order each time have more ways to be
+    /// called than there is memory for; those past it are passed the array.
+    public static let maxArrayCopies: Int = 1024
+
+    /// The entry point with no storage image passed to a function, or itself
+    /// when nothing is taken out. One whose image is not known when compiling
+    /// keeps its parameter.
+    ///
+    /// Given the shader, the arrays of its bindings are not passed either,
+    /// nor the structs that hold one, where the function does not write to
+    /// its parameter. What the shader may write to is passed as it is: it may
+    /// change before the function reads it.
+    public static fn resolved(_ entryPoint: IrEntryPoint, _ shader: IrShader? = none) -> IrEntryPoint {
+        var steady = Set<IrVariable>()
+        for binding in shader?.bindings ?? [] where !binding.isWritable {
+            steady.insert(binding.variable)
+        }
+
+        let copies = BoundCopies(entryPoint.function, steady)
+        if !copies.passing.contains(entryPoint.function) {
+            return entryPoint
+        }
+
+        let made = copies.of(entryPoint.function, [])
+        copies.writeAll()
+        return entryPoint.having(made)
+    }
+
+    /// Whether a variable is a storage image.
+    public static fn isImage(_ variable: IrVariable) -> Bool {
+        if case .StorageImage(_, _, _) = variable.type {
+            return true
+        }
+
+        return false
+    }
+
+    // Whether a value of the type is, or has in it, an array of values.
+    static fn holdsArray(_ type: IrType) -> Bool {
+        var seen = Set<IrStructType>()
+        var pending = [type]
+        while let next = pending.popLast() {
+            if case .Array(let element, let length) = next {
+                return length != none && !element.isOpaque
+            }
+
+            if let structType = next.structType, seen.insert(structType) {
+                pending.append(contentsOf: structType.fields.map({ $0.type }))
+            }
+        }
+
+        return false
+    }
+}
+
+// What a parameter stands for: a variable, and the way into it. An index on
+// the way is a parameter of the copy, as it is a value of the caller's.
+@derive(Equatable)
+struct BoundPlace {
+    let root: IrVariable
+    let steps: BoundStep[]
+}
+
+@derive(Equatable)
+union BoundStep {
+    Field(Int)
+    Index(IrType)
+}
+
+// A place that a parameter of the function being written stands for, or that
+// one of its values was loaded from.
+struct LoadedPlace {
+    let place: IrPlace
+
+    // Whether the load itself is left out, as only calls that take the place
+    // had a use for it.
+    let isLeftOut: Bool
+}
+
+// A copy that is still empty, and what the parameters it lacks stand for in it.
+struct PendingCopy {
+    let function: IrFunction
+    let copy: IrFunction
+    let bound: [IrVariable: IrPlace]
+}
+
+// The copies made for one stage. `places` is parallel to a function's
+// parameters: what each stands for, or none.
+final class BoundCopies {
+    var made: [IrFunction: (places: BoundPlace?[], copy: IrFunction)[]] = [:]
+    var arrayCopies: Int = 0
+
+    // The bindings that nothing writes to while the shader runs.
+    let steady: Set<IrVariable>
+
+    // The parameters that are an array, or hold one, and that some call gives
+    // a part of one of those.
+    let arrays: Set<IrVariable>
+
+    // The functions that take an image or such an array, or call one that does.
+    let passing: Set<IrFunction>
+
+    // The copies that are still empty: one is written after the other, and not
+    // in the course of its caller's, as calls may nest deep.
+    var pending: PendingCopy[] = []
+
+    init(_ entry: IrFunction, _ steady: Set<IrVariable>) {
+        let arrays = steady.isEmpty ? Set<IrVariable>() : BoundCopies.arraysTaken(entry, steady)
+        var callers: [IrFunction: IrFunction[]] = [:]
+        var found: IrFunction[] = []
+        for function in CallGraph.reachable(entry) {
+            if function.parameters.contains(where: { BoundParameters.isImage($0) || arrays.contains($0) }) {
+                found.append(function)
+            }
+
+            for callee in CallGraph.calls(function.body) {
+                callers[callee, default: []].append(function)
+            }
+        }
+
+        var passing = Set<IrFunction>()
+        while let function = found.popLast() {
+            if passing.insert(function) {
+                found.append(contentsOf: callers[function] ?? [])
+            }
+        }
+
+        self.steady = steady
+        self.arrays = arrays
+        self.passing = passing
+    }
+
+    // The parameters that a copy can do without: callers before what they
+    // call, as a function may pass on what it was given.
+    static fn arraysTaken(_ entry: IrFunction, _ steady: Set<IrVariable>) -> Set<IrVariable> {
+        var taken = Set<IrVariable>()
+        var readOnly: [IrFunction: Set<IrVariable>] = [:]
+        for function in CallGraph.inCallOrder(entry).reversed() {
+            var loaded = Set<Int>()
+            for instruction in function.body.instructions() {
+                if case .Load(let load) = instruction {
+                    let root = load.place.root
+                    if (steady.contains(root) || taken.contains(root)) && BoundParameters.holdsArray(load.result.type) {
+                        loaded.insert(load.result.id)
+                    }
+                } else if case .Call(let call) = instruction {
+                    for (i, argument) in call.arguments.enumerated() {
+                        guard let value = argument.value, loaded.contains(value.id) else {
+                            continue
+                        }
+
+                        let known = readOnly[call.function] ?? onlyRead(call.function)
+                        readOnly[call.function] = known
+                        let parameter = call.function.parameters[i]
+                        if known.contains(parameter) {
+                            taken.insert(parameter)
+                        }
+                    }
+                }
+            }
+        }
+
+        return taken
+    }
+
+    // The parameters that a function reads, and does not write to. One that it
+    // does not read is passed as it is: the stage uses the binding all the
+    // same, as the reflection says.
+    static fn onlyRead(_ function: IrFunction) -> Set<IrVariable> {
+        var read = Set<IrVariable>()
+        var written = Set<IrVariable>()
+        for instruction in function.body.instructions() {
+            match instruction {
+                case .Load(let load)     => read.insert(load.place.root)
+                case .Store(let store)   => written.insert(store.place.root)
+                case .Atomic(let atomic) => written.insert(atomic.place.root)
+                case .Call(let call) => {
+                    for argument in call.arguments {
+                        if let variable = argument.reference {
+                            written.insert(variable)
+                        }
+                    }
+                }
+                default => { }
+            }
+        }
+
+        return Set(function.parameters.filter({ !$0.isByReference && read.contains($0) && !written.contains($0) }))
+    }
+
+    fn writeAll() {
+        while let next = pending.popLast() {
+            var loaded: [Int: LoadedPlace] = [:]
+            let writer = CopyWriter(self, next.copy, next.bound, passedOnly(next.function))
+            writer.write(next.function.body, into: next.copy.body, &loaded)
+        }
+    }
+
+    // The values of a function that nothing uses but calls, for a parameter
+    // that is an array a copy can do without.
+    fn passedOnly(_ function: IrFunction) -> Set<Int> {
+        var passed = Set<Int>()
+        var used = Set<Int>()
+        if arrays.isEmpty {
+            return passed
+        }
+
+        for instruction in function.body.instructions() {
+            guard case .Call(let call) = instruction else {
+                for operand in instruction.operands {
+                    used.insert(operand.id)
+                }
+
+                continue
+            }
+
+            for (i, argument) in call.arguments.enumerated() {
+                if let value = argument.value {
+                    if arrays.contains(call.function.parameters[i]) {
+                        passed.insert(value.id)
+                    } else {
+                        used.insert(value.id)
+                    }
+                }
+            }
+        }
+
+        BoundCopies.returned(function.body, &used)
+        return passed.filter({ !used.contains($0) })
+    }
+
+    static fn returned(_ block: IrBlock, _ used: inout Set<Int>) {
+        for statement in block.statements {
+            if case .Return(let value) = statement, let returned = value {
+                used.insert(returned.id)
+            }
+
+            for nested in statement.blocks {
+                returned(nested, &used)
+            }
+        }
+    }
+
+    // The copy of a function for what its parameters stand for.
+    fn of(_ function: IrFunction, _ places: BoundPlace?[]) -> IrFunction {
+        if let known = existing(function, places) {
+            return known
+        }
+
+        var name = function.name
+        var kept: IrVariable[] = []
+        for (i, parameter) in function.parameters.enumerated() {
+            if let place = places.isEmpty ? none : places[i] {
+                name += "_\(place.root.name)"
+            } else {
+                kept.append(parameter)
+            }
+        }
+
+        let copy = IrFunction(name, copying: function, parameters: kept)
+        var bound: [IrVariable: IrPlace] = [:]
+        var takesArray = false
+        for (i, parameter) in function.parameters.enumerated() {
+            guard let place = places.isEmpty ? none : places[i] else {
+                continue
+            }
+
+            takesArray = takesArray || !BoundParameters.isImage(parameter)
+            var chain: IrAccess[] = []
+            for step in place.steps {
+                match step {
+                    case .Field(let index) => chain.append(.Field(index))
+                    case .Index(let type) => {
+                        let index = copy.addIndexParameter("\(parameter.name)_index", type)
+                        let value = copy.newValue(type)
+                        copy.body.add(.Load(IrLoadInstruction(value, IrPlace(index))))
+                        chain.append(.Index(value))
+                    }
+                }
+            }
+
+            bound[parameter] = IrPlace(place.root, chain)
+        }
+
+        arrayCopies += takesArray ? 1 : 0
+        made[function, default: []].append((places: places, copy: copy))
+        pending.append(PendingCopy(function: function, copy: copy, bound: bound))
+        return copy
+    }
+
+    // The copy there is already, or the function where it needs none.
+    fn existing(_ function: IrFunction, _ places: BoundPlace?[]) -> IrFunction? {
+        if !passing.contains(function) {
+            return function
+        }
+
+        return made[function]?.first(where: { $0.places == places })?.copy
+    }
+}
+
+// Writes the body of one copy.
+final class CopyWriter {
+    let copies: BoundCopies
+
+    // The copy, for the values it needs besides the function's.
+    let function: IrFunction
+
+    // What the parameters that the copy lacks stand for.
+    let bound: [IrVariable: IrPlace]
+    let passedOnly: Set<Int>
+
+    init(_ copies: BoundCopies, _ function: IrFunction, _ bound: [IrVariable: IrPlace], _ passedOnly: Set<Int>) {
+        self.copies = copies
+        self.function = function
+        self.bound = bound
+        self.passedOnly = passedOnly
+    }
+
+    fn write(_ block: IrBlock, into copy: IrBlock, _ loaded: inout [Int: LoadedPlace]) {
+        for statement in block.statements {
+            match statement {
+                case .Instruction(let instruction) => writeInstruction(instruction, into: copy, &loaded)
+                case .Block(let nested)            => copy.add(.Block(blockOf(nested, &loaded)))
+                case .If(let conditional) => {
+                    let then = blockOf(conditional.then, &loaded)
+                    var otherwise: IrBlock? = none
+                    if let other = conditional.otherwise {
+                        otherwise = blockOf(other, &loaded)
+                    }
+
+                    copy.add(.If(IrIfStatement(conditional.condition, then, otherwise, conditional.hint)))
+                }
+                case .Switch(let choice) => {
+                    var sections: IrSwitchSection[] = []
+                    for section in choice.sections {
+                        sections.append(IrSwitchSection(section.labels, blockOf(section.body, &loaded)))
+                    }
+
+                    var otherwise: IrBlock? = none
+                    if let other = choice.otherwise {
+                        otherwise = blockOf(other, &loaded)
+                    }
+
+                    copy.add(.Switch(IrSwitchStatement(choice.subject, sections, otherwise, choice.hint)))
+                }
+                case .Loop(let loop) => {
+                    let condition = blockOf(loop.condition, &loaded)
+                    let body = blockOf(loop.body, &loaded)
+                    var step: IrBlock? = none
+                    if let last = loop.step {
+                        step = blockOf(last, &loaded)
+                    }
+
+                    copy.add(.Loop(IrLoopStatement(condition, loop.conditionValue, body, step, loop.testBeforeBody, loop.hint)))
+                }
+                default => copy.add(statement)
+            }
+        }
+    }
+
+    fn blockOf(_ block: IrBlock, _ loaded: inout [Int: LoadedPlace]) -> IrBlock {
+        let copy = IrBlock()
+        write(block, into: copy, &loaded)
+        return copy
+    }
+
+    // A place in the copy: one in a parameter it lacks is in what that stands for.
+    fn placeOf(_ place: IrPlace) -> IrPlace {
+        guard let original = bound[place.root] else {
+            return place
+        }
+
+        var chain = original.chain
+        chain.append(contentsOf: place.chain)
+        return IrPlace(original.root, chain)
+    }
+
+    fn writeInstruction(_ instruction: IrInstruction, into copy: IrBlock, _ loaded: inout [Int: LoadedPlace]) {
+        match instruction {
+            case .Load(let load) => {
+                let place = placeOf(load.place)
+                let isImage = place.chain.isEmpty && place.root.kind == .Global && BoundParameters.isImage(place.root)
+                let isArray = copies.steady.contains(place.root) && passes(load.result)
+                if isImage || isArray {
+                    let isLeftOut = isArray && passedOnly.contains(load.result.id)
+                    loaded[load.result.id] = LoadedPlace(place: place, isLeftOut: isLeftOut)
+                    if isLeftOut {
+                        return
+                    }
+                }
+
+                copy.add(.Load(IrLoadInstruction(load.result, place)))
+            }
+            case .ArrayLength(let length) => copy.add(.ArrayLength(IrArrayLengthInstruction(length.result, placeOf(length.place))))
+            case .Call(let call) => {
+                if copies.passing.contains(call.function) {
+                    writeCall(call, into: copy, loaded)
+                } else {
+                    copy.add(instruction)
+                }
+            }
+            default => copy.add(instruction)
+        }
+    }
+
+    // Whether some call may take the place instead of the value.
+    fn passes(_ value: IrValue) -> Bool {
+        return !copies.arrays.isEmpty && BoundParameters.holdsArray(value.type)
+    }
+
+    fn writeCall(_ call: IrCallInstruction, into copy: IrBlock, _ loaded: [Int: LoadedPlace]) {
+        var places = placesOf(call, loaded, withArrays: true)
+        if copies.arrayCopies >= BoundParameters.maxArrayCopies && copies.existing(call.function, places) == none {
+            places = placesOf(call, loaded, withArrays: false)
+        }
+
+        var arguments: IrArgument[] = []
+        var indices: IrArgument[] = []
+        for (i, argument) in call.arguments.enumerated() {
+            let source = argument.value.flatMap({ loaded[$0.id] })
+            if places[i] != none {
+                indices.append(contentsOf: source!.place.indices.map({ IrArgument.of($0) }))
+                continue
+            }
+
+            // Left out for the calls that take the place: this one does not.
+            if let given = source, given.isLeftOut {
+                let value = function.newValue(argument.value!.type)
+                copy.add(.Load(IrLoadInstruction(value, given.place)))
+                arguments.append(.of(value))
+            } else {
+                arguments.append(argument)
+            }
+        }
+
+        arguments.append(contentsOf: indices)
+        copy.add(.Call(IrCallInstruction(call.result, copies.of(call.function, places), arguments)))
+    }
+
+    fn placesOf(_ call: IrCallInstruction, _ loaded: [Int: LoadedPlace], withArrays: Bool) -> BoundPlace?[] {
+        var places: BoundPlace?[] = []
+        for (i, argument) in call.arguments.enumerated() {
+            let parameter = call.function.parameters[i]
+            var place: BoundPlace? = none
+            if BoundParameters.isImage(parameter) || (withArrays && copies.arrays.contains(parameter)) {
+                if let value = argument.value, let source = loaded[value.id] {
+                    place = CopyWriter.shape(source.place)
+                }
+            }
+
+            places.append(place)
+        }
+
+        return places
+    }
+
+    // What a copy is made for: the place without the values of its indices.
+    // None for one that goes through the lanes of a vector: no array is there.
+    static fn shape(_ place: IrPlace) -> BoundPlace? {
+        var steps: BoundStep[] = []
+        for access in place.chain {
+            match access {
+                case .Field(let index) => steps.append(.Field(index))
+                case .Index(let value) => steps.append(.Index(value.type))
+                default                => return none
+            }
+        }
+
+        return BoundPlace(root: place.root, steps: steps)
+    }
+}

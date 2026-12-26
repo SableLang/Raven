@@ -2070,7 +2070,7 @@ fn aDeepChainOfCallsTakesNoStack(_ target: String) {
         }
 
         let entryPoint = staged(functions).shaders[0].entryPoints[0]
-        assertEqual(CallGraph.inCallOrder(ImageParameters.resolved(entryPoint).function).count, count)
+        assertEqual(CallGraph.inCallOrder(BoundParameters.resolved(entryPoint).function).count, count)
         if !takesImage {
             let bag = DiagnosticBag()
             assertEqual(TargetBackends.create(target)!.generate(staged(functions), bag).count, 1)
@@ -2117,5 +2117,129 @@ fn aChainOfTypesIsNotWalkedForEachMember() {
     for kind in ["struct", "shader"] {
         let (short, long) = (asked(20, kind), asked(40, kind))
         expect(short > 0 && long < short * 5, "\(kind): \(short), then \(long)")
+    }
+}
+
+// A shader with every way to hand an array to a function; `body` is the
+// stage's, which sets `bf[0]`.
+fn passing(_ body: String) -> String {
+    return program(body, members: """
+            var table: Row[4]
+            var sheets: Sheet[2]
+            var list: Buffer<Sheet>
+            var work: RWBuffer<Sheet>
+
+            func Pick(rows: Row[4], i: int): float => rows[i].v.x
+
+            func Twice(rows: Row[4], i: int): float => Pick(rows, i) + Pick(rows, i + 1)
+
+            func Changed(rows: Row[4], i: int): float {
+                var own = rows
+                own[i].w = 2f
+                return own[0].w
+            }
+
+            func Late(rows: Row[4], i: int): float {
+                work[0].rows[i].v = float4(9f)
+                return rows[i].v.x
+            }
+
+            func Unread(rows: Row[4], i: int): float => float(i)
+
+        """, types: "struct Row {\n    var v: float4\n    var w: float\n}\n\nstruct Sheet {\n    var n: int\n    var rows: Row[4]\n\n    func At(i: int): float => rows[i].w\n}\n")
+}
+
+/// #589: an array of a uniform or a read-only buffer is read where it is, and
+/// not copied for each call. The way to it takes its indices along.
+@test(arguments: [
+    ("Pick(table, k)", "Pick_table(int i)"),
+    ("Twice(table, k)", "Twice_table(int i)"),
+    ("Pick(sheets[k].rows, 1)", "Pick_sheets(int i, int rows_index)"),
+    ("Twice(list[k + 1].rows, k)", "Twice_list(int i, int rows_index)"),
+    ("sheets[k].At(k)", "At_sheets(int i, int self_index)"),
+    ("list[k].At(2)", "At_list(int i, int self_index)")
+])
+fn anArrayTheShaderOnlyReadsIsNotCopiedForACall(_ call: String, _ signature: String) async {
+    let made = await both(passing("bf[0] = \(call)"))
+    expectContains("float \(signature) {", made.glsl)
+    expectDoesNotContain("[4] =", made.glsl)
+    expectDoesNotContain("Sheet _", made.glsl)
+    // No array in a variable of a function, nor loaded.
+    for line in made.spirv.split("\n") where line.contains("OpTypePointer Function") || line.contains("OpLoad") {
+        expect(!line.contains("_arr") && !line.contains("Sheet"), line)
+    }
+}
+
+/// #589: what the function writes to is its own, and what may change before
+/// it is read is copied first.
+@test
+fn anArrayThatMayChangeIsStillCopied() async {
+    let changed = await both(passing("bf[0] = Changed(table, k)"))
+    expectContains("Row own[4];", changed.glsl)
+    expectContains("own[", changed.glsl)
+    let late = await both(passing("bf[0] = Late(work[0].rows, k)"))
+    expectContains("float Late(Row rows[4], int i) {", late.glsl)
+    expectContains("[4] = work[0].rows;", late.glsl)
+    // The stage has the binding either way, as the reflection says it has.
+    let unread = await both(passing("bf[0] = Unread(table, k)"))
+    expectContains("Unread(Row rows[4], int i)", unread.glsl)
+}
+
+/// #589: functions that pass two arrays on in either order have twice as many
+/// ways to be called with each step. No more than so many are written, and the
+/// rest are given the array.
+@test
+fn theCopiesForArraysAreLimited() {
+    let count = 14
+    let type = IrType.Array(.float, 4)
+    let shader = IrShader("S")
+    let globals = (0..<count).map({ i in IrVariable("g\(i)", type, .Global) })
+    for (i, global) in globals.enumerated() {
+        shader.add(IrBinding(global, .Uniform, i, none))
+    }
+
+    // Each swaps two neighbors in one of its two calls.
+    let functions = (0...count).map({ IrFunction("F\($0)", .void) })
+    for function in functions[1...] {
+        for i in 0..<count {
+            _ = function.addParameter("p\(i)", type)
+        }
+    }
+
+    for (step, function) in functions.enumerated() {
+        let places = function.parameters.isEmpty ? globals : function.parameters
+        var values: IrValue[] = []
+        for place in places {
+            let value = function.newValue(type)
+            function.body.add(IrInstruction.Load(IrLoadInstruction(value, IrPlace(place))))
+            values.append(value)
+        }
+
+        if step < count {
+            for isSwapped in [false, true] {
+                var given = values
+                if isSwapped {
+                    given[step] = values[(step + 1) % count]
+                    given[(step + 1) % count] = values[step]
+                }
+
+                function.body.add(IrInstruction.Call(IrCallInstruction(none, functions[step + 1], given.map({ IrArgument.of($0) }))))
+            }
+        }
+    }
+
+    let entryPoint = IrEntryPoint(.Compute, functions[0], [], [], WorkgroupSize(1, 1, 1))
+    let reached = CallGraph.reachable(BoundParameters.resolved(entryPoint, shader).function)
+    expect(reached.count > BoundParameters.maxArrayCopies, "\(reached.count)")
+    expect(reached.count <= BoundParameters.maxArrayCopies + count + 1, "\(reached.count)")
+    // Every value a function uses is one it has.
+    for function in reached {
+        var defined = Set<Int>()
+        for instruction in function.body.instructions() {
+            expect(instruction.operands.allSatisfy({ defined.contains($0.id) }), function.name)
+            if let result = instruction.result {
+                expect(defined.insert(result.id), function.name)
+            }
+        }
     }
 }
