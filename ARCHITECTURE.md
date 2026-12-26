@@ -14,9 +14,9 @@ before it:
 ```
 Raven.Diagnostics  ←  Raven.Syntax  ←  Raven.Parsing  ←  Raven.Binding  ←  Raven.IR  ←  Raven.Reflection  ←  Raven.Lowering
                                                                                   Raven.IR, Raven.Reflection  ←  Raven.CodeGen  ←  Raven.CodeGen.Glsl, Raven.CodeGen.Spirv  ←  Raven.CodeGen.Targets
-Raven.Json  ←  Raven.Binding                               Raven.Lowering, Raven.Reflection, Raven.CodeGen  ←  Raven.Artefacts
+Raven.Json  ←  Raven.Binding                               Raven.Lowering, Raven.Reflection, Raven.CodeGen  ←  Raven.Artifacts
                                                                                   Raven.CodeGen.Targets, Raven.IR  ←  Raven.Transpile
-                                                          Raven.Artefacts, Raven.Transpile  ←  Raven.Cli  ←  src/bin/raven.sb (the executable)
+                                                          Raven.Artifacts, Raven.Transpile  ←  Raven.Cli  ←  src/bin/raven.sb (the executable)
 ```
 
 | Module | What |
@@ -24,16 +24,16 @@ Raven.Json  ←  Raven.Binding                               Raven.Lowering, Rav
 | `Raven.Diagnostics` | Raven's descriptors: `SyntaxDiagnostics`, `SemanticDiagnostics`, `LoweringDiagnostics`, `LibraryDiagnostics`, `BackendDiagnostics` (the model, `Diagnostic` and the rest, is Sable.Syntax's) |
 | `Raven.Syntax` | The `@syntax` description of Raven's tree (`Raven.sb`), which writes `RavenKind`, a view per node kind and category, and `RavenVisitor`; `SyntaxFacts`; `SyntaxFactory` |
 | `Raven.Parsing` | `RavenTokenKind`, `RavenLexer`, `RavenParser` (on Sable.Syntax's `TokenStream`), `MemberReuse` (with `ReuseContext`, on `SyntaxReuse`), `RavenSyntaxTree`, `ParseOptions` |
-| `Raven.Json` | `ArtefactJson`: the JSON of the artefacts, the same bytes for the same value (its escaping over Sable.Serialize's `JsonWriter`) |
-| `Raven.Binding` | The symbols (`Symbols/`: the hierarchy, built-in types, intrinsics, conversions, source symbols and their checks in `Symbols/Source/`, the symbols read from a library in `Symbols/Metadata/`), the binder and bound trees (`Binding/`), `Compilation` (with its references), `RavenReference`, `SemanticModel`, `SymbolInfo`/`TypeInfo`, `PermutationValues`, `ComposeBindings`, `GlslBuiltIns`'s names, and the library artefact's model and format (`Artefacts/`: `CompiledLibrary`, `LibraryIr`, `CompiledLibraryFormat`, `ArtefactError`) |
+| `Raven.Json` | `ArtifactJson`: the JSON of the artifacts, the same bytes for the same value (its escaping over Sable.Serialize's `JsonWriter`) |
+| `Raven.Binding` | The symbols (`Symbols/`: the hierarchy, built-in types, intrinsics, conversions, source symbols and their checks in `Symbols/Source/`, the symbols read from a library in `Symbols/Metadata/`), the binder and bound trees (`Binding/`), `Compilation` (with its references), `RavenReference`, `SemanticModel`, `SymbolInfo`/`TypeInfo`, `PermutationValues`, `ComposeBindings`, `GlslBuiltIns`'s names, and the library artifact's model and format (`Artifacts/`: `CompiledLibrary`, `LibraryIr`, `CompiledLibraryFormat`, `ArtifactError`) |
 | `Raven.IR` | The IR: `IrType`, `IrValue`, `IrVariable`, `IrAccess`, `IrPlace`, `IrInstruction` and its structs, `IrStatement`, `IrBlock`, `IrFunction`, `IrModule`, `IrShader` and its interface, the ops, `IrIntrinsic`, `IrPrinter`, `IrVerifier`, `IrCapabilities`; and `CallGraph` |
 | `Raven.Reflection` | `ShaderLayout` and `LayoutRule` (std140/std430; lowering's push-constant check measures with them too); `BindingPlan`, `StreamPlan`, `StageInterface`, which both backends read; `RavenReflection` and its parts, `ReflectionBuilder` |
-| `Raven.Lowering` | `Lowerer` (in parts: `+Types`, `+Statements`, `+Expressions`, `+Inheritance`, `+Stages`, `+Linking`), `Monomorphiser`, `ImportPruner`, `LoweringResult`, `LibraryIrCodec` (`LibraryIrEncoder`, `LibraryIrDecoder`), and the compilation's entry points (`Compilation+Lowering.sb`) |
+| `Raven.Lowering` | `Lowerer` (in parts: `+Types`, `+Statements`, `+Expressions`, `+Inheritance`, `+Stages`, `+Linking`), `Monomorphizer`, `ImportPruner`, `LoweringResult`, `LibraryIrCodec` (`LibraryIrEncoder`, `LibraryIrDecoder`), and the compilation's entry points (`Compilation+Lowering.sb`) |
 | `Raven.CodeGen` | `GeneratedSource`, `ShaderStageNames`, the `TargetBackend` protocol, `ImageAccess` |
 | `Raven.CodeGen.Glsl` | `GlslBackend`, `GlslOptions`, `GlslEmitter`, `GlslTypes`, `GlslIntrinsics` |
 | `Raven.CodeGen.Spirv` | `SpirvBackend`, `SpirvOptions`, `SpirvEmitter` (and `+Instructions`), `SpirvModule`, `SpirvInstruction`, `SpirvOp`, `SpirvEnums`, `SpirvIntrinsics`, `SpirvNames`, `SpirvTypes` |
 | `Raven.CodeGen.Targets` | `TargetBackends`, the table of backends by name: a module of its own, as it names both backends and each imports `Raven.CodeGen` |
-| `Raven.Artefacts` | `CompiledEffect` (`EffectModule`), `CompiledEffectFormat` (`CompiledEffectWriter`, `CompiledEffectReader`), `ReflectionJson` (the reflection's JSON, both ways), `LibraryBuilder` |
+| `Raven.Artifacts` | `CompiledEffect` (`EffectModule`), `CompiledEffectFormat` (`CompiledEffectWriter`, `CompiledEffectReader`), `ReflectionJson` (the reflection's JSON, both ways), `LibraryBuilder` |
 | `Raven.Transpile` | `EsslBackend` and `MetalBackend` (registered into `TargetBackends`) with `MetalLayout`, `SpirvCrossTranspiler` (SPIRV-Cross's C API bound at run time with Sable.Interop's `DynamicLibrary`), `SpirvCrossError`, `GlslDialect`, `CombinedSampler`, `TranspiledShader`. No module before it names it |
 | `Raven.Cli` | `ExitCode`, `CompileRequest`, `CompileDriver` (console-free: it writes to two `TextWriter`s), `RavenCommand` (the `raven compile` command line on Sable.CommandLine's `ArgumentParser`) |
 
@@ -42,11 +42,11 @@ Why some things are where they are:
 - `Symbols/`, `Binding/` and `Compilation` are one module, `Raven.Binding`, because they refer to
   each other in a circle: a source symbol binds its type through a binder, a binder reads the
   compilation's namespaces and permutation values, and the compilation makes the symbols.
-- The library artefact is split over three modules. `Symbols/Metadata/` reads `CompiledLibrary`,
+- The library artifact is split over three modules. `Symbols/Metadata/` reads `CompiledLibrary`,
   and Raven.IR imports Raven.Binding, so the model, its reader and its writer are in Raven.Binding.
   There `LibraryIr` cannot name Raven.IR's enums, so it holds their cases' names, which the JSON
   carries. The codec that maps them to the IR is in Raven.Lowering, which links with it, and
-  `LibraryBuilder` is after both, in Raven.Artefacts.
+  `LibraryBuilder` is after both, in Raven.Artifacts.
 - `CallGraph` is in `Raven.IR` rather than with the backends: `IrCapabilities` and lowering's stage
   checks walk it.
 
@@ -81,7 +81,7 @@ exits with the status.
 - **A known value is a `ConstantValue`.** `ConstantEvaluator` folds as the targets compute:
   integers wrap, a real converted to an integer is truncated (#128), and a division by zero or an
   overflowing conversion folds to nothing. A real is written with the shortest digits that read back
-  the same (`1`, `0.5`, `4.294967E+09`, `1E-05`, `-0`), and that text is in listings and artefacts.
+  the same (`1`, `0.5`, `4.294967E+09`, `1E-05`, `-0`), and that text is in listings and artifacts.
 - **Locations come from the compilation**: a node does not know its tree, so
   `Compilation.location(of:)` finds the tree by the node's root.
 - **The symbol graph has cycles**, which reference counting does not free, and none can be weak, as
@@ -119,17 +119,17 @@ exits with the status.
   threads. Text that is not as expected is an error (RVN4002), not passed on.
 - Generated text ends its lines with `\n` on every host.
 
-### Artefacts and the command line
+### Artifacts and the command line
 
-- The JSON of `.rvnfx`, `.rvnlib` and `.reflect.json` is written by hand over `ArtefactJson`:
+- The JSON of `.rvnfx`, `.rvnlib` and `.reflect.json` is written by hand over `ArtifactJson`:
   properties in declaration order under names in PascalCase, everything but plain ASCII escaped.
   Read back, a missing optional property takes its default, a missing required one is refused, an
   unknown one is ignored, and an enum is read by name, ignoring case, or by number.
-- What cannot be read or written is an `ArtefactError`.
+- What cannot be read or written is an `ArtifactError`.
 - The library encoder stops with `fatalError` on a statement it cannot export; `LibraryBuilder`
   refuses those bodies first, so it is not reached.
 - `RavenCommand.run` takes the environment and whether the error stream is a terminal, so the
-  colour rule is tested without one. A bad command line is ArgumentParser's error and status 2.
+  color rule is tested without one. A bad command line is ArgumentParser's error and status 2.
 
 ## Tests and snapshots
 
@@ -149,7 +149,7 @@ them all, and when to.
 | `ir/` | `<file>.ir`, for each file outside the library that binds alone: `IrPrinter`'s dump, then the diagnostics | `IrSnapshotTests` |
 | `codegen/` | `<file>.glsl` and `.spirv`: each unit after `== <name> <stage>` (for SPIR-V with the SHA-256 of its bytes), then the diagnostics | `CodeGenSnapshotTests` |
 | `essl/` | the same of the `essl` target; blessing units needs SPIRV-Cross | `EsslSnapshotTests` |
-| `artefacts/` | `<file>.effects` and `<file>.library`: the hashes of the `.rvnfx` and `.rvnlib` bytes, and their JSON; a library of three packages in full (`Exported.*`); and `tests/artefacts/Consumer.rvn` linked against it (`Consumer.*`) | `ReflectionSnapshotTests`, `LibrarySnapshotTests` |
+| `artifacts/` | `<file>.effects` and `<file>.library`: the hashes of the `.rvnfx` and `.rvnlib` bytes, and their JSON; a library of three packages in full (`Exported.*`); and `tests/artifacts/Consumer.rvn` linked against it (`Consumer.*`) | `ReflectionSnapshotTests`, `LibrarySnapshotTests` |
 
 The library is compiled as one compilation in each variant of `tests/library-variants.txt`: the
 first variant's output is kept in full (`Library.*`), and a hash of every variant's
@@ -195,5 +195,5 @@ and a factory given to `TargetBackends.register` is `@Sendable`.
 
 - WASI: never run. There is no library to open there, so every `essl` and `metal` unit would be refused.
 - SPIRV-Cross from a system install: the tests have run with version 2.23.0 of Silk.NET's build.
-- The colour of diagnostics on a real terminal: `colourIsUsedOnlyWhereItIsWelcome` checks the rule in process.
+- The color of diagnostics on a real terminal: `colorIsUsedOnlyWhereItIsWelcome` checks the rule in process.
 - Coverage of the backends has not been measured.

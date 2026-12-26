@@ -15,6 +15,7 @@
 | `tests/snapshots/` | what the compiler makes of the library, the fixtures and the cases: read [AGENTS.md](AGENTS.md) before writing them |
 | `tests/library-variants.txt` | the variants the whole library is compiled in |
 | `tools/library-build/` | builds the whole library with a `raven`, compares two builds, and times two compilers |
+| `tools/spelling/` | finds what is not in US spelling, and respells it |
 
 The way from source to output:
 
@@ -117,6 +118,8 @@ master.
 - `sable fmt --check` and `sable check` pass, and so do
   `sable test --affected origin/master` and
   `sable test --doc --affected origin/master`.
+- `python3 -I -X utf8 tools/spelling/us.py --check` finds nothing: names,
+  messages, comments and documents are in US spelling.
 - Anything not run or not verified is said plainly in the description, the
   tests that were skipped among it.
 - No `Co-Authored-By` lines.

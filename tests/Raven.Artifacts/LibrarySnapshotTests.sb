@@ -3,7 +3,7 @@
 
 module LibrarySnapshotTests
 
-// The libraries as they were last blessed (tests/snapshots/artefacts/): for
+// The libraries as they were last blessed (tests/snapshots/artifacts/): for
 // each corpus file that has an IR snapshot, LibraryBuilder's library of it named
 // Test (<file>.library: the SHA-256 of its .rvnlib bytes, each diagnostic
 // after a `!`, then the library's indented JSON); the whole library's in the
@@ -11,13 +11,13 @@ module LibrarySnapshotTests
 // of the exported packages (Core, Shading, Geometry) named Exported, its
 // bytes (Exported.rvnlib) and its indented JSON (Exported.json); the hash of
 // that library named for each exported file (Exported.hashes); and
-// tests/artefacts/Consumer.rvn linked against those libraries, each written
+// tests/artifacts/Consumer.rvn linked against those libraries, each written
 // to a .rvnlib file and read back as a reference (Consumer.ir, .glsl,
 // .spirv, in the forms of tests/snapshots/ir and codegen). Every case is
 // compared byte for byte.
 
 import IrSnapshotTests
-import Raven.Artefacts
+import Raven.Artifacts
 import Raven.Binding
 import Raven.CodeGen
 import Raven.CodeGen.Targets
@@ -55,7 +55,7 @@ fn libraryText(_ compilation: Compilation, _ withJson: Bool) -> String {
 fn aFileThatLowersExportsAsItsSnapshot(_ path: String) {
     let tree = RavenSyntaxTree.parse(readFile(path), path: path)
     let compilation = Compilation.create("Test", [tree])
-    let snapshot = "tests/snapshots/artefacts/\(path).library"
+    let snapshot = "tests/snapshots/artifacts/\(path).library"
     if compilation.getDiagnostics().contains(where: { $0.isError }) {
         expect(!File.exists(snapshot), "\(path) does not bind, but has a snapshot: remove it")
         return
@@ -71,7 +71,7 @@ fn theLibraryExportsAsItsSnapshot() {
     let compilation = Compilation.create("Library", PermutationValues.parse(variant.permutations), composition(variant.composition), libraryTrees())
     let diagnostics = compilation.getDiagnostics()
     require(diagnostics.isEmpty, "the library does not bind:\n\(diagnostics.map({ "\($0)" }).joined(separator: "\n"))")
-    expectSnapshot(libraryText(compilation, false), "tests/snapshots/artefacts/Library.library")
+    expectSnapshot(libraryText(compilation, false), "tests/snapshots/artifacts/Library.library")
 }
 
 // The exported packages' files, in the order of their paths.
@@ -99,14 +99,14 @@ fn exported(_ name: String) -> CompiledLibrary {
 }
 
 fn expectedBytes() -> U8[] {
-    return try! File.readBytes("tests/snapshots/artefacts/Exported.rvnlib")
+    return try! File.readBytes("tests/snapshots/artifacts/Exported.rvnlib")
 }
 
 @test
 fn theExportedLibraryIsItsSnapshotByteForByte() {
     let bytes = CompiledLibraryWriter.write(exported("Exported"))
     if blessing() {
-        try! File.writeBytes("tests/snapshots/artefacts/Exported.rvnlib", bytes)
+        try! File.writeBytes("tests/snapshots/artifacts/Exported.rvnlib", bytes)
         return
     }
 
@@ -115,19 +115,19 @@ fn theExportedLibraryIsItsSnapshotByteForByte() {
         return
     }
 
-    _ = try? Directory.create("target/artefacts", recursive: true)
-    _ = try? File.writeBytes("target/artefacts/Exported.rvnlib", bytes)
+    _ = try? Directory.create("target/artifacts", recursive: true)
+    _ = try? File.writeBytes("target/artifacts/Exported.rvnlib", bytes)
     var at = 0
     while at < bytes.count && at < expected.count && bytes[at] == expected[at] {
         at += 1
     }
 
-    expect(false, "the exported library's bytes differ from byte \(at) (of \(bytes.count), the snapshot's \(expected.count)): the bytes are target/artefacts/Exported.rvnlib")
+    expect(false, "the exported library's bytes differ from byte \(at) (of \(bytes.count), the snapshot's \(expected.count)): the bytes are target/artifacts/Exported.rvnlib")
 }
 
 @test
 fn theExportedLibraryWritesItsSnapshotsJson() {
-    expectSnapshot(CompiledLibraryWriter.writeJson(exported("Exported")) + "\n", "tests/snapshots/artefacts/Exported.json")
+    expectSnapshot(CompiledLibraryWriter.writeJson(exported("Exported")) + "\n", "tests/snapshots/artifacts/Exported.json")
 }
 
 @test
@@ -140,7 +140,7 @@ fn theSnapshotsBytesReadAndWriteBackUnchanged() throws {
 
 fn exportedHashes() -> (String, String)[] {
     var hashes: (String, String)[] = []
-    for line in readFile("tests/snapshots/artefacts/Exported.hashes").split(separator: '\n') {
+    for line in readFile("tests/snapshots/artifacts/Exported.hashes").split(separator: '\n') {
         let parts = line.split(separator: ' ')
         if parts.count == 2 {
             hashes.append((parts[0], parts[1]))
@@ -210,7 +210,7 @@ fn generated(_ compilation: Compilation, _ target: String) -> String? {
 
 @test
 fn theConsumerLinksAgainstTheLibraryFilesAsItsSnapshot() throws {
-    let directory = try Temp.directory(startingWith: "raven-artefacts-")
+    let directory = try Temp.directory(startingWith: "raven-artifacts-")
     var references: RavenReference[] = []
     for (name, _) in exportedHashes() {
         let path = "\(directory.path.string!)/\(name)\(CompiledLibraryFormat.fileExtension)"
@@ -218,18 +218,18 @@ fn theConsumerLinksAgainstTheLibraryFilesAsItsSnapshot() throws {
         references.append(try RavenReference.fromFile(path))
     }
 
-    let consumer = RavenSyntaxTree.parse(readFile("tests/artefacts/Consumer.rvn"), path: "Consumer.rvn")
+    let consumer = RavenSyntaxTree.parse(readFile("tests/artifacts/Consumer.rvn"), path: "Consumer.rvn")
     let linked = Compilation.create("Consumer", references: references, [consumer])
     let diagnostics = linked.getDiagnostics()
     require(diagnostics.isEmpty, "the consumer does not bind:\n\(diagnostics.map({ "\($0)" }).joined(separator: "\n"))")
-    expectSnapshot(dump(linked), "tests/snapshots/artefacts/Consumer.ir")
+    expectSnapshot(dump(linked), "tests/snapshots/artifacts/Consumer.ir")
     for target in ["glsl", "spirv"] {
         guard let code = generated(linked, target) else {
             require(false, "the consumer does not lower cleanly")
             return
         }
 
-        expectSnapshot(code, "tests/snapshots/artefacts/Consumer.\(target)")
+        expectSnapshot(code, "tests/snapshots/artifacts/Consumer.\(target)")
     }
 
     try directory.remove()
@@ -248,5 +248,5 @@ fn blessingWritesTheExportedHashes() {
         hashes.append("\(name) \(Sha256.hash(CompiledLibraryWriter.write(exported(name))))\n")
     }
 
-    try! File.write("tests/snapshots/artefacts/Exported.hashes", hashes.build())
+    try! File.write("tests/snapshots/artifacts/Exported.hashes", hashes.build())
 }

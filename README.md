@@ -23,7 +23,7 @@ sable build --release       # target/release/raven
 sable test                  # the tests
 ```
 
-`sable build` without `--release` makes `target/dev/raven`, unoptimised and with debug information.
+`sable build` without `--release` makes `target/dev/raven`, unoptimized and with debug information.
 
 ## As a Sable command
 
@@ -74,7 +74,7 @@ created if it is missing.
 | `--capabilities` | print the target features each shader that is written requires |
 | `-v`, `--verbose` | name every file as it is written |
 | `--deny-warnings` | fail when there is a warning, with status 1, and write nothing |
-| `--no-color` | never colour the diagnostics (they are coloured only on a terminal, and not with `NO_COLOR` set or `TERM=dumb`) |
+| `--no-color` | never color the diagnostics (they are colored only on a terminal, and not with `NO_COLOR` set or `TERM=dumb`) |
 | `-h`, `--help` | the help |
 
 `-D`, `-C`, `-r`, `-s` and `--shader` may be given more than once (`-D A -D B=2`), and each takes
@@ -152,7 +152,7 @@ a buffer's `Length`, and is never read.
 Each stage is a module under `src/`: `Raven.Syntax` and `Raven.Parsing` (the tree and the parser),
 `Raven.Binding` (the `Compilation`, its symbols and semantic model), `Raven.Lowering` and `Raven.IR`,
 the backends in `Raven.CodeGen.Glsl` and `Raven.CodeGen.Spirv` (picked by name through
-`Raven.CodeGen.Targets`), `Raven.Reflection` and `Raven.Artefacts` (`.rvnfx`, `.rvnlib`), and
+`Raven.CodeGen.Targets`), `Raven.Reflection` and `Raven.Artifacts` (`.rvnfx`, `.rvnlib`), and
 `Raven.Transpile` (`essl`, `metal`). `Raven.Diagnostics` has Raven's diagnostic descriptors; the texts,
 diagnostics and their formatting (`SourceText`, `Diagnostic`, `DiagnosticBag`,
 `DiagnosticFormatter`) are Sable.Syntax's.
@@ -246,13 +246,13 @@ shader Fade {
         maxSteps: int,
         threshold: float
     ): float3 {
-        var travelled = 0f
+        var traveled = 0f
 
         for (step in 0 .. maxSteps - 1) {
-            travelled = min(travelled + threshold, maxDistance)
+            traveled = min(traveled + threshold, maxDistance)
         }
 
-        return origin + normalize(direction) * travelled
+        return origin + normalize(direction) * traveled
     }
 
     [VertexShader]
@@ -435,7 +435,7 @@ that is what both a reader and the nearer target already say.
 **The first argument is storage, not a value**, and that is the one unusual thing about them. Nothing
 in a signature can say so: `inout` is the language's only by-reference direction and it is defined as
 copy-in/copy-out, which is exactly what an atomic must not be — a copy has nothing indivisible about
-it. So it is a rule about the *call*, checked after overload resolution (`RVN2130`) and honoured by
+it. So it is a rule about the *call*, checked after overload resolution (`RVN2130`) and honored by
 lowering, which takes the argument's place rather than loading it. `atomicAdd(count + 1u, 1u)` is
 refused rather than quietly turned into an ordinary add.
 

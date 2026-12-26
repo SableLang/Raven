@@ -35,6 +35,12 @@ snapshots. This file is what to hold to while changing things.
   ARCHITECTURE.md.
 - **One spelling for each thing.** Before adding API, look for what exists,
   here and in Sable.Syntax, and extend it.
+- **US spelling,** in code and in text: names, messages, comments, documents,
+  tests and file names (`initializer`, `color`, `artifact`, `behavior`,
+  `center`). `python3 -I -X utf8 tools/spelling/us.py --check` lists what is
+  not, and `--write` respells it. What stays (the shader library, the snapshots
+  of it, and tests that name what is in it) is in its `EXCEPTIONS`, each with
+  the reason; a new one is added there and nowhere else.
 - **The README says what a user of the language can count on.** A change to
   that changes the README too.
 
@@ -47,7 +53,7 @@ snapshots. This file is what to hold to while changing things.
   everyDiagnosticIsInItsList` writes them, and
   `docs/diagnostics.md`, from the tree as it is. Without `--bless`, a library
   variant that differs is written under `target/` (`target/ir/`,
-  `target/codegen/`, `target/artefacts/`, `target/essl/`) to compare with.
+  `target/codegen/`, `target/artifacts/`, `target/essl/`) to compare with.
 - A snapshot changes only when the output was meant to change. Read the whole
   difference first, and say in the commit message what changed and why.
 

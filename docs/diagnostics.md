@@ -721,7 +721,7 @@ Error. Shader.
 
 A binding whose type contains a `bool`.
 
-## RVN2138: Attribute is not recognised
+## RVN2138: Attribute is not recognized
 
 Warning. Declaration.
 
@@ -761,7 +761,7 @@ Error. Declaration.
 
 A binding named after a GLSL built-in function, for a target where that is a redefinition — `RVN2142`.
 
-## RVN2143: Unrecognised interpolation
+## RVN2143: Unrecognized interpolation
 
 Error. Declaration.
 
@@ -1295,7 +1295,7 @@ IR that is not well formed, which the verifier found.
 
 Error. Lowering.
 
-> '{0}' is declared [Shared] more than once in '{1}' and the declarations do not match: {2}. A shared binding is one resource recognised by its name, so every declaration of it has to be of the same type, with the same access, in the same set
+> '{0}' is declared [Shared] more than once in '{1}' and the declarations do not match: {2}. A shared binding is one resource recognized by its name, so every declaration of it has to be of the same type, with the same access, in the same set
 
 Two `[Shared]` declarations of one name that are not one resource.
 
@@ -1319,7 +1319,7 @@ A `Sample`, whose level of detail the derivatives imply, a stage with no derivat
 
 Error. Lowering.
 
-> 'ddx' or 'ddy' is reachable from {0} entry point '{1}', and only a fragment stage has neighbouring fragments to take a difference across
+> 'ddx' or 'ddy' is reachable from {0} entry point '{1}', and only a fragment stage has neighboring fragments to take a difference across
 
 `ddx` or `ddy` in a stage with no quads to take a difference across.
 
