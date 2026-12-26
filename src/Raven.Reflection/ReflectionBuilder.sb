@@ -37,7 +37,7 @@ public enum ReflectionBuilder {
             }
         }
 
-        let uses = shader.entryPoints.map({ StageUse(.of($0.stage), BindingPlan.used(shader, by: $0)) })
+        let uses = shader.entryPoints.map({ StageUse(.of($0.stage), BindingPlan.used(shader, by: $0), ImageAccess.of($0)) })
         let sets = ReflectionBuilder.buildSets(shader, uses)
         var reflection = RavenReflection()
         reflection.sets = sets
@@ -98,7 +98,7 @@ public enum ReflectionBuilder {
                 if planned.kind == .StorageBuffer {
                     bindings.append(ReflectionBuilder.describeBuffer(planned, resource, stages))
                 } else {
-                    bindings.append(ReflectionBuilder.describeResource(planned, resource, stages))
+                    bindings.append(ReflectionBuilder.describeResource(planned, resource, stages, uses))
                 }
             } else {
                 bindings.append(ReflectionBuilder.describeBlock(planned, stages))
@@ -180,7 +180,7 @@ public enum ReflectionBuilder {
         return BindingInfo(planned.binding, buffer.name, .StorageBuffer, 0, stages, members, size: stride, isWritable: buffer.isWritable)
     }
 
-    static fn describeResource(_ planned: PlannedBinding, _ resource: IrBinding, _ stages: ShaderStages) -> BindingInfo {
+    static fn describeResource(_ planned: PlannedBinding, _ resource: IrBinding, _ stages: ShaderStages, _ uses: StageUse[:]) -> BindingInfo {
         // An array of resources is one binding with a count.
         var type = resource.type
         var count = 1
@@ -206,7 +206,17 @@ public enum ReflectionBuilder {
             case _                                  => none
         }
 
-        return BindingInfo(planned.binding, resource.name, descriptor, count, stages, [], dimension: dimension)
+        var described = BindingInfo(planned.binding, resource.name, descriptor, count, stages, [], dimension: dimension)
+        match type {
+            case .StorageImage(_, _, let format) => {
+                described.format = ImageFormats.lookup(format)?.name ?? format
+                described.access = StageUse.access(uses, planned)
+            }
+            case .Texture(_, let sampled) => described.sampleType = sampled.componentType.kind
+            default                       => { }
+        }
+
+        return described
     }
 
     static fn byKind(_ kind: IrBindingKind) -> DescriptorType {
@@ -346,10 +356,29 @@ public enum ReflectionBuilder {
 struct StageUse {
     let stage: ShaderStages
     let variables: Set<IrVariable>
+    let images: ImageAccessResult
 
-    init(_ stage: ShaderStages, _ variables: Set<IrVariable>) {
+    init(_ stage: ShaderStages, _ variables: Set<IrVariable>, _ images: ImageAccessResult) {
         self.stage = stage
         self.variables = variables
+        self.images = images
+    }
+
+    // What the stages that use a storage image do to it, all together: one
+    // layout is for all of them. Each says what its module is decorated with,
+    // which is neither where it both reads and writes or cannot be told.
+    static fn access(_ uses: StageUse[:], _ planned: PlannedBinding) -> StorageAccess {
+        let group = planned.declarations.map({ $0.variable })
+        let users = uses.filter({ planned.isUsed(by: $0.variables) })
+        if users.isEmpty {
+            return .ReadWrite
+        }
+
+        if users.allSatisfy({ $0.images.isReadOnly(group) }) {
+            return .ReadOnly
+        }
+
+        return users.allSatisfy({ $0.images.isWriteOnly(group) }) ? .WriteOnly : .ReadWrite
     }
 
     // The stages of which it is so.

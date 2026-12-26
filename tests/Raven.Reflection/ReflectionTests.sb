@@ -848,3 +848,85 @@ fn aBindingHasTheStagesThatUseIt() {
         expect(unit.code.contains("\"SPerFrameUniforms\"") && !unit.code.contains("\"idle\"") && !unit.code.contains("\"SPerDrawUniforms\""), unit.code)
     }
 }
+
+// A shader with an image of each access, one of two that a helper is given,
+// and textures of each kind of number.
+let imaged = """
+    package A
+
+    shader S {
+        [Format("RGBA16F")] var stored: RWTexture2D<float4>
+        [Format("r32ui")] var loaded: RWTexture2D<uint4>
+        [Format("rgba8")] var both: RWTexture3D<float4>
+        [Format("r32f")] var sized: RWTexture2D<float4>
+        [Format("rgba16f")] var idle: RWTexture2D<float4>
+        [Format("rg32i")] var shared: RWTexture2D<int4>
+        [Format("rgba16f")] var given: RWTexture2D<float4>
+        var smp: Sampler
+        var color: Texture2D
+        var ids: Texture2D<uint4>
+        var steps: Texture2D<int4>
+        var sheets: Texture2D[4]
+        var depth: DepthTexture2D
+
+        func Fill([Format("rgba16f")] target: RWTexture2D<float4>, at: int2) {
+            target.Store(at, float4(1f))
+        }
+
+        [ComputeShader(1)]
+        func C([Semantic("SV_DispatchThreadID")] id: uint3) {
+            val at = int2(int(id.x), int(id.y))
+            val n = sized.GetDimensions().x
+            stored.Store(at, float4(float(loaded.Load(at).x + ids.Load(int3(at, 0)).x)))
+            both.Store(int3(at, n), both.Load(int3(at, 0)))
+            shared.Store(at, steps.Load(int3(at, 0)))
+            Fill(given, at)
+        }
+
+        [FragmentShader]
+        func F(uv: float2): float4 => float4(float(shared.Load(int2(0, 0)).x)) + color.Sample(smp, uv) + sheets[1].Sample(smp, uv)
+    }
+
+    """
+
+/// #590: what a bind group layout states of an image besides its dimension.
+@test
+fn anImageHasItsFormatItsAccessAndItsKindOfNumber() {
+    let described = describe(imaged)
+    var said: String[] = []
+    for binding in single(described.sets).bindings {
+        said.append("\(binding.name) \(binding.format ?? "-") \(binding.access.map({ "\($0)" }) ?? "-") \(binding.sampleType.map({ "\($0)" }) ?? "-")")
+    }
+
+    assertEqual(said.sorted(), [
+        "both rgba8 ReadWrite -",
+        "color - - Float",
+        "depth - - -",
+        "given rgba16f WriteOnly -",
+        "idle rgba16f ReadWrite -",
+        "ids - - UInt",
+        "loaded r32ui ReadOnly -",
+        "shared rg32i ReadWrite -",
+        "sheets - - Float",
+        "sized r32f ReadWrite -",
+        "smp - - -",
+        "steps - - Int",
+        "stored rgba16f WriteOnly -",
+    ])
+}
+
+/// #590: the access is the one that the module of the stage is decorated with.
+@test
+fn theAccessOfAnImageIsWhatTheModuleSays() {
+    let units = SpirvBackend().generate(compileAndLower(imaged).irModule, DiagnosticBag())
+    let listing = units.first(where: { $0.name == "S.comp" })!.code
+    let decorated = listing.split("\n").map({ $0.trimmed() })
+    for binding in single(describe(imaged).sets).bindings where binding.access != none && binding.stages == .Compute {
+        let name = decorated.first(where: { $0.hasPrefix("OpName ") && $0.hasSuffix(" \"\(binding.name)\"") })!
+        let id = name.split(separator: ' ')[1]
+        let isUnread = decorated.contains("OpDecorate \(id) NonReadable")
+        let isUnwritten = decorated.contains("OpDecorate \(id) NonWritable")
+        assertEqual(isUnread, binding.access == .WriteOnly, binding.name)
+        assertEqual(isUnwritten, binding.access == .ReadOnly, binding.name)
+    }
+}

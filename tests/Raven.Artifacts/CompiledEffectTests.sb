@@ -375,6 +375,26 @@ fn aDimensionAndAComposedKeySurviveTheTrip() {
     expect((try? ReflectionJson.read(damaged)) == none)
 }
 
+/// #590: so do the format and the access of a storage image and the kind of
+/// number of a texture, and what is none of them is refused.
+@test
+fn whatALayoutSaysOfAnImageSurvivesTheTrip() {
+    let original = build("package A\n\nshader Lit {\n    var ids: Texture2D<uint4>\n    [Format(\"rgba16f\")] var target: RWTexture2D<float4>\n\n    [ComputeShader(1)]\n    func Main() {\n        target.Store(int2(0, 0), float4(float(ids.Load(int3(0, 0, 0)).x)))\n    }\n}\n")
+    let restored = roundTrip(original)
+    expect(restored == original)
+    let bindings = single(restored.reflection.sets).bindings
+    assertEqual(bindings.map({ $0.name }), ["ids", "target"])
+    expect(bindings[0].sampleType == .UInt && bindings[0].format == none && bindings[0].access == none)
+    expect(bindings[1].format == "rgba16f" && bindings[1].access == .WriteOnly && bindings[1].sampleType == none)
+
+    let json = ReflectionJson.text(original.reflection)
+    expectContains("\"Dimension\":\"Texture2D\",\"Format\":\"rgba16f\",\"Access\":\"WriteOnly\",\"SampleType\":null", json)
+    for (from, to) in [("\"WriteOnly\"", "\"Write\""), ("\"UInt\"", "\"Vector\""), ("\"UInt\"", "\"Half\""), ("\"rgba16f\"", "7")] {
+        let damaged = try! parse(json.replacing(from, with: to))
+        expect((try? ReflectionJson.read(damaged)) == none, to)
+    }
+}
+
 // An effect's bytes, of that header and payload.
 fn effectBytes(_ header: String, _ payload: Int) -> U8[] {
     var made = CompiledEffectFormat.magic

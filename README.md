@@ -596,7 +596,11 @@ same for all, so a loop that looks for the index asks for nothing. A cube array 
 `RVN4001`.
 
 The reflection gives each texture and storage image the `Dimension` of its view (`Texture2D`,
-`Texture3D`, `Cube`, `Texture2DArray` or `CubeArray`), which a bind group layout needs.
+`Texture3D`, `Cube`, `Texture2DArray` or `CubeArray`), which a bind group layout needs. The rest of what a
+layout states of them is there too: a texture's `SampleType` (`Float`, `Int` or `UInt`; a `DepthTexture` has
+none), and a storage image's `Format` (`rgba16f`) and `Access` (`ReadOnly`, `WriteOnly` or `ReadWrite`). The
+access is what the stages do to the image, all of them together, and not what its type allows: one that is only
+stored into is `WriteOnly`. An image that no stage uses is `ReadWrite`.
 
 ### Bits
 
