@@ -517,9 +517,10 @@ fragment stage reads both, so both are its inputs — worked out from what each 
 `WriteNormal` can contribute one without any signature between it and the pipeline mentioning it.
 
 A stream's location is its position in the shader's declaration list, so the writing stage and the
-reading stage agree on it without either knowing about the other. The consequence is that a stage's own
-parameters are located *after* the streams: adding a stream renumbers the vertex attributes, which the
-reflection reports.
+reading stage agree on it without either knowing about the other. A fragment stage's own parameters are located
+*after* the streams. A vertex stage's are its attributes, whose locations are apart from the streams': they
+start at 0, whatever streams the shader has, and a stream that the vertex stage reads is an attribute after
+them. The reflection reports them.
 
 A stage that reads a stream on a path that has not written it reads what the stage before wrote, so
 the stream is an input of the stage too. What a fragment stage writes to one stays inside the stage.

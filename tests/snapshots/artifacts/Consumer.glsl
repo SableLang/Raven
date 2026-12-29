@@ -14,8 +14,8 @@ layout(std140, set = 2, binding = 0) uniform LitPerMaterialUniforms {
 
 layout(location = 0) out vec3 out_normalWS;  // stream
 
-layout(location = 1) in vec3 in_position;
-layout(location = 2) in vec3 in_normal;
+layout(location = 0) in vec3 in_position;
+layout(location = 1) in vec3 in_normal;
 
 vec3 SafeNormalize(vec3 v);
 vec3 TransformDirection(mat4 m, vec3 direction);

@@ -13,9 +13,9 @@ layout(std140, set = 2, binding = 0) uniform LambertPerMaterialUniforms {
 layout(location = 0) out vec3 out_normal;  // stream
 layout(location = 1) out vec2 out_uv;  // stream
 
-layout(location = 2) in vec3 in_position;
-layout(location = 3) in vec3 in_normalOS;
-layout(location = 4) in vec2 in_texCoord;
+layout(location = 0) in vec3 in_position;
+layout(location = 1) in vec3 in_normalOS;
+layout(location = 2) in vec2 in_texCoord;
 
 vec4 Vertex(vec3 position, vec3 normalOS, vec2 texCoord) {
     mat4 _1 = world;

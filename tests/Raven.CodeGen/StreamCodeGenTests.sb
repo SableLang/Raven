@@ -8,7 +8,7 @@ module StreamCodeGenTests
 // partial tests): the locations, interpolation and storage both backends give
 // a stream.
 //
-// ParametersAreLocatedAfterTheStreams and AFragmentOutputStaysAtLocationZero
+// VertexParametersAreLocatedFromZero and AFragmentOutputStaysAtLocationZero
 // hold StreamPlan and the reflection against the GLSL too.
 
 import CodeGenTestSupport
@@ -56,23 +56,66 @@ let source = """
 
     """
 
-/// The parameters are located after the streams: the two streams take 0 and
-/// 1, so `position` is 2. Adding a stream renumbers the vertex attributes,
-/// and the reflection is where that must show, as the engine builds its
-/// vertex layout from it.
+/// A vertex stage's parameters are attributes, located from 0 whatever
+/// streams the shader has: with twelve of each they would end past the 16
+/// locations that WebGPU and Vulkan promise. The engine builds its vertex
+/// layout from the reflection, which says the same.
 @test
-fn parametersAreLocatedAfterTheStreams() {
+fn vertexParametersAreLocatedFromZero() {
     let irModule = lower(source)
     let shader = findShader(irModule, "Lit")
 
-    assertEqual(StreamPlan.parameterBase(shader), 2)
-    expectContains("layout(location = 2) in vec3 in_position", glslFor(irModule, .Vertex))
+    assertEqual(StreamPlan.parameterBase(shader, .Vertex), 0)
+    assertEqual(StreamPlan.parameterBase(shader, .Fragment), 2)
+    expectContains("layout(location = 0) in vec3 in_position", glslFor(irModule, .Vertex))
 
     // A vertex-stage stream read would be an attribute too; here the vertex
-    // stage only writes, so the layout is the parameter alone, shifted.
+    // stage only writes, so the layout is the parameter alone.
     let position = single(ReflectionBuilder.describe(shader, []).vertexInputs)
     assertEqual(position.name, "position")
-    assertEqual(position.location, 2)
+    assertEqual(position.location, 0)
+}
+
+/// A stream the vertex stage reads is an attribute after its parameters, one
+/// that is never read counted and a built-in not, and the stream it writes
+/// stays where the fragment stage reads it.
+@test
+fn aStreamAVertexStageReadsIsAnAttributeAfterItsParameters() async throws {
+    let irModule = lower(
+        """
+        package Demo
+
+        shader Lit {
+            stream var tint: float3
+            stream var fade: float
+
+            [VertexShader]
+            [Semantic("SV_Position")]
+            func Vertex(position: float3, unread: float3, [Semantic("SV_VertexID")] id: int): float4 {
+                tint = position * float(id)
+                return float4(position * fade, 1f)
+            }
+
+            [FragmentShader]
+            func Fragment(): float4 => float4(tint, 1f)
+        }
+        """
+    )
+
+    let vertex = glslFor(irModule, .Vertex)
+    expectContains("layout(location = 0) in vec3 in_position", vertex)
+    expectContains("layout(location = 3) in float in_fade", vertex)
+    expectContains("layout(location = 0) out vec3 out_tint", vertex)
+    expectContains("layout(location = 0) in vec3 in_tint", glslFor(irModule, .Fragment))
+
+    let attributes = ReflectionBuilder.describe(findShader(irModule, "Lit"), []).vertexInputs
+    assertEqual(attributes.map({ $0.name }), ["position", "fade"])
+    assertEqual(attributes.map({ $0.location }), [0, 3])
+
+    try skip(if: !validatorAvailable, validatorMissing)
+    let listing = single(await spirv(irModule).filter({ $0.stage == .Vertex })).code
+    expectContains("OpDecorate \(idNamed(listing, "in_position")) Location 0", listing)
+    expectContains("OpDecorate \(idNamed(listing, "in_fade")) Location 3", listing)
 }
 
 /// A fragment output stays at location 0, whatever the streams took: it is a

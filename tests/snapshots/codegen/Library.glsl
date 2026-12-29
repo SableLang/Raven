@@ -6386,8 +6386,8 @@ layout(std140, set = 1, binding = 0) uniform DepthOnlyPerViewUniforms {
 
 vec2 out_uv;  // stream, unread
 
-layout(location = 1) in vec3 in_position;
-layout(location = 2) in vec2 in_texcoord;
+layout(location = 0) in vec3 in_position;
+layout(location = 1) in vec2 in_texcoord;
 
 invariant gl_Position;
 
@@ -6554,10 +6554,10 @@ layout(location = 1) out vec3 out_normalWS;  // stream
 layout(location = 2) out vec4 out_tangentWS;  // stream
 layout(location = 3) out vec2 out_uv;  // stream
 
-layout(location = 6) in vec3 in_position;
-layout(location = 7) in vec3 in_normal;
-layout(location = 8) in vec4 in_tangent;
-layout(location = 9) in vec2 in_texcoord;
+layout(location = 0) in vec3 in_position;
+layout(location = 1) in vec3 in_normal;
+layout(location = 2) in vec4 in_tangent;
+layout(location = 3) in vec2 in_texcoord;
 
 invariant gl_Position;
 
@@ -9000,10 +9000,10 @@ layout(location = 1) out vec3 out_normalWS;  // stream
 layout(location = 2) out vec4 out_tangentWS;  // stream
 layout(location = 3) out vec2 out_uv;  // stream
 
-layout(location = 4) in vec3 in_position;
-layout(location = 5) in vec3 in_normal;
-layout(location = 6) in vec4 in_tangent;
-layout(location = 7) in vec2 in_texcoord;
+layout(location = 0) in vec3 in_position;
+layout(location = 1) in vec3 in_normal;
+layout(location = 2) in vec4 in_tangent;
+layout(location = 3) in vec2 in_texcoord;
 
 invariant gl_Position;
 
@@ -9890,8 +9890,8 @@ layout(location = 1) out vec4 out_currentClip;  // stream
 layout(location = 2) out vec4 out_previousClip;  // stream
 vec2 out_uv;  // stream, unread
 
-layout(location = 3) in vec3 in_position;
-layout(location = 4) in vec2 in_texcoord;
+layout(location = 0) in vec3 in_position;
+layout(location = 1) in vec2 in_texcoord;
 
 invariant gl_Position;
 
@@ -10140,7 +10140,7 @@ layout(std140, set = 1, binding = 0) uniform PlaceholderPerViewUniforms {
 
 layout(location = 0) out vec4 out_clip;  // stream
 
-layout(location = 1) in vec3 in_position;
+layout(location = 0) in vec3 in_position;
 
 vec4 Vertex(vec3 position) {
     mat4 _0 = viewProjection;
@@ -10231,9 +10231,9 @@ layout(std140, set = 2, binding = 0) uniform ShadowCasterPerMaterialUniforms {
 
 vec2 out_uv;  // stream, unread
 
-layout(location = 1) in vec3 in_position;
-layout(location = 2) in vec3 in_normal;
-layout(location = 3) in vec2 in_texcoord;
+layout(location = 0) in vec3 in_position;
+layout(location = 1) in vec3 in_normal;
+layout(location = 2) in vec2 in_texcoord;
 
 vec3 SafeNormalize(vec3 v);
 vec3 TransformPoint(mat4 m, vec3 position);
@@ -33079,10 +33079,10 @@ layout(location = 0) out vec3 out_capturedNormal;  // stream
 layout(location = 1) out vec4 out_capturedAlbedo;  // stream
 layout(location = 2) out vec4 out_capturedEmissive;  // stream
 
-layout(location = 3) in vec3 in_position;  // POSITION
-layout(location = 4) in vec3 in_normal;  // NORMAL
-layout(location = 5) in vec4 in_albedo;  // COLOR
-layout(location = 6) in vec4 in_emissive;  // COLOR1
+layout(location = 0) in vec3 in_position;  // POSITION
+layout(location = 1) in vec3 in_normal;  // NORMAL
+layout(location = 2) in vec4 in_albedo;  // COLOR
+layout(location = 3) in vec4 in_emissive;  // COLOR1
 
 vec4 Vertex(vec3 position, vec3 normal, vec4 albedo, vec4 emissive) {
     vec3 _0 = normal;
@@ -33208,9 +33208,9 @@ layout(location = 1) out vec3 out_normalWS;  // stream
 layout(location = 3) out float out_fade;  // stream
 vec3 out_positionWS;  // stream, unread
 
-layout(location = 4) in vec3 in_position;  // POSITION
-layout(location = 5) in vec3 in_normal;  // NORMAL
-layout(location = 6) in vec2 in_texcoord;  // TEXCOORD0
+layout(location = 0) in vec3 in_position;  // POSITION
+layout(location = 1) in vec3 in_normal;  // NORMAL
+layout(location = 2) in vec2 in_texcoord;  // TEXCOORD0
 
 invariant gl_Position;
 
@@ -33502,9 +33502,9 @@ layout(location = 5) out float out_fade;  // stream
 vec3 out_normalWS;  // stream, unread
 vec3 out_positionWS;  // stream, unread
 
-layout(location = 6) in vec3 in_position;  // POSITION
-layout(location = 7) in vec3 in_normal;  // NORMAL
-layout(location = 8) in vec2 in_texcoord;  // TEXCOORD0
+layout(location = 0) in vec3 in_position;  // POSITION
+layout(location = 1) in vec3 in_normal;  // NORMAL
+layout(location = 2) in vec2 in_texcoord;  // TEXCOORD0
 
 invariant gl_Position;
 
@@ -33829,9 +33829,9 @@ layout(location = 1) out vec3 out_normalWS;  // stream
 layout(location = 2) out vec3 out_positionWS;  // stream
 layout(location = 3) out float out_fade;  // stream
 
-layout(location = 4) in vec3 in_position;  // POSITION
-layout(location = 5) in vec3 in_normal;  // NORMAL
-layout(location = 6) in vec2 in_texcoord;  // TEXCOORD0
+layout(location = 0) in vec3 in_position;  // POSITION
+layout(location = 1) in vec3 in_normal;  // NORMAL
+layout(location = 2) in vec2 in_texcoord;  // TEXCOORD0
 
 invariant gl_Position;
 
@@ -35231,9 +35231,9 @@ layout(location = 1) out vec3 out_normalWS;  // stream
 layout(location = 2) out float out_tint;  // stream
 layout(location = 3) out float out_fade;  // stream
 
-layout(location = 4) in vec3 in_position;  // POSITION
-layout(location = 5) in vec3 in_normal;  // NORMAL
-layout(location = 6) in vec2 in_texcoord;  // TEXCOORD0
+layout(location = 0) in vec3 in_position;  // POSITION
+layout(location = 1) in vec3 in_normal;  // NORMAL
+layout(location = 2) in vec2 in_texcoord;  // TEXCOORD0
 
 invariant gl_Position;
 
@@ -35636,9 +35636,9 @@ layout(location = 5) out float out_fade;  // stream
 vec3 out_normalWS;  // stream, unread
 float out_tint;  // stream, unread
 
-layout(location = 6) in vec3 in_position;  // POSITION
-layout(location = 7) in vec3 in_normal;  // NORMAL
-layout(location = 8) in vec2 in_texcoord;  // TEXCOORD0
+layout(location = 0) in vec3 in_position;  // POSITION
+layout(location = 1) in vec3 in_normal;  // NORMAL
+layout(location = 2) in vec2 in_texcoord;  // TEXCOORD0
 
 invariant gl_Position;
 
@@ -36095,9 +36095,9 @@ layout(location = 4) out float out_tint;  // stream
 layout(location = 5) out float out_fade;  // stream
 vec3 out_normalWS;  // stream, unread
 
-layout(location = 6) in vec3 in_position;  // POSITION
-layout(location = 7) in vec3 in_normal;  // NORMAL
-layout(location = 8) in vec2 in_texcoord;  // TEXCOORD0
+layout(location = 0) in vec3 in_position;  // POSITION
+layout(location = 1) in vec3 in_normal;  // NORMAL
+layout(location = 2) in vec2 in_texcoord;  // TEXCOORD0
 
 invariant gl_Position;
 
@@ -38887,8 +38887,8 @@ layout(std140, set = 2, binding = 0) uniform ImpostorCapturePerMaterialUniforms 
 
 layout(location = 0) out vec3 out_normalWS;  // stream
 
-layout(location = 1) in vec3 in_position;  // POSITION
-layout(location = 2) in vec3 in_normal;  // NORMAL
+layout(location = 0) in vec3 in_position;  // POSITION
+layout(location = 1) in vec3 in_normal;  // NORMAL
 
 vec4 Vertex(vec3 position, vec3 normal) {
     vec4 world;
@@ -43260,8 +43260,8 @@ layout(std140, set = 2, binding = 0) uniform BlurPerMaterialUniforms {
 
 layout(location = 0) out vec2 out_uv;  // stream
 
-layout(location = 1) in vec2 in_position;
-layout(location = 2) in vec2 in_texcoord;
+layout(location = 0) in vec2 in_position;
+layout(location = 1) in vec2 in_texcoord;
 
 vec4 Vertex(vec2 position, vec2 texcoord) {
     vec2 _0 = texcoord;
@@ -43381,8 +43381,8 @@ layout(std140, set = 2, binding = 0) uniform GradientPerMaterialUniforms {
 layout(location = 0) out vec2 out_local;  // stream
 layout(location = 1) out vec2 out_positionPx;  // stream
 
-layout(location = 2) in vec2 in_position;
-layout(location = 3) in vec2 in_texcoord;
+layout(location = 0) in vec2 in_position;
+layout(location = 1) in vec2 in_texcoord;
 
 vec4 Vertex(vec2 position, vec2 texcoord) {
     vec2 _0 = texcoord;
@@ -43582,9 +43582,9 @@ layout(std140, set = 2, binding = 0) uniform MsdfPerMaterialUniforms {
 layout(location = 0) out vec2 out_uv;  // stream
 layout(location = 1) out vec4 out_color;  // stream
 
-layout(location = 2) in vec2 in_position;
-layout(location = 3) in vec2 in_texcoord;
-layout(location = 4) in vec4 in_vertexColor;
+layout(location = 0) in vec2 in_position;
+layout(location = 1) in vec2 in_texcoord;
+layout(location = 2) in vec4 in_vertexColor;
 
 vec4 Vertex(vec2 position, vec2 texcoord, vec4 vertexColor) {
     vec2 _0 = texcoord;
@@ -43757,8 +43757,8 @@ layout(std140, set = 2, binding = 0) uniform RoundedRectPerMaterialUniforms {
 
 layout(location = 0) out vec2 out_localPx;  // stream
 
-layout(location = 1) in vec2 in_position;
-layout(location = 2) in vec2 in_texcoord;
+layout(location = 0) in vec2 in_position;
+layout(location = 1) in vec2 in_texcoord;
 
 vec4 Vertex(vec2 position, vec2 texcoord) {
     vec2 _0 = texcoord;
@@ -43959,9 +43959,9 @@ layout(location = 0) out vec2 out_uv;  // stream
 layout(location = 1) out vec4 out_color;  // stream
 vec2 out_positionPx;  // stream, unread
 
-layout(location = 3) in vec2 in_position;
-layout(location = 4) in vec2 in_texcoord;
-layout(location = 5) in vec4 in_vertexColor;
+layout(location = 0) in vec2 in_position;
+layout(location = 1) in vec2 in_texcoord;
+layout(location = 2) in vec4 in_vertexColor;
 
 vec4 Vertex(vec2 position, vec2 texcoord, vec4 vertexColor) {
     vec2 _0 = texcoord;
@@ -44073,12 +44073,12 @@ layout(location = 2) out float out_frameBlend;  // stream
 layout(location = 3) out vec4 out_color;  // stream
 vec3 out_normalWS;  // stream, unread
 
-layout(location = 5) in vec2 in_corner;
-layout(location = 6) in vec3 in_center;
-layout(location = 7) in vec3 in_velocity;
-layout(location = 8) in vec3 in_sizeRotation;
-layout(location = 9) in vec4 in_particleColor;
-layout(location = 10) in float in_age;
+layout(location = 0) in vec2 in_corner;
+layout(location = 1) in vec3 in_center;
+layout(location = 2) in vec3 in_velocity;
+layout(location = 3) in vec3 in_sizeRotation;
+layout(location = 4) in vec4 in_particleColor;
+layout(location = 5) in float in_age;
 
 vec4 Vertex(vec2 corner, vec3 center, vec3 velocity, vec3 sizeRotation, vec4 particleColor, float age);
 ParticleBasis Basis(vec3 velocity);
@@ -44338,11 +44338,11 @@ layout(std140, set = 1, binding = 0) uniform ParticleMeshPerViewUniforms {
 
 layout(location = 0) out vec4 out_meshColor;  // stream
 
-layout(location = 1) in vec3 in_position;
-layout(location = 2) in vec4 in_instanceRow0;
-layout(location = 3) in vec4 in_instanceRow1;
-layout(location = 4) in vec4 in_instanceRow2;
-layout(location = 5) in vec4 in_instanceColor;
+layout(location = 0) in vec3 in_position;
+layout(location = 1) in vec4 in_instanceRow0;
+layout(location = 2) in vec4 in_instanceRow1;
+layout(location = 3) in vec4 in_instanceRow2;
+layout(location = 4) in vec4 in_instanceColor;
 
 vec4 Vertex(vec3 position, vec4 instanceRow0, vec4 instanceRow1, vec4 instanceRow2, vec4 instanceColor) {
     vec4 local;
@@ -44427,11 +44427,11 @@ layout(std140, set = 2, binding = 0) uniform ParticleRibbonPerMaterialUniforms {
 layout(location = 0) out vec2 out_uv;  // stream
 layout(location = 1) out vec4 out_color;  // stream
 
-layout(location = 2) in vec3 in_point;
-layout(location = 3) in vec3 in_nextPoint;
-layout(location = 4) in float in_side;
-layout(location = 5) in float in_distance;
-layout(location = 6) in float in_width;
+layout(location = 0) in vec3 in_point;
+layout(location = 1) in vec3 in_nextPoint;
+layout(location = 2) in float in_side;
+layout(location = 3) in float in_distance;
+layout(location = 4) in float in_width;
 
 vec3 SafeNormalize(vec3 v);
 float SignedOne(float x);
@@ -44856,9 +44856,9 @@ layout(std140, set = 1, binding = 0) uniform ParticleSpritePerViewUniforms {
 layout(location = 0) out vec4 out_spriteColor;  // stream
 layout(location = 1) out vec2 out_spriteUv;  // stream
 
-layout(location = 2) in vec3 in_position;
-layout(location = 3) in vec2 in_texcoord;
-layout(location = 4) in vec4 in_color;
+layout(location = 0) in vec3 in_position;
+layout(location = 1) in vec2 in_texcoord;
+layout(location = 2) in vec4 in_color;
 
 vec4 Vertex(vec3 position, vec2 texcoord, vec4 color) {
     vec4 _0 = color;
