@@ -4,11 +4,10 @@
 module InterpolationCodeGenTests
 
 // The code-generation half of InterpolationTests (what binds and
-// lowers is tests/Raven.Lowering/InterpolationTests.sb): the asymmetry of the
-// two backends. SPIR-V decorates the fragment input only, as a stage is its
-// own module and the decoration says how a value is received; GLSL is linked
-// as one program, so both ends say the same word or the program does not
-// link. A test of one backend would pass with the other emitting a link
+// lowers is tests/Raven.Lowering/InterpolationTests.sb): both backends say how
+// a varying is interpolated at both its ends. GLSL is linked as one program,
+// and a WebGPU pipeline is refused, where the ends differ. A test of one
+// backend would pass with the other emitting a link
 // error, so both are asserted.
 
 import Raven.Binding
@@ -102,13 +101,13 @@ fn aStreamThatAskedForNothingTakesNoQualifier() {
     expectDoesNotContain("flat out vec3 out_normalWS", glslFor(irModule, .Vertex))
 }
 
-// --- SPIR-V: the receiving end only ------------------------------------------
+// --- SPIR-V: both ends -------------------------------------------------------
 
-/// SPIR-V decorates the fragment input and leaves the vertex output bare: a
-/// decoration says how a value is received. spirv-val runs over both
-/// modules, so a decoration on the wrong side fails as an invalid module.
+/// SPIR-V decorates the fragment input and the vertex output alike: Vulkan
+/// reads the first alone, and WebGPU refuses a pipeline whose stages differ.
+/// spirv-val runs over both modules.
 @test
-fn spirvDecoratesOnlyTheFragmentInput() async throws {
+fn spirvDecoratesBothEnds() async throws {
     try skip(if: !validatorAvailable, validatorMissing)
     let irModule = lower(source)
     let fragment = await spirvFor(irModule, .Fragment)
@@ -118,15 +117,18 @@ fn spirvDecoratesOnlyTheFragmentInput() async throws {
     expectContains("OpDecorate \(idNamed(fragment, "in_faceTint")) Flat", fragment)
     expectContains("OpDecorate \(idNamed(fragment, "in_edgeSafe")) Centroid", fragment)
 
+    expectContains("OpDecorate \(idNamed(vertex, "out_screenUv")) NoPerspective", vertex)
+    expectContains("OpDecorate \(idNamed(vertex, "out_faceTint")) Flat", vertex)
+    expectContains("OpDecorate \(idNamed(vertex, "out_edgeSafe")) Centroid", vertex)
+
     // The stream that asked for nothing takes a Location and nothing else,
     // named one mode at a time, as every located variable has a Location.
     let bare = idNamed(fragment, "in_normalWS")
+    let bareOutput = idNamed(vertex, "out_normalWS")
     for mode in ["NoPerspective", "Flat", "Centroid"] {
         expectDoesNotContain("OpDecorate \(bare) \(mode)", fragment)
+        expectDoesNotContain("OpDecorate \(bareOutput) \(mode)", vertex)
     }
-
-    expectDoesNotContain("NoPerspective", vertex)
-    expectDoesNotContain("Centroid", vertex)
 }
 
 // --- The other declaration a varying can be ----------------------------------
