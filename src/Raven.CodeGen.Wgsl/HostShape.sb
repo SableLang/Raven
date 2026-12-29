@@ -1,0 +1,97 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.CodeGen.Wgsl
+
+import Raven.IR
+import Raven.Reflection
+
+// Where a value lies, which decides how WGSL may spell its type.
+@derive(Equatable, Hashable, Debug)
+enum HostSpace {
+    // In a function, or private to an invocation: the type as it is.
+    Native
+
+    // A uniform block, laid out by std140.
+    Uniform
+
+    // A storage buffer, laid out by std430.
+    Storage
+
+    // Memory a workgroup shares, which has no layout to keep.
+    Workgroup
+}
+
+// What a place of memory is besides its IR type: the space it is in, and what
+// in it is worked on by atomics, each as the path to it from here (`0/` for a
+// field, `*/` for an element, nothing for the place itself). WGSL wants both
+// said by the type.
+struct HostShape {
+    let space: HostSpace
+    let atomics: String[]
+
+    static var native: HostShape => HostShape(space: .Native, atomics: [])
+
+    var isAtomic: Bool => atomics.contains("")
+
+    // The path of one step, by a field's index or by any element's.
+    static fn step(_ access: IrAccess) -> String {
+        return match access {
+            case .Field(let index) => "\(index)/"
+            case .Index(_)         => "*/"
+            default                => ""
+        }
+    }
+
+    // The shape of what is one step into this.
+    fn within(_ step: String) -> HostShape {
+        if atomics.isEmpty {
+            return self
+        }
+
+        let inside = atomics.filter({ $0.hasPrefix(step) }).map({ $0.slice(from: step.count, to: $0.count) })
+        return HostShape(space: space, atomics: inside)
+    }
+
+    // Whether WGSL's own type of that name is laid out as the space wants: in
+    // a uniform block std140 has a stride of 16 where WGSL has less. No
+    // binding has a `bool` in it (RVN2137), which WGSL would refuse.
+    fn isPlain(_ type: IrType) -> Bool {
+        if !atomics.isEmpty {
+            return false
+        }
+
+        if space != .Uniform {
+            return true
+        }
+
+        return match type {
+            case .Matrix(_, _, _)        => !isSlotted(type)
+            case .Array(let element, _)  => !isSlotted(type) && isPlain(element)
+            case .Struct(let structType) => structType.fields.allSatisfy({ self.isPlain($0.type) }) && HostShape.isSame(structType)
+            default                      => true
+        }
+    }
+
+    // Whether each element of an array, or each column of a matrix, is in a
+    // struct of its own (`Slot`), which has it take up 16 bytes.
+    fn isSlotted(_ type: IrType) -> Bool {
+        if space != .Uniform {
+            return false
+        }
+
+        return match type {
+            case .Matrix(_, let rows, _) => rows == 2
+            case .Array(let element, _)  => (element.kind == .Vector || element.isScalar) && ShaderLayout.arrayStride(type, .Std430) % 16 != 0
+            default                      => false
+        }
+    }
+
+    // Whether std140 lays a struct out as WGSL does by itself.
+    static fn isSame(_ structType: IrStructType) -> Bool {
+        let types = structType.fields.map({ $0.type })
+        let wide = ShaderLayout.members(types, .Std140)
+        let tight = ShaderLayout.members(types, .Std430)
+        return wide.0 == tight.0 && wide.1 == tight.1 && ShaderLayout.alignment(.Struct(structType), .Std430) == 16
+    }
+}

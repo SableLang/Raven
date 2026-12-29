@@ -3,12 +3,13 @@
 
 module Raven.CodeGen.Targets
 
-// A module of its own: the table names both backends, and each backend's
+// A module of its own: the table names every backend, and each backend's
 // module imports Raven.CodeGen, so the table cannot be in Raven.CodeGen.
 
 import Raven.CodeGen
 import Raven.CodeGen.Glsl
 import Raven.CodeGen.Spirv
+import Raven.CodeGen.Wgsl
 import Sable.Concurrency
 
 // What makes a backend, on whichever task asks for one.
@@ -16,13 +17,13 @@ struct BackendFactory: Sendable {
     let make: @Sendable () -> any TargetBackend
 }
 
-/// The backends this compiler knows: two built in, and more registered from
+/// The backends this compiler knows: three built in, and more registered from
 /// outside (Raven.Transpile adds `essl` and `metal`). Names are matched ignoring
 /// case. The table is the process's: a caller that lists `names` registers
 /// first.
 ///
 /// ```sable
-/// assert(TargetBackends.names.starts(with: ["glsl", "spirv"]))
+/// assert(TargetBackends.names.contains("wgsl"))
 /// assert(TargetBackends.create("SPIRV")?.name == "spirv")
 /// assert(TargetBackends.create("hlsl") == none)
 /// ```
@@ -33,6 +34,7 @@ public enum TargetBackends {
         var table: [String: BackendFactory] = [:]
         table["glsl"] = BackendFactory(make: { GlslBackend() })
         table["spirv"] = BackendFactory(make: { SpirvBackend() })
+        table["wgsl"] = BackendFactory(make: { WgslBackend() })
         return table
     }
 
@@ -60,7 +62,7 @@ public enum TargetBackends {
 
     /// Adds a backend this module cannot name. The last registration wins,
     /// and registering a name twice is not an error (a host that registers on
-    /// every compile works), so a name may replace `glsl` or `spirv`. The
+    /// every compile works), so a name may replace one of them. The
     /// factory is called per compilation, by any task.
     public static fn register(_ name: String, _ factory: @escaping @Sendable () -> any TargetBackend) {
         precondition(!name.trimmed().isEmpty, "a backend needs a name")

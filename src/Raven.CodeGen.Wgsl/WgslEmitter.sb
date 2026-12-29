@@ -1,0 +1,909 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.CodeGen.Wgsl
+
+import Raven.Binding
+import Raven.CodeGen
+import Raven.Diagnostics
+import Raven.IR
+import Raven.Reflection
+import Sable.Collections
+import Sable.Syntax
+import Sable.Text
+
+// What a variable is in the text: an expression, and what lies there.
+struct WgslRoot {
+    let text: String
+    let shape: HostShape
+}
+
+// Where a chain of accesses has come to. The lanes are of a vector, and not
+// in the text, as WGSL can write to one lane and not to several.
+struct WgslPlace {
+    var text: String
+    var type: IrType
+    var shape: HostShape
+    var lanes: Int[]
+
+    var full: String => lanes.isEmpty ? text : "\(text).\(lanes.map({ WgslEmitter.lane($0) }).joined(separator: ""))"
+}
+
+/// Emits one WGSL module for one entry point.
+///
+/// The IR is SSA with structured control flow, as WGSL is, so emission is
+/// close to a transcription: each instruction becomes one `let`, and a
+/// constant is written where it is used. What a stage reads and writes is a
+/// parameter and the result of `main`, which calls the shader's function; the
+/// streams between are private variables.
+///
+/// WGSL lays a buffer out by its types alone, so a type that std140, or a
+/// buffer, wants otherwise has a second declaration for the buffer
+/// (`HostShape`), and is converted where it is read and written.
+///
+/// ```sable
+/// let shader = IrShader("S")
+/// let function = IrFunction("Fragment", IrType.Vector(.Float, 4))
+/// let one = function.newValue(IrType.float)
+/// function.body.add(IrInstruction.Constant(IrConstantInstruction(one, .Float(1))))
+/// let color = function.newValue(IrType.Vector(.Float, 4))
+/// function.body.add(IrInstruction.Convert(IrConvertInstruction(color, .Splat, one)))
+/// function.body.add(IrStatement.Return(color))
+/// shader.add(function)
+/// let entry = IrEntryPoint(.Fragment, function, [], [IrStageIo("result", function.returnType, "SV_Target")])
+/// shader.add(entry)
+/// let irModule = IrModule("Test")
+/// irModule.add(shader)
+/// let code = WgslEmitter(irModule, shader, entry, DiagnosticBag()).emit()
+/// assert(code.contains("    let _1 = vec4<f32>(1f);\n") && code.contains("@location(0) result: vec4<f32>"))
+/// ```
+public final class WgslEmitter {
+    let diagnostics: DiagnosticBag
+    let entryPoint: IrEntryPoint
+    let irModule: IrModule
+    let shader: IrShader
+
+    // What this stage writes to: any other buffer is read-only in it.
+    let written: Set<IrVariable>
+    let imageAccess: ImageAccessResult
+
+    // The bindings this stage uses: the others are not declared.
+    let used: Set<IrVariable>
+    let functions: IrFunction[]
+
+    var writer: SourceWriter = SourceWriter()
+
+    // The types and the functions that the rest turns out to need. A module's
+    // declarations are in any order.
+    let types: SourceWriter = SourceWriter()
+    let helpers: SourceWriter = SourceWriter()
+
+    let globalNames: UniqueNames = UniqueNames(separator: "")
+    var functionNames: [IrFunction: String] = [:]
+    var localNames: [IrFunction: UniqueNames] = [:]
+    var roots: [IrVariable: WgslRoot] = [:]
+    var structNames: [IrStructType: String] = [:]
+    var fieldNames: [IrStructType: String[]] = [:]
+
+    // The declarations of a struct for a buffer, by the space and the atomics.
+    var hostNames: [IrStructType: [String: String]] = [:]
+    var slotNames: [String: String] = [:]
+    var helperNames: [String: String] = [:]
+
+    // The atomics of each variable, by path (HostShape).
+    var atomics: [IrVariable: String[]] = [:]
+
+    // The text of each value that is not simply its name, and which of them
+    // are constants.
+    var values: [Int: String] = [:]
+    var constants: Set<Int> = Set<Int>()
+    var known: [Int: ConstantValue] = [:]
+
+    var currentFunction: IrFunction? = none
+    var loopDepth: Int = 0
+    var usesDerivatives: Bool = false
+
+    // Where what is being declared or emitted is in the source: a report is
+    // there. The types already refused are not refused again.
+    var place: SourceLocation
+    var refused: Set<String> = Set<String>()
+
+    public init(_ irModule: IrModule, _ shader: IrShader, _ entryPoint: IrEntryPoint, _ diagnostics: DiagnosticBag) {
+        self.irModule = irModule
+        self.shader = shader
+        let resolved = BoundParameters.resolved(entryPoint, shader)
+        self.entryPoint = resolved
+        self.diagnostics = diagnostics
+        self.place = shader.location
+        self.imageAccess = ImageAccess.of(resolved)
+        self.used = BindingPlan.used(shader, by: resolved)
+        self.written = BufferAccess.written(resolved)
+        self.functions = CallGraph.inCallOrder(resolved.function)
+    }
+
+    /// The whole module.
+    public fn emit() -> String {
+        // The entry point's name, and the names its body has.
+        for name in ["main", "input", "output", "result"] {
+            globalNames.reserve(name)
+        }
+
+        findAtomics()
+        emitBindings()
+        emitSharedVariables()
+        emitStreams()
+        let declarations = writer.text()
+        writer = SourceWriter()
+        for function in functions {
+            functionNames[function] = reserve(function.name)
+        }
+
+        for function in functions {
+            emitFunction(function)
+        }
+
+        emitMain()
+        let head = SourceWriter()
+        if usesDerivatives {
+            // The other targets leave a derivative in control flow that is not
+            // uniform undefined, where WGSL refuses the module.
+            head.line("diagnostic(off, derivative_uniformity);")
+            head.blank()
+        }
+
+        head.line("// Generated by Raven from shader '\(shader.name)' (\(entryPoint.stage) stage).")
+        head.blank()
+        return head.text() + types.text() + declarations + helpers.text() + writer.text()
+    }
+
+    // --- Declarations ---
+
+    fn findAtomics() {
+        for function in functions {
+            for instruction in function.body.instructions() {
+                if case .Atomic(let atomic) = instruction {
+                    let path = atomic.place.chain.map({ HostShape.step($0) }).joined(separator: "")
+                    var known = atomics[atomic.place.root] ?? []
+                    if !known.contains(path) {
+                        known.append(path)
+                        atomics[atomic.place.root] = known
+                    }
+                }
+            }
+        }
+    }
+
+    // The bindings, each with the set and the binding BindingPlan assigned.
+    fn emitBindings() {
+        for constant in BindingPlan.pushConstants(shader, usedBy: used).prefix(1) {
+            at(constant.variable.location)
+            report(BackendDiagnostics.notExpressible, "The push constant '\(constant.name)', which a uniform would do for,")
+        }
+
+        var declared = false
+        for planned in BindingPlan.of(shader) where planned.isUsed(by: used) {
+            declared = true
+            let head = "@group(\(planned.resourceSet as Int)) @binding(\(planned.binding))"
+            if let resource = planned.resource {
+                at(resource.variable.location)
+                let name = reserve(resource.name)
+                let isBuffer = planned.kind == .StorageBuffer
+                var paths: String[] = []
+                for declaration in planned.declarations {
+                    paths.append(contentsOf: (atomics[declaration.variable] ?? []).filter({ !paths.contains($0) }))
+                }
+
+                paths.sort(by: { $0 < $1 })
+                let shape = isBuffer ? HostShape(space: .Storage, atomics: paths) : .native
+                for declaration in planned.declarations {
+                    roots[declaration.variable] = WgslRoot(text: name, shape: shape)
+                }
+
+                if isBuffer {
+                    let isWritten = planned.declarations.contains(where: { $0.isWritable && self.written.contains($0.variable) })
+                    writer.line("\(head) var<storage, \(isWritten ? "read_write" : "read")> \(name): \(hostType(resource.type, shape, resource.name, isRuntime: true));")
+                } else {
+                    writer.line("\(head) var \(name): \(resourceType(planned, resource));")
+                }
+
+                continue
+            }
+
+            let name = reserve(planned.name)
+            let variable = reserve(lowerFirst(planned.name))
+            let shape = HostShape(space: planned.isRecord ? .Storage : .Uniform, atomics: [])
+            let fields = WgslTypes.members(planned.members.map({ $0.name }))
+            var lines: String[] = []
+            for (i, uniform) in planned.members.enumerated() {
+                at(uniform.variable.location)
+                lines.append("\(alignment(uniform.type, shape))\(fields[i]): \(hostType(uniform.type, shape, uniform.name)),")
+            }
+
+            declareStruct(name, lines)
+            if let index = planned.recordIndex {
+                // A binding of this very block's kind, whose place is known
+                // when a member is read (`root`).
+                writer.line("\(head) var<storage, read> \(variable): array<\(name)>;")
+                for (i, uniform) in planned.members.enumerated() {
+                    record(planned, uniform, WgslRoot(text: ".\(fields[i])", shape: shape))
+                    recordOf[uniform.variable] = (variable, index.variable)
+                    for other in planned.aliases(of: uniform) {
+                        recordOf[other.variable] = (variable, index.variable)
+                    }
+                }
+            } else {
+                writer.line("\(head) var<uniform> \(variable): \(name);")
+                for (i, uniform) in planned.members.enumerated() {
+                    record(planned, uniform, WgslRoot(text: "\(variable).\(fields[i])", shape: shape))
+                }
+            }
+        }
+
+        if declared {
+            writer.blank()
+        }
+    }
+
+    // The members of a material's record: the buffer, and the binding that
+    // says which record.
+    var recordOf: [IrVariable: (String, IrVariable)] = [:]
+
+    fn record(_ planned: PlannedBinding, _ member: IrBinding, _ root: WgslRoot) {
+        roots[member.variable] = root
+        for other in planned.aliases(of: member) {
+            roots[other.variable] = root
+        }
+    }
+
+    // The type of a texture, a sampler or an image, or a report and one that
+    // stands for it.
+    fn resourceType(_ planned: PlannedBinding, _ resource: IrBinding) -> String {
+        guard case .StorageImage(let dimension, _, let name) = resource.type else {
+            return typeName(resource.type, resource.name)
+        }
+
+        guard let format = WgslTypes.format(name) else {
+            return unsupported(resource.type, resource.name)
+        }
+
+        let group = planned.declarations.map({ $0.variable })
+        var access = "read_write"
+        if imageAccess.isReadOnly(group) {
+            access = "read"
+        } else if imageAccess.isWriteOnly(group) || (imageAccess.traced && !group.contains(where: { self.imageAccess.read.contains($0) })) {
+            access = "write"
+        }
+
+        if access == "read_write" && !["r32float", "r32sint", "r32uint"].contains(format) {
+            report(BackendDiagnostics.notExpressible, "The storage image '\(resource.name)', which one stage both reads and writes and is not r32f, r32i or r32ui,")
+        }
+
+        return "texture_storage_\(WgslTypes.dimension(dimension))<\(format), \(access)>"
+    }
+
+    fn emitSharedVariables() {
+        for shared in entryPoint.sharedVariables {
+            at(shared.variable.location)
+            let name = reserve(shared.name)
+            let shape = HostShape(space: .Workgroup, atomics: atomics[shared.variable] ?? [])
+            roots[shared.variable] = WgslRoot(text: name, shape: shape)
+            writer.line("var<workgroup> \(name): \(hostType(shared.type, shape, shared.name));")
+        }
+
+        if !entryPoint.sharedVariables.isEmpty {
+            writer.blank()
+        }
+    }
+
+    // A stream is a private variable, which `main` fills from its input and
+    // returns: a stage may read and write one, and a function of its may too.
+    fn emitStreams() {
+        var declared = false
+        for stream in [entryPoint.streamInputs, entryPoint.streamOutputs, entryPoint.privateStreams].joined() {
+            if roots[stream.variable] != none {
+                continue
+            }
+
+            at(stream.variable.location)
+            let name = reserve(stream.name)
+            roots[stream.variable] = WgslRoot(text: name, shape: .native)
+            writer.line("var<private> \(name): \(typeName(stream.type, stream.name));")
+            declared = true
+        }
+
+        if declared {
+            writer.blank()
+        }
+    }
+
+    fn declareStruct(_ name: String, _ lines: String[]) {
+        types.line("struct \(name) {")
+        types.indent()
+        for line in lines {
+            types.line(line)
+        }
+
+        types.outdent()
+        types.line("}")
+        types.blank()
+    }
+
+    // --- The entry point ---
+
+    // How a stage's own value is spelled in `main`'s input: its attributes,
+    // its type, and what makes the IR's value of it.
+    fn builtIn(_ info: StageBuiltInInfo, _ field: String) -> (String, String, String) {
+        let word = "vec3<u32>"
+        return match info.builtIn {
+            case .DispatchThreadId => ("global_invocation_id", word, field)
+            case .GroupId          => ("workgroup_id", word, field)
+            case .GroupThreadId    => ("local_invocation_id", word, field)
+            case .GroupIndex       => ("local_invocation_index", "u32", field)
+            // Raven has the rest signed.
+            case .VertexId                          => ("vertex_index", "u32", "i32(\(field))")
+            case .InstanceId                        => ("instance_index", "u32", "i32(\(field))")
+            case .SampleIndex                       => ("sample_index", "u32", "i32(\(field))")
+            case .Coverage                          => ("sample_mask", "u32", "i32(\(field))")
+            case .FragmentPosition, .VertexPosition => ("position", "vec4<f32>", field)
+            case .IsFrontFace                       => ("front_facing", "bool", field)
+            case .FragmentDepth                     => ("frag_depth", "f32", field)
+            default => {
+                report(BackendDiagnostics.notExpressible, "'\(info.semantic)'")
+                return ("position", "vec4<f32>", field)
+            }
+        }
+    }
+
+    // The interpolation of a value between two stages, on both sides alike.
+    static fn interpolation(_ type: IrType, _ declared: InterpolationMode) -> String {
+        return match StageInterface.interpolation(type, declared) {
+            case .Flat          => " @interpolate(flat)"
+            case .NoPerspective => " @interpolate(linear)"
+            case .Centroid      => " @interpolate(perspective, centroid)"
+            default             => ""
+        }
+    }
+
+    fn carried(_ type: IrType, _ name: String, _ isInput: Bool) -> String {
+        if !StageInterface.canCarry(type) {
+            report(BackendDiagnostics.notExpressible, StageInterface.describe(type, name, isInput))
+            return "f32"
+        }
+
+        return typeName(type, name)
+    }
+
+    fn emitMain() {
+        let names = UniqueNames(separator: "")
+        let isFragment = entryPoint.stage == .Fragment
+        var inputs: String[] = []
+        var arguments: String[] = []
+        var before: String[] = []
+        for stream in entryPoint.streamInputs {
+            at(stream.variable.location)
+            let field = names.unique(WgslTypes.identifier(stream.name))
+            let mode = isFragment ? WgslEmitter.interpolation(stream.type, stream.interpolation) : ""
+            inputs.append("@location(\(StreamPlan.inputLocation(shader, entryPoint, stream)))\(mode) \(field): \(carried(stream.type, stream.name, true)),")
+            before.append("\(roots[stream.variable]!.text) = input.\(field);")
+        }
+
+        let locations = StreamPlan.inputLocations(shader, entryPoint)
+        for (i, input) in entryPoint.inputs.enumerated() {
+            at(input.location)
+            if let info = StageBuiltIns.of(input.semantic, entryPoint.stage) {
+                let field = names.unique(WgslTypes.identifier(input.name))
+                let (attribute, type, argument) = builtIn(info, "input.\(field)")
+                inputs.append("@builtin(\(attribute)) \(field): \(type),")
+                arguments.append(argument)
+                continue
+            }
+
+            let type = carried(input.type, input.name, true)
+            // Declared but never read: the function is handed a zero.
+            if !entryPoint.readsInput(i) {
+                arguments.append("\(type)()")
+                continue
+            }
+
+            let field = names.unique(WgslTypes.identifier(input.name))
+            let mode = isFragment ? WgslEmitter.interpolation(input.type, input.interpolation) : ""
+            inputs.append("@location(\(locations[i]!))\(mode) \(field): \(type),")
+            arguments.append("input.\(field)")
+        }
+
+        let returned = UniqueNames(separator: "")
+        var outputs: String[] = []
+        var after: String[] = []
+        var hasPosition = false
+        for stream in entryPoint.streamOutputs {
+            at(stream.variable.location)
+            let field = returned.unique(WgslTypes.identifier(stream.name))
+            let mode = isFragment ? "" : WgslEmitter.interpolation(stream.type, stream.interpolation)
+            outputs.append("@location(\(StreamPlan.locationOf(shader, stream)))\(mode) \(field): \(carried(stream.type, stream.name, false)),")
+            after.append("output.\(field) = \(roots[stream.variable]!.text);")
+        }
+
+        let outputLocations = StreamPlan.outputLocations(shader, entryPoint)
+        for (i, output) in entryPoint.outputs.enumerated() {
+            at(output.location)
+            let field = returned.unique(WgslTypes.identifier(output.name))
+            var value = "result"
+            if entryPoint.outputs.count > 1 || output.member != none, let structType = entryPoint.function.returnType.structType {
+                value = "result.\(fieldName(structType, output.member ?? i))"
+            }
+
+            if let location = outputLocations[i] {
+                let mode = isFragment ? "" : WgslEmitter.interpolation(output.type, output.interpolation)
+                outputs.append("@location(\(location))\(mode) \(field): \(carried(output.type, output.name, false)),")
+            } else {
+                let info = StreamPlan.outputBuiltIn(entryPoint, output)!
+                let (attribute, type, _) = builtIn(info, field)
+                hasPosition = hasPosition || info.builtIn == .VertexPosition
+                let invariant = entryPoint.isInvariant && info.builtIn == .VertexPosition ? "@invariant " : ""
+                outputs.append("\(invariant)@builtin(\(attribute)) \(field): \(type),")
+                if info.builtIn == .Coverage {
+                    value = "u32(\(value))"
+                }
+            }
+
+            after.append("output.\(field) = \(value);")
+        }
+
+        at(entryPoint.function.location)
+        if entryPoint.stage == .Vertex && !hasPosition {
+            report(BackendDiagnostics.notExpressible, "A vertex stage that gives no position")
+        }
+
+        var parameter = ""
+        if !inputs.isEmpty {
+            let name = reserve("\(shader.name)Input")
+            declareStruct(name, inputs)
+            parameter = "input: \(name)"
+        }
+
+        var result = ""
+        if !outputs.isEmpty {
+            let name = reserve("\(shader.name)Output")
+            declareStruct(name, outputs)
+            result = " -> \(name)"
+            before.append("var output: \(name);")
+        }
+
+        match entryPoint.stage {
+            case .Vertex   => writer.line("@vertex")
+            case .Fragment => writer.line("@fragment")
+            default => {
+                // The verifier checked it: a missing size is a compiler bug.
+                let size = entryPoint.workgroupSize!
+                writer.line("@compute @workgroup_size(\(size.x), \(size.y), \(size.z))")
+            }
+        }
+
+        writer.line("fn main(\(parameter))\(result) {")
+        writer.indent()
+        for line in before {
+            writer.line(line)
+        }
+
+        let call = "\(functionNames[entryPoint.function]!)(\(arguments.joined(separator: ", ")))"
+        writer.line(entryPoint.function.returnType.isVoid ? "\(call);" : "let result = \(call);")
+        for line in after {
+            writer.line(line)
+        }
+
+        if !outputs.isEmpty {
+            writer.line("return output;")
+        }
+
+        writer.outdent()
+        writer.line("}")
+    }
+
+    // --- Functions ---
+
+    // The parameters that need a variable of their own: WGSL's are values, so
+    // one that is written to is copied, and so is one whose elements are
+    // picked by an index that is not a constant.
+    fn copied(_ function: IrFunction) -> Set<IrVariable> {
+        var found = Set<IrVariable>()
+        var known = Set<Int>()
+        for instruction in function.body.instructions() {
+            if case .Constant(let constant) = instruction {
+                known.insert(constant.result.id)
+            }
+
+            if let place = instruction.place, place.root.kind == .Parameter && !place.root.isByReference {
+                if case .Store(_) = instruction {
+                    found.insert(place.root)
+                } else if place.indices.contains(where: { !known.contains($0.id) }) {
+                    found.insert(place.root)
+                }
+            }
+
+            if case .Call(let call) = instruction {
+                for argument in call.arguments {
+                    if let reference = argument.reference, reference.kind == .Parameter && !reference.isByReference {
+                        found.insert(reference)
+                    }
+                }
+            }
+        }
+
+        return found
+    }
+
+    fn emitFunction(_ function: IrFunction) {
+        values = [:]
+        constants = Set<Int>()
+        known = [:]
+        currentFunction = function
+        loopDepth = 0
+        at(function.location)
+        // Said out loud rather than dropped in silence, as GLSL's is.
+        if function.noContraction {
+            report(BackendDiagnostics.dropped, "'\(function.name)' is [NoContraction], which WGSL has no word for, so this body's arithmetic may be fused on this target")
+        }
+
+        let copies = copied(function)
+        var parameters: String[] = []
+        var lines: String[] = []
+        for parameter in function.parameters {
+            // An image that is not known when compiling: no parameter has
+            // its format.
+            if BoundParameters.isImage(parameter) {
+                report(BackendDiagnostics.notExpressible, "The storage image parameter '\(parameter.name)' of '\(function.name)', which stands for more than one image,")
+                continue
+            }
+
+            let type = typeName(parameter.type, parameter.name)
+            let name = localName(parameter.name)
+            if parameter.isByReference {
+                parameters.append("\(name): ptr<function, \(type)>")
+                roots[parameter] = WgslRoot(text: "(*\(name))", shape: .native)
+                pointers[parameter] = name
+            } else {
+                if copies.contains(parameter) {
+                    let given = localName("\(parameter.name)In")
+                    parameters.append("\(given): \(type)")
+                    lines.append("var \(name) = \(given);")
+                } else {
+                    parameters.append("\(name): \(type)")
+                }
+
+                roots[parameter] = WgslRoot(text: name, shape: .native)
+            }
+        }
+
+        let result = function.returnType.isVoid ? "" : " -> \(typeName(function.returnType, function.name))"
+        writer.line("fn \(functionNames[function]!)(\(parameters.joined(separator: ", ")))\(result) {")
+        writer.indent()
+        for local in function.locals {
+            // An opaque one is never stored: uses name what it is.
+            let name = localName(local.name)
+            roots[local] = WgslRoot(text: name, shape: .native)
+            lines.append("var \(name): \(typeName(local.type, local.name));")
+        }
+
+        for line in lines {
+            writer.line(line)
+        }
+
+        if !lines.isEmpty {
+            writer.blank()
+        }
+
+        emitBlock(function.body)
+        if !function.returnType.isVoid && !WgslEmitter.returns(function.body) {
+            // The end of a path that only a `discard` leaves, or a loop that
+            // is left by returning: WGSL sees neither.
+            writer.line("return \(zero(function.returnType));")
+        }
+
+        writer.outdent()
+        writer.line("}")
+        writer.blank()
+    }
+
+    // The name of a parameter that is a pointer.
+    var pointers: [IrVariable: String] = [:]
+
+    // Whether WGSL sees that the end of a block is not reached.
+    static fn returns(_ block: IrBlock) -> Bool {
+        for statement in block.statements {
+            let found = match statement {
+                case .Return(_)           => true
+                case .Block(let inner)    => WgslEmitter.returns(inner)
+                case .If(let conditional) => WgslEmitter.returns(conditional.then) && (conditional.otherwise.map({ WgslEmitter.returns($0) }) ?? false)
+                case .Switch(let choice)  => choice.otherwise != none && choice.blocks.allSatisfy({ WgslEmitter.returns($0) && !IrBlock.breaks($0) })
+                default                   => false
+            }
+
+            if found {
+                return true
+            }
+        }
+
+        return false
+    }
+
+    // --- Statements ---
+
+    // What follows a jump is never run, and naga refuses it.
+    fn emitBlock(_ block: IrBlock) {
+        for statement in block.statements {
+            emitStatement(statement)
+            if statement.isTerminator {
+                return
+            }
+        }
+    }
+
+    fn emitNested(_ block: IrBlock) {
+        writer.indent()
+        emitBlock(block)
+        writer.outdent()
+    }
+
+    fn emitStatement(_ statement: IrStatement) {
+        match statement {
+            case .Block(let block)             => emitBlock(block)
+            case .Instruction(let instruction) => emitInstruction(instruction)
+            case .If(let conditional) => {
+                writer.line("if (\(value(conditional.condition))) {")
+                emitNested(conditional.then)
+                if let otherwise = conditional.otherwise {
+                    writer.line("} else {")
+                    emitNested(otherwise)
+                }
+
+                writer.line("}")
+            }
+            case .Switch(let choice) => emitSwitch(choice)
+            case .Loop(let loop)     => emitLoop(loop)
+            case .Return(let returned) => {
+                if let v = returned {
+                    writer.line("return \(value(v));")
+                } else {
+                    writer.line("return;")
+                }
+            }
+            case .Break    => writer.line("break;")
+            case .Continue => writer.line("continue;")
+            case .Discard  => emitDiscard()
+            default        => { }
+        }
+    }
+
+    // WGSL's `discard` goes on, as a helper whose writes are lost, so nothing
+    // that follows can be told from its having stopped. A loop would have to
+    // end all the same.
+    fn emitDiscard() {
+        writer.line("discard;")
+        if loopDepth > 0 {
+            let type = currentFunction!.returnType
+            writer.line(type.isVoid ? "return;" : "return \(zero(type));")
+        }
+    }
+
+    // No section falls through, and there must be a default.
+    fn emitSwitch(_ choice: IrSwitchStatement) {
+        writer.line("switch (\(value(choice.subject))) {")
+        writer.indent()
+        for section in choice.sections {
+            writer.line("case \(section.labels.map({ self.formatConstant($0, choice.subject.type) }).joined(separator: ", ")): {")
+            emitNested(section.body)
+            writer.line("}")
+        }
+
+        writer.line("default: {")
+        if let otherwise = choice.otherwise {
+            emitNested(otherwise)
+        }
+
+        writer.line("}")
+        writer.outdent()
+        writer.line("}")
+    }
+
+    fn emitLoop(_ loop: IrLoopStatement) {
+        loopDepth += 1
+        writer.line("loop {")
+        writer.indent()
+        if loop.testBeforeBody {
+            emitBlock(loop.condition)
+            writer.line("if (!(\(value(loop.conditionValue)))) {")
+            writer.indent()
+            writer.line("break;")
+            writer.outdent()
+            writer.line("}")
+        }
+
+        emitBlock(loop.body)
+        // What a `continue` runs too.
+        if loop.step != none || !loop.testBeforeBody {
+            writer.line("continuing {")
+            writer.indent()
+            if let step = loop.step {
+                emitBlock(step)
+            }
+
+            if !loop.testBeforeBody {
+                emitBlock(loop.condition)
+                writer.line("break if !(\(value(loop.conditionValue)));")
+            }
+
+            writer.outdent()
+            writer.line("}")
+        }
+
+        writer.outdent()
+        writer.line("}")
+        loopDepth -= 1
+    }
+
+    // --- Names ---
+
+    fn reserve(_ name: String) -> String {
+        return globalNames.unique(WgslTypes.identifier(name))
+    }
+
+    // A name inside the function being emitted, which is no global's.
+    fn localName(_ name: String) -> String {
+        let function = currentFunction!
+        let names = localNames[function] ?? UniqueNames(separator: "")
+        localNames[function] = names
+        return names.unique(WgslTypes.identifier(name), besides: globalNames)
+    }
+
+    fn fieldName(_ structType: IrStructType, _ index: Int) -> String {
+        if let known = fieldNames[structType] {
+            return known[index]
+        }
+
+        let names = WgslTypes.members(structType.fields.map({ $0.name }))
+        fieldNames[structType] = names
+        return names[index]
+    }
+
+    static fn lane(_ component: Int) -> String {
+        return match component {
+            case 0  => "x"
+            case 1  => "y"
+            case 2  => "z"
+            default => "w"
+        }
+    }
+
+    // --- Types ---
+
+    // The name of a type in a function; a struct is declared as it is first
+    // named.
+    fn typeName(_ type: IrType, _ what: String? = none) -> String {
+        declareStructs(type)
+        return WgslTypes.name(type, structNames) ?? unsupported(type, what ?? type.sourceName)
+    }
+
+    fn declareStructs(_ type: IrType) {
+        var element = type
+        while case .Array(let inner, _) = element {
+            element = inner
+        }
+
+        guard let structType = element.structType, structNames[structType] == none else {
+            return
+        }
+
+        structNames[structType] = reserve(structType.name)
+        var lines: String[] = []
+        for (i, field) in structType.fields.enumerated() {
+            lines.append("\(fieldName(structType, i)): \(typeName(field.type, field.name)),")
+        }
+
+        // WGSL has no struct of nothing, and Raven's is a namespace of
+        // functions, whose value nothing reads.
+        if lines.isEmpty {
+            lines.append("nothing: u32,")
+        }
+
+        declareStruct(structNames[structType]!, lines)
+    }
+
+    // The name of a type where it lies in a buffer, or is shared.
+    fn hostType(_ type: IrType, _ shape: HostShape, _ what: String, isRuntime: Bool = false) -> String {
+        if shape.isAtomic {
+            return "atomic<\(typeName(type, what))>"
+        }
+
+        if case .Array(let element, let length) = type, !type.isArrayOfResources {
+            if length == none && !isRuntime {
+                return unsupported(type, what)
+            }
+
+            let inner = hostType(element, shape.within("*/"), what)
+            let each = shape.isSlotted(type) ? slot(inner) : inner
+            return length.map({ "array<\(each), \($0)>" }) ?? "array<\(each)>"
+        }
+
+        if shape.isPlain(type) {
+            return typeName(type, what)
+        }
+
+        return match type {
+            case .Matrix(let component, let rows, let n) => "array<\(slot(typeName(.Vector(component, rows), what))), \(n)>"
+            case .Struct(let structType)                 => hostStruct(structType, shape)
+            default                                      => typeName(type, what)
+        }
+    }
+
+    // A struct of one value that takes up 16 bytes.
+    fn slot(_ type: String) -> String {
+        if let made = slotNames[type] {
+            return made
+        }
+
+        let name = reserve("Slot")
+        slotNames[type] = name
+        declareStruct(name, ["@size(16) value: \(type),"])
+        return name
+    }
+
+    // std140 has every array, struct and matrix start at a multiple of 16; the
+    // offsets of the rest follow. Said for each, as naga takes no account of
+    // what the members of a type say when it aligns the type.
+    fn alignment(_ type: IrType, _ shape: HostShape) -> String {
+        return shape.space == .Uniform && (type.kind == .Struct || type.kind == .Array || type.kind == .Matrix) ? "@align(16) " : ""
+    }
+
+    fn hostStruct(_ structType: IrStructType, _ shape: HostShape) -> String {
+        let key = "\(shape.space) \(shape.atomics.joined(separator: " "))"
+        if let made = hostNames[structType]?[key] {
+            return made
+        }
+
+        let name = reserve("\(structType.name)\(shape.space)")
+        var known = hostNames[structType] ?? [:]
+        known[key] = name
+        hostNames[structType] = known
+        var lines: String[] = []
+        let (offsets, size) = ShaderLayout.members(structType.fields.map({ $0.type }), .Std140)
+        for (i, field) in structType.fields.enumerated() {
+            var layout = alignment(field.type, shape)
+            // And a struct's alignment and size are too, which its first
+            // member and its last say.
+            if shape.space == .Uniform {
+                layout = i == 0 ? "@align(16) " : layout
+                let rest = size - offsets[i]
+                if i == offsets.count - 1 && rest != ShaderLayout.size(field.type, .Std140) {
+                    layout += "@size(\(rest)) "
+                }
+            }
+
+            lines.append("\(layout)\(fieldName(structType, i)): \(hostType(field.type, shape.within("\(i)/"), field.name)),")
+        }
+
+        declareStruct(name, lines)
+        return name
+    }
+
+    fn unsupported(_ type: IrType, _ what: String) -> String {
+        if refused.insert(type.sourceName) {
+            var unsized = false
+            if case .Array(_, let length) = type {
+                unsized = length == none && !type.isArrayOfResources
+            }
+
+            report(BackendDiagnostics.notExpressible, unsized ? "The unsized array type of '\(what)'" : "The type '\(type.sourceName)' of '\(what)'")
+        }
+
+        return "f32"
+    }
+
+    fn report(_ descriptor: DiagnosticDescriptor, _ subject: String) {
+        diagnostics.add(descriptor, place, [subject, "WGSL"])
+    }
+
+    // Moves to a declaration; one that is nowhere leaves the shader.
+    fn at(_ location: SourceLocation) {
+        place = location.isNone ? shader.location : location
+    }
+}

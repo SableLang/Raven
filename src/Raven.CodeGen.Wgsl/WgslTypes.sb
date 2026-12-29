@@ -1,0 +1,148 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.CodeGen.Wgsl
+
+import Raven.IR
+import Sable.Collections
+
+/// The WGSL spelling of the IR's types, and of identifiers.
+///
+/// Matrices flip, as in GLSL: Raven's `matRxC` has R rows and C columns, and
+/// WGSL's `matCxR` C columns of R rows.
+///
+/// ```sable
+/// assert(WgslTypes.name(IrType.Matrix(.Float, 2, 3)) == "mat3x2<f32>")
+/// assert(WgslTypes.name(IrType.Array(IrType.Vector(.UInt, 3), 4)) == "array<vec3<u32>, 4>")
+/// assert(WgslTypes.name(IrType.Texture(.Cube, IrType.Vector(.Float, 4))) == "texture_cube<f32>")
+/// assert(WgslTypes.name(IrType.double) == none)
+/// assert(WgslTypes.format("rgba8") == "rgba8unorm" && WgslTypes.format("r11f_g11f_b10f") == "rg11b10ufloat")
+/// assert(WgslTypes.identifier("loop") == "loop_" && WgslTypes.identifier("__x") == "x__x")
+/// ```
+public enum WgslTypes {
+    /// The words a name may not be: the keywords, those that WGSL reserves,
+    /// and those it declares itself, which a name of ours would hide.
+    static let reserved: Set<String> = Set([
+        // Keywords.
+        "alias", "break", "case", "const", "const_assert", "continue", "continuing", "default", "diagnostic", "discard", "else", "enable", "false", "fn", "for", "if", "let", "loop", "override", "requires", "return", "struct", "switch", "true", "var", "while",
+        // Reserved words.
+        "NULL", "Self", "abstract", "active", "alignas", "alignof", "as", "asm", "asm_fragment", "async", "attribute", "auto", "await", "become", "cast", "catch", "class", "co_await", "co_return", "co_yield", "coherent", "column_major", "common", "compile", "compile_fragment", "concept", "const_cast", "consteval", "constexpr", "constinit", "crate", "debugger", "decltype", "delete", "demote", "demote_to_helper", "do", "dynamic_cast", "enum", "explicit", "export", "extends", "extern", "external", "fallthrough", "filter", "final", "finally", "friend", "from", "fxgroup", "get", "goto", "groupshared", "highp", "impl", "implements", "import", "inline", "instanceof", "interface", "layout", "lowp", "macro", "macro_rules", "match", "mediump", "meta", "mod", "module", "move", "mut", "mutable", "namespace", "new", "nil", "noexcept", "noinline", "nointerpolation", "non_coherent", "noncoherent", "noperspective", "null", "nullptr", "of", "operator", "package", "packoffset", "pass", "patch", "pixelfragment", "precise", "precision", "premerge", "priv", "protected", "pub", "public", "readonly", "ref", "regardless", "register", "reinterpret_cast", "require", "resource", "restrict", "self", "set", "shared", "sizeof", "smooth", "snorm", "static", "static_assert", "static_cast", "std", "subroutine", "super", "target", "template", "this", "thread_local", "throw", "trait", "try", "type", "typedef", "typeid", "typename", "typeof", "union", "unless", "unorm", "unsafe", "unsized", "use", "using", "varying", "virtual", "volatile", "wgsl", "where", "with", "writeonly", "yield",
+        // Types, and what makes them.
+        "array", "atomic", "bool", "f16", "f32", "i32", "u32", "mat2x2", "mat2x3", "mat2x4", "mat3x2", "mat3x3", "mat3x4", "mat4x2", "mat4x3", "mat4x4", "mat2x2f", "mat2x3f", "mat2x4f", "mat3x2f", "mat3x3f", "mat3x4f", "mat4x2f", "mat4x3f", "mat4x4f", "mat2x2h", "mat2x3h", "mat2x4h", "mat3x2h", "mat3x3h", "mat3x4h", "mat4x2h", "mat4x3h", "mat4x4h", "ptr", "vec2", "vec3", "vec4", "vec2f", "vec3f", "vec4f", "vec2h", "vec3h", "vec4h", "vec2i", "vec3i", "vec4i", "vec2u", "vec3u", "vec4u", "binding_array", "sampler", "sampler_comparison", "texture_1d", "texture_2d", "texture_2d_array", "texture_3d", "texture_cube", "texture_cube_array", "texture_multisampled_2d", "texture_depth_2d", "texture_depth_2d_array", "texture_depth_cube", "texture_depth_cube_array", "texture_depth_multisampled_2d", "texture_external", "texture_storage_1d", "texture_storage_2d", "texture_storage_2d_array", "texture_storage_3d",
+        "function", "private", "workgroup", "uniform", "storage", "read", "write", "read_write",
+        // Functions.
+        "bitcast", "all", "any", "select", "arrayLength", "abs", "acos", "acosh", "asin", "asinh", "atan", "atanh", "atan2", "ceil", "clamp", "cos", "cosh", "countLeadingZeros", "countOneBits", "countTrailingZeros", "cross", "degrees", "determinant", "distance", "dot", "dot4U8Packed", "dot4I8Packed", "exp", "exp2", "extractBits", "faceForward", "firstLeadingBit", "firstTrailingBit", "floor", "fma", "fract", "frexp", "insertBits", "inverseSqrt", "ldexp", "length", "log", "log2", "max", "min", "mix", "modf", "normalize", "pow", "quantizeToF16", "radians", "reflect", "refract", "reverseBits", "round", "saturate", "sign", "sin", "sinh", "smoothstep", "sqrt", "step", "tan", "tanh", "transpose", "trunc", "dpdx", "dpdxCoarse", "dpdxFine", "dpdy", "dpdyCoarse", "dpdyFine", "fwidth", "fwidthCoarse", "fwidthFine", "textureDimensions", "textureGather", "textureGatherCompare", "textureLoad", "textureNumLayers", "textureNumLevels", "textureNumSamples", "textureSample", "textureSampleBias", "textureSampleCompare", "textureSampleCompareLevel", "textureSampleGrad", "textureSampleLevel", "textureSampleBaseClampToEdge", "textureStore", "atomicLoad", "atomicStore", "atomicAdd", "atomicSub", "atomicMax", "atomicMin", "atomicAnd", "atomicOr", "atomicXor", "atomicExchange", "atomicCompareExchangeWeak", "pack4x8snorm", "pack4x8unorm", "pack4xI8", "pack4xU8", "pack4xI8Clamp", "pack4xU8Clamp", "pack2x16snorm", "pack2x16unorm", "pack2x16float", "unpack4x8snorm", "unpack4x8unorm", "unpack4xI8", "unpack4xU8", "unpack2x16snorm", "unpack2x16unorm", "unpack2x16float", "storageBarrier", "textureBarrier", "workgroupBarrier", "workgroupUniformLoad", "subgroupAdd", "subgroupBroadcast", "quadBroadcast", "quadSwapX", "quadSwapY", "quadSwapDiagonal",
+    ])
+
+    /// WGSL's names of the formats that it calls otherwise than GLSL does.
+    static let formats: [String: String] = [
+        "rgba32f": "rgba32float", "rgba16f": "rgba16float", "r32f": "r32float", "rgba8": "rgba8unorm", "rgba8_snorm": "rgba8snorm",
+        "rg32f": "rg32float", "rg16f": "rg16float", "r11f_g11f_b10f": "rg11b10ufloat", "r16f": "r16float", "rgba16": "rgba16unorm",
+        "rgb10_a2": "rgb10a2unorm", "rg16": "rg16unorm", "rg8": "rg8unorm", "r16": "r16unorm", "r8": "r8unorm",
+        "rgba16_snorm": "rgba16snorm", "rg16_snorm": "rg16snorm", "rg8_snorm": "rg8snorm", "r16_snorm": "r16snorm", "r8_snorm": "r8snorm",
+        "rgba32i": "rgba32sint", "rgba16i": "rgba16sint", "rgba8i": "rgba8sint", "r32i": "r32sint", "rg32i": "rg32sint",
+        "rg16i": "rg16sint", "rg8i": "rg8sint", "r16i": "r16sint", "r8i": "r8sint",
+        "rgba32ui": "rgba32uint", "rgba16ui": "rgba16uint", "rgba8ui": "rgba8uint", "r32ui": "r32uint", "rgb10_a2ui": "rgb10a2uint",
+        "rg32ui": "rg32uint", "rg16ui": "rg16uint", "rg8ui": "rg8uint", "r16ui": "r16uint", "r8ui": "r8uint",
+    ]
+
+    /// The texel format of a storage texture, by the name Raven gives it, or
+    /// none for a name that is no format.
+    public static fn format(_ name: String) -> String? {
+        return WgslTypes.formats[name]
+    }
+
+    /// The name of a type as it is in a function, or none where WGSL has no
+    /// such type. A struct is called what `structs` says, or else its own
+    /// name, made safe. A storage texture has none, as its access is a part
+    /// of it.
+    public static fn name(_ type: IrType, _ structs: [IrStructType: String] = [:]) -> String? {
+        return match type {
+            case .Scalar(let scalar)                  => WgslTypes.scalarName(scalar)
+            case .Vector(let component, let size)     => WgslTypes.scalarName(component).map({ "vec\(size)<\($0)>" })
+            case .Matrix(let component, let r, let c) => component == .Float ? "mat\(c)x\(r)<f32>" : none
+            case .Struct(let structType)              => structs[structType] ?? WgslTypes.identifier(structType.name)
+            case .Texture(let dimension, let sampled) => WgslTypes.scalarName(sampled.componentType).map({ "texture_\(WgslTypes.dimension(dimension))<\($0)>" })
+            case .DepthTexture(let dimension)         => "texture_depth_\(WgslTypes.dimension(dimension))"
+            case .Sampler                             => "sampler"
+            case .ComparisonSampler                   => "sampler_comparison"
+            case .Array(let element, let length) => {
+                guard let count = length, !type.isArrayOfResources, let inner = WgslTypes.name(element, structs) else {
+                    return none
+                }
+
+                return "array<\(inner), \(count)>"
+            }
+            default => none
+        }
+    }
+
+    static fn scalarName(_ scalar: IrScalarType) -> String? {
+        return match scalar {
+            case .Bool  => "bool"
+            case .Int   => "i32"
+            case .UInt  => "u32"
+            case .Float => "f32"
+            default     => none
+        }
+    }
+
+    static fn dimension(_ dimension: IrTextureDimension) -> String {
+        return match dimension {
+            case .Texture2D      => "2d"
+            case .Texture3D      => "3d"
+            case .Cube           => "cube"
+            case .Texture2DArray => "2d_array"
+            case .CubeArray      => "cube_array"
+        }
+    }
+
+    /// An identifier safe to emit, mangled only when it must be. A letter
+    /// that is not ASCII is written as its code point, as in GLSL.
+    public static fn identifier(_ name: String) -> String {
+        var cleaned = ""
+        for c in name {
+            if !c.isAscii && (c.isLetter || c.isDigit) {
+                cleaned += "u\(Int(c.codePoint):x)"
+            } else {
+                cleaned += c.isLetter || c.isDigit || c == '_' ? "\(c)" : "_"
+            }
+        }
+
+        // `_` is no name, and one that starts with two of them is WGSL's.
+        if cleaned.isEmpty || cleaned == "_" || cleaned.at(index: 0).isDigit || cleaned.hasPrefix("__") {
+            cleaned = "x" + cleaned
+        }
+
+        return WgslTypes.reserved.contains(cleaned) || WgslTypes.isValueName(cleaned) ? cleaned + "_" : cleaned
+    }
+
+    // `_1` is what the emitter calls a value.
+    static fn isValueName(_ name: String) -> Bool {
+        return name.hasPrefix("_") && name.count > 1 && name.slice(from: 1, to: name.count).allSatisfy({ $0.isDigit })
+    }
+
+    // The members' names of one struct. Two that differ stay two: the one
+    // that is a name of its own keeps it, and the one made into it gets a
+    // number.
+    static fn members(_ names: String[]) -> String[] {
+        var taken = Set<String>()
+        for name in names {
+            if WgslTypes.identifier(name) == name {
+                taken.insert(name)
+            }
+        }
+
+        return names.map({ name in
+            let base = WgslTypes.identifier(name)
+            var candidate = base
+            var suffix = 1
+            while base != name && !taken.insert(candidate) {
+                candidate = "\(base)\(suffix)"
+                suffix += 1
+            }
+
+            return candidate
+        })
+    }
+}

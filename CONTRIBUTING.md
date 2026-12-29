@@ -20,7 +20,7 @@
 The way from source to output:
 
 `Raven.Parsing` → `Raven.Binding` → `Raven.Lowering` → `Raven.IR` →
-`Raven.CodeGen.Glsl`, `Raven.CodeGen.Spirv` → `Raven.Transpile` (`essl` and
+`Raven.CodeGen.Glsl`, `Raven.CodeGen.Spirv`, `Raven.CodeGen.Wgsl` → `Raven.Transpile` (`essl` and
 `metal`, from the SPIR-V)
 
 ## What to install

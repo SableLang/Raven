@@ -2,7 +2,7 @@
 ### Universal Shader Compiler
 
 Raven is a shading language and its compiler, written in [Sable](https://github.com/Rikarin/Sable).
-One `.rvn` source compiles to GLSL, SPIR-V, GLSL ES and Metal Shading Language, with reflection a renderer can bind from,
+One `.rvn` source compiles to GLSL, SPIR-V, WGSL, GLSL ES and Metal Shading Language, with reflection a renderer can bind from,
 and a shader library is compiled once into a `.rvnlib` that other shaders link against.
 
 - The language takes after TypeScript, C#, Kotlin and the Stride shading language: shaders,
@@ -60,7 +60,7 @@ created if it is missing.
 
 | Option | |
 |---|---|
-| `-t`, `--target <name>` | the backend: `glsl` (the default), `spirv`, `essl`, `essl310`, `essl320`, or `metal` |
+| `-t`, `--target <name>` | the backend: `glsl` (the default), `spirv`, `wgsl`, `essl`, `essl310`, `essl320`, or `metal` |
 | `-D`, `--define <Name[=Value]>` | a `[Permutation]` key's value; a bare name means `true`, and `Shader.Name` is for the shader that declares it alone. A name that nothing has is a warning, as it is for `-C` |
 | `-C`, `--compose <slot=Shader>` | fill a `compose` slot; `Lit.diffuse=Lambert` names the shader too |
 | `-r`, `--reference <file.rvnlib>` | bind against a compiled library, linking in only what is reached |
@@ -91,6 +91,28 @@ when one is used: `RAVEN_SPIRV_CROSS` names the file, and where that is not set
 
 The names of the files do not say the target: `glsl` and `essl` both write `<Shader>.<stage>.glsl`, and an
 effect is `<Shader>.rvnfx` for every one. Give each target an output directory of its own.
+
+### WGSL
+
+`--target wgsl` writes WGSL, WebGPU's language and the only one a browser takes, one `.wgsl` per entry point.
+The function is called `main`.
+
+- **Where things are.** A descriptor set is the `@group` of its number, and bindings, locations and the offsets in
+  a buffer are those of the reflection, as for `spirv`: a host that binds one binds the other.
+- **Clip space** is as in the other targets: y up, depth from 0 to 1.
+- **A barrier** has to be where every invocation of a workgroup comes, and a browser refuses one after a branch or
+  a `return` that it cannot tell they all take alike. `memoryBarrierShared()` waits for the workgroup too, as WGSL
+  has no barrier that only orders. Raven does not check either.
+- **A derivative** in such a place, and `Sample` is one, is undefined as in the other targets. The module says
+  `diagnostic(off, derivative_uniformity)`, or a browser would refuse it.
+- **`discard`** makes the pixel a helper, which goes on with no effect, where the other targets stop it.
+- **`[NoContraction]`** has no word in WGSL (`RVN4003`).
+- **What a device must have.** The formats of a storage image that WebGPU has not in its core, such as `rg16f`, need
+  the feature `texture-formats-tier1`, and a stage may use only as many buffers as the device allows, which may be
+  8. Raven does not check either.
+- **Refused** with RVN4001: push constants (a uniform does the same), `double`, 64-bit integers, ray queries, arrays of
+  textures and of samplers, `SV_PrimitiveID`, and a storage image that one stage both reads and writes, unless it is
+  `r32f`, `r32i` or `r32ui`.
 
 ### GLSL ES
 
@@ -151,7 +173,7 @@ a buffer's `Length`, and is never read.
 
 Each stage is a module under `src/`: `Raven.Syntax` and `Raven.Parsing` (the tree and the parser),
 `Raven.Binding` (the `Compilation`, its symbols and semantic model), `Raven.Lowering` and `Raven.IR`,
-the backends in `Raven.CodeGen.Glsl` and `Raven.CodeGen.Spirv` (picked by name through
+the backends in `Raven.CodeGen.Glsl`, `Raven.CodeGen.Spirv` and `Raven.CodeGen.Wgsl` (picked by name through
 `Raven.CodeGen.Targets`), `Raven.Reflection` and `Raven.Artifacts` (`.rvnfx`, `.rvnlib`), and
 `Raven.Transpile` (`essl`, `metal`). `Raven.Diagnostics` has Raven's diagnostic descriptors; the texts,
 diagnostics and their formatting (`SourceText`, `Diagnostic`, `DiagnosticBag`,

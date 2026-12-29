@@ -1,0 +1,470 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module WgslBackendTests
+
+// What the `wgsl` target writes: the shape of a module, the types it has for
+// a buffer, what WGSL spells otherwise than the other targets, and what it
+// refuses. `everything` has every function and texture call, and `layouts`
+// what std140 and atomics ask of the types. Both were run in Chrome and given
+// to wgpu-native when they were written, and gave what they should; no tool
+// here can say so again, so these tests hold the text.
+
+import CodeGenTestSupport
+import LoweringTestSupport
+import Raven.CodeGen
+import Raven.CodeGen.Targets
+import Raven.CodeGen.Wgsl
+import Raven.IR
+import SemanticTestSupport
+import Sable.Testing
+
+let everything = """
+    package All
+
+    shader Pixels {
+        var albedo: Texture2D
+        var volume: Texture3D
+        var sky: TextureCube
+        var layers: Texture2DArray
+        var probes: TextureCubeArray
+        var ids: Texture2D<int4>
+        var shadow: DepthTexture2D
+        var cascades: DepthTexture2DArray
+        var around: DepthTextureCube
+        var smoothly: Sampler
+        var compare: ComparisonSampler
+        var bias: float
+        stream var uv: float2
+        [Interpolation("noperspective")] stream var straight: float
+        [Interpolation("centroid")] stream var safe: float4
+        stream var id: int
+
+        [VertexShader]
+        [Semantic("SV_Position")]
+        func Vertex(position: float3, bones: uint4, [Semantic("SV_InstanceID")] instance: int, [Semantic("SV_VertexID")] vertex: int): float4 {
+            uv = position.xy
+            straight = position.z
+            safe = albedo.SampleLevel(smoothly, uv, 0f) + layers.SampleGrad(smoothly, float3(uv, 1f), uv, uv)
+            id = instance + vertex + int(bones.x)
+            return float4(position, 1f)
+        }
+
+        [FragmentShader]
+        func Fragment([Semantic("SV_Position")] at: float4, [Semantic("SV_IsFrontFace")] front: bool, [Semantic("SV_SampleIndex")] index: int, [Semantic("SV_Coverage")] mask: int): float4 {
+            var c = albedo.Sample(smoothly, uv) + albedo.SampleBias(smoothly, uv, bias) + albedo.SampleGrad(smoothly, uv, ddx(uv), ddy(uv))
+            c += volume.Sample(smoothly, float3(uv, 0f)) + sky.Sample(smoothly, float3(uv, 1f)) + layers.Sample(smoothly, float3(uv, 2f)) + probes.Sample(smoothly, float4(uv, 1f, 2f))
+            c += sky.SampleGrad(smoothly, float3(uv, 1f), float3(uv, 1f), float3(uv, 1f)) + probes.SampleLevel(smoothly, float4(uv, 1f, 2f), 1f) + layers.SampleBias(smoothly, float3(uv, 2f), 1f)
+            c += albedo.Gather(smoothly, uv) + layers.Gather(smoothly, float3(uv, 1f)) + sky.Gather(smoothly, float3(uv, 1f)) + probes.Gather(smoothly, float4(uv, 1f, 1f))
+            c.x += shadow.SampleCompare(compare, uv, 0.5f) + shadow.SampleCompareLevelZero(compare, uv, 0.5f) + cascades.SampleCompare(compare, float3(uv, 1f), 0.5f) + around.SampleCompare(compare, float3(uv, 1f), 0.5f)
+            c += shadow.GatherCompare(compare, uv, 0.5f) + cascades.GatherCompare(compare, float3(uv, 1f), 0.5f) + around.GatherCompare(compare, float3(uv, 1f), 0.5f)
+            c += albedo.Load(int3(1, 2, 0)) + volume.Load(int4(1, 2, 3, 0)) + layers.Load(int4(1, 2, 3, 0)) + float4(ids.Load(int3(1, 2, 0)))
+            c.y += shadow.Load(int3(1, 2, 0)) + cascades.Load(int4(1, 2, 3, 0))
+            c.xy += float2(albedo.GetDimensions()) + float2(ids.GetDimensions(1)) + float2(sky.GetDimensions())
+            c.xyz += float3(volume.GetDimensions()) + float3(layers.GetDimensions(1)) + float3(probes.GetDimensions()) + float3(cascades.GetDimensions())
+            c.w += float(albedo.GetLevelCount() + ids.GetLevelCount() + shadow.GetLevelCount())
+            c += fwidth(c) + ddx_fine(c) + ddx_coarse(c) + ddy_fine(c) + ddy_coarse(c)
+            if (front && c.x > 2f) {
+                discard
+            }
+            for (i in 0 ..< id) {
+                if (c.y > float(i)) {
+                    discard
+                }
+            }
+            return c + at + safe * straight + float(index + mask)
+        }
+    }
+
+    shader Numbers {
+        [PerView] var results: RWBuffer<float>
+        [PerView] var given: Buffer<float4>
+        [PerView] var words: Buffer<int4>
+        [Format("rgba16f")] var image: RWTexture2D<float4>
+        [Format("r32ui")] var counts: RWTexture2D<uint4>
+
+        [ComputeShader(4, 4)]
+        func Main([Semantic("SV_GroupID")] group: uint3, [Semantic("SV_GroupThreadID")] thread: uint3, [Semantic("SV_GroupIndex")] index: uint) {
+            barrier()
+            memoryBarrierBuffer()
+            memoryBarrierImage()
+            val x = given[0].x
+            val v = given[0].xyz
+            val w = words[0]
+            val u = uint4(w)
+            if (index != 0u) {
+                return
+            }
+            results[0] = float(firstbithigh(w.x))
+            results[1] = float(firstbithigh(u.y))
+            results[2] = float(sign(u.z))
+            results[3] = float(countbits(u.z))
+            results[4] = float(bitfieldExtract(w.x, 1, 3))
+            results[5] = float(bitfieldInsert(u.y, 5u, 2, 3))
+            results[6] = mod(-7f + x * 0f, 3f)
+            results[7] = float(mod(w.x, 3))
+            results[8] = refract(x * 0f - 1f, 1f, 1f)
+            val m2 = mat2(float2(x, 1f), float2(0f, 4f))
+            val i2 = inverse(m2) * m2
+            results[9] = abs(i2[0].x - 1f) + abs(i2[0].y) + abs(i2[1].x) + abs(i2[1].y - 1f)
+            val o = outerProduct(v, float2(10f, 100f))
+            results[10] = o[1].z
+            results[11] = (v.zyx * 2f).x
+            results[12] = smoothstep(0f, 1f, 0.5f) + clamp(5f, 2f, 3f)
+            results[13] = float(select(v > 1.5f, float3(1f), float3(0f)).y)
+            results[14] = all(bool3(v)) && any(w == int4(-8, 1, 1, 1)) ? 1f : 0f
+            results[15] = asfloat(asuint(x)) + f16tof32(f32tof16(2f * x))
+            results[16] = unpackHalf2x16(packHalf2x16(v.xy)).y + unpackUnorm4x8(packUnorm4x8(float4(1f, 0f, 1f, 0f))).z + unpackSnorm2x16(packSnorm2x16(float2(-1f, 1f))).x
+            results[17] = float(reversebits(0x80000000u | (u.y & 0u)))
+            results[18] = faceforward(v, v, v).x + reflect(v, float3(0f, 0f, 1f)).z + dot(w, w) + length(x) + distance(x, 2f)
+            results[19] = (isinf(x / (x - x)) ? 1f : 0f) + (all(isfinite(v)) ? 2f : 0f)
+            results[20] = determinant(mat3(v, v.yzx, v.zxy))
+            val more = abs(w) + sign(w) + min(w, w.yxzw) + max(w, 2) + clamp(w, 0, 3)
+            val floats = floor(v) + ceil(v) + round(v) + trunc(v) + frac(v) + saturate(v) + sqrt(v) + rsqrt(v) + exp(v) + exp2(v) + log(v) + log2(v) + pow(v, v) + log10(v) + fma(v, v, v) + mad(v, v, v) + ldexp(v, w.xyz)
+            val turned = sinh(v) + cosh(v) + tanh(v) + sin(v) + cos(v) + tan(v) + asin(v) + acos(v) + atan(v) + atan2(v, v) + radians(v) + degrees(v) + lerp(v, v, v) + mix(v, v, 0.5f) + step(v, v) + normalize(v) + cross(v, v)
+            results[21] = float(more.x) + floats.x + turned.x + transpose(o)[0].x
+            val m4 = mat4(x)
+            results[22] = (m4 / m4)[0].x + (m4 == m4 ? 1f : 0f) + (m4 != m4 ? 1f : 0f) + (-m4)[1].y + (m4 + m4 - m4)[2].z
+            results[23] = float(-u.z + 2u) + float(~w.x) + float(u.z << 2) + float((w << 1).x)
+            image.Store(int2(1, 2), float4(v, float(image.GetDimensions().x)))
+            counts.Store(int2(0, 0), counts.Load(int2(0, 0)) + 1u)
+        }
+    }
+
+    """
+
+let layouts = """
+    package Hard
+
+    struct Inner {
+        var weight: float
+        var on: uint
+    }
+
+    struct Outer {
+        var direction: float3
+        var inner: Inner
+        var few: float[3]
+        var turn: mat2
+        var flags: uint2
+        var last: uint
+    }
+
+    struct Cell {
+        var count: uint
+        var seen: uint
+        var place: float3
+    }
+
+    shader Hard {
+        [PerFrame] var outer: Outer
+        [PerFrame] var list: float[5]
+        [PerFrame] var enabled: uint
+        [PerFrame] var skew: mat2x3
+        [PerFrame] var pairs: float2[3]
+        [PerFrame] var inners: Inner[2]
+        [PerFrame] var tail: float
+        [PerView] var source: Buffer<float4>
+        [PerView] var results: RWBuffer<float>
+        [PerView] var cells: RWBuffer<Cell>
+        [PerView] var words: RWBuffer<uint>
+        groupshared var total: uint
+        groupshared var shared: int[4]
+
+        func Bump(inout a: float, by: float) {
+            a += by
+        }
+
+        func Changed(v: float3, i: int): float {
+            v.y = 7f
+            v.zx = float2(1f, 2f)
+            return v[i] + v.x * 10f + v.y * 100f + v.z * 1000f
+        }
+
+        func Pick(values: Outer, i: int): float => values.few[i]
+
+        [ComputeShader(1)]
+        func Main([Semantic("SV_DispatchThreadID")] id: uint3) {
+            val whole = outer
+            results[0] = whole.direction.z
+            results[1] = whole.inner.weight
+            results[2] = whole.inner.on == 1u ? 1f : 0f
+            results[3] = Pick(whole, int(words[0]))
+            results[4] = (whole.turn * float2(1f, 0f)).y
+            results[5] = whole.flags.y == 1u ? 1f : 0f
+            results[6] = float(whole.last)
+            results[7] = list[int(words[0])]
+            results[8] = enabled == 1u ? 1f : 0f
+            results[9] = skew[1].x
+            results[10] = pairs[2].y
+            results[11] = inners[1].weight
+            results[12] = tail
+            var a = 1f
+            Bump(a, 2f)
+            results[13] = a
+            results[14] = Changed(float3(3f, 4f, 5f), 0)
+            val was = atomicAdd(cells[0].count, 5u)
+            cells[0].seen = was == 3u ? 1u : 0u
+            cells[0].place.xz = float2(8f, 9f)
+            results[15] = float(cells[0].count) + (cells[0].seen == 1u ? 0.5f : 0f)
+            val swapped = atomicCompareExchange(words[1], 11u, 12u)
+            results[16] = float(swapped) + float(words[1]) * 100f
+            var n = 0
+            while (true) {
+                n++
+                if (n == 2) {
+                    continue
+                }
+                results[17] += 1f
+                if (n >= 5) {
+                    break
+                }
+            }
+            var k = 0
+            for (i in 0 ..< 10) {
+                if (i == 3) {
+                    continue
+                }
+                if (i == 6) {
+                    break
+                }
+                k += i
+            }
+            results[18] = float(k)
+            val m = mat4(float4(2f, 0f, 0f, 1f), float4(0f, 4f, 0f, 2f), float4(1f, 0f, 5f, 3f), float4(0f, 0f, 0f, 1f))
+            val r = inverse(m) * m
+            results[19] = abs(r[0].x - 1f) + abs(r[1].x) + abs(r[2].z - 1f) + abs(r[3].y)
+            val r3 = inverse(mat3(2f, 0f, 1f, 0f, 3f, 0f, 1f, 0f, 4f)) * mat3(2f, 0f, 1f, 0f, 3f, 0f, 1f, 0f, 4f)
+            results[20] = abs(r3[0].x - 1f) + abs(r3[1].x) + abs(r3[2].z - 1f)
+            val minus = int(words[2]) - 7
+            results[21] = float(minus % 4)
+            results[22] = float(minus >> 1)
+            results[23] = float(minus >>> 28)
+            results[24] = isnan(sqrt(float(minus))) ? 1f : 0f
+            results[25] = float(firstbitlow(words[2] - 1u))
+            val copy = cells[0]
+            cells[1] = copy
+            results[26] = float(cells[1].count) + cells[1].place.z
+            total = 0u
+            atomicAdd(total, 4u)
+            shared[1] = 6
+            results[27] = float(total) + float(shared[1])
+            switch (n) {
+                case 4: results[28] = 1f
+                case 5: results[28] = 2f
+            }
+            results[29] = source[0].w + source.Length
+            results[30] = round(2.5f + tail * 0f)
+            val far = 2147483647
+            results[31] = far + 1 < 0 ? 1f : 0f
+        }
+    }
+
+    """
+
+// One unit of several, by its name.
+fn unit(_ source: String, _ name: String) -> String {
+    let units = generateClean(source, "wgsl").filter({ $0.name == name })
+    require(units.count == 1, "no unit '\(name)'")
+    return units[0].code
+}
+
+// The errors of a source, which has at least one, as text.
+fn refusals(_ source: String) -> String {
+    let errors = generate(source, "wgsl").diagnostics.filter({ $0.isError })
+    require(!errors.isEmpty, "nothing was refused")
+    expect(errors.allSatisfy({ $0.code == "RVN4001" }))
+    return errors.map({ "\($0)" }).joined(separator: "\n")
+}
+
+@test
+fn theTargetIsKnownByItsName() {
+    let backend = require(TargetBackends.create("WGSL"))
+    assertEqual(backend.name, "wgsl")
+    assertEqual(backend.fileExtension, ".wgsl")
+}
+
+@test
+fn aStageIsAFunctionOfItsInputCalledMain() {
+    let code = unit(everything, "Pixels.vert")
+
+    expectContains("@vertex\nfn main(input: PixelsInput) -> PixelsOutput {", code)
+    expectContains("    @location(0) position: vec3<f32>,\n    @location(1) bones: vec4<u32>,\n    @builtin(instance_index) instance: u32,\n    @builtin(vertex_index) vertex: u32,", code)
+    expectContains("@builtin(position)", code)
+    // Raven has the numbers of a vertex and an instance signed.
+    expectContains("i32(input.instance), i32(input.vertex)", code)
+}
+
+@test(arguments: ["Pixels.vert", "Pixels.frag"])
+fn bothStagesSayHowAValueIsInterpolated(_ name: String) {
+    let code = unit(everything, name)
+
+    expectContains("@location(0) uv: vec2<f32>,", code)
+    expectContains("@location(1) @interpolate(linear) straight: f32,", code)
+    expectContains("@location(2) @interpolate(perspective, centroid) safe: vec4<f32>,", code)
+    expectContains("@location(3) @interpolate(flat) id: i32,", code)
+}
+
+@test
+fn aFragmentStageMayTakeDerivativesAnywhere() {
+    expectContains("diagnostic(off, derivative_uniformity);", unit(everything, "Pixels.frag"))
+    expectDoesNotContain("diagnostic", unit(everything, "Pixels.vert"))
+}
+
+@test(arguments: [
+    "textureSample(albedo, smoothly, ", "textureSampleBias(albedo, smoothly, ", "textureSampleGrad(albedo, smoothly, ", "dpdxFine(", "dpdyCoarse(", "fwidth(",
+    "@builtin(front_facing) front: bool", "@builtin(sample_index) index: u32", "@builtin(sample_mask) mask: u32",
+    ".xy, i32(round(", ".xyz, i32(round(", "textureSampleLevel(probes, smoothly, ", "textureGather(0, albedo, ", "textureGatherCompare(around, compare, ",
+    "textureSampleCompare(shadow, compare, ", "textureSampleCompareLevel(shadow, compare, ", "textureLoad(ids, ", "textureLoad(albedo, ",
+    "textureNumLevels(shadow)", "vec3<i32>(vec3<u32>(textureDimensions(layers, 1i), textureNumLayers(layers)))",
+    "var ids: texture_2d<i32>;", "var volume: texture_3d<f32>;", "var probes: texture_cube_array<f32>;", "var cascades: texture_depth_2d_array;", "var compare: sampler_comparison;",
+])
+fn aTextureIsReadAsWgslSpellsIt(_ text: String) {
+    expectContains(text, unit(everything, "Pixels.frag"))
+}
+
+// `discard` goes on in WGSL, so a loop is left as well.
+@test
+fn aDiscardLeavesALoop() {
+    let code = unit(everything, "Pixels.frag")
+
+    expectContains("discard;\n            return vec4<f32>();", code)
+    expectContains("        discard;\n    }\n", code)
+}
+
+@test(arguments: [
+    "min(_", "vec4<u32>(1u)", "firstLeadingBit(", "countOneBits(", "reverseBits(", "extractBits(", "insertBits(",
+    "floor(_", "refract(vec2<f32>(", "inverse2(", "smoothstep(", "pack2x16float(", "unpack4x8unorm(", "unpack2x16snorm(", "faceForward(", "reflect(", "determinant(",
+    "bitcast<u32>(", "0x7FFFFFFFu", "inverseSqrt(", "ldexp(", "atan2(", "mix(", "fma(", "transpose(", "sinh(", "saturate(",
+    "workgroupBarrier();", "storageBarrier();", "textureBarrier();", "textureStore(image, ", "textureDimensions(image)", "0x1.fffffep+127f", " << vec4<u32>(1u))",
+    "var image: texture_storage_2d<rgba16float, write>;", "var counts: texture_storage_2d<r32uint, read_write>;",
+])
+fn aFunctionIsWrittenAsWgslHasIt(_ text: String) {
+    expectContains(text, unit(everything, "Numbers.comp"))
+}
+
+@test
+fn anOperatorOfMatricesIsOneOfTheirColumns() {
+    let code = unit(everything, "Numbers.comp")
+
+    expectContains("all(_", code)
+    expectContains(" && all(", code)
+    expectContains(" || any(", code)
+    expectContains(" * -1f)", code)
+}
+
+@test
+fn aUniformBlockIsLaidOutByStd140() {
+    let code = generateOne(layouts, "wgsl")
+
+    expectContains("struct Slot {\n    @size(16) value: f32,\n}", code)
+    expectContains("struct InnerUniform {\n    @align(16) weight: f32,\n    @size(12) on: u32,\n}", code)
+    expectContains("    @align(16) few: array<Slot, 3>,\n    @align(16) turn: array<Slot1, 2>,\n    flags: vec2<u32>,\n    @size(8) last: u32,", code)
+    expectContains("    @align(16) list: array<Slot, 5>,\n    enabled: u32,\n    @align(16) skew: array<Slot1, 3>,", code)
+    // And the function has the type as it is.
+    expectContains("struct Inner {\n    weight: f32,\n    on: u32,\n}", code)
+    expectContains("mat2x2<f32>(hardPerFrameUniforms.outer.turn[0].value, hardPerFrameUniforms.outer.turn[1].value)", code)
+}
+
+// `lambert`'s block needs nothing said, and none of its types a second one.
+@test
+fn aTypeThatIsLaidOutAlikeIsDeclaredOnce() {
+    let code = generateOne("package A\n\nstruct Light {\n    var place: float3\n    var power: float\n}\n\nshader S {\n    var light: Light\n\n    [FragmentShader]\n    func Fragment(): float4 {\n        val all = light\n        return float4(all.place, all.power)\n    }\n}\n", "wgsl")
+
+    expectContains("light: Light,", code)
+    expectDoesNotContain("LightUniform", code)
+}
+
+@test
+fn anAtomicIsATypeOfItsOwnInTheBuffer() {
+    let code = generateOne(layouts, "wgsl")
+
+    expectContains("struct CellStorage {\n    count: atomic<u32>,\n    seen: u32,\n    place: vec3<f32>,\n}", code)
+    expectContains("var<storage, read_write> cells: array<CellStorage>;", code)
+    expectContains("var<storage, read_write> words: array<atomic<u32>>;", code)
+    expectContains("var<workgroup> total: atomic<u32>;", code)
+    expectContains("atomicAdd(&cells[0i].count, 5u)", code)
+    // Read and written whole, it is taken apart.
+    expectContains("Cell(atomicLoad(&cells[0i].count), cells[0i].seen, cells[0i].place)", code)
+    expectContains("atomicStore(&cells[1i].count, ", code)
+    expectContains("atomicStore(&total, 0u);", code)
+}
+
+@test
+fn aCompareExchangeIsTriedUntilItIsSure() {
+    let code = generateOne(layouts, "wgsl")
+
+    expectContains("atomicCompareExchangeWeak(&words[1i], 11u, 12u);", code)
+    expectContains(".exchanged || ", code)
+}
+
+@test
+fn lanesAreWrittenOneByOne() {
+    let code = generateOne(layouts, "wgsl")
+
+    expectContains("cells[0i].place.x = ", code)
+    expectContains("cells[0i].place.z = ", code)
+    expectDoesNotContain(".xz = ", code)
+}
+
+@test
+fn aParameterThatIsWrittenIsCopiedAndOneByReferenceIsAPointer() {
+    let code = generateOne(layouts, "wgsl")
+
+    expectContains("(a: ptr<function, f32>, by: f32)", code)
+    expectContains("(*a) = ", code)
+    expectContains("(vIn: vec3<f32>, i: i32)", code)
+    expectContains("var v = vIn;", code)
+}
+
+// What a `continue` runs too is in `continuing`.
+@test
+fn aLoopStepsInItsContinuing() {
+    expectContains("continuing {", generateOne(layouts, "wgsl"))
+}
+
+@test
+fn aSwitchHasADefault() {
+    let code = generateOne(layouts, "wgsl")
+
+    expectContains("case 4i: {", code)
+    expectContains("default: {\n        }", code)
+}
+
+// A compiler works out an expression of constants, and refuses one that
+// overflows.
+@test
+fn aConstantThatMustNotBeWorkedOutHasAName() {
+    let source = "package A\n\nshader S {\n    [FragmentShader]\n    func Fragment(): float4 => float4(sqrt(-1f), 1f, clamp(5f, 3f, 2f), 1f)\n}\n"
+    let code = generateOne(source, "wgsl")
+
+    expectDoesNotContain("sqrt(-1f)", code)
+    expectDoesNotContain("clamp(5f", code)
+}
+
+fn reading(_ member: String, _ value: String) -> String {
+    return "package A\n\nshader S {\n    \(member)\n    stream var uv: float2\n\n    [VertexShader]\n    [Semantic(\"SV_Position\")]\n    func Vertex(at: float4): float4 {\n        uv = at.xy\n        return at\n    }\n\n    [FragmentShader]\n    func Fragment(): float4 => \(value)\n}\n"
+}
+
+@test(arguments: [
+    ("[PushConstant] var tint: float4", "tint", "The push constant 'tint'"),
+    ("var scale: double", "float4(float(scale))", "The type 'double'"),
+    ("var table: Texture2D[4]\n    var s: Sampler", "table[1].Sample(s, uv)", "The type 'Texture2D[4]'"),
+])
+fn whatWgslHasNotIsRefused(_ member: String, _ value: String, _ expected: String) {
+    expectContains(expected, refusals(reading(member, value)))
+}
+
+@test
+fn anImageOfFourChannelsIsNotBothReadAndWritten() {
+    let source = "package A\n\nshader S {\n    [Format(\"rgba16f\")] var image: RWTexture2D<float4>\n\n    [ComputeShader(1)]\n    func Main() {\n        image.Store(int2(0, 0), image.Load(int2(1, 1)))\n    }\n}\n"
+
+    expectContains("The storage image 'image'", refusals(source))
+}
+
+@test(arguments: [
+    ("sampler", "sampler_"), ("vec3f", "vec3f_"), ("_", "x_"), ("__a", "x__a"), ("2d", "x2d"), ("_12", "_12_"), ("tile", "tile"), ("größe", "gruf6udfe"),
+])
+fn aNameIsMadeSafe(_ name: String, _ expected: String) {
+    assertEqual(WgslTypes.identifier(name), expected)
+}

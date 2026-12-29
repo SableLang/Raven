@@ -13,7 +13,7 @@ before it:
 
 ```
 Raven.Diagnostics  ←  Raven.Syntax  ←  Raven.Parsing  ←  Raven.Binding  ←  Raven.IR  ←  Raven.Reflection  ←  Raven.Lowering
-                                                                                  Raven.IR, Raven.Reflection  ←  Raven.CodeGen  ←  Raven.CodeGen.Glsl, Raven.CodeGen.Spirv  ←  Raven.CodeGen.Targets
+                                                                                  Raven.IR, Raven.Reflection  ←  Raven.CodeGen  ←  Raven.CodeGen.Glsl, Raven.CodeGen.Spirv, Raven.CodeGen.Wgsl  ←  Raven.CodeGen.Targets
 Raven.Json  ←  Raven.Binding                               Raven.Lowering, Raven.Reflection, Raven.CodeGen  ←  Raven.Artifacts
                                                                                   Raven.CodeGen.Targets, Raven.IR  ←  Raven.Transpile
                                                           Raven.Artifacts, Raven.Transpile  ←  Raven.Cli  ←  src/bin/raven.sb (the executable)
@@ -27,12 +27,13 @@ Raven.Json  ←  Raven.Binding                               Raven.Lowering, Rav
 | `Raven.Json` | `ArtifactJson`: the JSON of the artifacts, the same bytes for the same value (its escaping over Sable.Serialize's `JsonWriter`) |
 | `Raven.Binding` | The symbols (`Symbols/`: the hierarchy, built-in types, intrinsics, conversions, source symbols and their checks in `Symbols/Source/`, the symbols read from a library in `Symbols/Metadata/`), the binder and bound trees (`Binding/`), `Compilation` (with its references), `RavenReference`, `SemanticModel`, `SymbolInfo`/`TypeInfo`, `PermutationValues`, `ComposeBindings`, `GlslBuiltIns`'s names, and the library artifact's model and format (`Artifacts/`: `CompiledLibrary`, `LibraryIr`, `CompiledLibraryFormat`, `ArtifactError`) |
 | `Raven.IR` | The IR: `IrType`, `IrValue`, `IrVariable`, `IrAccess`, `IrPlace`, `IrInstruction` and its structs, `IrStatement`, `IrBlock`, `IrFunction`, `IrModule`, `IrShader` and its interface, the ops, `IrIntrinsic`, `IrPrinter`, `IrVerifier`, `IrCapabilities`; `CallGraph`; `ImageAccess`, what a stage does to each storage image; and `BoundParameters`, which takes images and arrays out of the calls of a stage |
-| `Raven.Reflection` | `ShaderLayout` and `LayoutRule` (std140/std430; lowering's push-constant check measures with them too); `BindingPlan`, `StreamPlan`, `StageInterface`, which both backends read; `RavenReflection` and its parts, `ReflectionBuilder` |
+| `Raven.Reflection` | `ShaderLayout` and `LayoutRule` (std140/std430; lowering's push-constant check measures with them too); `BindingPlan`, `StreamPlan`, `StageInterface`, which every backend reads; `RavenReflection` and its parts, `ReflectionBuilder` |
 | `Raven.Lowering` | `Lowerer` (in parts: `+Types`, `+Statements`, `+Expressions`, `+Inheritance`, `+Stages`, `+Linking`), `Monomorphizer`, `ImportPruner`, `LoweringResult`, `LibraryIrCodec` (`LibraryIrEncoder`, `LibraryIrDecoder`), and the compilation's entry points (`Compilation+Lowering.sb`) |
-| `Raven.CodeGen` | `GeneratedSource`, `ShaderStageNames`, the `TargetBackend` protocol |
+| `Raven.CodeGen` | `GeneratedSource`, `ShaderStageNames`, the `TargetBackend` protocol, and `SourceWriter`, which the backends that write source write through |
 | `Raven.CodeGen.Glsl` | `GlslBackend`, `GlslOptions`, `GlslEmitter`, `GlslTypes`, `GlslIntrinsics` |
 | `Raven.CodeGen.Spirv` | `SpirvBackend`, `SpirvOptions`, `SpirvEmitter` (and `+Instructions`), `SpirvModule`, `SpirvInstruction`, `SpirvOp`, `SpirvEnums`, `SpirvIntrinsics`, `SpirvNames`, `SpirvTypes` |
-| `Raven.CodeGen.Targets` | `TargetBackends`, the table of backends by name: a module of its own, as it names both backends and each imports `Raven.CodeGen` |
+| `Raven.CodeGen.Wgsl` | `WgslBackend`, `WgslEmitter` (and `+Instructions`), `WgslTypes`, `WgslIntrinsics`, `HostShape` |
+| `Raven.CodeGen.Targets` | `TargetBackends`, the table of backends by name: a module of its own, as it names every backend and each imports `Raven.CodeGen` |
 | `Raven.Artifacts` | `CompiledEffect` (`EffectModule`), `CompiledEffectFormat` (`CompiledEffectWriter`, `CompiledEffectReader`), `ReflectionJson` (the reflection's JSON, both ways), `LibraryBuilder` |
 | `Raven.Transpile` | `EsslBackend` and `MetalBackend` (registered into `TargetBackends`) with `MetalLayout`, `SpirvCrossTranspiler` (SPIRV-Cross's C API bound at run time with Sable.Interop's `DynamicLibrary`), `SpirvCrossError`, `GlslDialect`, `CombinedSampler`, `TranspiledShader`. No module before it names it |
 | `Raven.Cli` | `ExitCode`, `CompileRequest`, `CompileDriver` (console-free: it writes to two `TextWriter`s), `RavenCommand` (the `raven compile` command line on Sable.CommandLine's `ArgumentParser`) |
@@ -121,6 +122,10 @@ exits with the status.
   storage image, or an array of a binding nothing writes to, is copied for each one it is called with, and the
   copy names it (#589). At most `maxArrayCopies` are made for arrays; past them the array is passed. The
   reflection reads the IR as it was lowered, so a parameter that is not read stays, and with it the binding.
+- **`wgsl` is made from the IR**, not through SPIRV-Cross, which has no WGSL. WGSL lays a buffer out by its types, with no
+  std140 and with atomics as types, so `HostShape` says when a type needs a second declaration for a buffer, and values are
+  converted where they are read and written. An expression of constants is worked out by WGSL's compiler, which refuses one that
+  overflows, so its constants are named first (`settled`).
 - Generated text ends its lines with `\n` on every host.
 
 ### Artifacts and the command line
@@ -151,7 +156,7 @@ them all, and when to.
 | `<file>.tree` | the tree and the syntax diagnostics of every file | `SnapshotTests` |
 | `mutants/` | the hashes of the same for two files with each line taken out (`drop`), and cut after each line (`cut`) | `MutantTests` |
 | `ir/` | `<file>.ir`, for each file outside the library that binds alone: `IrPrinter`'s dump, then the diagnostics | `IrSnapshotTests` |
-| `codegen/` | `<file>.glsl` and `.spirv`: each unit after `== <name> <stage>` (for SPIR-V with the SHA-256 of its bytes), then the diagnostics | `CodeGenSnapshotTests` |
+| `codegen/` | `<file>.glsl`, `.spirv` and `.wgsl`: each unit after `== <name> <stage>` (for SPIR-V with the SHA-256 of its bytes), then the diagnostics | `CodeGenSnapshotTests` |
 | `essl/` | the same of the `essl` target; blessing units needs SPIRV-Cross | `EsslSnapshotTests` |
 | `artifacts/` | `<file>.effects` and `<file>.library`: the hashes of the `.rvnfx` and `.rvnlib` bytes, and their JSON; a library of three packages in full (`Exported.*`); and `tests/artifacts/Consumer.rvn` linked against it (`Consumer.*`) | `ReflectionSnapshotTests`, `LibrarySnapshotTests` |
 

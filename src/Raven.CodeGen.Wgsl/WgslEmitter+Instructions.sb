@@ -1,0 +1,612 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.CodeGen.Wgsl
+
+import Raven.Binding
+import Raven.CodeGen
+import Raven.Diagnostics
+import Raven.IR
+import Sable.Collections
+
+extension WgslEmitter {
+    // The most elements an array is read or written with one by one.
+    static var longestSpelled: Int => 8
+
+    fn emitInstruction(_ instruction: IrInstruction) {
+        match instruction {
+            // Constants are pure: written at every use, never named.
+            case .Constant(let constant) => {
+                values[constant.result.id] = formatConstant(constant.value, constant.result.type)
+                constants.insert(constant.result.id)
+                known[constant.result.id] = constant.value
+                return
+            }
+            case .Store(let store) => {
+                emitStore(store)
+                return
+            }
+            case .Call(let call) => {
+                if call.result == none {
+                    writer.line("\(callText(call));")
+                    return
+                }
+            }
+            case .Intrinsic(let call) => {
+                if call.result == none {
+                    writer.line("\(intrinsicCall(call));")
+                    return
+                }
+            }
+            default => { }
+        }
+
+        guard let result = instruction.result else {
+            return
+        }
+
+        // No variable is of an opaque type: uses name the binding, or the
+        // parameter.
+        if result.type.isOpaque || result.type.isArrayOfResources {
+            if case .Load(let load) = instruction {
+                values[result.id] = walk(load.place).full
+            }
+
+            return
+        }
+
+        // A type that WGSL has not is refused where it is first worked out.
+        if result.type.componentType.is64Bit {
+            _ = typeName(result.type, "%\(result.id)")
+        }
+
+        if case .Atomic(let atomic) = instruction, let comparand = atomic.comparand {
+            emitCompareExchange(atomic, comparand, result)
+        } else if case .Select(let select) = instruction, !result.type.isScalar && result.type.kind != .Vector {
+            // `select` is of scalars and vectors.
+            writer.line("var \(WgslEmitter.valueName(result)) = \(value(select.whenFalse));")
+            writer.line("if (\(value(select.condition))) {")
+            writer.indent()
+            writer.line("\(WgslEmitter.valueName(result)) = \(value(select.whenTrue));")
+            writer.outdent()
+            writer.line("}")
+        } else {
+            let text = expression(instruction)
+            writer.line("let \(WgslEmitter.valueName(result)) = \(text);")
+        }
+    }
+
+    fn expression(_ instruction: IrInstruction) -> String {
+        return match instruction {
+            case .Load(let load) => {
+                let from = walk(load.place)
+                return loaded(from.full, from.type, from.shape)
+            }
+            case .ArrayLength(let length)  => "\(typeName(length.result.type))(arrayLength(&\(walk(length.place).full)))"
+            case .Atomic(let atomic)       => "\(WgslEmitter.atomicName(atomic.op))(&\(walk(atomic.place).full), \(value(atomic.value)))"
+            case .Unary(let unary)         => unaryExpression(unary)
+            case .Binary(let binary)       => binaryExpression(binary)
+            case .Convert(let convert)     => conversion(convert)
+            case .Intrinsic(let intrinsic) => intrinsicCall(intrinsic)
+            case .Call(let call)           => callText(call)
+            case .Construct(let construct) => "\(typeName(construct.result.type))(\(construct.arguments.map({ self.value($0) }).joined(separator: ", ")))"
+            case .Extract(let extract)     => extraction(extract)
+            case .Select(let select)       => "select(\(value(select.whenFalse)), \(value(select.whenTrue)), \(value(select.condition)))"
+            default                        => value(instruction.result!)
+        }
+    }
+
+    fn callText(_ call: IrCallInstruction) -> String {
+        var arguments: String[] = []
+        for (i, argument) in call.arguments.enumerated() {
+            // Refused where the function is declared.
+            if BoundParameters.isImage(call.function.parameters[i]) {
+                continue
+            }
+
+            if let reference = argument.reference {
+                arguments.append(pointers[reference] ?? "&\(root(reference).text)")
+            } else {
+                arguments.append(value(argument.value!))
+            }
+        }
+
+        return "\(functionNames[call.function]!)(\(arguments.joined(separator: ", ")))"
+    }
+
+    // A value indexed by one that is not a constant goes into a variable
+    // first: not every reader of WGSL indexes a value so.
+    fn extraction(_ extract: IrExtractInstruction) -> String {
+        var source = value(extract.source)
+        let isVector = extract.source.type.kind == .Vector
+        if !isVector && extract.chain.contains(where: { $0.index.map({ !self.constants.contains($0.id) }) ?? false }) {
+            source = localName("_indexed")
+            writer.line("var \(source) = \(value(extract.source));")
+        }
+
+        return walk(WgslRoot(text: source, shape: .native), extract.source.type, extract.chain).full
+    }
+
+    // --- Operators ---
+
+    fn unaryExpression(_ unary: IrUnaryInstruction) -> String {
+        let operand = settled(unary.operand)
+        return match unary.op {
+            case .Negate => {
+                // WGSL negates neither an unsigned number nor a matrix.
+                if unary.operand.type.componentType == .UInt {
+                    return "(\(zero(unary.operand.type)) - \(operand))"
+                }
+
+                return unary.operand.type.kind == .Matrix ? "(\(operand) * -1f)" : "-\(operand)"
+            }
+            case .Not        => "!\(operand)"
+            case .BitwiseNot => "~\(operand)"
+        }
+    }
+
+    fn binaryExpression(_ binary: IrBinaryInstruction) -> String {
+        let type = binary.left.type
+        let isInteger = type.componentType.isInteger
+        let bothKnown = constants.contains(binary.left.id) && constants.contains(binary.right.id)
+        let left = bothKnown ? settled(binary.left) : value(binary.left)
+        var right = value(binary.right)
+        if binary.op == .ShiftLeft || binary.op == .ShiftRight || binary.op == .UnsignedShiftRight {
+            return shift(binary, left, right)
+        }
+
+        // A division by a constant 0 is an error, and not only undefined.
+        if isInteger && (binary.op == .Divide || binary.op == .Modulo) && (right == "0i" || right == "0u" || binary.right.type.kind == .Vector) {
+            right = settled(binary.right)
+        }
+
+        let op = WgslEmitter.symbol(binary.op, type)
+        if type.kind == .Matrix && !(binary.op == .MatrixMultiply || binary.op == .Add || binary.op == .Subtract) {
+            guard case .Matrix(_, _, let columns) = type else {
+                return zero(binary.result.type)
+            }
+
+            // WGSL has the rest of the operators of vectors alone.
+            if binary.op.isComparison {
+                let lane = binary.op == .NotEqual ? "any" : "all"
+                return "(\((0..<columns).map({ "\(lane)(\(left)[\($0)] \(op) \(right)[\($0)])" }).joined(separator: binary.op == .NotEqual ? " || " : " && ")))"
+            }
+
+            return "\(typeName(type))(\((0..<columns).map({ "\(left)[\($0)] \(op) \(right)[\($0)]" }).joined(separator: ", ")))"
+        }
+
+        return "(\(left) \(op) \(right))"
+    }
+
+    // The distance is unsigned in WGSL, and of as many lanes as what is shifted.
+    fn shift(_ binary: IrBinaryInstruction, _ left: String, _ right: String) -> String {
+        let type = binary.left.type
+        var by = right
+        if case .Int(let distance)? = known[binary.right.id], distance >= 0 && distance < 32 {
+            by = "\(distance)u"
+        } else if binary.right.type.componentType != .UInt {
+            by = "\(typeName(WgslEmitter.unsigned(binary.right.type)))(\(right))"
+        }
+
+        if case .Vector(_, let size) = type, binary.right.type.isScalar {
+            by = "vec\(size)<u32>(\(by))"
+        }
+
+        if binary.op == .UnsignedShiftRight && type.componentType == .Int {
+            return "bitcast<\(typeName(type))>(bitcast<\(typeName(WgslEmitter.unsigned(type)))>(\(left)) >> \(by))"
+        }
+
+        return "(\(left) \(binary.op == .ShiftLeft ? "<<" : ">>") \(by))"
+    }
+
+    static fn unsigned(_ type: IrType) -> IrType {
+        if case .Vector(_, let size) = type {
+            return .Vector(.UInt, size)
+        }
+
+        return .uint
+    }
+
+    static fn symbol(_ op: IrBinaryOp, _ type: IrType) -> String {
+        return match op {
+            case .Add                       => "+"
+            case .Subtract                  => "-"
+            case .Multiply, .MatrixMultiply => "*"
+            case .Divide                    => "/"
+            // Of the dividend's sign, of floats too.
+            case .Modulo                          => "%"
+            case .ShiftLeft                       => "<<"
+            case .ShiftRight, .UnsignedShiftRight => ">>"
+            case .BitwiseAnd                      => "&"
+            case .BitwiseOr                       => "|"
+            case .BitwiseXor                      => "^"
+            // `&&` is of two `bool`, and `&` of the lanes of two vectors.
+            case .LogicalAnd         => type.isScalar ? "&&" : "&"
+            case .LogicalOr          => type.isScalar ? "||" : "|"
+            case .Equal              => "=="
+            case .NotEqual           => "!="
+            case .LessThan           => "<"
+            case .LessThanOrEqual    => "<="
+            case .GreaterThan        => ">"
+            case .GreaterThanOrEqual => ">="
+        }
+    }
+
+    fn conversion(_ convert: IrConvertInstruction) -> String {
+        let type = typeName(convert.result.type)
+        // One that does not fit is an error of a constant.
+        let operand = convert.conversionKind == .Splat ? value(convert.operand) : settled(convert.operand)
+        if case .Matrix(let component, let rows, let columns) = convert.result.type, convert.operand.type.isScalar {
+            let column = "\(typeName(.Vector(component, rows)))(\(operand))"
+            return "\(type)(\((0..<columns).map({ _ in column }).joined(separator: ", ")))"
+        }
+
+        return "\(type)(\(operand))"
+    }
+
+    static fn atomicName(_ op: IrAtomicOp) -> String {
+        return match op {
+            case .Add => "atomicAdd"
+            case .Min => "atomicMin"
+            case .Max => "atomicMax"
+            case .And => "atomicAnd"
+            case .Or  => "atomicOr"
+            case .Xor => "atomicXor"
+            default   => "atomicExchange"
+        }
+    }
+
+    // WGSL has the weak one alone, which may fail though the two are equal:
+    // tried again until it either did it or they are not.
+    fn emitCompareExchange(_ atomic: IrAtomicInstruction, _ comparand: IrValue, _ result: IrValue) {
+        let name = WgslEmitter.valueName(result)
+        let compared = value(comparand)
+        let tried = localName("_tried")
+        writer.line("var \(name) = \(compared);")
+        writer.line("loop {")
+        writer.indent()
+        writer.line("let \(tried) = atomicCompareExchangeWeak(&\(walk(atomic.place).full), \(compared), \(value(atomic.value)));")
+        writer.line("\(name) = \(tried).old_value;")
+        writer.line("if (\(tried).exchanged || \(tried).old_value != \(compared)) {")
+        writer.indent()
+        writer.line("break;")
+        writer.outdent()
+        writer.line("}")
+        writer.outdent()
+        writer.line("}")
+    }
+
+    // --- Intrinsics ---
+
+    fn intrinsicCall(_ call: IrIntrinsicInstruction) -> String {
+        let isFragment = entryPoint.stage == .Fragment
+        let types = call.arguments.map({ $0.type })
+        let isSettled = mustSettle(call)
+        let arguments = call.arguments.map({ isSettled ? self.settled($0) : self.value($0) })
+        if isFragment && (IrIntrinsic.derivatives.contains(call.intrinsic) || IrIntrinsic.implicitSamples.contains(call.intrinsic)) {
+            usesDerivatives = true
+        }
+
+        if call.intrinsic == .Inverse, case .Matrix(_, let size, _) = types[0] {
+            return "\(inverse(size))(\(arguments[0]))"
+        }
+
+        let result = call.result?.type ?? IrType.void
+        let name = result.isVoid ? "" : typeName(result)
+        if let text = WgslIntrinsics.call(call.intrinsic, arguments, types, name, result, isFragment: isFragment) {
+            return text
+        }
+
+        report(BackendDiagnostics.notExpressible, "The '\(call.intrinsic)' intrinsic of '\(types.first?.sourceName ?? "")'")
+        return "0"
+    }
+
+    // Whether a call's constants are to be named. What a function gives for
+    // constants alone is worked out by the compiler, which refuses what does
+    // not come out, and it refuses limits that are not in order as well.
+    fn mustSettle(_ call: IrIntrinsicInstruction) -> Bool {
+        let given = call.arguments
+        if given.allSatisfy({ self.constants.contains($0.id) }) {
+            return true
+        }
+
+        return match call.intrinsic {
+            case .Clamp                                    => !isOrdered(given[1], given[2])
+            case .SmoothStep                               => !isOrdered(given[0], given[1])
+            case .Ldexp, .BitFieldExtract, .BitFieldInsert => true
+            default                                        => false
+        }
+    }
+
+    // Whether two limits are not both constants, or are numbers of which the
+    // first is the smaller.
+    fn isOrdered(_ low: IrValue, _ high: IrValue) -> Bool {
+        if !constants.contains(low.id) || !constants.contains(high.id) {
+            return true
+        }
+
+        if case .Float(let a)? = known[low.id], case .Float(let b)? = known[high.id] {
+            return a < b
+        }
+
+        if case .Int(let a)? = known[low.id], case .Int(let b)? = known[high.id] {
+            return a < b
+        }
+
+        return false
+    }
+
+    // The function that inverts a matrix of a size, which WGSL has not: the
+    // adjugate over the determinant.
+    fn inverse(_ size: Int) -> String {
+        if let made = helperNames["inverse\(size)"] {
+            return made
+        }
+
+        let name = reserve("inverse\(size)")
+        helperNames["inverse\(size)"] = name
+        let type = "mat\(size)x\(size)<f32>"
+        var lines: String[] = []
+        if size == 2 {
+            lines = ["return mat2x2<f32>(m[1][1], -m[0][1], -m[1][0], m[0][0]) * (1f / determinant(m));"]
+        } else if size == 3 {
+            lines = [
+                "let a = cross(m[1], m[2]);",
+                "let b = cross(m[2], m[0]);",
+                "let c = cross(m[0], m[1]);",
+                "return transpose(mat3x3<f32>(a, b, c)) * (1f / dot(m[0], a));",
+            ]
+        } else {
+            // By the 2 by 2 minors of the first two columns and the last two.
+            lines = [
+                "let s0 = m[0][0] * m[1][1] - m[1][0] * m[0][1];",
+                "let s1 = m[0][0] * m[1][2] - m[1][0] * m[0][2];",
+                "let s2 = m[0][0] * m[1][3] - m[1][0] * m[0][3];",
+                "let s3 = m[0][1] * m[1][2] - m[1][1] * m[0][2];",
+                "let s4 = m[0][1] * m[1][3] - m[1][1] * m[0][3];",
+                "let s5 = m[0][2] * m[1][3] - m[1][2] * m[0][3];",
+                "let c0 = m[2][0] * m[3][1] - m[3][0] * m[2][1];",
+                "let c1 = m[2][0] * m[3][2] - m[3][0] * m[2][2];",
+                "let c2 = m[2][0] * m[3][3] - m[3][0] * m[2][3];",
+                "let c3 = m[2][1] * m[3][2] - m[3][1] * m[2][2];",
+                "let c4 = m[2][1] * m[3][3] - m[3][1] * m[2][3];",
+                "let c5 = m[2][2] * m[3][3] - m[3][2] * m[2][3];",
+                "let d = 1f / (s0 * c5 - s1 * c4 + s2 * c3 + s3 * c2 - s4 * c1 + s5 * c0);",
+                "return mat4x4<f32>(",
+                "    vec4<f32>(m[1][1] * c5 - m[1][2] * c4 + m[1][3] * c3, -m[0][1] * c5 + m[0][2] * c4 - m[0][3] * c3, m[3][1] * s5 - m[3][2] * s4 + m[3][3] * s3, -m[2][1] * s5 + m[2][2] * s4 - m[2][3] * s3) * d,",
+                "    vec4<f32>(-m[1][0] * c5 + m[1][2] * c2 - m[1][3] * c1, m[0][0] * c5 - m[0][2] * c2 + m[0][3] * c1, -m[3][0] * s5 + m[3][2] * s2 - m[3][3] * s1, m[2][0] * s5 - m[2][2] * s2 + m[2][3] * s1) * d,",
+                "    vec4<f32>(m[1][0] * c4 - m[1][1] * c2 + m[1][3] * c0, -m[0][0] * c4 + m[0][1] * c2 - m[0][3] * c0, m[3][0] * s4 - m[3][1] * s2 + m[3][3] * s0, -m[2][0] * s4 + m[2][1] * s2 - m[2][3] * s0) * d,",
+                "    vec4<f32>(-m[1][0] * c3 + m[1][1] * c1 - m[1][2] * c0, m[0][0] * c3 - m[0][1] * c1 + m[0][2] * c0, -m[3][0] * s3 + m[3][1] * s1 - m[3][2] * s0, m[2][0] * s3 - m[2][1] * s1 + m[2][2] * s0) * d,",
+                ");",
+            ]
+        }
+
+        helpers.line("fn \(name)(m: \(type)) -> \(type) {")
+        helpers.indent()
+        for line in lines {
+            helpers.line(line)
+        }
+
+        helpers.outdent()
+        helpers.line("}")
+        helpers.blank()
+        return name
+    }
+
+    // --- Places ---
+
+    fn root(_ variable: IrVariable) -> WgslRoot {
+        let known = roots[variable] ?? WgslRoot(text: WgslTypes.identifier(variable.name), shape: .native)
+        if let (buffer, index) = recordOf[variable] {
+            return WgslRoot(text: "\(buffer)[\(root(index).text)]\(known.text)", shape: known.shape)
+        }
+
+        return known
+    }
+
+    fn walk(_ target: IrPlace) -> WgslPlace {
+        return walk(root(target.root), target.root.type, target.chain)
+    }
+
+    fn walk(_ from: WgslRoot, _ type: IrType, _ steps: IrAccess[:]) -> WgslPlace {
+        var at = WgslPlace(text: from.text, type: type, shape: from.shape, lanes: [])
+        for access in steps {
+            if case .Swizzle(let components) = access {
+                let before = at.lanes
+                at.lanes = before.isEmpty ? components : components.map({ before[$0] })
+                at.type = access.resultType(at.type)
+                continue
+            }
+
+            at.text = at.full
+            at.lanes = []
+            match access {
+                case .Field(let index) => {
+                    if let structType = at.type.structType, index < structType.fields.count {
+                        at.text += ".\(fieldName(structType, index))"
+                    }
+                }
+                case .Index(let index) => at.text += "[\(value(index))]\(at.shape.isSlotted(at.type) ? ".value" : "")"
+                default                => { }
+            }
+
+            at.shape = at.shape.within(HostShape.step(access))
+            at.type = access.resultType(at.type)
+        }
+
+        return at
+    }
+
+    // The value of what lies at a place, in a type of the function.
+    fn loaded(_ text: String, _ type: IrType, _ shape: HostShape) -> String {
+        if shape.isAtomic {
+            return "atomicLoad(&\(text))"
+        }
+
+        if shape.isPlain(type) {
+            return text
+        }
+
+        return match type {
+            case .Matrix(_, _, let size) => "\(typeName(type))(\((0..<size).map({ "\(text)[\($0)].value" }).joined(separator: ", ")))"
+            case .Struct(let structType) => {
+                let fields = structType.fields.enumerated().map({ (i, field) in
+                    self.loaded("\(text).\(self.fieldName(structType, i))", field.type, shape.within("\(i)/"))
+                })
+
+                return "\(typeName(type))(\(fields.joined(separator: ", ")))"
+            }
+            case .Array(let element, let length) => loadedArray(text, type, element, length ?? 0, shape)
+            default                              => text
+        }
+    }
+
+    fn loadedArray(_ text: String, _ type: IrType, _ element: IrType, _ count: Int, _ shape: HostShape) -> String {
+        let end = shape.isSlotted(type) ? ".value" : ""
+        let inside = shape.within("*/")
+        if count <= WgslEmitter.longestSpelled {
+            return "\(typeName(type))(\((0..<count).map({ self.loaded("\(text)[\($0)]\(end)", element, inside) }).joined(separator: ", ")))"
+        }
+
+        let copy = localName("_copy")
+        let index = localName("_i")
+        writer.line("var \(copy): \(typeName(type));")
+        writer.line("for (var \(index) = 0u; \(index) < \(count)u; \(index)++) {")
+        writer.indent()
+        let one = loaded("\(text)[\(index)]\(end)", element, inside)
+        writer.line("\(copy)[\(index)] = \(one);")
+        writer.outdent()
+        writer.line("}")
+        return copy
+    }
+
+    fn emitStore(_ store: IrStoreInstruction) {
+        let to = walk(store.place)
+        let stored = value(store.value)
+        if to.lanes.isEmpty {
+            write(stored, to: to.text, to.type, to.shape)
+            return
+        }
+
+        // One lane at a time, which is all that WGSL can write to.
+        for (i, lane) in to.lanes.enumerated() {
+            let one = to.lanes.count == 1 ? stored : "\(stored).\(WgslEmitter.lane(i))"
+            write(one, to: "\(to.text).\(WgslEmitter.lane(lane))", .Scalar(to.type.componentType), to.shape)
+        }
+    }
+
+    // Only a storage buffer and shared memory are both written to and of
+    // types that are not the function's.
+    fn write(_ stored: String, to text: String, _ type: IrType, _ shape: HostShape) {
+        if shape.isAtomic {
+            writer.line("atomicStore(&\(text), \(stored));")
+            return
+        }
+
+        if shape.isPlain(type) {
+            writer.line("\(text) = \(stored);")
+            return
+        }
+
+        match type {
+            case .Struct(let structType) => {
+                for (i, field) in structType.fields.enumerated() {
+                    let name = fieldName(structType, i)
+                    write("\(stored).\(name)", to: "\(text).\(name)", field.type, shape.within("\(i)/"))
+                }
+            }
+            case .Array(let element, let length) => {
+                let copy = localName("_copy")
+                let index = localName("_i")
+                writer.line("var \(copy) = \(stored);")
+                writer.line("for (var \(index) = 0u; \(index) < \(length ?? 0)u; \(index)++) {")
+                writer.indent()
+                write("\(copy)[\(index)]", to: "\(text)[\(index)]", element, shape.within("*/"))
+                writer.outdent()
+                writer.line("}")
+            }
+            default => writer.line("\(text) = \(stored);")
+        }
+    }
+
+    // --- Values and constants ---
+
+    fn value(_ v: IrValue) -> String {
+        return values[v.id] ?? WgslEmitter.valueName(v)
+    }
+
+    static fn valueName(_ v: IrValue) -> String {
+        return "_\(v.id)"
+    }
+
+    // A value that WGSL works out as the shader runs: a constant gets a name,
+    // as an expression of constants that overflows is an error.
+    fn settled(_ v: IrValue) -> String {
+        if !constants.contains(v.id) || v.type.isOpaque {
+            return value(v)
+        }
+
+        let name = localName("_constant")
+        writer.line("let \(name) = \(value(v));")
+        return name
+    }
+
+    // A constant in WGSL's syntax, with the suffix that is its type.
+    fn formatConstant(_ constant: ConstantValue?, _ type: IrType) -> String {
+        guard let value = constant else {
+            return zero(type)
+        }
+
+        return match value {
+            case .Bool(let flag) => flag ? "true" : "false"
+            // `-2147483648i` is the sign of a number that is no `i32`.
+            case .Int(let number)   => number == .min ? "i32(-2147483648)" : "\(number)i"
+            case .UInt(let number)  => "\(number)u"
+            case .Float(let real)   => real.isFinite ? finite(real, "\(value)") : notFinite(real)
+            case .Vector(let lanes) => constantVector(lanes, type)
+            default                 => unsupported(type, "a constant")
+        }
+    }
+
+    fn constantVector(_ lanes: ConstantValue[], _ type: IrType) -> String {
+        guard case .Vector(let component, let size) = type, lanes.count == size else {
+            return unsupported(type, "a constant")
+        }
+
+        return "\(typeName(type))(\(lanes.map({ self.formatConstant($0, .Scalar(component)) }).joined(separator: ", ")))"
+    }
+
+    // The digits of the largest number are of one a little larger, which reads
+    // back as it, but which WGSL refuses.
+    fn finite(_ real: F32, _ digits: String) -> String {
+        return digits.hasSuffix("3.4028235E+38") ? "\(real < 0 ? "-" : "")0x1.fffffep+127f" : "\(digits)f"
+    }
+
+    // An infinity or a NaN, neither of which WGSL has a literal for, nor an
+    // expression of constants: a function gives it from its bits.
+    fn notFinite(_ real: F32) -> String {
+        if helperNames["bits"] == none {
+            let name = reserve("floatFromBits")
+            helperNames["bits"] = name
+            helpers.line("fn \(name)(bits: u32) -> f32 {")
+            helpers.indent()
+            helpers.line("return bitcast<f32>(bits);")
+            helpers.outdent()
+            helpers.line("}")
+            helpers.blank()
+        }
+
+        return "\(helperNames["bits"]!)(\(real.isNaN ? "0x7FC00000u" : real < 0 ? "0xFF800000u" : "0x7F800000u"))"
+    }
+
+    // Every type's zero is its name called with nothing.
+    fn zero(_ type: IrType) -> String {
+        return match type.kind {
+            case .Bool  => "false"
+            case .Int   => "0i"
+            case .UInt  => "0u"
+            case .Float => "0f"
+            default     => "\(typeName(type))()"
+        }
+    }
+}

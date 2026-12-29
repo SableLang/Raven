@@ -1,0 +1,59 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.CodeGen.Wgsl
+
+import Raven.Binding
+import Raven.CodeGen
+import Raven.Diagnostics
+import Raven.IR
+import Sable.Syntax
+
+/// Generates WGSL, WebGPU's shading language, from the IR: one unit per entry
+/// point, whose function is `main`.
+///
+/// ```sable
+/// let shader = IrShader("Lit")
+/// let function = IrFunction("Main", IrType.void)
+/// shader.add(function)
+/// shader.add(IrEntryPoint(.Compute, function, [], [], WorkgroupSize(x: 8, y: 1, z: 1)))
+/// let irModule = IrModule("Test")
+/// irModule.add(shader)
+/// let units = WgslBackend().generate(irModule, DiagnosticBag())
+/// assert(units.count == 1 && units[0].name == "Lit.comp")
+/// assert(units[0].code.contains("@compute @workgroup_size(8, 1, 1)\nfn main() {"))
+/// ```
+public final class WgslBackend: TargetBackend {
+    public init() { }
+
+    public var name: String => "wgsl"
+    public var fileExtension: String => ".wgsl"
+
+    public fn generate(_ irModule: IrModule, _ diagnostics: DiagnosticBag) -> GeneratedSource[] {
+        var generated: GeneratedSource[] = []
+        for shader in irModule.shaders {
+            if !shader.initializer.statements.isEmpty {
+                // Once per shader, as every target says it.
+                diagnostics.add(BackendDiagnostics.dropped, shader.location, [BackendDiagnostics.defaultsStayWithTheHost(shader.name)])
+            }
+
+            for entryPoint in shader.entryPoints {
+                let location = entryPoint.function.location.isNone ? shader.location : entryPoint.function.location
+                // Refused before now, but the module is there all the same.
+                if let function = CallGraph.recursive(entryPoint.function) {
+                    diagnostics.add(BackendDiagnostics.notExpressible, function.location.isNone ? shader.location : function.location, ["The function '\(function.name)', which calls itself,", "WGSL"])
+                    continue
+                }
+
+                if entryPoint.stage == .Geometry {
+                    diagnostics.add(BackendDiagnostics.notExpressible, location, ["A geometry stage", "WGSL"])
+                    continue
+                }
+
+                generated.append(GeneratedSource(entryPoint, of: shader, WgslEmitter(irModule, shader, entryPoint, diagnostics).emit()))
+            }
+        }
+
+        return generated
+    }
+}

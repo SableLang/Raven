@@ -1,0 +1,224 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.CodeGen.Wgsl
+
+import Raven.IR
+
+// How WGSL spells each intrinsic: a function of its own, or what comes to the
+// same.
+enum WgslIntrinsics {
+    static fn directName(_ intrinsic: IrIntrinsic) -> String? {
+        return match intrinsic {
+            case .Abs   => "abs"
+            case .Sign  => "sign"
+            case .Floor => "floor"
+            case .Ceil  => "ceil"
+            // To the even one of two that are as near, as Raven's.
+            case .Round           => "round"
+            case .Truncate        => "trunc"
+            case .Fract           => "fract"
+            case .Saturate        => "saturate"
+            case .Sqrt            => "sqrt"
+            case .InverseSqrt     => "inverseSqrt"
+            case .Exp             => "exp"
+            case .Exp2            => "exp2"
+            case .Log             => "log"
+            case .Log2            => "log2"
+            case .Sin             => "sin"
+            case .Cos             => "cos"
+            case .Tan             => "tan"
+            case .Asin            => "asin"
+            case .Acos            => "acos"
+            case .Atan            => "atan"
+            case .Atan2           => "atan2"
+            case .Radians         => "radians"
+            case .Degrees         => "degrees"
+            case .DdX             => "dpdx"
+            case .DdY             => "dpdy"
+            case .DdXFine         => "dpdxFine"
+            case .DdXCoarse       => "dpdxCoarse"
+            case .DdYFine         => "dpdyFine"
+            case .DdYCoarse       => "dpdyCoarse"
+            case .FWidth          => "fwidth"
+            case .Min             => "min"
+            case .Max             => "max"
+            case .Pow             => "pow"
+            case .Step            => "step"
+            case .Clamp           => "clamp"
+            case .Lerp            => "mix"
+            case .SmoothStep      => "smoothstep"
+            case .Length          => "length"
+            case .Distance        => "distance"
+            case .Dot             => "dot"
+            case .Cross           => "cross"
+            case .Normalize       => "normalize"
+            case .Reflect         => "reflect"
+            case .Refract         => "refract"
+            case .FaceForward     => "faceForward"
+            case .Transpose       => "transpose"
+            case .Determinant     => "determinant"
+            case .All             => "all"
+            case .Any             => "any"
+            case .ReverseBits     => "reverseBits"
+            case .PackHalf2x16    => "pack2x16float"
+            case .UnpackHalf2x16  => "unpack2x16float"
+            case .PackUnorm2x16   => "pack2x16unorm"
+            case .UnpackUnorm2x16 => "unpack2x16unorm"
+            case .PackSnorm2x16   => "pack2x16snorm"
+            case .UnpackSnorm2x16 => "unpack2x16snorm"
+            case .PackUnorm4x8    => "pack4x8unorm"
+            case .UnpackUnorm4x8  => "unpack4x8unorm"
+            case .PackSnorm4x8    => "pack4x8snorm"
+            case .UnpackSnorm4x8  => "unpack4x8snorm"
+            case .Fma             => "fma"
+            case .Ldexp           => "ldexp"
+            case .Sinh            => "sinh"
+            case .Cosh            => "cosh"
+            case .Tanh            => "tanh"
+            // The two barriers of memory alone are of control too here, or
+            // of the kind of memory they name.
+            case .ControlBarrier      => "workgroupBarrier"
+            case .MemoryBarrierShared => "workgroupBarrier"
+            case .MemoryBarrierBuffer => "storageBarrier"
+            case .MemoryBarrierImage  => "textureBarrier"
+            default                   => none
+        }
+    }
+
+    // Those whose arguments WGSL wants to be of one type: a scalar beside
+    // vectors is given to each lane.
+    static var even: IrIntrinsic[] => [.Min, .Max, .Pow, .Mod, .Step, .Clamp, .SmoothStep, .Atan2, .Fma, .Ldexp]
+
+    // The call as text, or none where WGSL has nothing for it.
+    static fn call(_ intrinsic: IrIntrinsic, _ given: String[], _ types: IrType[], _ name: String, _ result: IrType, isFragment: Bool) -> String? {
+        var a = given
+        if case .Vector(_, let size) = result, even.contains(intrinsic) {
+            for i in 0..<a.count {
+                if types[i].isScalar {
+                    a[i] = "vec\(size)<\(types[i].name)>(\(a[i]))"
+                }
+            }
+        }
+
+        let first = types.first ?? IrType.void
+        // WGSL has these of vectors alone.
+        if first.isScalar {
+            match intrinsic {
+                case .Dot         => return "(\(a[0]) * \(a[1]))"
+                case .Normalize   => return "sign(\(a[0]))"
+                case .Reflect     => return "(\(a[0]) - 2f * \(a[1]) * \(a[1]) * \(a[0]))"
+                case .FaceForward => return "select(-\(a[0]), \(a[0]), \(a[1]) * \(a[2]) < 0f)"
+                case .Refract     => return "refract(vec2<f32>(\(a[0]), 0f), vec2<f32>(\(a[1]), 0f), \(a[2])).x"
+                default           => { }
+            }
+        }
+
+        match intrinsic {
+            // Of an unsigned number WGSL has none.
+            case .Sign where first.componentType == .UInt => return "min(\(a[0]), \(name)(1u))"
+            case .Mod                                     => return "(\(a[0]) - \(a[1]) * floor(\(a[0]) / \(a[1])))"
+            // Of the argument's type in WGSL, where Raven's is signed: the -1
+            // that means no bit is the same bits.
+            case .FirstBitLow     => return "\(name)(firstTrailingBit(\(a[0])))"
+            case .FirstBitHigh    => return "\(name)(firstLeadingBit(\(a[0])))"
+            case .CountBits       => return "\(name)(countOneBits(\(a[0])))"
+            case .BitFieldExtract => return "extractBits(\(a[0]), u32(\(a[1])), u32(\(a[2])))"
+            case .BitFieldInsert  => return "insertBits(\(a[0]), \(a[1]), u32(\(a[2])), u32(\(a[3])))"
+            case .IsNan           => return tested(a[0], first, ">")
+            case .IsInf           => return tested(a[0], first, "==")
+            case .OuterProduct => {
+                guard case .Vector(_, let columns) = types[1] else {
+                    return none
+                }
+
+                return "\(name)(\((0..<columns).map({ "\(a[0]) * \(a[1])[\($0)]" }).joined(separator: ", ")))"
+            }
+            case .BitCast                                                                    => return first.componentType == result.componentType ? a[0] : "bitcast<\(name)>(\(a[0]))"
+            case .SampleTexture, .SampleTextureBias, .SampleTextureLevel, .SampleTextureGrad => return sample(intrinsic, a, first, isFragment)
+            case .GatherTexture => {
+                guard case .Texture(let dimension, _) = first else {
+                    return none
+                }
+
+                return "textureGather(0, \(a[0]), \(a[1]), \(coordinates(dimension, a[2])))"
+            }
+            case .SampleTextureCompare, .SampleTextureCompareLevelZero, .GatherTextureCompare => {
+                guard case .DepthTexture(let dimension) = first else {
+                    return none
+                }
+
+                let word = intrinsic == .GatherTextureCompare ? "textureGatherCompare" : intrinsic == .SampleTextureCompare && isFragment ? "textureSampleCompare" : "textureSampleCompareLevel"
+                return "\(word)(\(a[0]), \(a[1]), \(coordinates(dimension, a[2])), \(a[3]))"
+            }
+            // The last coordinate is the level, and of an array the one
+            // before it the layer.
+            case .LoadTexture => {
+                return match first {
+                    case .Texture(let dimension, _), .DepthTexture(let dimension) => match dimension {
+                        case .Texture3D      => "textureLoad(\(a[0]), \(a[1]).xyz, \(a[1]).w)"
+                        case .Texture2DArray => "textureLoad(\(a[0]), \(a[1]).xy, \(a[1]).z, \(a[1]).w)"
+                        default              => "textureLoad(\(a[0]), \(a[1]).xy, \(a[1]).z)"
+                    }
+                    default => none
+                }
+            }
+            case .TextureSize => {
+                return match first {
+                    case .Texture(let dimension, _), .DepthTexture(let dimension) => dimension.isArrayed ? "\(name)(vec3<u32>(textureDimensions(\(a[0]), \(a[1])), textureNumLayers(\(a[0]))))" : "\(name)(textureDimensions(\(a[0]), \(a[1])))"
+                    default                                                       => none
+                }
+            }
+            case .TextureLevels => return "\(name)(textureNumLevels(\(a[0])))"
+            case .ImageSize     => return "\(name)(textureDimensions(\(a[0])))"
+            case .LoadImage     => return "textureLoad(\(a[0]), \(a[1]))"
+            case .StoreImage    => return "textureStore(\(a[0]), \(a[1]), \(a[2]))"
+            default => {
+                guard let direct = directName(intrinsic) else {
+                    return none
+                }
+
+                return "\(direct)(\(a.joined(separator: ", ")))"
+            }
+        }
+    }
+
+    // A layer is an argument of its own in WGSL, an integer: the nearest, as
+    // the other targets have it.
+    static fn coordinates(_ dimension: IrTextureDimension, _ at: String) -> String {
+        return match dimension {
+            case .Texture2DArray => "\(at).xy, i32(round(\(at).z))"
+            case .CubeArray      => "\(at).xyz, i32(round(\(at).w))"
+            default              => at
+        }
+    }
+
+    static fn sample(_ intrinsic: IrIntrinsic, _ a: String[], _ texture: IrType, _ isFragment: Bool) -> String? {
+        // WGSL samples textures of floats alone.
+        guard case .Texture(let dimension, let sampled) = texture, sampled.componentType == .Float else {
+            return none
+        }
+
+        let at = coordinates(dimension, a[2])
+        let head = "\(a[0]), \(a[1]), \(at)"
+        return match intrinsic {
+            case .SampleTextureLevel => "textureSampleLevel(\(head), \(a[3]))"
+            case .SampleTextureGrad  => "textureSampleGrad(\(head), \(a[3]), \(a[4]))"
+            // Without derivatives the implied level is 0, and a bias is the
+            // level.
+            case .SampleTextureBias => isFragment ? "textureSampleBias(\(head), \(a[3]))" : "textureSampleLevel(\(head), \(a[3]))"
+            default                 => isFragment ? "textureSample(\(head))" : "textureSampleLevel(\(head), 0f)"
+        }
+    }
+
+    // A test of a float's bits: WGSL has no word for it, and may take it that
+    // there is neither a NaN nor an infinity.
+    static fn tested(_ text: String, _ type: IrType, _ op: String) -> String {
+        if case .Vector(_, let size) = type {
+            let word = "vec\(size)<u32>"
+            return "((bitcast<\(word)>(\(text)) & \(word)(0x7FFFFFFFu)) \(op) \(word)(0x7F800000u))"
+        }
+
+        return "((bitcast<u32>(\(text)) & 0x7FFFFFFFu) \(op) 0x7F800000u)"
+    }
+}
