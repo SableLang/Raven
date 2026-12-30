@@ -3,15 +3,15 @@
 
 module ReadmeExampleTests
 
-// The README's examples compile: a sample that does not is worse than none.
-// The README is this package's, read from the root, and its examples are the
-// ```typescript blocks under a heading.
+// The examples of the README and of docs/language.md compile: a sample that
+// does not is worse than none. The files are this package's, read from the
+// root, and the examples are the ```typescript blocks under a heading.
 //
 // theReadmeLanguageExampleReachesValidSpirv is
 // tests/Raven.CodeGen/ReadmeExampleCodeGenTests.sb, through this file's
 // helpers. The stream, compute, atomic and group-shared examples are the
-// README's `### Streams`, `### Compute`, `### Atomics` and `### Workgroup-shared
-// memory`.
+// language reference's `## Streams`, `## Compute`, `## Atomics` and
+// `## Workgroup-shared memory`.
 
 import CodeGenTestSupport
 import Raven.Binding
@@ -27,18 +27,41 @@ import SemanticTestSupport
 import SpirvTestSupport
 import Sable.Testing
 
+/// The README's first shader, and the one the language reference opens with.
+public let wholeExamples: (String, String)[] = [("README.md", "## A first shader"), ("docs/language.md", "## A file")]
+
+/// Every shader of the README and the language reference binds and lowers with
+/// nothing to say of it, not even a warning.
 @test
-fn theReadmeLanguageExampleCompilesCleanly() {
-    let tree = RavenSyntaxTree.parse(readExample(), path: "README.rvn")
+fn everyShaderInTheDocumentsCompiles() {
+    var count = 0
+    for path in ["README.md", "docs/language.md"] {
+        for block in readFile(path).split("```typescript\n").dropFirst(1) {
+            let example = "\(block.split("\n```")[0])\n"
+            if !example.contains("shader ") {
+                continue
+            }
+
+            _ = lowerExample(example.contains("package ") ? example : "package Game.Shaders\n\n\(example)")
+            count += 1
+        }
+    }
+
+    expect(count >= 11, "\(count)")
+}
+
+@test(arguments: wholeExamples)
+fn theReadmeLanguageExampleCompilesCleanly(_ path: String, _ heading: String) {
+    let tree = RavenSyntaxTree.parse(readExample(heading, of: path), path: "README.rvn")
     expectEmpty(tree.diagnostics)
 
     let compilation = Compilation.create("Readme", [tree])
     expectEmpty(compilation.getDiagnostics())
 }
 
-@test
-fn theReadmeLanguageExampleReachesGlsl() {
-    let irModule = lowerExample(readExample())
+@test(arguments: wholeExamples)
+fn theReadmeLanguageExampleReachesGlsl(_ path: String, _ heading: String) {
+    let irModule = lowerExample(readExample(heading, of: path))
 
     var stages: ShaderStage[] = []
     for shader in irModule.shaders {
@@ -63,7 +86,7 @@ fn theReadmeLanguageExampleReachesGlsl() {
 @test
 fn theReadmeLineBreakExampleCompilesHoweverItIsLaidOut() async throws {
     try skip(if: !validatorAvailable, validatorMissing)
-    let source = "package Game.Shaders\n\n" + readExample("### Line breaks")
+    let source = "package Game.Shaders\n\n" + readExample("## Line breaks")
     let irModule = lowerExample(source)
 
     let entryPoint = single(single(irModule.shaders).entryPoints)
@@ -82,7 +105,7 @@ fn theReadmeLineBreakExampleCompilesHoweverItIsLaidOut() async throws {
 /// either knowing about the other.
 @test
 fn theReadmeStreamExampleCompilesAndTheStagesAgree() {
-    let irModule = lowerExample("package Game.Shaders\n\n" + readExample("### Streams"))
+    let irModule = lowerExample("package Game.Shaders\n\n" + readExample("## Streams"))
 
     let bag = DiagnosticBag()
     let generated = TargetBackends.create("glsl")!.generate(irModule, bag)
@@ -102,13 +125,13 @@ fn theReadmeStreamExampleCompilesAndTheStagesAgree() {
     expectContains("layout(location = 0) in vec3 in_position", vertex)
 }
 
-/// The compute example compiles and declares the workgroup size the README
+/// The compute example compiles and declares the workgroup size the reference
 /// says it does: a transposed or dropped dimension would be a shader that reads
 /// out of bounds rather than one that fails to compile.
 @test
 fn theReadmeComputeExampleCompilesWithTheSizeItDeclares() async throws {
     try skip(if: !validatorAvailable, validatorMissing)
-    let source = "package Game.Shaders\n\n" + readExample("### Compute")
+    let source = "package Game.Shaders\n\n" + readExample("## Compute")
     _ = compileExample(source)
 
     let glsl = single(generateClean(source))
@@ -130,7 +153,7 @@ fn theReadmeComputeExampleCompilesWithTheSizeItDeclares() async throws {
 @test
 fn theReadmeAtomicExampleCompactsThroughTheCounterItself() async throws {
     try skip(if: !validatorAvailable, validatorMissing)
-    let source = "package Game.Shaders\n\n" + readExample("### Atomics")
+    let source = "package Game.Shaders\n\n" + readExample("## Atomics")
     _ = compileExample(source)
 
     let glsl = single(generateClean(source))
@@ -147,7 +170,7 @@ fn theReadmeAtomicExampleCompactsThroughTheCounterItself() async throws {
 @test
 fn theReadmeGroupSharedExampleReducesThroughOneTile() async throws {
     try skip(if: !validatorAvailable, validatorMissing)
-    let source = "package Game.Shaders\n\n" + readExample("### Workgroup-shared memory")
+    let source = "package Game.Shaders\n\n" + readExample("## Workgroup-shared memory")
     _ = compileExample(source)
 
     let glsl = single(generateClean(source))
@@ -182,11 +205,11 @@ public fn lowerExample(_ source: String) -> IrModule {
     return irModule
 }
 
-/// The first ```typescript block after the heading.
-public fn readExample(_ heading: String = "## The language") -> String {
-    let readme = readFile("README.md")
-    let sections = readme.split(heading)
-    require(sections.count >= 2, "README has no '\(heading)' section.")
+/// The first ```typescript block after the heading of the language reference,
+/// or of the README.
+public fn readExample(_ heading: String, of path: String = "docs/language.md") -> String {
+    let sections = readFile(path).split("\n\(heading)\n")
+    require(sections.count >= 2, "\(path) has no '\(heading)' section.")
     let blocks = sections[1].split("```typescript\n")
     require(blocks.count >= 2, "'\(heading)' has no ```typescript block.")
     return "\(blocks[1].split("```")[0])"

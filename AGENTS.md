@@ -1,7 +1,8 @@
 # Working on Raven: notes for coding agents
 
 Raven is a shading language and its compiler, written in Sable.
-[README.md](README.md) has the language and the command line;
+[README.md](README.md) is what a user reads first, and `docs/` has the
+language, the command line, the targets and the libraries;
 [CONTRIBUTING.md](CONTRIBUTING.md) has the layout and the commands;
 [ARCHITECTURE.md](ARCHITECTURE.md) has the modules, the design and the
 snapshots. This file is what to hold to while changing things.
@@ -41,8 +42,11 @@ snapshots. This file is what to hold to while changing things.
   not, and `--write` respells it. What stays (the shader library, the snapshots
   of it, and tests that name what is in it) is in its `EXCEPTIONS`, each with
   the reason; a new one is added there and nowhere else.
-- **The README says what a user of the language can count on.** A change to
-  that changes the README too.
+- **The README and `docs/` say what a user of the language can count on.** A
+  change to that changes the page that has it too: `docs/language.md` most
+  often. The README stays short: what Raven is, how to start, and where the
+  rest is. Both are written for who writes shaders, not for who works on the
+  compiler: ARCHITECTURE.md has the choices behind it.
 
 ## Snapshots
 

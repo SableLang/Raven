@@ -1,7 +1,7 @@
 # How Raven is built
 
 The modules and what each holds, the choices that shape them, how the snapshots work, and what
-Raven waits for in Sable. [README.md](README.md) has the language and the command line,
+Raven waits for in Sable. [docs/](docs/) has the language and the command line,
 [CONTRIBUTING.md](CONTRIBUTING.md) the commands.
 
 ## Modules

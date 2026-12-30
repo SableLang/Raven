@@ -1,0 +1,39 @@
+# Using the compiler from Sable
+
+A Sable program can compile shaders as it runs. Add Raven to the project's `package.sb`:
+
+```swift
+dependencies: [.git("raven", "https://github.com/SableLang/Raven", branch: "master")],
+```
+
+```sable
+import Raven.Binding
+import Raven.CodeGen.Targets
+import Raven.Lowering
+import Raven.Parsing
+import Sable.Syntax
+
+let tree = RavenSyntaxTree.parse("package A\n\nshader S {\n    [FragmentShader]\n    func Fragment(): float4 => float4(1)\n}\n", path: "S.rvn")
+let compilation = Compilation.create("Example", [tree])
+let (lowered, diagnostics) = compilation.lowerAndVerify()
+let bag = DiagnosticBag()
+let units = TargetBackends.create("glsl")!.generate(lowered, bag)
+// units[0].code is the fragment shader's GLSL
+```
+
+`diagnostics` has what is wrong with the shader, and `bag` what the target refuses. Check both before you use
+the output.
+
+| Module | What it has |
+|---|---|
+| `Raven.Parsing` | `RavenSyntaxTree`: parses a file into a tree that keeps every byte of it, and parses again only what an edit changed |
+| `Raven.Binding` | `Compilation`, its symbols and its semantic model: for tools and editors, too |
+| `Raven.Lowering` | takes a compilation to what the targets read |
+| `Raven.CodeGen.Targets` | `TargetBackends`: the targets by name |
+| `Raven.Transpile` | the `essl` and `metal` targets, which need [SPIRV-Cross](command-line.md#spirv-cross) |
+| `Raven.Reflection` | `RavenReflection`: the bindings, offsets and inputs of a shader |
+| `Raven.Artifacts` | reads and writes `.rvnfx` and `.rvnlib` files |
+| `Raven.Diagnostics` | the descriptor of each `RVN` code |
+
+The texts and the diagnostics themselves (`SourceText`, `Diagnostic`, `DiagnosticBag`, `DiagnosticFormatter`) are
+those of `Sable.Syntax`.

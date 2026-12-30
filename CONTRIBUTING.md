@@ -8,6 +8,7 @@
 | `sable-toolchain` | the toolchain version this repository is built with |
 | `src/<Module>/` | one directory per module, named after it; [ARCHITECTURE.md](ARCHITECTURE.md) has a table of them and the order they import each other in |
 | `src/bin/raven.sb` | the executable's `main` |
+| `docs/` | what a user reads after the README: the language, the command line, the targets, libraries, the diagnostics |
 | `Library/` | the shader library, and the reflection (`.reflect.json`) of the shaders that publish theirs |
 | `tests/<Module>/` | the tests of that module, and the `…TestSupport.sb` they share |
 | `tests/fixtures/` | shaders with their expected tree, IR, GLSL and SPIR-V |
@@ -94,7 +95,7 @@ master.
 3. Run the tests with SPIRV-Cross and the validators installed.
 4. If a snapshot differs, read the difference. It is either a mistake or part
    of the change, and then the commit message says so.
-5. If a user would notice, change the README; if it changes a choice that
+5. If a user would notice, change the page of `docs/` that says it; if it changes a choice that
    ARCHITECTURE.md describes, change that too.
 
 ## Adding a diagnostic
