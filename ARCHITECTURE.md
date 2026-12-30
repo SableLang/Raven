@@ -196,7 +196,7 @@ Not gaps:
   `Sable.Collections.List` inserts and removes at an index.
 - `===` is not defined between `T?` and `T` (S3009); the tests unwrap first (`x! === y`).
 
-Raven is pinned to Sable 0.29.0 (`sable-toolchain`), whose `Mutex` gives out only what is safe to share
+Raven is pinned to Sable 0.30.0 (`sable-toolchain`), whose `Mutex` gives out only what is safe to share
 (S3207): the members of the built-in types and SPIRV-Cross's functions are vouched for with `unsafe`,
 and a factory given to `TargetBackends.register` is `@Sendable`.
 
