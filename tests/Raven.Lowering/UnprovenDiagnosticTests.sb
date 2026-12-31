@@ -385,3 +385,17 @@ fn lowered(_ source: String) -> Diagnostic[] {
 fn fires(_ id: String, _ diagnostics: Diagnostic[:]) -> Diagnostic {
     return single(diagnostics, { $0.code == id })
 }
+
+/// #655: nor does the lowerer write out the name of such a type.
+@test
+fn aTypeThatDoublesIsRefusedAtLowering() {
+    let count = 60
+    var source = "package A\n\nstruct P<X, Y> {\n    var a: X\n    var b: Y\n}\n\n"
+    for i in 0..<count {
+        source += "struct L\(i)<T> {\n    var x: \(i + 1 == count ? "T" : "L\(i + 1)<P<T, T>>")\n}\n\n"
+    }
+
+    let found = lowered("\(source)shader S {\n    var m: L0<float>\n    [FragmentShader]\n    func Fragment(): float4 => float4(1f)\n}\n")
+    expect(found.contains(where: { $0.isError && $0.message.contains("nest too deep") }), listing(found))
+    expect(found.allSatisfy({ $0.message.utf8.count < 10000 }))
+}

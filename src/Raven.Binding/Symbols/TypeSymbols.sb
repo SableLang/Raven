@@ -586,7 +586,35 @@ public final class ConstructedNamedTypeSymbol: NamedTypeSymbol {
 
     let definition: NamedTypeSymbol
 
+    // A type may have itself twice in each of its arguments, so what is asked
+    // of all of it is worked out once, when it is made.
+    let hash: Int
+
+    // How many types it is written with, or `most` for that many or more.
+    package let size: Int
+    package static let most: Int = 1000000
+
+    // Whether a type parameter is in it.
+    package let isOpen: Bool
+
+    // One that this was found equal to: equal types end at the same one, and
+    // are compared once.
+    var same: ConstructedNamedTypeSymbol? = none
+
     public init(_ definition: NamedTypeSymbol, _ typeArguments: TypeSymbol[:]) {
+        var hasher = Hasher()
+        definition.hashInto(&hasher)
+        var (size, isOpen) = (1, false)
+        for argument in typeArguments {
+            argument.hashInto(&hasher)
+            let (more, open) = ConstructedNamedTypeSymbol.measure(argument)
+            size = (size + more).min(other: ConstructedNamedTypeSymbol.most)
+            isOpen = isOpen || open
+        }
+
+        self.hash = hasher.finalize()
+        self.size = size
+        self.isOpen = isOpen
         self.definition = definition
         self.arguments = typeArguments.toArray()
         self.map = TypeMap(definition.typeParameters, typeArguments)
@@ -646,6 +674,55 @@ public final class ConstructedNamedTypeSymbol: NamedTypeSymbol {
         members = none
         base = none
         protocols = none
+        same = none
+    }
+
+    static fn measure(_ type: TypeSymbol) -> (Int, Bool) {
+        if let made = type as? ConstructedNamedTypeSymbol {
+            return (made.size, made.isOpen)
+        }
+
+        if let array = type as? ArrayTypeSymbol {
+            return measure(array.elementType)
+        }
+
+        if let buffer = type as? BufferTypeSymbol {
+            return measure(buffer.elementType)
+        }
+
+        if let sequence = type as? SequenceTypeSymbol {
+            return measure(sequence.elementType)
+        }
+
+        if let tuple = type as? TupleTypeSymbol {
+            var (size, isOpen) = (1, false)
+            for element in tuple.elementTypes {
+                let (more, open) = measure(element)
+                size = (size + more).min(other: most)
+                isOpen = isOpen || open
+            }
+
+            return (size, isOpen)
+        }
+
+        // A generic type in its own body is the one of its parameters.
+        return (1, type is TypeParameterSymbol || (type as? NamedTypeSymbol)?.typeParameters.isEmpty == false)
+    }
+
+    // The one that all those found equal to this end at.
+    var first: ConstructedNamedTypeSymbol {
+        get {
+            var here = self
+            while let next = here.same {
+                here = next
+            }
+
+            return here
+        }
+    }
+
+    public override fn toDisplayString() -> String {
+        return size > 1000 ? "\(definition.toDisplayString().splitOnce("<").map({ String($0.0) }) ?? definition.name)<…>" : super.toDisplayString()
     }
 
     public override fn equals(_ other: Symbol) -> Bool {
@@ -653,6 +730,20 @@ public final class ConstructedNamedTypeSymbol: NamedTypeSymbol {
             return false
         }
 
+        let (one, two) = (first, constructed.first)
+        if one === two {
+            return true
+        }
+
+        if hash != constructed.hash || !hasSameParts(constructed) {
+            return false
+        }
+
+        one.same = two
+        return true
+    }
+
+    fn hasSameParts(_ constructed: ConstructedNamedTypeSymbol) -> Bool {
         if !definition.equals(constructed.definition) || arguments.count != constructed.arguments.count {
             return false
         }
@@ -667,10 +758,7 @@ public final class ConstructedNamedTypeSymbol: NamedTypeSymbol {
     }
 
     public override fn hashInto(_ hasher: inout Hasher) {
-        definition.hashInto(&hasher)
-        for argument in arguments {
-            argument.hashInto(&hasher)
-        }
+        hasher.combine(hash)
     }
 }
 
@@ -826,6 +914,10 @@ public final class TypeMap {
 
         if let constructed = type as? NamedTypeSymbol {
             if constructed.isConstructed {
+                if (constructed as? ConstructedNamedTypeSymbol)?.isOpen == false {
+                    return constructed
+                }
+
                 var substitutedArguments: TypeSymbol[] = []
                 var same = true
                 for argument in constructed.typeArguments {
