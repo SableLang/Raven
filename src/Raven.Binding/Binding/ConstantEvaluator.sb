@@ -219,10 +219,22 @@ public enum ConstantEvaluator {
         return indices
     }
 
-    // An intrinsic of constants, each of the parameter's type already.
+    // An intrinsic of constants, each of the parameter's type already. Those
+    // that the targets round in ways of their own (`pow`, `exp`, `sin`) have
+    // none.
     static fn evaluateIntrinsic(_ name: String, _ arguments: ConstantValue[]) -> ConstantValue? {
-        if case .Vector(let first)? = arguments.first {
-            return byLane(first.count, { lane in
+        guard let first = arguments.first else {
+            return none
+        }
+
+        switch name {
+            case "all", "any": return evaluateTest(name, lanes(of: first))
+            case "dot":        return arguments.count == 2 ? evaluateDot(lanes(of: first), lanes(of: arguments[1])) : none
+            default:           break
+        }
+
+        if case .Vector(let lanes) = first {
+            return byLane(lanes.count, { lane in
                 var given: ConstantValue[] = []
                 for argument in arguments {
                     guard case .Vector(let lanes) = argument, lane < lanes.count else {
@@ -236,74 +248,223 @@ public enum ConstantEvaluator {
             })
         }
 
-        // In integers for integers, else in double and rounded once. What a
-        // target leaves undefined folds to nothing.
+        if name == "select", let isFirst = first.asBool {
+            return arguments.count == 3 ? arguments[isFirst ? 1 : 2] : none
+        }
+
+        if name == "asuint" {
+            return word(first).map({ .UInt($0) })
+        }
+
+        if name == "asint" {
+            return word(first).map({ .Int($0 unchecked as I32) })
+        }
+
+        if name == "asfloat" {
+            let made = word(first).map({ F32.fromBits($0) })
+            return made.flatMap({ $0.isFinite ? .Float($0) : none })
+        }
+
+        if name == "countbits" || name == "firstbitlow" || name == "firstbithigh" {
+            return evaluateBits(name, first)
+        }
+
+        // In integers for integers, else in reals, each step rounded as the
+        // type's is. What a target leaves undefined folds to nothing.
         var integers: I64[] = []
+        var words: U64[] = []
         var reals: F64[] = []
         for argument in arguments {
             if case .Int(let v) = argument {
                 integers.append(v as I64)
             } else if case .UInt(let v) = argument {
                 integers.append(v as I64)
+            } else if case .Int64(let v) = argument {
+                integers.append(v)
+            } else if case .UInt64(let v) = argument {
+                words.append(v)
             } else if case .Float(let v) = argument, v.isFinite {
                 reals.append(v as F64)
+            } else if case .Double(let v) = argument, v.isFinite {
+                reals.append(v)
             } else {
                 return none
             }
         }
 
-        if integers.count == arguments.count && !integers.isEmpty {
+        if integers.count == arguments.count {
             guard let made = integerIntrinsic(name, integers) else {
                 return none
             }
 
-            if case .UInt(_) = arguments[0] {
-                return .UInt(made as U32)
+            return match first {
+                case .UInt(_)  => .UInt(made as U32)
+                case .Int64(_) => .Int64(made)
+                default        => made > 2147483647 ? none : .Int(made as I32)
+            }
+        }
+
+        if words.count == arguments.count {
+            return wordIntrinsic(name, words).map({ .UInt64($0) })
+        }
+
+        if reals.count != arguments.count {
+            return none
+        }
+
+        var isDouble = false
+        if case .Double(_) = first {
+            isDouble = true
+        }
+
+        guard let made = realIntrinsic(name, reals, { isDouble ? $0 : ($0 as F32) as F64 }), made.isFinite else {
+            return none
+        }
+
+        return isDouble ? .Double(made) : .Float(made as F32)
+    }
+
+    static fn lanes(of value: ConstantValue) -> ConstantValue[] {
+        if case .Vector(let lanes) = value {
+            return lanes
+        }
+
+        return [value]
+    }
+
+    // Whether a constant is 0, or a lane of it is.
+    package static fn hasZero(_ value: ConstantValue) -> Bool {
+        return lanes(of: value).contains(where: { toDouble($0) == 0 })
+    }
+
+    static fn evaluateTest(_ name: String, _ lanes: ConstantValue[]) -> ConstantValue? {
+        var isAll = true
+        var isAny = false
+        for lane in lanes {
+            guard let number = toDouble(lane) else {
+                return none
             }
 
-            return made > 2147483647 ? none : .Int(made as I32)
+            isAll = isAll && number != 0
+            isAny = isAny || number != 0
         }
 
-        if reals.count != arguments.count || reals.isEmpty {
+        return .Bool(name == "all" ? isAll : isAny)
+    }
+
+    static fn isReal(_ value: ConstantValue) -> Bool {
+        return match value {
+            case .Float(_), .Double(_) => true
+            default                    => false
+        }
+    }
+
+    // Of integers, which wraps. The targets round one of reals differently.
+    static fn evaluateDot(_ a: ConstantValue[], _ b: ConstantValue[]) -> ConstantValue? {
+        var sum: ConstantValue? = none
+        for lane in 0..<a.count {
+            guard lane < b.count, !isReal(a[lane]), let product = evaluateBinary(.Multiply, a[lane], b[lane]) else {
+                return none
+            }
+
+            sum = sum == none ? product : evaluateBinary(.Add, sum!, product)
+        }
+
+        return sum
+    }
+
+    // The 32 bits of a value of as many.
+    static fn word(_ value: ConstantValue) -> U32? {
+        return match value {
+            case .Int(let v)   => v unchecked as U32
+            case .UInt(let v)  => v
+            case .Float(let v) => v.bits
+            default            => none
+        }
+    }
+
+    // How many bits are set, or where the lowest or the highest is; for a
+    // negative `int` the highest that is clear.
+    static fn evaluateBits(_ name: String, _ value: ConstantValue) -> ConstantValue? {
+        guard var bits = word(value) else {
             return none
         }
 
-        guard let made = realIntrinsic(name, reals), made.isFinite else {
-            return none
+        if name == "firstbithigh", let signed = value.asInt, signed < 0 {
+            bits = ~bits
         }
 
-        return .Float(made as F32)
+        let places = (0..<32).filter({ ((bits >> $0) & 1) == 1 })
+        let made = name == "countbits" ? places.count : name == "firstbitlow" ? places.first ?? -1 : places.last ?? -1
+        return .Int(made as I32)
     }
 
     static fn integerIntrinsic(_ name: String, _ given: I64[]) -> I64? {
         let x = given[0]
         return match (name, given.count) {
-            case ("abs", 1)  => x < 0 ? -x : x
+            case ("abs", 1)  => x == .min ? none : x < 0 ? -x : x
             case ("sign", 1) => x < 0 ? -1 : x > 0 ? 1 : 0
             case ("min", 2)  => x < given[1] ? x : given[1]
             case ("max", 2)  => x > given[1] ? x : given[1]
             // With the sign of the divisor, as at run time.
-            case ("mod", 2)   => given[1] == 0 ? none : (x % given[1] + given[1]) % given[1]
+            case ("mod", 2)   => given[1] == 0 ? none : given[1] == -1 ? 0 : floored(x % given[1], given[1])
             case ("clamp", 3) => given[1] > given[2] ? none : x < given[1] ? given[1] : x > given[2] ? given[2] : x
             default           => none
         }
     }
 
-    static fn realIntrinsic(_ name: String, _ given: F64[]) -> F64? {
+    static fn floored(_ rest: I64, _ divisor: I64) -> I64 {
+        return rest != 0 && (rest < 0) != (divisor < 0) ? rest + divisor : rest
+    }
+
+    static fn wordIntrinsic(_ name: String, _ given: U64[]) -> U64? {
         let x = given[0]
         return match (name, given.count) {
-            case ("abs", 1)     => x < 0 ? -x : x
-            case ("sign", 1)    => x < 0 ? -1.0 : x > 0 ? 1.0 : 0.0
-            case ("floor", 1)   => x.rounded(.Down)
-            case ("ceil", 1)    => x.rounded(.Up)
-            case ("sqrt", 1)    => x < 0 ? none : x.squareRoot()
-            case ("radians", 1) => x * 0.017453292519943295
-            case ("degrees", 1) => x * 57.29577951308232
-            case ("min", 2)     => x < given[1] ? x : given[1]
-            case ("max", 2)     => x > given[1] ? x : given[1]
-            case ("clamp", 3)   => given[1] > given[2] ? none : x < given[1] ? given[1] : x > given[2] ? given[2] : x
-            default             => none
+            case ("abs", 1)   => x
+            case ("sign", 1)  => x > 0 ? 1 : 0
+            case ("min", 2)   => x < given[1] ? x : given[1]
+            case ("max", 2)   => x > given[1] ? x : given[1]
+            case ("mod", 2)   => given[1] == 0 ? none : x % given[1]
+            case ("clamp", 3) => given[1] > given[2] ? none : x < given[1] ? given[1] : x > given[2] ? given[2] : x
+            default           => none
         }
+    }
+
+    // `round` makes a step one of the type's.
+    static fn realIntrinsic(_ name: String, _ given: F64[], _ round: (F64) -> F64) -> F64? {
+        let x = given[0]
+        return match (name, given.count) {
+            case ("abs", 1)         => x < 0 ? -x : x
+            case ("sign", 1)        => x < 0 ? -1.0 : x > 0 ? 1.0 : 0.0
+            case ("floor", 1)       => x.rounded(.Down)
+            case ("ceil", 1)        => x.rounded(.Up)
+            case ("trunc", 1)       => x.rounded(.TowardZero)
+            case ("round", 1)       => toEven(x)
+            case ("frac", 1)        => x - x.rounded(.Down)
+            case ("saturate", 1)    => x < 0 ? 0.0 : x > 1 ? 1.0 : x
+            case ("sqrt", 1)        => x < 0 ? none : x.squareRoot()
+            case ("radians", 1)     => x * 0.017453292519943295
+            case ("degrees", 1)     => x * 57.29577951308232
+            case ("min", 2)         => x < given[1] ? x : given[1]
+            case ("max", 2)         => x > given[1] ? x : given[1]
+            case ("step", 2)        => given[1] < x ? 0.0 : 1.0
+            case ("mod", 2)         => given[1] == 0 ? none : x - round(given[1] * round(x / given[1]).rounded(.Down))
+            case ("clamp", 3)       => given[1] > given[2] ? none : x < given[1] ? given[1] : x > given[2] ? given[2] : x
+            case ("mad", 3)         => round(x * given[1]) + given[2]
+            case ("lerp", 3), ("mix", 3) => round(x * round(1 - given[2])) + round(given[1] * given[2])
+            default                 => none
+        }
+    }
+
+    // The nearest whole number, and of two as near the even one.
+    static fn toEven(_ x: F64) -> F64 {
+        let below = x.rounded(.Down)
+        let rest = x - below
+        if rest != 0.5 {
+            return rest < 0.5 ? below : below + 1
+        }
+
+        return (below / 2).rounded(.Down) * 2 == below ? below : below + 1
     }
 
     /// Why an expression is no compile-time constant, or none when it is one:
@@ -656,12 +817,12 @@ public enum ConstantEvaluator {
 
     static fn evaluateBinary(_ kind: BinaryOperatorKind, _ left: ConstantValue, _ right: ConstantValue) -> ConstantValue? {
         let isLaneByLane = match kind {
-            case .Add, .Subtract, .Multiply, .Divide, .Modulo, .LeftShift, .RightShift, .UnsignedRightShift, .BitwiseAnd, .BitwiseOr, .BitwiseXor => true
-            default                                                                                                                               => false
+            case .LogicalAnd, .LogicalOr => false
+            default                      => true
         }
 
-        // A lane at a time, and a scalar beside a vector for each of its
-        // lanes. A comparison of vectors is left to the shader.
+        // A lane at a time, a comparison too, and a scalar beside a vector for
+        // each of its lanes.
         if isLaneByLane {
             if case .Vector(let a) = left {
                 if case .Vector(let b) = right {

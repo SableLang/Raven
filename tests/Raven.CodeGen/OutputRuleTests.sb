@@ -2689,3 +2689,32 @@ fn aVectorIsMadeOfWhatACastTakes() async {
     expect(generate(program("bi[0] = int3(f).x"), "wgsl").diagnostics.isEmpty)
     assertEqual(ids(diagnose(program("val m = mat3(double(f))\n        bi[0] = 1"))), ["RVN2020"])
 }
+
+/// #814: what `docs/language.md` says that a constant can use is one, with the same
+/// value on each target.
+@test
+fn aConstantUsesTheFunctionsOfTheList() {
+    let cases = [
+        ("abs(-2.5f)", "2.5"), ("sign(-2f)", "-1.0"), ("min(1f, 2f)", "1.0"), ("max(1f, 2f)", "2.0"), ("clamp(5f, 1f, 3f)", "3.0"),
+        ("mod(5f, 3f)", "2.0"), ("mod(-1f, 3f)", "2.0"), ("floor(2.4f)", "2.0"), ("ceil(2.4f)", "3.0"), ("round(2.5f)", "2.0"),
+        ("round(3.5f)", "4.0"), ("round(-2.4f)", "-2.0"), ("trunc(-2.4f)", "-2.0"), ("frac(2.25f)", "0.25"), ("saturate(2f)", "1.0"),
+        ("step(2f, 1f)", "0.0"), ("step(1f, 1f)", "1.0"), ("lerp(1f, 3f, 0.5f)", "2.0"), ("mix(1f, 3f, 0.25f)", "1.5"), ("mad(2f, 3f, 1f)", "7.0"),
+        ("sqrt(4f)", "2.0"), ("radians(0f)", "0.0"), ("degrees(0f)", "0.0"), ("select(true, 1f, 2f)", "1.0"), ("asfloat(1065353216)", "1.0"),
+        ("float(all(int2(1, 2) == int2(1, 2)))", "1.0"), ("float(any(int2(1, 2) < int2(1, 2)))", "0.0"), ("float(dot(int2(1, 2), int2(3, 4)))", "11.0"),
+        ("float(countbits(7))", "3.0"), ("float(firstbitlow(8))", "3.0"), ("float(firstbithigh(9))", "3.0"), ("float(firstbithigh(0))", "-1.0"), ("float(firstbithigh(-1))", "-1.0"),
+        ("float(asint(1f) - 1065353215)", "1.0"), ("float(asuint(1f) - 1065353215u)", "1.0"), ("float(max(int64(1), int64(2)))", "2.0"), ("float(mod(int64(-1), int64(3)))", "2.0"),
+        ("float(min(uint64(3), uint64(2)))", "2.0"), ("float(round(double(2.5d)))", "2.0"),
+    ]
+    for (written, value) in cases {
+        let source = program("bf[0] = K.X", types: "struct K {\n    const val X: float = \(written)\n}\n")
+        for target in ["glsl", "wgsl", "spirv"] {
+            let made = generate(source, target)
+            expect(!made.diagnostics.contains(where: { $0.severity == .Error }), "\(written) on \(target): \(made.diagnostics)")
+            if target != "spirv" {
+                let literal = target == "wgsl" ? "\(value.hasSuffix(".0") ? value.replacing(".0", with: "") : value)f" : value
+                let isThere = made.units[0].code.contains("= \(literal);") || made.units[0].code.contains("= (\(literal));")
+                expect(isThere, "\(written) on \(target): \(made.units[0].code)")
+            }
+        }
+    }
+}

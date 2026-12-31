@@ -692,6 +692,11 @@ Of a `double` and its vectors there are the first two rows, `sqrt`, `rsqrt`, `mo
 `length`, `distance`, `dot`, `normalize`, `fma`, `mad` and the tests. A constant alone is a `float` to a function:
 `sqrt(0.5)` is one.
 
+A `const`, the length of an array and the default of a parameter can use these of constants: `abs`, `sign`, `min`,
+`max`, `clamp`, `mod`, `floor`, `ceil`, `round`, `trunc`, `frac`, `saturate`, `step`, `lerp`, `mix`, `mad`, `sqrt`,
+`radians`, `degrees`, `select`, `all`, `any`, `dot` of integers, `countbits`, `firstbitlow`, `firstbithigh`,
+`asfloat`, `asint` and `asuint`. The others, as `pow`, `exp` and `sin`, are rounded by each target in its own way.
+
 ## Bits
 
 `firstbitlow(x)` and `firstbithigh(x)` are the places of the lowest and the highest set bit, counted from
