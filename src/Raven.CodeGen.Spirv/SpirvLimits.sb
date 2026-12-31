@@ -16,11 +16,18 @@ enum SpirvLimits {
     static let parameters: Int = 255
     static let members: Int = 16383
     static let nesting: Int = 255
+    static let labels: Int = 16383
+    static let ids: U32 = 4194303
+    static let globals: Int = 65535
+    static let locals: Int = 524287
 
     // The bytes that are kept of a debug name.
     static let name: Int = 1024
 
-    /// What of a module is past a limit of the specification, or none.
+    /// What of a module is past a limit of the specification, or none. The
+    /// emitter reports the labels of a `switch`, where it is known which. Not
+    /// asked is how deep control flow nests, 1,023 at most, as the parser
+    /// refuses a source long before that.
     static fn passed(_ spirvModule: SpirvModule) -> String? {
         // How deep the structs in each type are nested, by the type's id: a
         // type comes after those it is made of.
@@ -51,6 +58,27 @@ enum SpirvLimits {
                 }
                 case .TypeArray, .TypeRuntimeArray => depths[instruction.result!] = depths[instruction.operands[0].value] ?? 0
                 default                            => { }
+            }
+        }
+
+        if spirvModule.bound > SpirvLimits.ids {
+            return "A stage of \(spirvModule.bound) values, where \(SpirvLimits.ids) is the most,"
+        }
+
+        let globals = spirvModule.declarations.count(where: { $0.op == .Variable })
+        if globals > SpirvLimits.globals {
+            return "A stage of \(globals) bindings and streams, where \(SpirvLimits.globals) is the most,"
+        }
+
+        var locals = 0
+        for instruction in spirvModule.functions {
+            if instruction.op == .Function {
+                locals = 0
+            } else if instruction.op == .Variable {
+                locals += 1
+                if locals > SpirvLimits.locals {
+                    return "A function of more than \(SpirvLimits.locals) variables"
+                }
             }
         }
 
