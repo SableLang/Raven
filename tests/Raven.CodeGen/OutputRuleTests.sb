@@ -2804,3 +2804,15 @@ fn anEnumMayBeAStream() async {
     let made = await both("package P\n\nenum E {\n    One,\n    Two\n}\n\nshader S {\n    stream var e: E\n\n    [VertexShader]\n    func Vertex(kind: E): float4 {\n        e = kind\n        return float4(1f)\n    }\n\n    [FragmentShader]\n    func Fragment(): float4 => e == E.Two ? float4(1f) : float4(0f)\n}\n")
     expectContains("flat", made.glsl)
 }
+
+/// #856: nested types of one name differ in how many parameters they take.
+@test
+fn nestedTypesMayShareAName() async {
+    let types = "struct Outer {\n    struct Box {\n        var x: float\n    }\n\n    struct Box<T> {\n        var y: T\n    }\n}\n"
+    let made = await both(program("var a: Outer.Box\n        var b: Outer.Box<float>\n        a.x = f\n        b.y = f\n        bf[0] = a.x + b.y", types: types))
+    expectContains(".y", made.glsl)
+    for twice in ["struct Box<U> {\n        var z: U\n    }", "struct Box {\n    }", "var Box: float"] {
+        let found = diagnose("package A\n\nstruct Outer {\n    struct Box {\n        var x: float\n    }\n\n    struct Box<T> {\n        var y: T\n    }\n\n    \(twice)\n}\n")
+        assertEqual(found.map({ $0.code }), ["RVN2001"], twice)
+    }
+}
