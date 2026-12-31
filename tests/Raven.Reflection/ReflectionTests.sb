@@ -960,3 +960,14 @@ fn shadersOfOneNameAreDescribedApart() {
     assertEqual(all["One.S"]!.parameters.map({ $0.name }), ["inOne"])
     assertEqual(all["Two.S"]!.parameters.map({ $0.name }), ["inTwo"])
 }
+
+/// #698: two composed shaders of one name have parameters of two names.
+@test
+fn composedShadersOfOneNameKeepTheirParametersApart() {
+    let filler = { (name: String) in "package \(name)\n\nimport Base\n\nshader Fog : P {\n    var density: float\n    func G(): float4 => float4(density)\n}\n" }
+    let trees = ["package Base\n\nprotocol P {\n    func G(): float4\n}\n", filler("One"), filler("Two"), "package Top\n\nimport Base\n\nshader S {\n    compose val x: P\n    compose val y: P\n\n    [FragmentShader]\n    func F(): float4 => x.G() + y.G()\n}\n"].map({ RavenSyntaxTree.parse($0) })
+    let compilation = Compilation.create("T", PermutationValues.empty, ComposeBindings.parse(["x=One.Fog", "y=Two.Fog"]), trees)
+    assertEqual(compilation.getDiagnostics().map({ "\($0)" }), [])
+    let all = ReflectionBuilder.describe(Lowerer.lower(compilation, DiagnosticBag()))
+    assertEqual(all["Top.S"]!.parameters.map({ $0.name }), ["Fog.density", "Two.Fog.density"])
+}
