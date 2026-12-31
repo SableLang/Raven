@@ -80,8 +80,8 @@ exits with the status.
   `equals(_:)` and `hashInto(_:)`: structural for arrays, tuples, buffers, textures and constructed
   types, identity for the rest. A bound node is equal only to itself.
 - **A known value is a `ConstantValue`.** `ConstantEvaluator` folds as the targets compute:
-  integers wrap, a real converted to an integer is truncated (#128), and a division by zero or an
-  overflowing conversion folds to nothing. A real is written with the shortest digits that read back
+  integers wrap, a real converted to an integer is truncated (#128) and one out of its range is the
+  nearest value of it, and a division by zero folds to nothing. A real is written with the shortest digits that read back
   the same (`1`, `0.5`, `4.294967E+09`, `1E-05`, `-0`), and that text is in listings and artifacts.
 - **Locations come from the compilation**: a node does not know its tree, so
   `Compilation.location(of:)` finds the tree by the node's root.

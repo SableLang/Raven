@@ -163,7 +163,8 @@ Name the operand in a `val`, or use `+=`.
   fits none is `RVN2147`. So is a real one its type cannot hold, and any constant that the type it is given to
   cannot: `val x: int = 3000000000`.
 - A literal written as bits is a pattern of them, so `val x: int = 0xFFFFFFFF` is -1, and one of 64 bits an `int64`. A conversion that is written
-  wraps: `int(3000000000)`.
+  wraps: `int(3000000000)`. A real constant out of the range of the integer it is converted to is the nearest one:
+  `int(1e10f)` is 2147483647 and `uint(-5f)` is 0. Of a real that is no constant that is up to the target.
 - Arithmetic on integers wraps, signed or not and on every target. Two divisions have no value to count on, by `/`
   or by `%`: one by 0, and one of the smallest `int` or `int64` by -1.
 - `int64` and `uint64` are for [64-bit atomics](#64-bit-atomics). Nothing but a constant becomes one unless you write
