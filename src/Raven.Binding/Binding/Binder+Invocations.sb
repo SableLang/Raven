@@ -567,6 +567,14 @@ extension Binder {
         return true
     }
 
+    // An argument of a vector's or a matrix's constructor as its lanes. A
+    // vector's is a conversion that is written, so it may be any there is.
+    fn lane(_ given: BoundExpression, _ target: TypeSymbol, _ syntax: SyntaxNode, of type: PrimitiveTypeSymbol) -> BoundExpression {
+        let conversion = Binder.classifyConversion(given, target)
+        let isWritten = type.typeKind == .Vector && (Binder.tooLarge(given, target) != none || conversion.exists && !conversion.isImplicit)
+        return isWritten ? convertExplicit(given, target, syntax) : convert(given, target, syntax)
+    }
+
     fn bindPrimitiveConstruction(_ type: PrimitiveTypeSymbol, _ arguments: BoundArgument[], _ syntax: SyntaxNode) -> BoundExpression {
         let values = expressions(arguments)
         if refusesNames(arguments, type) {
@@ -581,7 +589,7 @@ extension Binder {
         if values.count == 1 && (type.typeKind == .Vector || type.typeKind == .Matrix) {
             if let scalar = values[0].type as? PrimitiveTypeSymbol {
                 if scalar.typeKind == .Scalar {
-                    return BoundObjectCreationExpression(syntax, type, none, [convert(values[0], type.componentType, arguments[0].syntax)])
+                    return BoundObjectCreationExpression(syntax, type, none, [lane(values[0], type.componentType, arguments[0].syntax, of: type)])
                 }
             }
         }
@@ -620,7 +628,7 @@ extension Binder {
                 target = type.componentSpecialType == .Float ? argumentType : type
             }
 
-            converted.append(convert(argument.expression, target, argument.syntax))
+            converted.append(lane(argument.expression, target, argument.syntax, of: type))
         }
 
         if supplied != type.componentCount {

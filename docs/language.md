@@ -226,6 +226,9 @@ operand follows it: `f(a < b, c > d)` is two comparisons. A `(` after the `>` ma
 `(a) - b` with a plain name in the parentheses is a difference, and `(int) -b` is a cast: only a
 predefined type is known to be one there. For a type of your own, write `(T)(-b)`.
 
+The constructor of a vector converts each argument, as a cast does: `int3(f)`, `int3(x, y, z)` of three `float`s,
+`uint3(-1)` and `float3(a > b)`. A matrix takes only what converts without being asked.
+
 ## What a stage takes and gives
 
 A parameter of a vertex stage is a vertex attribute, and one of a fragment stage a value from the stage
