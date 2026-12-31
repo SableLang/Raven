@@ -317,17 +317,26 @@ public enum ReflectionBuilder {
     }
 
     // Every binding's block members, flattened: a struct contributes its
-    // leaves, and is not writable itself.
+    // leaves, and is not writable itself. A storage buffer has its members
+    // once for each element, and how many the host decides.
     static fn buildParameters(_ sets: DescriptorSetInfo[:]) -> ParameterInfo[] {
         var parameters: ParameterInfo[] = []
         for described in sets {
             for binding in described.bindings {
+                let elements: ArrayDimension[] = binding.type == .StorageBuffer ? [ArrayDimension(0, binding.size)] : []
                 for member in binding.members {
                     if member.type.isStruct {
                         continue
                     }
 
-                    parameters.append(ParameterInfo(member.name, member.type, described.resourceSet, binding.binding, member.offset, member.size, member.arrayStride, member.matrixStride, defaultValue: member.defaultValue, dimensions: member.dimensions))
+                    // A record of materials has the names of the uniforms.
+                    let path = "\(binding.name)."
+                    let isInElement = !elements.isEmpty && member.name.hasPrefix(path)
+                    let name = isInElement ? "\(binding.name)[].\(member.name.trimmingPrefix(path))" : member.name
+                    var dimensions = elements
+                    dimensions.append(contentsOf: member.dimensions)
+                    let stride = member.dimensions.isEmpty ? elements.first?.stride ?? member.arrayStride : member.arrayStride
+                    parameters.append(ParameterInfo(name, member.type, described.resourceSet, binding.binding, member.offset, member.size, stride, member.matrixStride, defaultValue: member.defaultValue, dimensions: dimensions))
                 }
             }
         }

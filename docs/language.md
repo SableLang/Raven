@@ -556,7 +556,8 @@ inputs, the push constants and the workgroup size. It is in a `.rvnfx` too.
 
 - **Members of a block** have their `Offset`, and `Dimensions` for the arrays around them, the outermost first: the
   `Length` and the `Stride` of each. In `lights[].bones[].m` there are two, and `m` of bone `j` of light `i` is `i`
-  times the first stride and `j` times the second past the offset.
+  times the first stride and `j` times the second past the offset. In `Parameters`, what is in a storage buffer or
+  a record of `[MaterialIndex]` has the elements as its first dimension, whose `Length` is 0: the host decides it.
 - **Textures and storage images** have the `Dimension` of their view: `Texture2D`, `Texture3D`, `Cube`,
   `Texture2DArray` or `CubeArray`.
 - **A texture** has its `SampleType`: `Float`, `Int` or `UInt`. A depth texture has none.
