@@ -198,8 +198,8 @@ Name the operand in a `val`, or use `+=`.
 - The default of a parameter is a constant.
 - A struct without fields is a place for static functions and constants. A shader with a value of one, as a
   uniform, a field, an element or a local, is `RVN3026`.
-- The label of a `case` need not be a constant: the labels are compared in order. Two that are the same constant are
-  `RVN2164`.
+- The label of a `case` need not be a constant: the labels are compared in order, those beside `default`
+  too, and worked out only up to the one that fits. Two that are the same constant are `RVN2164`.
 
 ## Ranges
 
