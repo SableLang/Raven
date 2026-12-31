@@ -87,6 +87,12 @@ public final class SourceFieldSymbol: FieldSymbol {
                 boundName = given
             } else if let written = defaultComposition {
                 // A name in the source means what it means there.
+                let parts = written.split(separator: '.').map({ String($0) })
+                if parts.count > 1, let found = binder.lookupType(path: parts) {
+                    composed = found
+                    return found
+                }
+
                 if let found = binder.lookupType(written, 0) as? NamedTypeSymbol {
                     ambiguousCompositions = binder.rivals(found, written, 0).compactMap({ $0 as? NamedTypeSymbol })
                     composed = found
@@ -116,7 +122,8 @@ public final class SourceFieldSymbol: FieldSymbol {
         }
     }
 
-    /// The shader a compose slot's initializer names as its default, or none.
+    /// The shader a compose slot's initializer names as its default, with its
+    /// package where that is written, or none.
     public var defaultComposition: String? {
         get {
             if !isCompose {
@@ -127,12 +134,33 @@ public final class SourceFieldSymbol: FieldSymbol {
                 return none
             }
 
-            guard let identifier = initializer.value.asIdentifierName else {
+            return SourceFieldSymbol.path(initializer.value)
+        }
+    }
+
+    // A name, or names with dots between them, none with type arguments.
+    static fn path(_ expression: ExpressionSyntax) -> String? {
+        guard let name = expression.asType?.asName else {
+            return none
+        }
+
+        var parts: String[] = []
+        var current = name
+        while let qualified = current.asQualifiedName {
+            guard let part = qualified.right.asIdentifierName else {
                 return none
             }
 
-            return identifier.identifier.text
+            parts.append(part.identifier.text)
+            current = qualified.left
         }
+
+        guard let first = current.asSimpleName?.asIdentifierName else {
+            return none
+        }
+
+        parts.append(first.identifier.text)
+        return parts.reversed().toArray().joined(separator: ".")
     }
 
     public override var isConst: Bool => isPermutation || facts.isConst
