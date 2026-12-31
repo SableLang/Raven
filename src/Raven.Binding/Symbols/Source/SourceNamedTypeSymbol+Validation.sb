@@ -669,6 +669,32 @@ extension SourceNamedTypeSymbol {
         }
     }
 
+    // A name is one kind of member in a type and its bases: the base's own
+    // code would go on with its member, and the type's with the other.
+    fn reportNamesOfAnotherKind() {
+        fn isNamed(_ member: Symbol) -> Bool {
+            return member is FieldSymbol || member is PropertySymbol || (member as? MethodSymbol)?.methodKind == .Ordinary
+        }
+
+        var pending = memberList!.filter({ isNamed($0) })
+        var seen = Set<NamedTypeSymbol>()
+        var current = baseType
+        while let base = current, !pending.isEmpty, seen.insert(base) {
+            if typeKind == .Struct || base.originalDefinition is SourceNamedTypeSymbol {
+                pending = pending.filter({ member in
+                    let isTaken = base.getMembers(member.name).contains(where: { isNamed($0) && $0.kind != member.kind })
+                    if isTaken {
+                        reportDuplicate(member)
+                    }
+
+                    return !isTaken
+                })
+            }
+
+            current = base.baseType
+        }
+    }
+
     // The fields of the bases that have the names of these, of each name the
     // nearest. A type that declares none has no base to look at.
     fn inheritedFields(_ fields: FieldSymbol[], where counts: (NamedTypeSymbol, FieldSymbol) -> Bool) -> [String: FieldSymbol] {
@@ -748,6 +774,10 @@ extension SourceNamedTypeSymbol {
     // A struct's own fields: an initializer nothing would run, and a name one
     // of its bases has, which is a field of the same struct on the targets.
     fn reportStructFieldIssues() {
+        if typeKind == .Shader || typeKind == .Struct {
+            reportNamesOfAnotherKind()
+        }
+
         if typeKind == .Shader {
             reportInheritedNames()
         }
