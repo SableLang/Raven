@@ -597,3 +597,47 @@ fn anIndexIsOfThirtyTwoBits() {
         assertEqual(!verify(moduleWith(function)).isEmpty, isRefused, type.name)
     }
 }
+
+// A module of one shader, which `make` fills.
+fn moduleOf(_ make: (IrShader) -> ()) -> IrModule {
+    let shader = IrShader("S")
+    make(shader)
+    let irModule = IrModule("Test")
+    irModule.add(shader)
+    return irModule
+}
+
+// What is said of a module, each time as RVN3010.
+fn messages(_ irModule: IrModule) -> String[] {
+    let found = verify(irModule)
+    expect(found.allSatisfy({ $0.code == "RVN3010" }), "\(found)")
+    return found.map({ $0.message })
+}
+
+/// #866: a type that there is not is refused wherever it stands, and a
+/// shader's initializer is gone over as a function's body is.
+@test
+fn aTypeThatThereIsNotIsRefusedEverywhere() {
+    let wrong = IrType.Vector(.Float, 7)
+    let variable = { IrVariable("v", wrong, .Global) }
+    assertEqual(messages(moduleOf({ $0.add(IrBinding(variable(), .Uniform, 0, none)) })), ["binding 'v' of shader 'S' is a vec<f32,7>, which there is not"])
+    assertEqual(messages(moduleOf({ $0.add(IrStream(variable())) })), ["stream 'v' of shader 'S' is a vec<f32,7>, which there is not"])
+    assertEqual(messages(moduleOf({ $0.add(IrSharedVariable(variable())) })), ["workgroup variable 'v' of shader 'S' is a vec<f32,7>, which there is not"])
+    let function = IrFunction("F", .Array(.float, -3))
+    let made = function.newValue(function.returnType)
+    function.body.add(.Constant(IrConstantInstruction(made, none)))
+    function.body.add(.Return(made))
+    expectContains("the result of 'F' is a array<f32,-3>, which there is not", messages(moduleWith(function)))
+}
+
+/// #866
+@test
+fn aShadersInitializerIsVerified() {
+    let tint = IrVariable("tint", .float, .Global)
+    let found = messages(moduleOf({ shader in
+        shader.add(IrBinding(tint, .Uniform, 0, none))
+        shader.initializer.add(.Store(IrStoreInstruction(IrPlace(tint), IrValue(7, .bool))))
+    }))
+    assertEqual(found.count, 2, "\(found)")
+    expect(found.allSatisfy({ $0.contains("%7 is used in 'S.<init>'") || $0.contains("store: f32 does not match bool") }), "\(found)")
+}

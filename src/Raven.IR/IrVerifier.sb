@@ -44,6 +44,14 @@ public enum IrVerifier {
             FunctionVerifier(function, diagnostics).verify()
         }
 
+        // What gives the bindings their defaults is no function of the
+        // module, and is checked as the body of one.
+        for shader in irModule.shaders where !shader.initializer.statements.isEmpty {
+            let initializer = IrFunction("\(shader.name).<init>", .void, at: shader.location)
+            initializer.body.add(contentsOf: shader.initializer.statements)
+            FunctionVerifier(initializer, diagnostics).verify()
+        }
+
         reportRecursion(irModule, diagnostics)
         for shader in irModule.shaders {
             verifyShader(shader, diagnostics)
@@ -130,7 +138,38 @@ public enum IrVerifier {
         }
     }
 
+    static fn verifyTypes(_ shader: IrShader, _ diagnostics: DiagnosticBag) {
+        fn check(_ what: String, _ name: String, _ type: IrType) {
+            if let wrong = malformed(type) {
+                report(diagnostics, "\(what) '\(name)' of shader '\(shader.name)' is \(wrong)")
+            }
+        }
+
+        for binding in shader.bindings {
+            check("binding", binding.name, binding.type)
+        }
+
+        for stream in shader.streams {
+            check("stream", stream.name, stream.type)
+        }
+
+        for shared in shader.sharedVariables {
+            check("workgroup variable", shared.name, shared.type)
+        }
+
+        for entryPoint in shader.entryPoints {
+            for input in entryPoint.inputs {
+                check("input", input.name, input.type)
+            }
+
+            for output in entryPoint.outputs {
+                check("output", output.name, output.type)
+            }
+        }
+    }
+
     static fn verifyShader(_ shader: IrShader, _ diagnostics: DiagnosticBag) {
+        verifyTypes(shader, diagnostics)
         var slots = Set<String>()
         for binding in shader.bindings {
             if !slots.insert("\(binding.kind) \(binding.slot)") {
@@ -368,6 +407,10 @@ final class FunctionVerifier {
             } else if FunctionVerifier.isUnstorable(local.type) {
                 report("local '\(local.name)' of '\(function.name)' is a \(local.type.name), which no local can be")
             }
+        }
+
+        if let wrong = IrVerifier.malformed(function.returnType) {
+            report("the result of '\(function.name)' is \(wrong)")
         }
 
         verifyBlock(function.body)
