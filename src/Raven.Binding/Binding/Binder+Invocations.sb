@@ -32,6 +32,10 @@ public struct Candidate {
     /// The arguments as they were written, where that is another order.
     public var written: BoundExpression[] = []
 
+    /// The argument for each parameter as it was given, or none where the
+    /// default is taken.
+    public var supplied: BoundArgument?[] = []
+
     /// How many of its parameters no argument is for.
     public let defaults: Int
 
@@ -150,8 +154,8 @@ extension Binder {
             checkConstraints(made.originalDefinition.typeParameters, name, group.typeArguments, syntax, made.outer)
         }
 
-        checkInOutArguments(best.method, best.arguments, arguments)
-        checkAtomicTarget(best.method, best.arguments, arguments)
+        checkInOutArguments(best)
+        checkAtomicTarget(best)
         group.chosen = best.method
         let call = BoundInvocationExpression(syntax, group.receiver, best.method, best.arguments)
         call.written = best.written
@@ -169,26 +173,8 @@ extension Binder {
         return true
     }
 
-    // The argument as written for a mapped one, found by identity (a named
-    // argument may be in any order); a conversion is overload resolution's
-    // wrapper around a widened one.
-    static fn writtenSyntax(_ mapped: BoundExpression, _ arguments: BoundArgument[]) -> SyntaxNode? {
-        for supplied in arguments {
-            if supplied.expression === mapped {
-                return supplied.syntax
-            }
-
-            if let converted = mapped as? BoundConversionExpression {
-                if supplied.expression === converted.operand {
-                    return supplied.syntax
-                }
-            }
-        }
-
-        return none
-    }
-
-    fn checkAtomicTarget(_ method: MethodSymbol, _ mapped: BoundExpression[], _ arguments: BoundArgument[]) {
+    fn checkAtomicTarget(_ chosen: Candidate) {
+        let (method, mapped) = (chosen.method, chosen.arguments)
         if method.methodKind != .Intrinsic || !Intrinsics.isAtomic(method.name) || mapped.isEmpty {
             return
         }
@@ -198,11 +184,12 @@ extension Binder {
             return
         }
 
-        guard let location = Binder.writtenSyntax(target, arguments) else {
+        guard let given = chosen.supplied[0] else {
             return
         }
 
-        if target is BoundConversionExpression || !Binder.isInOutPlace(target) {
+        let location = given.syntax
+        if target !== given.expression || !Binder.isInOutPlace(target) {
             report(SemanticDiagnostics.atomicTargetMustBeStorage, location, [method.name, "an atomic operates on memory, and this is a value"])
             return
         }
@@ -217,8 +204,8 @@ extension Binder {
         checkAssignable(target, location)
     }
 
-    fn checkInOutArguments(_ method: MethodSymbol, _ mapped: BoundExpression[], _ arguments: BoundArgument[]) {
-        let parameters = method.parameters
+    fn checkInOutArguments(_ chosen: Candidate) {
+        let (parameters, mapped) = (chosen.method.parameters, chosen.arguments)
         for i in 0..<parameters.count {
             let parameter = parameters[i]
             if parameter.refKind != .InOut || i >= mapped.count {
@@ -228,15 +215,17 @@ extension Binder {
             let argument = mapped[i]
             // A parameter filled from a default has none, and that is RVN2113
             // at the declaration already.
-            guard let location = Binder.writtenSyntax(argument, arguments) else {
+            guard let given = chosen.supplied[i] else {
                 continue
             }
 
+            let location = given.syntax
+
             // An implicit conversion is right for a by-value parameter and not
             // for this one: the value comes back out.
-            if let conversion = argument as? BoundConversionExpression {
-                if !conversion.operand.type.isErrorType {
-                    report(SemanticDiagnostics.inOutArgumentTypeMustMatch, location, [parameter.name, conversion.operand.type.toDisplayString(), parameter.type.toDisplayString()])
+            if argument !== given.expression {
+                if !given.expression.type.isErrorType {
+                    report(SemanticDiagnostics.inOutArgumentTypeMustMatch, location, [parameter.name, given.expression.type.toDisplayString(), parameter.type.toDisplayString()])
                 }
 
                 continue
@@ -445,6 +434,7 @@ extension Binder {
 
         var made = Candidate(method, result, cost, defaults: parameters.count - arguments.count)
         made.written = written(places, result)
+        made.supplied = slots
         return made
     }
 
@@ -519,7 +509,7 @@ extension Binder {
             return BoundErrorExpression(syntax, values)
         }
 
-        checkInOutArguments(best.method, best.arguments, arguments)
+        checkInOutArguments(best)
         let made = BoundObjectCreationExpression(syntax, named, best.method, best.arguments)
         made.written = best.written
         return made
