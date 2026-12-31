@@ -838,3 +838,19 @@ fn aDamagedConstIsRefused() {
     _ = Lowerer.lower(.create("A", references: [.fromLibrary(library)], [.parse(consumer("bf[0] = Consts.W[1]"), path: "A.rvn")]), bag)
     assertEqual(ids(bag.toArray()), ["RVN3002"])
 }
+
+/// #594: a name has a comma for each dimension of an array, so a small file
+/// could ask for gigabytes of text.
+@test
+fn aLibrarysArrayOfAHugeRankIsRefused() {
+    fn boxed(_ rank: Int) -> U8[] {
+        let array = LibraryTypeReference(kind: .Array, element: LibraryTypeReference(kind: .Primitive, special: .Float), rank: rank)
+        return CompiledLibraryWriter.write(CompiledLibrary(name: "L", types: [LibraryType(namespace: "L", name: "Box", kind: .Struct, fields: [LibraryField(name: "a", type: array)])]))
+    }
+
+    _ = try! CompiledLibraryReader.read(boxed(1))
+    for rank in [2, 2147483647, -1] {
+        let error = expectThrows(ArtifactError.self) { try CompiledLibraryReader.read(boxed(rank)) }
+        expectContains("an array of rank \(rank)", error?.message ?? "")
+    }
+}
