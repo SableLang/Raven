@@ -28,6 +28,14 @@ public final class SourceNamedTypeSymbol: NamedTypeSymbol {
     var resolvedBase: NamedTypeSymbol? = none
     var basesResolved: Bool = false
 
+    // Its protocols as they are written, and the bases that are to be settled
+    // before it, while it waits for them.
+    var writtenProtocols: NamedTypeSymbol[] = []
+    var unsettled: SourceNamedTypeSymbol[] = []
+
+    // How long the longest way up from it is.
+    var basesAbove: Int = 0
+
     // Whether its bases are known to lead to no cycle.
     var leadsNowhere: Bool = false
     var membersByName: [String: Symbol[]]? = none
@@ -155,6 +163,27 @@ public final class SourceNamedTypeSymbol: NamedTypeSymbol {
             return
         }
 
+        // A type is settled after those it derives from. They may be many, so
+        // the ones that wait are kept here and not on the stack.
+        readBases()
+        var waiting = [self]
+        while let type = waiting.last {
+            if let next = type.unsettled.popLast() {
+                if !next.basesResolved && !next.resolvingBases {
+                    next.readBases()
+                    waiting.append(next)
+                }
+
+                continue
+            }
+
+            waiting.removeLast()
+            type.settleBases()
+        }
+    }
+
+    // What its declaration names as its bases, as it is written.
+    fn readBases() {
         resolvingBases = true
         var found: NamedTypeSymbol[] = []
         if let list = declaration.baseList {
@@ -186,8 +215,19 @@ public final class SourceNamedTypeSymbol: NamedTypeSymbol {
             }
         }
 
-        // A base list that ends up pointing back here would make lookup loop;
-        // drop it and report once.
+        writtenProtocols = found
+        for base in above(found.reversed().toArray()) {
+            if let source = base.originalDefinition as? SourceNamedTypeSymbol {
+                unsettled.append(source)
+            }
+        }
+    }
+
+    // A base list that ends up pointing back here would make lookup loop;
+    // drops it and reports once.
+    fn settleBases() {
+        var found = writtenProtocols
+        writtenProtocols = []
         let count = found.count
         found = found.filter({ !containsSelf($0) })
         var isCyclic = found.count < count
@@ -201,8 +241,29 @@ public final class SourceNamedTypeSymbol: NamedTypeSymbol {
             outerBinder.diagnostics.add(SemanticDiagnostics.cyclicBaseType, outerBinder.location(declaration.identifier), [name])
         }
 
+        for base in above(protocols) {
+            basesAbove = basesAbove.max(other: ((base.originalDefinition as? SourceNamedTypeSymbol)?.basesAbove ?? 0) + 1)
+        }
+
+        if basesAbove > Compilation.longestChain {
+            outerBinder.compilation.reportChainOfBases(outerBinder, declaration.identifier, name)
+            basesAbove = 0
+            resolvedBase = none
+            protocols = []
+        }
+
         resolvingBases = false
         basesResolved = true
+    }
+
+    fn above(_ protocols: NamedTypeSymbol[]) -> NamedTypeSymbol[] {
+        var all: NamedTypeSymbol[] = []
+        if let base = resolvedBase {
+            all.append(base)
+        }
+
+        all.append(contentsOf: protocols)
+        return all
     }
 
     // Why this type cannot have that base, or none if it can.
