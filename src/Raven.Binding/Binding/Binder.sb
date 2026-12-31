@@ -435,11 +435,7 @@ public final class ImportBinder: Binder {
                 continue
             }
 
-            var isThere = resolveNamespace(path) != none
-            if directive.staticKeyword != none {
-                isThere = resolveNamespace(path.dropLast(1))?.getTypeMember(path[path.count - 1]) != none
-            }
-
+            let isThere = directive.staticKeyword == none ? resolveNamespace(path) != none : resolveType(path) != none
             if !isThere {
                 diagnostics.add(SemanticDiagnostics.importNamesNothing, location(directive.name.node), [directive.staticKeyword == none ? "package" : "type", path.joined(separator: ".")])
             }
@@ -472,15 +468,8 @@ public final class ImportBinder: Binder {
             }
 
             if directive.staticKeyword != none {
-                var qualifier: String[] = []
-                for i in 0..<(path.count - 1) {
-                    qualifier.append(path[i])
-                }
-
-                if let container = resolveNamespace(qualifier) {
-                    if let type = container.getTypeMember(path[path.count - 1]), !types.contains(where: { $0 === type }) {
-                        types.append(type)
-                    }
+                if let type = resolveType(path), !types.contains(where: { $0 === type }) {
+                    types.append(type)
                 }
 
                 continue
@@ -522,6 +511,29 @@ public final class ImportBinder: Binder {
         }
 
         return current
+    }
+
+    // The type of a static import: through packages, as far as they go, and then
+    // through the types it is nested in. Those of a base are not looked at,
+    // which would need the imports that this is for.
+    fn resolveType(_ path: String[]) -> NamedTypeSymbol? {
+        var last = path.count - 1
+        while last >= 0 {
+            if let first = resolveNamespace(path[0..<last])?.getTypeMember(path[last]) {
+                var found: NamedTypeSymbol? = first
+                for name in path[(last + 1)..<path.count] {
+                    found = found?.getMembers(name).compactMap({ $0 as? NamedTypeSymbol }).first(where: { $0.arity == 0 })
+                }
+
+                if let type = found {
+                    return type
+                }
+            }
+
+            last -= 1
+        }
+
+        return none
     }
 
     /// A dotted name's parts, outermost first.
