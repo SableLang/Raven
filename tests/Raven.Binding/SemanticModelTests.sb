@@ -228,3 +228,24 @@ fn aTokenHasTheSymbolOfItsName() {
         assertEqual(compiled.model.getDeclaredSymbol(token)?.name, name)
     }
 }
+
+/// #817: each part of a dotted type name has its symbol, as in an expression.
+@test
+fn aPartOfADottedTypeNameHasItsSymbol() {
+    let library = RavenSyntaxTree.parse("package A.B\n\nstruct Pair {\n    var x: float\n\n    static func G(): float => 1f\n}\n\nstruct Box<T> {\n    var v: T\n}\n")
+    let text = "package Main\n\nstruct S {\n    static func F(a: A.B.Pair, b: A.B.Box<float>): float => A.B.Pair.G()\n}\n"
+    let tree = RavenSyntaxTree.parse(text)
+    let compilation = Compilation.create("Test", [library, tree])
+    assertEqual(compilation.getDiagnostics().map({ "\($0)" }), [])
+    let model = compilation.getSemanticModel(tree)
+    let type = offset(of: "A.B.Pair", in: text)
+    let expression = offset(of: "A.B.Pair.G", in: text)
+    for (at, name) in [(0, "A"), (2, "A.B"), (4, "A.B.Pair")] {
+        for start in [type, expression] {
+            assertEqual(model.getSymbolInfo(require(tree.root.token(at: start + at))).symbol?.toDisplayString(), name)
+        }
+    }
+
+    let box = require(tree.root.token(at: offset(of: "Box<", in: text)))
+    expect(model.getSymbolInfo(box).symbol?.toDisplayString().hasPrefix("A.B.Box") ?? false)
+}

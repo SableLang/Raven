@@ -416,7 +416,9 @@ extension Binder {
             return ErrorTypeSymbol.instance
         }
 
-        return construct(found, typeArguments, syntax.node)
+        let made = construct(found, typeArguments, syntax.node)
+        context.record(syntax.right.node, BoundTypeExpression(syntax.right.node, made))
+        return made
     }
 
     // The package that a dotted name goes on in where the type has nothing of
@@ -438,7 +440,27 @@ extension Binder {
         return none
     }
 
+    // What the left part of a dotted type name is, kept for the part and for its
+    // last name, as an expression's parts are.
     fn bindNamespaceOrTypeQualifier(_ syntax: NameSyntax) -> Symbol? {
+        let found = bindQualifier(syntax)
+        let nodes: SyntaxNode?[] = [syntax.node, syntax.asQualifiedName?.right.node]
+        for node in nodes {
+            guard let part = node else {
+                continue
+            }
+
+            if let ns = found as? NamespaceSymbol {
+                context.record(part, BoundNamespaceExpression(part, ns))
+            } else if let type = found as? TypeSymbol {
+                context.record(part, BoundTypeExpression(part, type))
+            }
+        }
+
+        return found
+    }
+
+    fn bindQualifier(_ syntax: NameSyntax) -> Symbol? {
         if let qualified = syntax.asQualifiedName {
             guard let container = bindNamespaceOrTypeQualifier(qualified.left) else {
                 return none
