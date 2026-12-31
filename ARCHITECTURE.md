@@ -21,7 +21,7 @@ Raven.Json  ←  Raven.Binding                               Raven.Lowering, Rav
 
 | Module | What |
 |---|---|
-| `Raven.Diagnostics` | Raven's descriptors: `SyntaxDiagnostics`, `SemanticDiagnostics`, `LoweringDiagnostics`, `LibraryDiagnostics`, `BackendDiagnostics` (the model, `Diagnostic` and the rest, is Sable.Syntax's) |
+| `Raven.Diagnostics` | Raven's descriptors: `SyntaxDiagnostics`, `SemanticDiagnostics`, `LoweringDiagnostics`, `LibraryDiagnostics`, `BackendDiagnostics`, and `RetiredDiagnostics`, the codes not to take again (the model, `Diagnostic` and the rest, is Sable.Syntax's) |
 | `Raven.Syntax` | The `@syntax` description of Raven's tree (`Raven.sb`), which writes `RavenKind`, a view per node kind and category, and `RavenVisitor`; `SyntaxFacts`; `SyntaxFactory` |
 | `Raven.Parsing` | `RavenTokenKind`, `RavenLexer`, `RavenParser` (on Sable.Syntax's `TokenStream`), `MemberReuse` (with `ReuseContext`, on `SyntaxReuse`), `RavenSyntaxTree`, `ParseOptions` |
 | `Raven.Json` | `ArtifactJson`: the JSON of the artifacts, the same bytes for the same value (its escaping over Sable.Serialize's `JsonWriter`) |
