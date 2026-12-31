@@ -960,3 +960,25 @@ fn aStatementWithoutAPartIsRefused() {
     let error = expectThrows(ArtifactError.self) { try CompiledLibraryReader.read(changed(bytes, "\"Text\":\"3\"", "\"Text\":\"abc\"")).check() }
     expect((error?.message ?? "").contains("the constant 'abc', which is no 'float'"), error?.message ?? "")
 }
+
+/// #633: the values of a function are counted, each once.
+@test
+fn aValueOutsideTheCountIsRefused() {
+    let bytes = CompiledLibraryWriter.write(buildLibrary("Lib", "package Lib\n\nstruct H {\n    static func F(x: float): float => x * x\n}\n"))
+    let payload = String.fromUtf8Lossy(bytes)
+    let count = require(require(payload.split("\"ValueCount\":").dropFirst(1).first).split(",").first).toString()
+    try! CompiledLibraryReader.read(bytes).check()
+    for (old, new, said) in [("\"ValueCount\":\(count)", "\"ValueCount\":0", "of 0"), ("\"Id\":1", "\"Id\":-1", "the value -1"), ("\"Id\":1", "\"Id\":0", "the value 0 twice"), ("\"Id\":1", "\"Id\":99", "the value 99")] {
+        let damaged = try! CompiledLibraryReader.read(changed(bytes, old, new))
+        let error = expectThrows(ArtifactError.self) { try damaged.check() }
+        expect((error?.message ?? "").contains(said), "\(new): \(error?.message ?? "")")
+    }
+
+    // And with RVN5011 where a shader uses it.
+    let damaged = try! CompiledLibraryReader.read(changed(bytes, "\"ValueCount\":\(count)", "\"ValueCount\":0"))
+    let bag = DiagnosticBag()
+    let compilation = Compilation.create("App", references: [.fromLibrary(damaged)], [.parse("package App\n\nimport Lib\n\nshader S {\n    var b: RWBuffer<float>\n\n    [ComputeShader(1)]\n    func Main() {\n        b[0] = H.F(b[1])\n    }\n}\n", path: "App.rvn")])
+    _ = Lowerer.lower(compilation, bag)
+    bag.add(contentsOf: compilation.getDiagnostics())
+    expect(bag.toArray().contains(where: { $0.code == "RVN5011" }))
+}

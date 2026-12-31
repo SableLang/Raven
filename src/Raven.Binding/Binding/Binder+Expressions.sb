@@ -514,24 +514,36 @@ extension Binder {
         return BoundInvocationExpression(syntax, none, best.method, best.arguments)
     }
 
-    // `-2147483648` and `-9223372036854775808`: the number alone is too large
-    // for the type that holds it with its sign.
-    static fn smallest(_ syntax: SyntaxNode, _ operand: ExpressionSyntax) -> BoundExpression? {
+    // A minus before a decimal number that no `int` holds: the number alone
+    // would be unsigned, or too large for the type that holds it with its sign.
+    fn negative(_ syntax: SyntaxNode, _ operand: ExpressionSyntax) -> BoundExpression? {
         guard let literal = operand.asLiteralExpression, literal.kind == .NumericLiteralExpression else {
             return none
         }
 
-        let digits = literal.token.text.replacing("_", with: "")
-        if digits == "2147483648" {
+        guard let number = literal.token.text.replacing("_", with: "").toU64(), number > 2147483647 else {
+            return none
+        }
+
+        if number == 2147483648 {
             return BoundLiteralExpression(syntax, BuiltInTypes.int, .Int(.min))
         }
 
-        return digits == "9223372036854775808" ? BoundLiteralExpression(syntax, BuiltInTypes.int64, .Int64(.min)) : none
+        if number <= 9223372036854775807 {
+            return BoundLiteralExpression(syntax, BuiltInTypes.int64, .Int64(-(number as I64)))
+        }
+
+        if number == 9223372036854775808 {
+            return BoundLiteralExpression(syntax, BuiltInTypes.int64, .Int64(.min))
+        }
+
+        report(SemanticDiagnostics.literalTooLarge, syntax, [syntax.text, "an 'int64'"])
+        return BoundErrorExpression(syntax, [])
     }
 
     fn bindUnary(_ syntax: SyntaxNode, _ operandSyntax: ExpressionSyntax, _ kind: UnaryOperatorKind?) -> BoundExpression {
         let operand = bindValue(operandSyntax)
-        if kind == .Minus, let number = Binder.smallest(syntax, operandSyntax) {
+        if kind == .Minus, let number = negative(syntax, operandSyntax) {
             return number
         }
 
