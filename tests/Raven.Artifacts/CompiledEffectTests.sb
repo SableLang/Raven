@@ -549,3 +549,40 @@ fn aNumberOutOfItsRangeIsRefused() {
 
     assertEqual(toldOf("{\"Parameters\":[{\(type),\"Size\":3200000000}]}"), "")
 }
+
+/// #713: what cannot be made up is refused where it is missing.
+@test
+fn whatAnEffectNeedsIsAskedFor() {
+    fn told(_ entry: String) -> String {
+        let error = expectThrows(ArtifactError.self) { _ = try CompiledEffectReader.read(effectBytes("{\"Name\":\"A\",\"Target\":\"glsl\",\"Modules\":[{\(entry)}]}", 1)) }
+        return error?.message ?? ""
+    }
+
+    // The entry without one of its properties.
+    fn without(_ all: (String, String)[], _ left: Int) -> String {
+        return all.enumerated().filter({ $0.0 != left }).map({ "\"\($0.1.0)\":\($0.1.1)" }).joined(separator: ",")
+    }
+
+    let entry = [("Stage", "\"Fragment\""), ("Offset", "0"), ("Length", "1")]
+    for i in 0..<entry.count {
+        expectContains("'\(entry[i].0)'", told(without(entry, i)))
+    }
+
+    expectContains("'None'", told("\"Stage\":\"None\",\"Offset\":0,\"Length\":1"))
+    let typed = [("Name", "\"x\""), ("Type", "{\"Scalar\":\"Float\"}")]
+    let binding = [("Binding", "0"), ("Name", "\"b\""), ("Type", "\"UniformBuffer\""), ("Count", "1")]
+    let whole = without(binding, -1)
+    for (before, all, after) in [
+        ("{\"Sets\":[{\"Set\":0,\"Bindings\":[{", binding, "}]}]}"),
+        ("{\"Sets\":[{\"Set\":0,\"Bindings\":[{\(whole),\"Members\":[{", typed, "}]}]}]}"),
+        ("{\"VertexInputs\":[{", typed, "}]}"),
+        ("{\"Parameters\":[{", typed, "}]}"),
+        ("{\"VertexInputs\":[{\"Name\":\"x\",\"Type\":{", [("Scalar", "\"Float\"")], "}}]}"),
+        ("{\"Sets\":[{", [("Set", "0")], "}]}")
+    ] {
+        assertEqual(toldOf(before + without(all, -1) + after), "")
+        for i in 0..<all.count {
+            expectContains("'\(all[i].0)'", toldOf(before + without(all, i) + after))
+        }
+    }
+}
