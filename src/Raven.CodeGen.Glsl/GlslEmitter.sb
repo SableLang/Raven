@@ -115,6 +115,10 @@ public final class GlslEmitter {
     // there.
     var place: SourceLocation
 
+    // The names of all functions' locals: a global that is named after one
+    // must not be hidden by it.
+    var everyLocalName: Set<String> = Set()
+
     var loopCounter: Int = 0
     var discardCounter: Int = 0
     var samplerlessFetch: Bool = false
@@ -1316,7 +1320,9 @@ public final class GlslEmitter {
     fn localName(_ function: IrFunction, _ name: String) -> String {
         let names = localNames[function] ?? UniqueNames(separator: "")
         localNames[function] = names
-        return names.unique(GlslTypes.declared(name), besides: globalNames)
+        let made = names.unique(GlslTypes.declared(name), besides: globalNames)
+        everyLocalName.insert(made)
+        return made
     }
 
     // --- Types and constants ---
@@ -1457,27 +1463,35 @@ public final class GlslEmitter {
             return "\(made)()"
         }
 
-        let function = reserve("vx_zero")
+        var function = reserve("vx_zero")
+        while everyLocalName.contains(function) {
+            function = reserve("vx_zero")
+        }
+
+        // Its own two, beside the types that it names.
+        let own = UniqueNames(separator: "")
+        let variable = own.unique("value", besides: globalNames)
+        let counter = own.unique("i", besides: globalNames)
         zeroNames[name] = function
         var body: String[] = []
         if let structType = type.structType {
             for (i, field) in structType.fields.enumerated() {
-                body.append("value.\(fieldName(structType, i)) = \(zero(field.type));")
+                body.append("\(variable).\(fieldName(structType, i)) = \(zero(field.type));")
             }
         } else if case .Array(let element, let length) = type {
-            body.append("for (int i = 0; i < \(length ?? 0); i++) {")
-            body.append("    value[i] = \(zero(element));")
+            body.append("for (int \(counter) = 0; \(counter) < \(length ?? 0); \(counter)++) {")
+            body.append("    \(variable)[\(counter)] = \(zero(element));")
             body.append("}")
         }
 
         zeros.line("\(name) \(function)() {")
         zeros.indent()
-        zeros.line(declare(type, "value", type.sourceName) + ";")
+        zeros.line(declare(type, variable, type.sourceName) + ";")
         for line in body {
             zeros.line(line)
         }
 
-        zeros.line("return value;")
+        zeros.line("return \(variable);")
         zeros.outdent()
         zeros.line("}")
         zeros.blank()
