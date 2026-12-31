@@ -641,3 +641,23 @@ fn aShadersInitializerIsVerified() {
     assertEqual(found.count, 2, "\(found)")
     expect(found.allSatisfy({ $0.contains("%7 is used in 'S.<init>'") || $0.contains("store: f32 does not match bool") }), "\(found)")
 }
+
+/// #867: what a function names is its own or of the module.
+@test
+fn aNameOfNothingInTheModuleIsRefused() {
+    let other = IrFunction("G", .void)
+    let theirs = other.addLocal("theirs", .float)
+    let nobodys = IrVariable("nobodys", .float, .Global)
+    let main = IrFunction("F", .void)
+    main.body.add(.Load(IrLoadInstruction(main.newValue(.float), IrPlace(theirs))))
+    main.body.add(.Load(IrLoadInstruction(main.newValue(.float), IrPlace(nobodys))))
+    main.body.add(.Call(IrCallInstruction(none, other, [])))
+    assertEqual(messages(moduleWith(main)), ["'F' uses 'theirs', which is a local of another function", "'F' uses 'nobodys', which no shader of the module declares", "'F' calls 'G', which is not a function of the module"])
+
+    // A slot's shader has its own variables, which another's stage reaches.
+    let irModule = moduleOf({ $0.add(IrBinding(nobodys, .Uniform, 0, none)) })
+    let reader = IrFunction("H", .void)
+    reader.body.add(.Load(IrLoadInstruction(reader.newValue(.float), IrPlace(nobodys))))
+    irModule.add(reader)
+    expectEmpty(verify(irModule))
+}

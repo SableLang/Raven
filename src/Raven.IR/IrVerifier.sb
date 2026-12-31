@@ -40,8 +40,9 @@ public enum IrVerifier {
         }
 
         StructLayoutWalk(diagnostics).run(irModule)
+        let known = ModuleNames(irModule)
         for function in irModule.allFunctions {
-            FunctionVerifier(function, diagnostics).verify()
+            FunctionVerifier(function, known, diagnostics).verify()
         }
 
         // What gives the bindings their defaults is no function of the
@@ -49,7 +50,7 @@ public enum IrVerifier {
         for shader in irModule.shaders where !shader.initializer.statements.isEmpty {
             let initializer = IrFunction("\(shader.name).<init>", .void, at: shader.location)
             initializer.body.add(contentsOf: shader.initializer.statements)
-            FunctionVerifier(initializer, diagnostics).verify()
+            FunctionVerifier(initializer, known, diagnostics, isInitializer: true).verify()
         }
 
         reportRecursion(irModule, diagnostics)
@@ -371,10 +372,42 @@ final class StructLayoutWalk {
     }
 }
 
+// What a function may name that is not its own. A shader's functions may be
+// called by another's, through a slot, so the variables are those of all.
+final class ModuleNames {
+    let functions: Set<IrFunction>
+    var globals: Set<IrVariable> = Set()
+
+    init(_ irModule: IrModule) {
+        self.functions = Set(irModule.allFunctions)
+        for shader in irModule.shaders {
+            for binding in shader.bindings {
+                globals.insert(binding.variable)
+            }
+
+            for stream in shader.streams {
+                globals.insert(stream.variable)
+            }
+
+            for shared in shader.sharedVariables {
+                globals.insert(shared.variable)
+            }
+        }
+    }
+}
+
 // The checks of one function's body.
 final class FunctionVerifier {
     let function: IrFunction
+    let names: ModuleNames
     let diagnostics: DiagnosticBag
+
+    // Its parameters and its locals.
+    let own: Set<IrVariable>
+
+    // Whether it gives a shader's bindings their defaults: its locals are not
+    // kept.
+    let isInitializer: Bool
     var defined: Set<Int> = Set()
     var everDefined: Set<Int> = Set()
     var loopDepth: Int = 0
@@ -389,8 +422,16 @@ final class FunctionVerifier {
     // cannot be left from.
     var headDepth: Int = 0
 
-    init(_ function: IrFunction, _ diagnostics: DiagnosticBag) {
+    init(_ function: IrFunction, _ names: ModuleNames, _ diagnostics: DiagnosticBag, isInitializer: Bool = false) {
         self.function = function
+        self.names = names
+        self.isInitializer = isInitializer
+        var own = Set(function.parameters)
+        for local in function.locals {
+            own.insert(local)
+        }
+
+        self.own = own
         self.diagnostics = diagnostics
     }
 
@@ -761,6 +802,10 @@ final class FunctionVerifier {
 
     fn verifyCall(_ call: IrCallInstruction) {
         let callee = call.function
+        if !names.functions.contains(callee) {
+            report("'\(function.name)' calls '\(callee.name)', which is not a function of the module")
+        }
+
         if call.arguments.count != callee.parameters.count {
             report("call to '\(callee.name)' passes \(call.arguments.count) arguments but it takes \(callee.parameters.count)")
             return
@@ -778,6 +823,7 @@ final class FunctionVerifier {
 
             // Copy-in, copy-out goes through a function's temporary.
             if let reference = argument.reference {
+                requireDeclared(reference)
                 if reference.kind != .Local {
                     report("argument \(i) of '\(callee.name)' passes \(reference.kind) '\(reference.name)' by reference; only a local can be")
                 }
@@ -905,7 +951,19 @@ final class FunctionVerifier {
         }
     }
 
+    // A variable is the function's own or a global of some shader.
+    fn requireDeclared(_ variable: IrVariable) {
+        if variable.kind == .Global {
+            if !names.globals.contains(variable) {
+                report("'\(function.name)' uses '\(variable.name)', which no shader of the module declares")
+            }
+        } else if !own.contains(variable) && !isInitializer {
+            report("'\(function.name)' uses '\(variable.name)', which is a \(variable.kind == .Local ? "local" : "parameter") of another function")
+        }
+    }
+
     fn verifyPlace(_ place: IrPlace) {
+        requireDeclared(place.root)
         var type = place.root.type
         for access in place.chain {
             guard let next = step(access, type) else {
