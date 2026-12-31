@@ -2497,3 +2497,16 @@ fn instantiationsAreOfTypesAndNotOfTheirNames() async {
     _ = IrVerifier.verify(irModule, bag)
     assertEqual(bag.toArray().map({ "\($0)" }), [])
 }
+
+/// #693: a generic method of a protocol, through a constraint and a slot, and
+/// one that is inherited.
+@test
+fn aGenericMethodOfAProtocolIsCalled() async {
+    let types = "protocol Shape {\n    func Make<U>(u: U): U\n}\n\nstruct Circle : Shape {\n    var r: float\n    func Make<U>(u: U): U {\n        r += 1f\n        return u\n    }\n}\n\nstruct Disc : Circle {\n    var d: float\n}\n\nstruct W {\n    static func Use<T>(s: T): float where T: Shape => s.Make<float>(3f)\n}\n"
+    for made in ["Circle(1f)", "Disc(1f, 2f)"] {
+        _ = await both(program("bf[0] = W.Use<\(made.split("(")[0])>(\(made))", types: types.replacing("static func Use<T>(s: T): float where T: Shape =>", with: "static func Use<T>(s: T) where T: Shape : float =>")))
+    }
+
+    let slot = "package A\n\nprotocol ILight {\n    func Make<U>(u: U): U\n}\n\nshader Lamp : ILight {\n    var k: float\n    func Make<U>(u: U): U => k > 0f ? u : u\n}\n\nshader Sun : Lamp {\n}\n\nshader S {\n    compose val light: ILight = Sun\n    var o: RWBuffer<float>\n\n    [ComputeShader(1)]\n    func Main() {\n        o[0] = light.Make<float>(3f) + light.Make<float2>(float2(1f)).x\n    }\n}\n"
+    _ = await both(slot)
+}
