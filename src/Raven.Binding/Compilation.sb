@@ -331,6 +331,7 @@ public final class Compilation {
 
         reportRecursion()
         all.append(contentsOf: declarationDiagnostics.toArray())
+        all = withoutWhatIsMissing(all)
         all.sort(by: { Compilation.before($0, $1) })
         // A const's initializer is bound for its value and for the model.
         var distinct: Diagnostic[] = []
@@ -343,6 +344,47 @@ public final class Compilation {
         }
 
         return distinct
+    }
+
+    /// Whether a source has a syntax error.
+    public var hasSyntaxErrors: Bool => syntaxTrees.contains(where: { $0.diagnostics.contains(where: { $0.severity == .Error }) })
+
+    // Without what is said of a place where the parser missed a token: that is
+    // the syntax error's to say, and what the binder has to say of it is about
+    // a name `''`.
+    fn withoutWhatIsMissing(_ all: Diagnostic[]) -> Diagnostic[] {
+        var places: [String: Int[]] = [:]
+        for tree in syntaxTrees where tree.root.containsMissing {
+            places[tree.filePath, default: []].append(contentsOf: tree.root.descendantTokens().filter({ $0.isMissing }).map({ $0.span.start }))
+        }
+
+        if places.isEmpty {
+            return all
+        }
+
+        for (path, starts) in places {
+            places[path] = starts.sorted()
+        }
+
+        return all.filter({ diagnostic in
+            guard let starts = places[diagnostic.location.path], !diagnostic.location.isNone && !diagnostic.code.hasPrefix("RVN1") else {
+                return true
+            }
+
+            // The first place that is not before it.
+            var low = 0
+            var high = starts.count
+            while low < high {
+                let middle = (low + high) / 2
+                if starts[middle] < diagnostic.location.span.start {
+                    low = middle + 1
+                } else {
+                    high = middle
+                }
+            }
+
+            return low == starts.count || starts[low] > diagnostic.location.span.end
+        })
     }
 
     static fn before(_ a: Diagnostic, _ b: Diagnostic) -> Bool {
