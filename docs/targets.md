@@ -25,8 +25,9 @@ The function is called `main`.
 - **Where things are.** A descriptor set is the `@group` of its number, and bindings, locations and the offsets in
   a buffer are those of the reflection, as for `spirv`: a host that binds one binds the other.
 - **A barrier** has to be where every invocation of a workgroup comes, and a browser refuses one after a branch or
-  a `return` that it cannot tell they all take alike. `memoryBarrierShared()` waits for the workgroup too, as WGSL
-  has no barrier that only orders. Raven does not check either.
+  a `return` that it cannot tell they all take alike. `memoryBarrierShared()`, `memoryBarrierBuffer()` and
+  `memoryBarrierImage()` wait for the workgroup too, as WGSL has no barrier that only orders, so this is true of
+  them as well. Raven does not check either.
 - **A derivative** in such a place, and `Sample` is one, is undefined as in the other targets. The module says
   `diagnostic(off, derivative_uniformity)`, or a browser would refuse it.
 - **`discard`** makes the pixel a helper, which goes on with no effect, where the other targets stop it. In a stage

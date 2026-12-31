@@ -680,7 +680,7 @@ differ.
 | `asfloat`, `asint`, `asuint` | the same bits as another type, lane by lane |
 | `ddx`, `ddy`, `fwidth` | the change across a pixel, in a fragment stage; `fwidth(x)` is `abs(ddx(x)) + abs(ddy(x))` |
 | `ddx_fine`, `ddx_coarse`, `ddy_fine`, `ddy_coarse` | the same, of the two pixels themselves or of the four; the capability `DerivativeControl`, which GLSL ES has not |
-| `barrier()`, `memoryBarrierShared()`, `memoryBarrierBuffer()`, `memoryBarrierImage()` | in a compute stage: the first waits for the workgroup, the others order writes to `groupshared` variables, storage buffers and storage images |
+| `barrier()`, `memoryBarrierShared()`, `memoryBarrierBuffer()`, `memoryBarrierImage()` | in a compute stage: the first waits for the workgroup, the others order (and in `wgsl` wait as well) writes to `groupshared` variables, storage buffers and storage images |
 
 Of a `double` and its vectors there are the first two rows, `sqrt`, `rsqrt`, `mod`, `lerp`, `mix`, `step`, `smoothstep`,
 `length`, `distance`, `dot`, `normalize`, `fma`, `mad` and the tests. A constant alone is a `float` to a function:
