@@ -97,6 +97,7 @@ public final class IrVariable: Equatable, Hashable, Formattable {
 /// let v = IrType.Vector(.Float, 4)
 /// assert(IrAccess.Swizzle([0, 1]).resultType(v) == IrType.Vector(.Float, 2))
 /// assert(IrAccess.Swizzle([2]).resultType(v) == IrType.float)
+/// assert(IrAccess.Swizzle([2]).resultType(IrType.Vector(.Float, 2)).isVoid)
 /// assert("\(IrAccess.Swizzle([3, 2]))" == ".wz" && "\(IrAccess.Field(1))" == ".1")
 /// ```
 public union IrAccess: Formattable {
@@ -118,7 +119,7 @@ extension IrAccess {
         return match self {
             case .Field(let index)        => IrAccess.fieldType(input, index)
             case .Index(_)                => IrAccess.elementType(input)
-            case .Swizzle(let components) => IrAccess.swizzleType(input, components.count)
+            case .Swizzle(let components) => IrAccess.swizzleType(input, components)
         }
     }
 
@@ -141,9 +142,14 @@ extension IrAccess {
         }
     }
 
-    static fn swizzleType(_ input: IrType, _ count: Int) -> IrType {
-        if case .Vector(let component, _) = input {
-            return count == 1 ? .Scalar(component) : .Vector(component, count)
+    // One to four lanes, each one of the vector.
+    static fn swizzleType(_ input: IrType, _ components: Int[]) -> IrType {
+        if case .Vector(let component, let size) = input, components.count <= 4, components.allSatisfy({ $0 >= 0 && $0 < size }) {
+            return match components.count {
+                case 0  => .void
+                case 1  => .Scalar(component)
+                default => .Vector(component, components.count)
+            }
         }
 
         return .void
