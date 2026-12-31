@@ -83,8 +83,9 @@ public enum CompiledLibraryWriter {
     /// assert(CompiledLibraryWriter.functionsTooDeep(library).isEmpty)
     /// ```
     public static fn functionsTooDeep(_ library: CompiledLibrary) -> LibraryIrFunction[] {
-        // Four are open where a body begins.
-        return library.ir.functions.filter({ 4 + LibraryJson.levels($0.body) > CompiledLibraryFormat.deepest })
+        // Each is parsed alone: the function is open where a body begins.
+        // What it is said to have at most is counted for the few near the end.
+        return library.ir.functions.filter({ 1 + LibraryJson.levels($0.body) > CompiledLibraryFormat.deepest && LibraryJson.depth(of: $0) > CompiledLibraryFormat.deepest })
     }
 
     /// The library as indented JSON, with no container: for inspection and
@@ -669,7 +670,32 @@ enum LibraryJson {
         }
     }
 
-    // How many levels of JSON a block takes, itself included.
+    // How deep the JSON of a function nests.
+    static fn depth(of function: LibraryIrFunction) -> Int {
+        var json = ArtifactJson()
+        write(&json, function)
+        var most = 0
+        var open = 0
+        var inString = false
+        var escaped = false
+        for byte in json.bytes() {
+            if inString {
+                inString = escaped || byte != 0x22
+                escaped = !escaped && byte == 0x5C
+            } else if byte == 0x22 {
+                inString = true
+            } else if byte == 0x7B || byte == 0x5B {
+                open += 1
+                most = [most, open].max()!
+            } else if byte == 0x7D || byte == 0x5D {
+                open -= 1
+            }
+        }
+
+        return most
+    }
+
+    // How many levels of JSON a block takes at most, itself included.
     static fn levels(_ block: LibraryIrBlock) -> Int {
         var most = 0
         for statement in block.statements {
