@@ -89,7 +89,7 @@ Every option is in the [command line reference](docs/command-line.md).
 
 | `--target` | Output | For |
 |---|---|---|
-| `glsl` (the default) | GLSL 4.50 | Vulkan toolchains, and reading what a shader became |
+| `glsl` (the default) | GLSL 4.50, 4.60 with ray queries | Vulkan toolchains, and reading what a shader became |
 | `spirv` | SPIR-V | Vulkan |
 | `wgsl` | WGSL | WebGPU, in a browser or outside one |
 | `essl`, `essl310`, `essl320` | GLSL ES 3.00, 3.10, 3.20 | OpenGL ES and WebGL 2 |

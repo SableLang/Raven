@@ -13,9 +13,22 @@ On every target, clip space has y up and depth from 0 to 1.
 
 ## GLSL and SPIR-V
 
-`--target glsl` writes GLSL 4.50 for Vulkan and `--target spirv` writes SPIR-V. The two bind alike: a resource is at
+`--target glsl` writes GLSL 4.50 for Vulkan, or 4.60 for a stage that traces rays, and `--target spirv` writes SPIR-V. The two bind alike: a resource is at
 the descriptor set and the binding that the reflection gives. `--capabilities` prints the device features that a
 shader asks for.
+
+The GLSL requires these extensions, each only in a stage that needs it:
+
+| Extension | For |
+|---|---|
+| `GL_EXT_samplerless_texture_functions` | `Load`, `GetDimensions` and `GetLevelCount` of a texture |
+| `GL_EXT_ray_query` | an `AccelerationStructure` |
+| `GL_EXT_control_flow_attributes` | `[Unroll]`, `[Loop]`, `[Branch]` and `[Flatten]` |
+| `GL_EXT_nonuniform_qualifier` | an array of textures or samplers that is indexed by what is no constant |
+| `GL_EXT_shader_explicit_arithmetic_types_int64` | `long` and `ulong` |
+| `GL_EXT_shader_atomic_int64` | atomic operations on them |
+
+- **`[NoContraction]`** is `precise` in GLSL and the decoration `NoContraction` in SPIR-V.
 
 ## WGSL
 
