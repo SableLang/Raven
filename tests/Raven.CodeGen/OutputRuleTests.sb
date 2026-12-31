@@ -1827,23 +1827,20 @@ fn callsNestToALimit() {
     }
 }
 
-/// #363: a `break` that ends a section needs no flag, and any other does,
-/// where the labels are not constants.
+/// #363, #689: a `break` leaves a `switch` whose labels are not constants with
+/// no flag to say so, wherever it is.
 @test
 fn aBreakAtTheEndMakesNoFlag() async {
     for section in ["{\nbi[0] = 5\nbreak\n\n}", "bi[0] = 5\nif (f > 0f) {\nbi[1] = 1\nbreak\n} else {\nbi[1] = 2\n}\n", "if (f > 0f) {\nbreak\n} else if (f < 1f) {\n{\nbi[1] = 2\nbreak\n}\n}\nbreak"] {
         let made = await both(program("switch (k) {\ncase bi[9]: \(section)\ndefault: bi[0] = 1\n}\nbi[2] = 7"))
-        if section.hasSuffix("}\nbreak") {
-            expectContains("switch_left", made.glsl)
-        } else {
-            expectDoesNotContain("switch_left", made.glsl)
-        }
-
+        expectDoesNotContain("switch_left", made.glsl)
         expectContains("bi[2] = 7;", made.glsl)
     }
 
     let left = await both(program("switch (k) {\ncase bi[9]: if (f > 0f) {\nbreak\n}\nbi[0] = 5\ndefault: bi[0] = 1\n}"))
-    expectContains("switch_left", left.glsl)
+    expectDoesNotContain("switch_left", left.glsl)
+    // Out of the section, and at the end of each of the two.
+    assertEqual(times("break;", left.glsl), 3)
 }
 
 /// #364: workgroup storage that no stage reaches needs nothing.
@@ -2023,13 +2020,13 @@ fn aSwitchIsLeftInEveryWay() async {
     expectContains("OpUnreachable", returned.spirv)
 }
 
-/// #130: labels that are not all integer constants are compared, and an early
-/// `break` among them goes on leaving the `switch`.
+/// #130, #689: labels that are not all integer constants are compared one
+/// after the other, and the section that was found is switched to.
 @test
 fn aSwitchOnOtherLabelsIsAChainOfTests() async {
     let made = await both(program("switch (k) {\ncase bi[1]:\nif (f > 1f) {\nbreak\n}\nbi[0] = 5\nbreak\ncase 2:\nswitch (bi[4]) {\ncase 1:\nif (f > 2f) {\nbreak\n}\nbi[5] = 1\n}\nbi[6] = 2\n}"))
-    expectContains("switch_left", made.glsl)
-    expectContains("switch (", made.glsl)
+    assertEqual(times("switch (", made.glsl), 2)
+    assertEqual(times("switch_section = ", made.glsl), 3)
 }
 
 /// #333: a hint is on the loop or the branch in what is generated.
@@ -2467,4 +2464,18 @@ fn aLongChainInFrontOfACycle() {
     let bag = DiagnosticBag()
     _ = Lowerer.lower(.create("T", [.parse(source)]), bag)
     assertEqual(ids(bag.toArray()), ["RVN2139"])
+}
+
+/// #689: a `switch` whose labels are no integers does not nest, and its GLSL
+/// grows as it does.
+@test
+fn aSwitchOnAFloatIsFlat() async {
+    let cases = { (count: Int) in "switch (f) {\n" + (0..<count).map({ "case \($0)f:\nbf[0] = \($0)f\nbreak\n" }).joined(separator: "") + "default:\nbf[0] = 0.5f\n}" }
+    let breaks = { (count: Int) in "switch (f) {\ncase 1f:\n" + (0..<count).map({ "if (k == \($0)) {\nbreak\n}\nbf[0] = \($0)f\n" }).joined(separator: "") + "break\n}" }
+    for body in [cases, breaks] {
+        let hundred = (await both(program(body(100)))).glsl.utf8Count
+        let two = (await both(program(body(200)))).glsl.utf8Count
+        expect(two < hundred * 5 / 2, "\(hundred) \(two)")
+        expectEmpty(generate(program(body(20000)), "spirv").diagnostics.filter({ $0.isError }))
+    }
 }

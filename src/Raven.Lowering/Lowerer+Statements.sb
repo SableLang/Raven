@@ -42,17 +42,12 @@ extension Lowerer {
                 emit(.Return(none))
             }
         } else if statement is BoundBreakStatement {
-            // Out of a switch that is a chain of `if`s: the rest of the section
-            // is skipped by a flag (`lowerStatements`).
+            // What a section ends with leaves it as it is.
             if endingBreaks.contains(ObjectIdentity(statement)) {
                 return
             }
 
-            if let exit = switchExit {
-                emit(.Store(IrStoreInstruction(IrPlace(exit.leave(function)), constant(.bool, .Bool(true)))))
-            } else {
-                emit(.Break)
-            }
+            emit(.Break)
         } else if statement is BoundContinueStatement {
             emit(.Continue)
         } else if statement is BoundDiscardStatement {
@@ -72,30 +67,14 @@ extension Lowerer {
         }
     }
 
-    // Statements in order. What follows a terminator is dropped, and what
-    // follows a statement that may have left the enclosing switch runs only
-    // if it did not.
+    // Statements in order. What follows a terminator is dropped.
     fn lowerStatements(_ statements: BoundStatement[:]) {
-        for (i, statement) in statements.enumerated() {
+        for statement in statements {
             if currentBlockIsTerminated {
                 return
             }
 
-            let exit = switchExit
-            let before = exit?.count ?? 0
             lowerStatement(statement)
-            guard let left = exit, left.count != before else {
-                continue
-            }
-
-            let rest = statements.toArray().dropFirst(i + 1).filter({ !($0 is BoundNoOpStatement) })
-            if !(statement is BoundBreakStatement) && !rest.isEmpty {
-                let gone = load(IrPlace(left.flag!))
-                let staying = emit(.bool, { .Unary(IrUnaryInstruction($0, .Not, gone)) })
-                emit(.If(IrIfStatement(staying, emitInto({ self.lowerStatements(rest) }), none)))
-            }
-
-            return
         }
     }
 
@@ -140,13 +119,6 @@ extension Lowerer {
     // A structured loop, each part emitted into its own block.
     fn emitLoop(_ condition: () -> IrValue, _ body: () -> Void, _ step: (() -> Void)?, _ testBeforeBody: Bool, _ hint: ControlHint) {
         let previous = currentBlock
-        // A `break` in the body is this loop's, whatever switch it is in.
-        let enclosing = switchExit
-        switchExit = none
-        defer {
-            switchExit = enclosing
-        }
-
         var conditionBlock = IrBlock()
         currentBlock = conditionBlock
         var conditionValue = condition()
@@ -312,7 +284,8 @@ extension Lowerer {
     // ---- switch -------------------------------------------------------------
 
     // A `switch` whose labels are all constants of an `int` or a `uint` is one
-    // of the IR's. Any other is an if-else chain of equality tests.
+    // of the IR's. Any other first finds the number of its section, a test
+    // after the other, and is a `switch` on that.
     fn lowerSwitch(_ statement: BoundSwitchStatement) {
         let governingType = lowerType(statement.governingExpression.type, statement.syntax)
         let governing = lowerExpression(statement.governingExpression)
@@ -321,44 +294,44 @@ extension Lowerer {
         }
 
         // Kept in a local, so each test reads it rather than working it out.
-        let subject = function.addLocal("switch", governingType)
-        emit(.Store(IrStoreInstruction(IrPlace(subject), governing)))
-        var cases: BoundSwitchSection[] = []
-        var fallback: BoundSwitchSection? = none
-        for section in statement.sections {
-            if section.isDefault {
-                if fallback == none {
-                    fallback = section
+        let subject = IrPlace(function.addLocal("switch", governingType))
+        emit(.Store(IrStoreInstruction(subject, governing)))
+        let chosen = IrPlace(function.addLocal("switch#section", .int))
+        emit(.Store(IrStoreInstruction(chosen, constant(.int, .Int(0)))))
+        var isFirst = true
+        for (i, section) in statement.sections.enumerated() where !section.isDefault {
+            for label in section.labels {
+                let test = {
+                    let value = self.lowerExpression(label)
+                    let equal = self.emit(.bool, { .Binary(IrBinaryInstruction($0, .Equal, self.load(subject), value)) })
+                    let choice = self.emitInto({ self.emit(.Store(IrStoreInstruction(chosen, self.constant(.int, .Int((i + 1) as I32))))) })
+                    self.emit(.If(IrIfStatement(equal, choice, none)))
                 }
-            } else {
-                cases.append(section)
+
+                if isFirst {
+                    test()
+                    isFirst = false
+                    continue
+                }
+
+                let zero = constant(.int, .Int(0))
+                let isOpen = emit(.bool, { .Binary(IrBinaryInstruction($0, .Equal, self.load(chosen), zero)) })
+                emit(.If(IrIfStatement(isOpen, emitInto(test), none)))
             }
         }
 
-        let enclosing = switchExit
-        let exit = SwitchExit()
-        switchExit = exit
-        // Built back to front, so each section's else is the chain so far.
+        var sections: IrSwitchSection[] = []
+        for (i, section) in statement.sections.enumerated() where !section.isDefault && !section.labels.isEmpty {
+            sections.append(IrSwitchSection([.Int((i + 1) as I32)], emitInto({ self.lowerSection(section) })))
+        }
+
         var otherwise: IrBlock? = none
-        if let last = fallback {
+        if let last = statement.sections.first(where: { $0.isDefault }) {
             otherwise = emitInto({ self.lowerSection(last) })
         }
 
-        var i = cases.count - 1
-        while i >= 0 {
-            let section = cases[i]
-            let tail = otherwise
-            otherwise = emitInto({ self.lowerCase(section, subject, tail, statement.hint) })
-            i -= 1
-        }
-
-        switchExit = enclosing
-        if let flag = exit.flag {
-            emit(.Store(IrStoreInstruction(IrPlace(flag), constant(.bool, .Bool(false)))))
-        }
-
-        if let chain = otherwise {
-            emit(.Block(chain))
+        if !sections.isEmpty || otherwise != none {
+            emit(.Switch(IrSwitchStatement(load(chosen), sections, otherwise, statement.hint)))
         }
     }
 
@@ -390,13 +363,6 @@ extension Lowerer {
             return false
         }
 
-        // A `break` in it is its own, whatever chain it is in.
-        let enclosing = switchExit
-        switchExit = none
-        defer {
-            switchExit = enclosing
-        }
-
         var sections: IrSwitchSection[] = []
         for (labels, section) in chosen {
             sections.append(IrSwitchSection(labels, emitInto({ self.lowerSection(section) })))
@@ -409,31 +375,6 @@ extension Lowerer {
 
         emit(.Switch(IrSwitchStatement(subject, sections, otherwise, statement.hint)))
         return true
-    }
-
-    fn lowerCase(_ section: BoundSwitchSection, _ subject: IrVariable, _ tail: IrBlock?, _ hint: ControlHint) {
-        // A section with no labels is never selected: dropping it says so
-        // without a constant false.
-        if section.labels.isEmpty {
-            if let rest = tail {
-                emit(.Block(rest))
-            }
-
-            return
-        }
-
-        var test: IrValue? = none
-        for label in section.labels {
-            let equal = emit(.bool, { .Binary(IrBinaryInstruction($0, .Equal, self.load(IrPlace(subject)), self.lowerExpression(label))) })
-            if let sofar = test {
-                test = emit(.bool, { .Binary(IrBinaryInstruction($0, .LogicalOr, sofar, equal)) })
-            } else {
-                test = equal
-            }
-        }
-
-        let body = emitInto({ self.lowerSection(section) })
-        emit(.If(IrIfStatement(test!, body, tail, hint)))
     }
 
     // A section's body, the `break`s that it ends with dropped.
@@ -456,23 +397,5 @@ extension Lowerer {
             findEndingBreaks([conditional.consequence])
             findEndingBreaks(conditional.alternative.map({ [$0] }) ?? [])
         }
-    }
-}
-
-// Whether a switch was left early, by a `break` inside an `if` of one of its
-// sections: the flag that says so, made for the first.
-final class SwitchExit {
-    var flag: IrVariable? = none
-    var count: Int = 0
-
-    fn leave(_ function: IrFunction) -> IrVariable {
-        count += 1
-        if let made = flag {
-            return made
-        }
-
-        let made = function.addLocal("switch#left", .bool)
-        flag = made
-        return made
     }
 }
