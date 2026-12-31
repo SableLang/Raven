@@ -26,6 +26,15 @@ struct InstantiationOverflow {
     let reason: String
 }
 
+// What an instantiation or a member of one is known by: the symbols, compared
+// as they compare, as two types may be written alike and one type in two ways.
+@derive(Equatable, Hashable)
+struct InstantiationKey {
+    let container: TypeSymbol?
+    let definition: Symbol
+    let arguments: TypeSymbol[]
+}
+
 /// Finds every instantiation a compilation uses, so lowering emits one
 /// concrete copy of each and never an open generic: from each declaration's
 /// signatures and bodies, then from each instantiation's, to a fixed point.
@@ -38,9 +47,9 @@ public final class Monomorphizer {
     public static let maxCount: Int = 4096
     static let maxName: Int = 4096
 
-    var types: [String: ConstructedNamedTypeSymbol] = [:]
-    var methods: [String: SubstitutedMethodSymbol] = [:]
-    var canonicalMembers: [String: Symbol] = [:]
+    var types: [ConstructedNamedTypeSymbol: ConstructedNamedTypeSymbol] = [:]
+    var methods: [InstantiationKey: SubstitutedMethodSymbol] = [:]
+    var canonicalMembers: [InstantiationKey: Symbol] = [:]
     var ordered: Instantiation[] = []
     var pending: Instantiation[] = []
     var pendingDepths: Int[] = []
@@ -65,7 +74,7 @@ public final class Monomorphizer {
     /// The one symbol of an instantiation: the first made of those equal to
     /// it, as a constructed type is made afresh at each use.
     public fn canonical(_ type: ConstructedNamedTypeSymbol) -> ConstructedNamedTypeSymbol {
-        return types[Monomorphizer.key(type)] ?? type
+        return types[type] ?? type
     }
 
     /// The one symbol for a member of an instantiation, so its declaration
@@ -85,14 +94,14 @@ public final class Monomorphizer {
 
     // A member of an instantiation's identity, or none for a member of an
     // ordinary type.
-    static fn memberKey(_ member: Symbol) -> String? {
+    static fn memberKey(_ member: Symbol) -> InstantiationKey? {
         if let method = member as? SubstitutedMethodSymbol {
             if !method.typeArguments.isEmpty {
                 return key(method)
             }
 
             if let container = method.containingSymbol as? ConstructedNamedTypeSymbol {
-                return "\(key(container))::\(signature(method))"
+                return InstantiationKey(container: container, definition: method.originalDefinition, arguments: [])
             }
 
             return none
@@ -100,16 +109,11 @@ public final class Monomorphizer {
 
         if let property = member as? SubstitutedPropertySymbol {
             if let container = property.containingSymbol as? ConstructedNamedTypeSymbol {
-                return "\(key(container))::\(property.originalDefinition.name)"
+                return InstantiationKey(container: container, definition: property.originalDefinition, arguments: [])
             }
         }
 
         return none
-    }
-
-    static fn signature(_ method: SubstitutedMethodSymbol) -> String {
-        let definition = method.originalDefinition
-        return "\(definition.name)(\(definition.parameters.map({ $0.type.toDisplayString() }).joined(separator: ",")))"
     }
 
     /// Walks a declaration's signatures and bodies for the instantiations
@@ -279,12 +283,11 @@ public final class Monomorphizer {
     }
 
     fn add(_ constructed: ConstructedNamedTypeSymbol, _ depth: Int) {
-        let key = Monomorphizer.key(constructed)
-        if types[key] != none {
+        if types[constructed] != none {
             return
         }
 
-        types[key] = constructed
+        types[constructed] = constructed
         enqueue(Instantiation(type: constructed, method: none, map: TypeMap(constructed.originalDefinition.typeParameters, constructed.typeArguments)), depth)
     }
 
@@ -293,7 +296,7 @@ public final class Monomorphizer {
             return
         }
 
-        let name = work.type.map({ Monomorphizer.key($0) }) ?? Monomorphizer.key(work.method!)
+        let name = work.type.map({ Monomorphizer.name($0) }) ?? Monomorphizer.name(work.method!)
         var reason: String? = none
         if depth >= Monomorphizer.maxDepth {
             reason = "it takes instantiating \(Monomorphizer.maxDepth) generics, each from within the one before"
@@ -357,12 +360,16 @@ public final class Monomorphizer {
         return member
     }
 
-    static fn key(_ type: ConstructedNamedTypeSymbol) -> String {
+    // Of the type it is called on, which may only inherit it.
+    static fn key(_ method: SubstitutedMethodSymbol) -> InstantiationKey {
+        return InstantiationKey(container: method.containingType, definition: method.originalDefinition, arguments: method.typeArguments)
+    }
+
+    static fn name(_ type: ConstructedNamedTypeSymbol) -> String {
         return "\(type.originalDefinition.toDisplayString())<\(type.typeArguments.map({ $0.toDisplayString() }).joined(separator: ","))>"
     }
 
-    static fn key(_ method: SubstitutedMethodSymbol) -> String {
-        // Of the type it is called on, which may only inherit it.
+    static fn name(_ method: SubstitutedMethodSymbol) -> String {
         let container = method.containingType.map({ $0.toDisplayString() }) ?? ""
         return "\(container)::\(method.originalDefinition.toDisplayString())<\(method.typeArguments.map({ $0.toDisplayString() }).joined(separator: ","))>"
     }

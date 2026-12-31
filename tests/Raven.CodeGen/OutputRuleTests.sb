@@ -2479,3 +2479,21 @@ fn aSwitchOnAFloatIsFlat() async {
         expectEmpty(generate(program(body(20000)), "spirv").diagnostics.filter({ $0.isError }))
     }
 }
+
+/// #692: a tuple with names and one without are one type, and two structs of
+/// one full name are two.
+@test
+fn instantiationsAreOfTypesAndNotOfTheirNames() async {
+    let types = "struct Box<T> {\n    var v: T\n    func Get(): T => v\n}\n\nstruct U {\n    static func Id<T>(x: T): T => x\n}\n"
+    let made = await both(program("val a = Box<(x: float, y: float)>((1f, f)).Get()\nval b = Box<(float, float)>((f, 4f)).Get()\nval c = U.Id<(x: float, y: float)>(a)\nval d = U.Id<(float, float)>(b)\nbf[0] = c.x + d.Item2", types: types))
+    // Its prototype and itself.
+    assertEqual(times("Get(Box", made.glsl), 2, made.glsl)
+    expectDoesNotContain("Get1", made.glsl)
+
+    let first = "package A\n\nstruct B {\n    var q: float\n\n    struct C {\n        var x: float\n    }\n}\n\nstruct Box<T> {\n    var v: T\n    func Get(): T => v\n}\n\nstruct Use {\n    static func One(): float => Box<B.C>(B.C(1f)).Get().x\n}\n"
+    let second = "package A.B\n\nimport A\n\nstruct C {\n    var pad: int\n    var y: float\n}\n\nshader S {\n    var o: RWBuffer<float>\n\n    [ComputeShader(1)]\n    func Main() {\n        o[0] = Box<C>(C(7, 2f)).Get().y + Use.One()\n    }\n}\n"
+    let bag = DiagnosticBag()
+    let irModule = Lowerer.lower(.create("T", [.parse(second), .parse(first)]), bag)
+    _ = IrVerifier.verify(irModule, bag)
+    assertEqual(bag.toArray().map({ "\($0)" }), [])
+}

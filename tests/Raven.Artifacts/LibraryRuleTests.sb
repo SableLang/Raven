@@ -1035,3 +1035,16 @@ fn aValueParameterIsNoTypeParameter() {
     let found = Compilation.create("T", references: [.fromLibrary(library)], [.parse("package A\n\n\(blur)")]).getDiagnostics()
     expect(found.contains(where: { $0.code == "RVN5003" }), "\(found)")
 }
+
+/// #692: a library with one instantiation written in two ways is read back.
+@test
+fn anInstantiationInTwoSpellingsIsOneInALibrary() {
+    let library = buildLibrary("Lib", "package Lib\n\nstruct Box<T> {\n    var v: T\n    func Get(): T => v\n}\n\nstruct M {\n    static func Named(x: float): Box<(x: float, y: float)> => Box<(x: float, y: float)>((x, 2f))\n    static func Plain(x: float): Box<(float, float)> => Box<(float, float)>((3f, x))\n    static func Both(x: float): float => Named(x).Get().x + Plain(x).Get().Item2\n}\n")
+    let read = throughTheContainer(library)
+    let compilation = Compilation.create("App", references: [read], [.parse("package A\n\nimport Lib\n\nshader S {\n    var o: RWBuffer<float>\n\n    [ComputeShader(1)]\n    func Main() {\n        o[0] = M.Both(1f)\n    }\n}\n")])
+    assertEqual(compilation.getDiagnostics().filter({ $0.isError }).map({ "\($0)" }), [])
+    let bag = DiagnosticBag()
+    let irModule = Lowerer.lower(compilation, bag)
+    _ = IrVerifier.verify(irModule, bag)
+    assertEqual(bag.toArray().filter({ $0.isError }).map({ "\($0)" }), [])
+}
