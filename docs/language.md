@@ -750,5 +750,6 @@ A GPU has no way to represent these, so the language does not have them:
 - **nullable types (`T?`), `null`, `??`, `??=` and postfix `!`**
 - **anonymous objects** and dynamic dispatch
 - **`char`, `object`, and `string` as a type.** A string is only written in an attribute, as in
-  `[Semantic("SV_Target")]`, and there is no string interpolation
+  `[Semantic("SV_Target")]`, and there is no string interpolation. Its escapes are `\n`, `\r`, `\t`, `\0`, `\a`,
+  `\b`, `\f`, `\v`, `\"`, `\\` and `\u` with four hexadecimal digits
 - **exceptions, `goto` and labels, `lock`, `yield`, `unsafe` and `stackalloc`**

@@ -429,15 +429,32 @@ public struct RavenLexer {
         return make(.MultiLineComment, start, isTrivia: true)
     }
 
+    // What may follow a backslash, but for the `u` and its digits:
+    // n r t 0 a b f v " \
+    static let escapes: U8[] = [0x6E, 0x72, 0x74, 0x30, 0x61, 0x62, 0x66, 0x76, 0x22, 0x5C]
+
     mutating fn lexString(_ start: Int) -> LexedToken<RavenTokenKind> {
         advance()
         while !atEnd && peek() != 0x22 && !atNewLine() {
             // A backslash takes the character after it, so an escaped quote
             // never closes the string; a line break always does.
             let isEscape = peek() == 0x5C
+            let from = position
             advance()
             if isEscape && !atEnd && !atNewLine() {
+                let escape = peek()
                 advance()
+                var isKnown = RavenLexer.escapes.contains(escape)
+                if escape == 0x75 {
+                    isKnown = (0..<4).allSatisfy({ RavenLexer.isHexDigit(self.peek($0)) })
+                    if isKnown {
+                        advance(4)
+                    }
+                }
+
+                if !isKnown {
+                    report(SyntaxDiagnostics.syntaxError, from, position, "unknown escape in a string: one of \\n \\r \\t \\0 \\a \\b \\f \\v \\\" \\\\ and \\u with four hexadecimal digits")
+                }
             }
         }
 
