@@ -145,35 +145,9 @@ public enum BindingPlan {
                 // A shared binding several features declare is one binding,
                 // known by the name they all wrote: the first declaration
                 // keeps the slot and the rest become its aliases.
-                var groups: IrBinding[][] = []
-                for candidate in inSet {
-                    if candidate.kind != kind {
-                        continue
-                    }
-
-                    var placed = false
-                    if candidate.isShared {
-                        for i in 0..<groups.count {
-                            if groups[i][0].isShared && groups[i][0].name == candidate.name {
-                                groups[i].append(candidate)
-                                placed = true
-                                break
-                            }
-                        }
-                    }
-
-                    if !placed {
-                        groups.append([candidate])
-                    }
-                }
-
+                let groups = BindingPlan.grouped(inSet.filter({ $0.kind == kind }))
                 for group in groups {
-                    var aliases: IrBinding[] = []
-                    for i in 1..<group.count {
-                        aliases.append(group[i])
-                    }
-
-                    plan.append(PlannedBinding(resourceSet, binding, kind, group[0].name, [], group[0], aliases: aliases))
+                    plan.append(PlannedBinding(resourceSet, binding, kind, group[0].name, [], group[0], aliases: group.dropFirst(1).toArray()))
                     binding += 1
                 }
             }
@@ -212,21 +186,32 @@ public enum BindingPlan {
         return aliases(of: constant, in: merged(shader.bindings.filter({ $0.kind == .PushConstant })).1)
     }
 
+    // The bindings in their order, those that are `[Shared]` under one name
+    // together where the first of them is.
+    static fn grouped(_ bindings: IrBinding[]) -> IrBinding[][] {
+        var places: [String: Int] = [:]
+        var groups: IrBinding[][] = []
+        for binding in bindings {
+            if binding.isShared, let place = places[binding.name] {
+                groups[place].append(binding)
+                continue
+            }
+
+            if binding.isShared {
+                places[binding.name] = groups.count
+            }
+
+            groups.append([binding])
+        }
+
+        return groups
+    }
+
     // The members of a block, a `[Shared]` one of a name once, and the
     // declarations left out.
     static fn merged(_ members: IrBinding[]) -> (IrBinding[], IrBinding[]) {
-        var names = Set<String>()
-        var kept: IrBinding[] = []
-        var aliases: IrBinding[] = []
-        for member in members {
-            if member.isShared && !names.insert(member.name) {
-                aliases.append(member)
-            } else {
-                kept.append(member)
-            }
-        }
-
-        return (kept, aliases)
+        let groups = grouped(members)
+        return (groups.map({ $0[0] }), groups.flatMap({ $0.dropFirst(1) }).toArray())
     }
 
     static fn aliases(of member: IrBinding, in aliases: IrBinding[]) -> IrBinding[] {
