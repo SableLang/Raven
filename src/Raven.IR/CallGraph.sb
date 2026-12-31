@@ -63,7 +63,7 @@ public enum CallGraph {
     /// The reachable functions, every callee before its callers: the order
     /// a target that declares before use emits them in.
     public static fn inCallOrder(_ entry: IrFunction) -> IrFunction[] {
-        return walk(entry).ordered
+        return walk([entry]).ordered
     }
 
     /// A function the entry reaches that is called in the course of itself,
@@ -77,35 +77,43 @@ public enum CallGraph {
     /// assert(CallGraph.recursive(main)!.name == "main")
     /// ```
     public static fn recursive(_ entry: IrFunction) -> IrFunction? {
-        return walk(entry).recursive
+        return walk([entry]).cycles.first?.first
     }
 
-    // Depth first, the path kept here and not on the stack: a module may nest
-    // its calls as deep as it likes.
-    static fn walk(_ entry: IrFunction) -> (ordered: IrFunction[], recursive: IrFunction?) {
+    // The functions that some reach, each once and every callee before its
+    // callers, and each way back to a function that has not returned: the
+    // functions from it on, and it again. Depth first, the path kept here and
+    // not on the stack: a module may nest its calls as deep as it likes.
+    package static fn walk(_ entries: IrFunction[:]) -> (ordered: IrFunction[], cycles: IrFunction[][]) {
         var ordered: IrFunction[] = []
-        var recursive: IrFunction? = none
-        var visited = Set([entry])
-        var open = Set([entry])
-        var path = [(entry, calls(entry.body), 0)]
-        while let (function, callees, next) = path.last {
-            if next == callees.count {
-                path.removeLast()
-                open.remove(function)
-                ordered.append(function)
-                continue
-            }
+        var cycles: IrFunction[][] = []
+        var visited = Set<IrFunction>()
+        // Where each function of the path is in it.
+        var places: [IrFunction: Int] = [:]
+        for entry in entries where visited.insert(entry) {
+            places[entry] = 0
+            var path = [(entry, calls(entry.body), 0)]
+            while let (function, callees, next) = path.last {
+                if next == callees.count {
+                    path.removeLast()
+                    places.remove(function)
+                    ordered.append(function)
+                    continue
+                }
 
-            path[path.count - 1] = (function, callees, next + 1)
-            let callee = callees[next]
-            if visited.insert(callee) {
-                open.insert(callee)
-                path.append((callee, calls(callee.body), 0))
-            } else if recursive == none && open.contains(callee) {
-                recursive = callee
+                path[path.count - 1] = (function, callees, next + 1)
+                let callee = callees[next]
+                if visited.insert(callee) {
+                    places[callee] = path.count
+                    path.append((callee, calls(callee.body), 0))
+                } else if let start = places[callee] {
+                    var route = path[start...].map({ $0.0 })
+                    route.append(callee)
+                    cycles.append(route)
+                }
             }
         }
 
-        return (ordered: ordered, recursive: recursive)
+        return (ordered: ordered, cycles: cycles)
     }
 }

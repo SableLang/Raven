@@ -112,31 +112,10 @@ public enum IrVerifier {
     }
 
     // Every function that is called in the course of itself, once for each
-    // cycle. The path is kept here and not on the stack: a library can nest
-    // its calls as deep as it likes.
+    // way.
     static fn reportRecursion(_ irModule: IrModule, _ diagnostics: DiagnosticBag) {
-        var settled = Set<IrFunction>()
-        var open = Set<IrFunction>()
-        for start in irModule.allFunctions where !settled.contains(start) {
-            var path = [(start, CallGraph.calls(start.body), 0)]
-            open.insert(start)
-            while let (function, callees, next) = path.last {
-                if next == callees.count {
-                    path.removeLast()
-                    open.remove(function)
-                    settled.insert(function)
-                    continue
-                }
-
-                path[path.count - 1] = (function, callees, next + 1)
-                let callee = callees[next]
-                if open.contains(callee) {
-                    report(diagnostics, "function '\(callee.name)' calls itself, by way of '\(function.name)'", at: callee.location)
-                } else if !settled.contains(callee) {
-                    open.insert(callee)
-                    path.append((callee, CallGraph.calls(callee.body), 0))
-                }
-            }
+        for route in CallGraph.walk(irModule.allFunctions).cycles {
+            report(diagnostics, "function '\(route[0].name)' calls itself: \(route.map({ $0.name }).joined(separator: " → "))", at: route[0].location)
         }
     }
 

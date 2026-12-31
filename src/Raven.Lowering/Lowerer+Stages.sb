@@ -436,63 +436,44 @@ extension Lowerer {
     // the calls: true, with a diagnostic, when they nest too deep for that or
     // have no end.
     fn reportRecursion() -> Bool {
-        // How deep the calls of each function nest.
-        var finished: [IrFunction: Int] = [:]
-        var isRecursive = false
-        for root in irModule.allFunctions {
-            if finished[root] != none {
+        let (ordered, cycles) = CallGraph.walk(irModule.allFunctions)
+        // Once for the functions of a cycle, in however many ways they reach
+        // one another.
+        var said = Set<IrFunction>()
+        for route in cycles {
+            if route.contains(where: { said.contains($0) }) {
                 continue
             }
 
-            var path = [root]
-            var pending = [CallGraph.calls(root.body)]
-            var places = [root: 0]
-            var depths = [1]
-            while !path.isEmpty {
-                let last = path.count - 1
-                guard let callee = pending[last].popLast() else {
-                    let depth = depths.removeLast()
-                    if depth > Lowerer.deepestCall {
-                        diagnostics.add(LoweringDiagnostics.callsTooDeep, path[last].location, [path[last].name, "\(Lowerer.deepestCall)"])
-                        return true
-                    }
-
-                    finished[path[last]] = depth
-                    places.remove(path[last])
-                    path.removeLast()
-                    pending.removeLast()
-                    if last > 0 {
-                        depths[last - 1] = depths[last - 1].max(other: depth + 1)
-                    }
-
-                    continue
-                }
-
-                if let start = places[callee] {
-                    var names = path[start...].map({ $0.name })
-                    names.append(callee.name)
-                    diagnostics.add(SemanticDiagnostics.recursiveCall, callee.location, [callee.name, names.joined(separator: " → ")])
-                    isRecursive = true
-                    // Once for a cycle: what is in it is not entered again.
-                    for function in path {
-                        finished[function] = 1
-                    }
-
-                    break
-                }
-
-                if let depth = finished[callee] {
-                    depths[last] = depths[last].max(other: depth + 1)
-                } else {
-                    places[callee] = path.count
-                    depths.append(1)
-                    path.append(callee)
-                    pending.append(CallGraph.calls(callee.body))
-                }
+            for function in route {
+                said.insert(function)
             }
+
+            diagnostics.add(SemanticDiagnostics.recursiveCall, route[0].location, [route[0].name, route.map({ $0.name }).joined(separator: " → ")])
         }
 
-        return isRecursive
+        if !cycles.isEmpty {
+            return true
+        }
+
+        // How deep the calls of each function nest: those of its callees are
+        // known, as they are before it.
+        var depths: [IrFunction: Int] = [:]
+        for function in ordered {
+            var depth = 1
+            for callee in CallGraph.calls(function.body) {
+                depth = depth.max(other: depths[callee]! + 1)
+            }
+
+            if depth > Lowerer.deepestCall {
+                diagnostics.add(LoweringDiagnostics.callsTooDeep, function.location, [function.name, "\(Lowerer.deepestCall)"])
+                return true
+            }
+
+            depths[function] = depth
+        }
+
+        return false
     }
 
     /// The most calls that may each be made in the one before: the stack of a

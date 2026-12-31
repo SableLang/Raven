@@ -482,7 +482,7 @@ fn aFunctionThatCallsItselfIsRejected() {
     let irModule = moduleWith(a)
     irModule.add(b)
     let found = single(verify(irModule))
-    assertEqual(found.message, "function 'A' calls itself, by way of 'B'")
+    assertEqual(found.message, "function 'A' calls itself: A → B → A")
     assertEqual(found.code, "RVN3010")
 }
 
@@ -670,4 +670,24 @@ fn whatIsWrongHasThePlaceOfItsFunction() {
     let found = single(verify(moduleWith(function)))
     expect(!place.isNone && "\(found.location)" == "\(place)", "\(found)")
     expect(single(verify(moduleWith(IrFunction("g", .float)))).location.isNone)
+}
+
+/// #870: a cycle is named with all that is in it, and the functions beside it
+/// are in call order.
+@test
+fn aCycleOfThreeFunctionsIsNamedInFull() {
+    let functions = ["A", "B", "C", "D"].map({ IrFunction($0, .void) })
+    let irModule = IrModule("Test")
+    let calls: Int[][] = [[1], [2, 3], [0], []]
+    for (i, called) in calls.enumerated() {
+        for other in called {
+            functions[i].body.add(.Call(IrCallInstruction(none, functions[other], [])))
+        }
+
+        irModule.add(functions[i])
+    }
+
+    assertEqual(messages(irModule), ["function 'A' calls itself: A → B → C → A"])
+    assertEqual(CallGraph.recursive(functions[0])?.name, "A")
+    assertEqual(CallGraph.inCallOrder(functions[0]).map({ $0.name }), ["C", "D", "B", "A"])
 }
