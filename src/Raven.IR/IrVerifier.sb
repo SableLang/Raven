@@ -768,7 +768,7 @@ final class FunctionVerifier {
         } else if op == .ShiftLeft || op == .ShiftRight || op == .UnsignedShiftRight {
             requireSame(binary.result.type, binary.left.type, "'\(op)' result")
             let by = binary.right.type
-            if !by.componentType.isInteger || !(by.isScalar || FunctionVerifier.lanes(by) == FunctionVerifier.lanes(binary.left.type)) {
+            if !by.componentType.isInteger || !(by.isScalar || by.laneCount == binary.left.type.laneCount) {
                 report("\(binary.result) shifts a \(binary.left.type.name) by a \(by.name)")
             }
         } else {
@@ -816,15 +816,6 @@ final class FunctionVerifier {
         } else if !callee.returnType.isVoid {
             report("call to '\(callee.name)' discards its \(callee.returnType.name) result")
         }
-    }
-
-    // How many lanes, one of a scalar.
-    static fn lanes(_ type: IrType) -> Int {
-        if case .Vector(_, let size) = type {
-            return size
-        }
-
-        return 1
     }
 
     // The type of a product with a matrix in it, or none if there is none.
@@ -894,7 +885,7 @@ final class FunctionVerifier {
             case .Vector(let component, let size) => {
                 var lanes = 0
                 for argument in construct.arguments {
-                    if argument.type != .Scalar(component) && argument.type != .Vector(component, FunctionVerifier.lanes(argument.type)) {
+                    if argument.type != .Scalar(component) && argument.type != .Vector(component, argument.type.laneCount) {
                         report("\(construct.result) builds a \(construct.result.type.name) from a \(argument.type.name)")
                     }
 
@@ -960,7 +951,7 @@ final class FunctionVerifier {
     fn step(_ access: IrAccess, _ type: IrType) -> IrType? {
         var isValid = !access.resultType(type).isVoid
         if case .Swizzle(let lanes) = access {
-            isValid = isValid && !lanes.isEmpty && lanes.count <= 4 && lanes.allSatisfy({ $0 >= 0 && $0 < FunctionVerifier.lanes(type) })
+            isValid = isValid && !lanes.isEmpty && lanes.count <= 4 && lanes.allSatisfy({ $0 >= 0 && $0 < type.laneCount })
         } else if case .Index(let value) = access {
             if isValid && value.type != .int && value.type != .uint {
                 report("\(value) is an index of '\(function.name)' and a \(value.type.name)")
@@ -1127,9 +1118,9 @@ enum IntrinsicTypes {
             case .PackUnorm4x8, .PackSnorm4x8                                                                                                                                                                                                                                                            => given == [.Vector(.Float, 4)] && gives == .uint
             case .UnpackHalf2x16, .UnpackUnorm2x16, .UnpackSnorm2x16                                                                                                                                                                                                                                     => given == [.uint] && gives == .Vector(.Float, 2)
             case .UnpackUnorm4x8, .UnpackSnorm4x8                                                                                                                                                                                                                                                        => given == [.uint] && gives == .Vector(.Float, 4)
-            case .BitCast                                                                                                                                                                                                                                                                                => rest.isEmpty && isLanes(first) && isLanes(gives) && count(first) == count(gives) && isWide(component) == isWide(gives.componentType) && component != .Bool && gives.componentType != .Bool
+            case .BitCast                                                                                                                                                                                                                                                                                => rest.isEmpty && isLanes(first) && isLanes(gives) && first.laneCount == gives.laneCount && isWide(component) == isWide(gives.componentType) && component != .Bool && gives.componentType != .Bool
             case .Transpose, .Determinant, .Inverse                                                                                                                                                                                                                                                      => rest.isEmpty && fitMatrix(intrinsic, first, gives)
-            case .OuterProduct                                                                                                                                                                                                                                                                           => rest.count == 1 && isReal && !first.isScalar && isLanes(first) && isLanes(rest[0]) && rest[0].componentType == component && gives == .Matrix(component, count(first), count(rest[0]))
+            case .OuterProduct                                                                                                                                                                                                                                                                           => rest.count == 1 && isReal && !first.isScalar && isLanes(first) && isLanes(rest[0]) && rest[0].componentType == component && gives == .Matrix(component, first.laneCount, rest[0].laneCount)
             default                                                                                                                                                                                                                                                                                      => false
         }
     }
@@ -1170,7 +1161,7 @@ enum IntrinsicTypes {
             case .SampleTextureCompare, .SampleTextureCompareLevelZero => isDepth && samples([.float])
             case .GatherTextureCompare                                 => isDepth && given.count == 4 && given[1] == .ComparisonSampler && given[2] == .Vector(.Float, at) && given[3] == .float && result == .Vector(.Float, 4)
             case .LoadTexture                                          => given.dropFirst(1).allSatisfy({ isLanes($0) && $0.componentType.isInteger }) && given.count > 1 && result == sampled
-            case .TextureSize                                          => given.dropFirst(1).allSatisfy({ $0 == .int }) && isLanes(result) && result.componentType == .Int && count(result) == size
+            case .TextureSize                                          => given.dropFirst(1).allSatisfy({ $0 == .int }) && isLanes(result) && result.componentType == .Int && result.laneCount == size
             case .TextureLevels                                        => given.count == 1 && result == .int
             default                                                    => false
         }
@@ -1201,15 +1192,7 @@ enum IntrinsicTypes {
     // A place in an image, signed or not.
     static fn isPlace(_ type: IrType, _ signed: IrType) -> Bool => type == signed || type == lanes(of: signed, .UInt)
 
-    static fn count(_ type: IrType) -> Int {
-        if case .Vector(_, let size) = type {
-            return size
-        }
-
-        return 1
-    }
-
     static fn lanes(of type: IrType, _ component: IrScalarType) -> IrType {
-        return type.isScalar ? .Scalar(component) : .Vector(component, count(type))
+        return type.isScalar ? .Scalar(component) : .Vector(component, type.laneCount)
     }
 }
