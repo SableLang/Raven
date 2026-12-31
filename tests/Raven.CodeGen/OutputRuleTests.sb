@@ -2298,3 +2298,14 @@ fn anUnsignedIndexIsOne() async {
     let plain = source.replacing("textures[u].Load(int3(0, 0, 0)).x + ", with: "").replacing("    var textures: Texture2D[4]\n", with: "")
     expectDoesNotContain("i32(", generateClean(plain, "wgsl").map({ $0.code }).joined(separator: "\n"))
 }
+
+/// #645: a constant array or matrix may be chosen by a constant.
+@test
+fn aConstantTableIsChosen() async {
+    let types = "struct K {\n    const val Wide: bool = true\n    const val Table: float[2] = Wide ? [1f, 2f] : [3f, 4f]\n    const val M: mat2 = Wide ? mat2(1f, 2f, 3f, 4f) : mat2(1f)\n}\n"
+    let made = await both(program("bf[0] = K.Table[k] + K.M[k].x + Other[k]", members: "    [Permutation] val Key: bool = false\n    const val Other: float[2] = Key ? [5f, 6f] : [7f, 8f]\n", types: types))
+    expectContains("1.0, 2.0", made.glsl)
+    expectContains("7.0, 8.0", made.glsl)
+    expectDoesNotContain("5.0, 6.0", made.glsl)
+    _ = assertDiagnostics(program("bf[0] = Table[k]", members: "    const val Table: float[2] = k > 0 ? [1f, 2f] : [3f, 4f]\n"), ["RVN2159"])
+}
