@@ -78,7 +78,8 @@ A file has a `package` line, its imports, and then types only: `shader`, `struct
 no free functions and no constants outside a type (`RVN2054`). Write a helper as a `static func` of a struct
 without fields, which costs nothing.
 
-- `val` is a value that does not change, `var` one that does, and `const val` a constant.
+- `val` is a value that does not change, `var` one that does, and `const val` a constant. There is no field that
+  all values of a type share, so `static` is only for functions, properties and constants (`RVN2207`).
 - A shader's own `var` is a [binding](#bindings): the application sets it, and the shader only reads it (`RVN2119`).
   What a shader writes is a local, a `stream` or an `RWBuffer`.
 - `=>` gives a method or a property of one expression its body.
