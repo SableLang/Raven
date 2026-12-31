@@ -46,6 +46,10 @@ raven compile Lit.rvn out --reference libs/Math.rvnlib
 `-D`, `-C`, `-r`, `-s` and `--shader` may be given more than once (`-D A -D B=2`), and each takes
 every value up to the next option (`-D A B=2`). So give them after the input and the output:
 `raven compile lit.rvn out -D A B=2`.
+Two different values for one key or slot are refused.
+
+A key and a slot are named alone (`Count`), with their shader (`Lit.Count`), or with its package too
+(`Vixen.Lit.Count`) where two shaders have one name. The longest that fits wins.
 
 `raven --version` prints the version, and those of the formats it writes.
 

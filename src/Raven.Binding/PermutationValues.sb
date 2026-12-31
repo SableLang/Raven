@@ -66,7 +66,8 @@ public final class PermutationValues: Sequence {
     }
 
     /// The values of `-D` defines: `Name` is true, `Name=value` a bool, an
-    /// int or a uint. A blank define is skipped, and a malformed one refused.
+    /// int or a uint. A blank define is skipped. A malformed one is refused,
+    /// and so are two values for one name.
     public static fn parse(_ defines: String[:]) throws(SettingError) -> PermutationValues {
         var map: [String: ConstantValue] = [:]
         var bits = Set<String>()
@@ -76,7 +77,7 @@ public final class PermutationValues: Sequence {
             }
 
             guard let parts = define.splitOnce("=") else {
-                map[define.trimmed()] = .Bool(true)
+                try PermutationValues.set(define.trimmed(), .Bool(true), &map)
                 continue
             }
 
@@ -90,7 +91,7 @@ public final class PermutationValues: Sequence {
                 throw SettingError("Malformed permutation define '\(define)': '\(text)' is not a bool, int or uint.")
             }
 
-            map[name] = value
+            try PermutationValues.set(name, value, &map)
             bits.remove(name)
             if ["0x", "0b"].contains(where: { text.lowercased().hasPrefix($0) }) {
                 bits.insert(name)
@@ -98,6 +99,16 @@ public final class PermutationValues: Sequence {
         }
 
         return map.isEmpty ? .empty : PermutationValues(map, bits: bits)
+    }
+
+    // Two values for one name are two parts of a build that do not agree; the
+    // same one twice is not.
+    static fn set(_ name: String, _ value: ConstantValue, _ map: inout [String: ConstantValue]) throws(SettingError) {
+        if let given = map[name], given != value {
+            throw SettingError("Permutation key '\(name)' is given both '\(given)' and '\(value)'.")
+        }
+
+        map[name] = value
     }
 
     /// The value of that name, or none.
@@ -220,8 +231,8 @@ public final class ComposeBindings: Sequence {
         return map.isEmpty ? .empty : ComposeBindings(map)
     }
 
-    /// The bindings of `slot=Shader` entries. A blank entry is skipped, and a
-    /// malformed one refused.
+    /// The bindings of `slot=Shader` entries. A blank entry is skipped. A
+    /// malformed one is refused, and so are two shaders for one slot.
     public static fn parse(_ entries: String[:]) throws(SettingError) -> ComposeBindings {
         var map: [String: String] = [:]
         for entry in entries {
@@ -237,6 +248,10 @@ public final class ComposeBindings: Sequence {
             let shader = parts.1.trimmed()
             if slot.isEmpty || shader.isEmpty {
                 throw SettingError("Malformed compose binding '\(entry)': both the slot and the shader must be named.")
+            }
+
+            if let given = map[slot], given != shader {
+                throw SettingError("Compose slot '\(slot)' is given both '\(given)' and '\(shader)'.")
             }
 
             map[slot] = shader
