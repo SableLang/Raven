@@ -1048,3 +1048,29 @@ fn anInstantiationInTwoSpellingsIsOneInALibrary() {
     _ = IrVerifier.verify(irModule, bag)
     assertEqual(bag.toArray().filter({ $0.isError }).map({ "\($0)" }), [])
 }
+
+/// #709: a key that no exported function reads is the consumer's, whoever else
+/// has one of the name.
+@test
+fn aKeyThatNoExportedFunctionReadsStaysOpen() {
+    let base = "    [Permutation]\n    val Fast: bool = false\n    func Plain(x: float): float => x + 1f\n"
+    let use = "package A\n\nimport Lib\n\nshader S : Base {\n    var bf: RWBuffer<float>\n\n    [ComputeShader(1)]\n    func Main() {\n        bf[0] = Fast ? Plain(1f) : 5f\n    }\n}\n"
+    for (library, kept, warned) in [
+        ("package Lib\n\nshader Reads {\n    [Permutation]\n    val Fast: bool = false\n    func Get(x: float): float => Fast ? x : x * 2f\n}\n\nshader Base {\n\(base)}\n", 1, ["RVN5006"]),
+        ("package Lib\n\nshader Base {\n\(base)\n    [FragmentShader]\n    func Shade(): float4 => Fast ? float4(1f) : float4(0f)\n}\n", 0, ["RVN5002"])
+    ] {
+        let built = builtWith(library, .empty)
+        assertEqual(built.library.permutations.count, kept)
+        assertEqual(ids(built.diagnostics), warned)
+        let linked = consume(use, [built.library], values(["Fast=true"]))
+        let together = Compilation.create("Consumer", values(["Fast=true"]), [.parse(library, path: "Lib.rvn"), .parse(use, path: "Consumer.rvn")])
+        assertEqual(together.getDiagnostics().filter({ $0.isError }).count, 0)
+        // The copy that `S` has of `Plain` is called after it.
+        assertExpected(printFunction(Lowerer.lower(together, DiagnosticBag()), "S_Main").replacing("S_Plain", with: "Plain"), printFunction(linked.irModule, "S_Main"))
+    }
+
+    // Through a constant, the length of an array, a base and a type's name.
+    for reading in ["    const val Twice: bool = !Fast\n    func G(): bool => Twice\n}\n", "}\n\nshader More : Base {\n    func G(): bool => Fast\n}\n"] {
+        assertEqual(builtWith("package Lib\n\nshader Base {\n\(base)\(reading)", .empty).library.permutations.count, 1, reading)
+    }
+}
