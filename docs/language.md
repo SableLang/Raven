@@ -714,7 +714,7 @@ Of a `double` and its vectors there are the first two rows, `sqrt`, `rsqrt`, `mo
 | `[MaterialIndex]`, `[MaterialIndex("Key")]` | a `uint` a shader reads | makes set 2's uniform values one record of a buffer, indexed by it; with a key, in the variants where that `bool` permutation key is `true`, by `-D` or by its default |
 | `[Format("…")]` | an `RWTexture2D` or `RWTexture3D`, a parameter too | its texel format, which it must have |
 | `[Permutation]` | a shader's `val` | makes it a key that `-D` sets, a variant for each value |
-| `[NoContraction]` | a method | keeps its multiplications and additions apart, so that two shaders that compute one value agree |
+| `[NoContraction]` | a method | keeps the multiplications and additions written in its body apart, so that two shaders that compute one value agree. It does not reach into the functions that it calls, nor into `lerp`, `smoothstep`, `length` and the other built-in ones: write `a + (b - a) * t` where it matters |
 | `[Invariant]` | a vertex stage | has two shaders that compute its position by the same expressions from the same inputs give the same bits, on one device and target: for a depth pass and what is drawn over it |
 | `[Unroll]` | a `for`, a `while` or a `repeat` | asks the driver for a copy of the body for each turn |
 | `[Loop]` | a `for`, a `while` or a `repeat` | asks the driver for no such copies |

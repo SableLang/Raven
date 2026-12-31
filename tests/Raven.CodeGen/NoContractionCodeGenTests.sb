@@ -14,6 +14,7 @@ module NoContractionCodeGenTests
 // where there is none. Each module goes through spirv-val too.
 // ALibraryCarriesTheFlagAcross is tests/Raven.Lowering/NoContractionTests.sb.
 
+import CodeGenTestSupport
 import Raven.Binding
 import Raven.CodeGen
 import Raven.CodeGen.Glsl
@@ -255,4 +256,15 @@ fn theGlslBackendIsSilentWithoutTheAttribute() {
     )
 
     expectDoesNotContain(bag.toArray(), { $0.code == "RVN4003" })
+}
+
+/// #735: a built-in function is out of the attribute's reach, as the documents
+/// say, and what is written out is not.
+@test
+fn aBuiltInFunctionIsNotReached() {
+    for (body, isDecorated) in [("lerp(a, b, t)", false), ("a + (b - a) * t", true)] {
+        let listing = generate("package A\n\nshader S {\n    [NoContraction]\n    func Q(a: float3, b: float3, t: float): float3 => \(body)\n\n    [FragmentShader]\n    func F(a: float3, b: float3): float4 => float4(Q(a, b, a.x), 1f)\n}\n", "spirv").units[0].code
+        assertEqual(listing.contains(" NoContraction"), isDecorated, body)
+        assertEqual(listing.contains(" FMix "), !isDecorated, body)
+    }
 }
