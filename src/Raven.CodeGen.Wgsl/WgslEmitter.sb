@@ -267,14 +267,23 @@ public final class WgslEmitter {
         }
 
         let group = planned.declarations.map({ $0.variable })
+        let isOneChannel = ["r32float", "r32sint", "r32uint"].contains(format)
         var access = "read_write"
         if imageAccess.isReadOnly(group) {
             access = "read"
-        } else if imageAccess.isWriteOnly(group) || (imageAccess.traced && !group.contains(where: { self.imageAccess.read.contains($0) })) {
+        } else if imageAccess.isWriteOnly(group) {
             access = "write"
+        } else if imageAccess.isAsked(group) {
+            // One layout is for all the stages, so it is declared as the
+            // others need it.
+            access = match ReflectionBuilder.access(of: planned, in: shader) {
+                case .WriteOnly => "write"
+                case .ReadOnly  => "read"
+                default         => isOneChannel ? "read_write" : "read"
+            }
         }
 
-        if access == "read_write" && !["r32float", "r32sint", "r32uint"].contains(format) {
+        if access == "read_write" && !isOneChannel {
             report(BackendDiagnostics.notExpressible, "The storage image '\(resource.name)', which one stage both reads and writes and is not r32f, r32i or r32ui,")
         }
 

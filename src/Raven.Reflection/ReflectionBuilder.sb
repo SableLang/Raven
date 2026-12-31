@@ -26,6 +26,11 @@ import Sable.Collections
 /// assert(reflection.parameters.map({ $0.name }) == ["tint"])
 /// ```
 public enum ReflectionBuilder {
+    // What the stages of a shader do to a storage image, all together.
+    package static fn access(of planned: PlannedBinding, in shader: IrShader) -> StorageAccess {
+        return StageUse.access(StageUse.all(shader), planned)
+    }
+
     /// Describes one shader. `usedPermutationKeys` are the keys the
     /// compilation consulted (`Compilation.usedPermutationKeys`): a fact of
     /// how this variant was made, not of its contents.
@@ -37,7 +42,7 @@ public enum ReflectionBuilder {
             }
         }
 
-        let uses = shader.entryPoints.map({ StageUse(.of($0.stage), BindingPlan.used(shader, by: $0), ImageAccess.of($0)) })
+        let uses = StageUse.all(shader)
         let sets = ReflectionBuilder.buildSets(shader, uses)
         var reflection = RavenReflection()
         reflection.sets = sets
@@ -364,15 +369,23 @@ struct StageUse {
         self.images = images
     }
 
+    static fn all(_ shader: IrShader) -> StageUse[] {
+        return shader.entryPoints.map({ StageUse(.of($0.stage), BindingPlan.used(shader, by: $0), ImageAccess.of($0)) })
+    }
+
     // What the stages that use a storage image do to it, all together: one
     // layout is for all of them. Each says what its module is decorated with,
-    // which is neither where it both reads and writes or cannot be told.
+    // which is neither where it both reads and writes or cannot be told. One
+    // that only asks for the size takes what the others need, and reads where
+    // there is no other.
     static fn access(_ uses: StageUse[:], _ planned: PlannedBinding) -> StorageAccess {
         let group = planned.declarations.map({ $0.variable })
-        let users = uses.filter({ planned.isUsed(by: $0.variables) })
-        if users.isEmpty {
+        let all = uses.filter({ planned.isUsed(by: $0.variables) })
+        if all.isEmpty {
             return .ReadWrite
         }
+
+        let users = all.filter({ !$0.images.isAsked(group) })
 
         if users.allSatisfy({ $0.images.isReadOnly(group) }) {
             return .ReadOnly

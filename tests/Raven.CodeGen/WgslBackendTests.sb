@@ -462,6 +462,22 @@ fn anImageOfFourChannelsIsNotBothReadAndWritten() {
     expectContains("The storage image 'image'", refusals(source))
 }
 
+/// #614: a stage that asks an image for its size declares it as the stage does
+/// that reads or writes it, as one layout is for both.
+@test
+fn anImageThatIsAskedForItsSizeIsDeclaredAsTheOthersNeedIt() {
+    fn declared(_ format: String, _ fragment: String) -> String[] {
+        let source = "package A\n\nshader Size {\n    [Format(\"\(format)\")] var image: RWTexture2D<float4>\n\n    [VertexShader]\n    func Vertex(position: float3): float4 => float4(position / float(image.GetDimensions().x), 1f)\n\n    [FragmentShader]\n    func Fragment(): float4 {\n        \(fragment)\n    }\n}\n"
+        let code = unit(source, "Size.vert") + unit(source, "Size.frag")
+        return code.split("\n").filter({ $0.contains("var image:") }).map({ String($0.split(", ").last!) })
+    }
+
+    assertEqual(declared("rgba8", "return image.Load(int2(0, 0))"), ["read>;", "read>;"])
+    assertEqual(declared("rgba8", "image.Store(int2(0, 0), float4(1f))\nreturn float4(1f)"), ["write>;", "write>;"])
+    assertEqual(declared("r32f", "image.Store(int2(0, 0), image.Load(int2(1, 0)))\nreturn float4(1f)"), ["read_write>;", "read_write>;"])
+    assertEqual(declared("rgba8", "return float4(float(image.GetDimensions().x))"), ["read>;", "read>;"])
+}
+
 @test(arguments: [
     ("sampler", "sampler_"), ("vec3f", "vec3f_"), ("_", "x_"), ("__a", "x__a"), ("2d", "x2d"), ("_12", "_12_"), ("tile", "tile"), ("größe", "gruf6udfe"),
 ])
