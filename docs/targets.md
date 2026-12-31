@@ -55,6 +55,21 @@ and the one in a `.rvnfx`) has them under `Names`, each with what it is of:
 - **Push constants** are a uniform of a struct, `litPushConstants`, to be set field by field.
 - **`SV_InstanceID`** begins at the draw's first instance. The host sets `uniform int SPIRV_Cross_BaseInstance` to
   it.
+- <a id="gles-depth"></a>**The depth of `gl_Position`** is from 0 to `w`, as on every target, where OpenGL ES and WebGL 2 clip from
+  `-w` to `w`. The host changes it, or half of the depth buffer is unused and nothing is clipped at the near
+  plane. Either it calls `glClipControlEXT(GL_LOWER_LEFT_EXT, GL_ZERO_TO_ONE_EXT)`, where there is
+  `EXT_clip_control`, or it wraps the `main` of the vertex stage before it compiles the text:
+
+  ```glsl
+  #define main shaderMain
+  // the file from here on, after its #version and its #extension lines
+  #undef main
+  void main() {
+      shaderMain();
+      gl_Position.z = 2.0 * gl_Position.z - gl_Position.w;
+  }
+  ```
+
 - <a id="gles"></a>**`SV_Position` of a fragment stage** counts y from the bottom of the render target, as `gl_FragCoord`
   does there, where the other targets count from the top. A shader that needs the other takes the height from a
   uniform: `height - position.y`.
