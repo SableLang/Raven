@@ -30,7 +30,7 @@ Raven.Json  ←  Raven.Binding                               Raven.Lowering, Rav
 | `Raven.Reflection` | `ShaderLayout` and `LayoutRule` (std140/std430; lowering's push-constant check measures with them too); `BindingPlan`, `StreamPlan`, `StageInterface`, which every backend reads; `RavenReflection` and its parts, `ReflectionBuilder` |
 | `Raven.Lowering` | `Lowerer` (in parts: `+Types`, `+Statements`, `+Expressions`, `+Inheritance`, `+Stages`, `+Linking`), `Monomorphizer`, `ImportPruner`, `LoweringResult`, `LibraryIrCodec` (`LibraryIrEncoder`, `LibraryIrDecoder`), and the compilation's entry points (`Compilation+Lowering.sb`) |
 | `Raven.CodeGen` | `GeneratedSource`, `ShaderStageNames`, the `TargetBackend` protocol, and `SourceWriter`, which the backends that write source write through |
-| `Raven.CodeGen.Glsl` | `GlslBackend`, `GlslOptions`, `GlslEmitter`, `GlslTypes`, `GlslIntrinsics` |
+| `Raven.CodeGen.Glsl` | `GlslBackend`, `GlslEmitter`, `GlslTypes`, `GlslIntrinsics` |
 | `Raven.CodeGen.Spirv` | `SpirvBackend`, `SpirvOptions`, `SpirvEmitter` (and `+Instructions`), `SpirvModule`, `SpirvInstruction`, `SpirvOp`, `SpirvEnums`, `SpirvIntrinsics`, `SpirvNames`, `SpirvTypes` |
 | `Raven.CodeGen.Wgsl` | `WgslBackend`, `WgslEmitter` (and `+Instructions`), `WgslTypes`, `WgslIntrinsics`, `HostShape` |
 | `Raven.CodeGen.Targets` | `TargetBackends`, the table of backends by name: a module of its own, as it names every backend and each imports `Raven.CodeGen` |
