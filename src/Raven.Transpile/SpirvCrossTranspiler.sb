@@ -129,14 +129,12 @@ public enum SpirvCrossTranspiler {
     /// to the dialect; the stage tells its varyings from its interface.
     /// Gives the source and the texture/sampler pairs combined to get it;
     /// throws SPIRV-Cross's refusal, or the loader's when there is no
-    /// library. `interpolations` says how the varyings the stage writes are
-    /// interpolated, by location: SPIR-V says it where a varying is read
-    /// alone, and GLSL ES wants both ends to. `beside` are the pairs of all
+    /// library. `beside` are the pairs of all
     /// the program's stages (`pairs`): a uniform is the program's, so its
     /// name has to mean one pair in each. `slots` gives a binding, by its set
     /// and number, the binding point it has in GL, which has no sets, and
     /// `naming` what the shader calls it and what its block is to be called.
-    public static fn transpile(_ spirv: U8[:], _ dialect: GlslDialect, _ stage: ShaderStage, _ interpolations: [U32: InterpolationMode] = [:], beside: CombinedSampler[:] = [], slots: BindingSlot[:] = [], naming: ProgramNames = ProgramNames()) throws(SpirvCrossError) -> TranspiledShader {
+    public static fn transpile(_ spirv: U8[:], _ dialect: GlslDialect, _ stage: ShaderStage, beside: CombinedSampler[:] = [], slots: BindingSlot[:] = [], naming: ProgramNames = ProgramNames()) throws(SpirvCrossError) -> TranspiledShader {
         var words = try wordsOf(spirv)
         let (bound, constants) = descriptors(words)
         for variable in bound {
@@ -163,7 +161,7 @@ public enum SpirvCrossTranspiler {
 
         var combined = try nameCombinedSamplers(api, compiler, try combine(api, context, compiler, sources(bound, naming)), beside)
         // Every id is below the bound, the header's fourth word.
-        try nameVaryingsByLocation(api, context, compiler, stage, words.count > 3 ? words[3] : 0, interpolations)
+        try nameVaryingsByLocation(api, context, compiler, stage, words.count > 3 ? words[3] : 0)
 
         let compiled = writing({ api.compile(compiler, $0) })
         try check(api, context, compiled.result, "compile")
@@ -476,7 +474,7 @@ public enum SpirvCrossTranspiler {
     // keeps its name (attributes bind by name) and a fragment output its
     // name and location (ES 3.00 allows that). Whatever else has such a name
     // gives it up, as the other stage cannot know that it was taken.
-    static fn nameVaryingsByLocation(_ api: SpirvCross, _ context: RawPtr<Opaque>, _ compiler: RawPtr<Opaque>, _ stage: ShaderStage, _ bound: U32, _ interpolations: [U32: InterpolationMode]) throws(SpirvCrossError) {
+    static fn nameVaryingsByLocation(_ api: SpirvCross, _ context: RawPtr<Opaque>, _ compiler: RawPtr<Opaque>, _ stage: ShaderStage, _ bound: U32) throws(SpirvCrossError) {
         if stage == .Compute {
             return
         }
@@ -495,11 +493,11 @@ public enum SpirvCrossTranspiler {
         let made = writing({ api.createResources(compiler, $0) })
         try check(api, context, made.result, "reflect the interface of")
         if stage != .Vertex {
-            try renameByLocation(api, context, compiler, made.value, SpirvCross.resourceStageInput, [:])
+            try renameByLocation(api, context, compiler, made.value, SpirvCross.resourceStageInput)
         }
 
         if stage != .Fragment {
-            try renameByLocation(api, context, compiler, made.value, SpirvCross.resourceStageOutput, interpolations)
+            try renameByLocation(api, context, compiler, made.value, SpirvCross.resourceStageOutput)
         }
     }
 
@@ -508,9 +506,8 @@ public enum SpirvCrossTranspiler {
         return name.hasPrefix("vary_") ? "\(name)_" : name
     }
 
-    // Renames one side of the stage interface to `vary_<location>`, and says
-    // how what is written there is interpolated.
-    static fn renameByLocation(_ api: SpirvCross, _ context: RawPtr<Opaque>, _ compiler: RawPtr<Opaque>, _ resources: RawPtr<Opaque>, _ type: CInt, _ interpolations: [U32: InterpolationMode]) throws(SpirvCrossError) {
+    // Renames one side of the stage interface to `vary_<location>`.
+    static fn renameByLocation(_ api: SpirvCross, _ context: RawPtr<Opaque>, _ compiler: RawPtr<Opaque>, _ resources: RawPtr<Opaque>, _ type: CInt) throws(SpirvCrossError) {
         var list = RawPtr<Opaque>.null
         var count: CSize = 0
         let result = Memory.withPointer(to: &list) { items in
@@ -531,19 +528,6 @@ public enum SpirvCrossTranspiler {
 
             let location = api.getDecoration(compiler, id, SpirvCross.decorationLocation)
             setName(api, compiler, id, "vary_\(location)")
-            if let interpolation = interpolations[U32(location)] {
-                let decoration = match interpolation {
-                    case .Flat          => SpirvCross.decorationFlat
-                    case .NoPerspective => SpirvCross.decorationNoPerspective
-                    case .Centroid      => SpirvCross.decorationCentroid
-                    default             => none
-                }
-
-                if let wanted = decoration {
-                    api.setDecoration(compiler, id, wanted, 0)
-                }
-            }
-
             index += 1
         }
     }
@@ -620,7 +604,6 @@ struct SpirvCross {
     let createResources: (RawPtr<Opaque>, RawPtr<RawPtr<Opaque>>) -> CInt
     let resourceList: (RawPtr<Opaque>, CInt, RawPtr<RawPtr<Opaque>>, RawPtr<CSize>) -> CInt
     let getDecoration: (RawPtr<Opaque>, U32, CInt) -> CUnsignedInt
-    let setDecoration: (RawPtr<Opaque>, U32, CInt, CUnsignedInt) -> ()
     let compile: (RawPtr<Opaque>, RawPtr<RawPtr<Opaque>>) -> CInt
 
     // What only the `metal` target calls; none in a library too old to have
@@ -652,9 +635,6 @@ struct SpirvCross {
     static let decorationLocation: CInt = 30
 
     // SpvDecorationNoPerspective, Flat and Centroid.
-    static let decorationNoPerspective: CInt? = 13
-    static let decorationFlat: CInt? = 14
-    static let decorationCentroid: CInt? = 16
 
     // sizeof(spvc_reflected_resource): three U32s and a pointer, aligned.
     static let reflectedResourceSize: Int = Platform.pointerWidth == 64 ? 24 : 16
@@ -745,9 +725,8 @@ struct SpirvCross {
             let createResources: (RawPtr<Opaque>, RawPtr<RawPtr<Opaque>>) -> CInt = try library.function("spvc_compiler_create_shader_resources")
             let resourceList: (RawPtr<Opaque>, CInt, RawPtr<RawPtr<Opaque>>, RawPtr<CSize>) -> CInt = try library.function("spvc_resources_get_resource_list_for_type")
             let getDecoration: (RawPtr<Opaque>, U32, CInt) -> CUnsignedInt = try library.function("spvc_compiler_get_decoration")
-            let setDecoration: (RawPtr<Opaque>, U32, CInt, CUnsignedInt) -> () = try library.function("spvc_compiler_set_decoration")
-            let compile: (RawPtr<Opaque>, RawPtr<RawPtr<Opaque>>) -> CInt = try library.function("spvc_compiler_compile")
-            return SpirvCross(contextCreate: contextCreate, contextDestroy: contextDestroy, lastError: lastError, parseSpirv: parseSpirv, createCompiler: createCompiler, createOptions: createOptions, setUint: setUint, setBool: setBool, installOptions: installOptions, buildDummySampler: buildDummySampler, buildCombined: buildCombined, getCombined: getCombined, getName: getName, getBlockName: getBlockName, setName: setName, createResources: createResources, resourceList: resourceList, getDecoration: getDecoration, setDecoration: setDecoration, compile: compile, metal: try? SpirvCrossMetal.bind(library))
+                    let compile: (RawPtr<Opaque>, RawPtr<RawPtr<Opaque>>) -> CInt = try library.function("spvc_compiler_compile")
+            return SpirvCross(contextCreate: contextCreate, contextDestroy: contextDestroy, lastError: lastError, parseSpirv: parseSpirv, createCompiler: createCompiler, createOptions: createOptions, setUint: setUint, setBool: setBool, installOptions: installOptions, buildDummySampler: buildDummySampler, buildCombined: buildCombined, getCombined: getCombined, getName: getName, getBlockName: getBlockName, setName: setName, createResources: createResources, resourceList: resourceList, getDecoration: getDecoration, compile: compile, metal: try? SpirvCrossMetal.bind(library))
         }
     }
 }
