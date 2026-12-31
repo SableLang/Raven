@@ -154,6 +154,7 @@ Name the operand in a `val`, or use `+=`.
   `float` and `0 .. n` a range of `n`'s type. A real one beside an integer is a `float`. Alone, `0.5` is a `double`, and
   so is `0.5d` anywhere.
 - A digit follows the point of a real literal: `1.0f` or `1f`, not `1.f`.
+- A leading zero says nothing: `010` is 10, and not the octal 8 of HLSL and GLSL, which `RVN1005` warns of.
 - A decimal number with a minus before it is an `int`, or an `int64` where it has to be: `-3000000000` is never a `uint`.
 - An integer literal too large for `int` is a `uint`, one too large for that an `int64` or a `uint64`, and one that
   fits none is `RVN2147`. So is a real one its type cannot hold, and any constant that the type it is given to
