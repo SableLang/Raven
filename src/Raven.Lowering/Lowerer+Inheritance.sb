@@ -103,9 +103,9 @@ extension Lowerer {
                 // By signature, not name: two overloads are two members, and
                 // the derived type may override one.
                 let isNearest = seen.insert(Lowerer.signature(entry.member, entry.body.kind))
-                let member = Lowerer.definition(of: entry.member)
+                let member = entry.member.unsubstituted
                 // Overridden: the derived type's own pass emits it.
-                let isOwn = isNearest && Lowerer.definition(of: implementation(of: entry.member, in: type, entry.body.kind)) === member
+                let isOwn = isNearest && implementation(of: entry.member, in: type, entry.body.kind).unsubstituted === member
                 if !isOwn && !reachedThroughBase.contains(FunctionKey(member, entry.body.kind)) {
                     continue
                 }
@@ -126,27 +126,10 @@ extension Lowerer {
         return "\(method.name)(\(method.parameters.map({ $0.type.toDisplayString() }).joined(separator: ",")))"
     }
 
-    // The member that a view of it is of.
-    static fn definition(of member: Symbol) -> Symbol {
-        if let method = member as? SubstitutedMethodSymbol {
-            return method.originalDefinition
-        }
-
-        if let property = member as? SubstitutedPropertySymbol {
-            return property.originalDefinition
-        }
-
-        if let field = member as? SubstitutedFieldSymbol {
-            return field.originalDefinition
-        }
-
-        return member
-    }
-
     // The type or the base of it that declares a member, or none for a type
     // that does not have the member.
     static fn declaring(_ member: Symbol, in type: NamedTypeSymbol) -> NamedTypeSymbol? {
-        guard let wanted = definition(of: member).containingType?.originalDefinition else {
+        guard let wanted = member.unsubstituted.containingType?.originalDefinition else {
             return none
         }
 
@@ -160,7 +143,7 @@ extension Lowerer {
     // A member as a type sees it that has it or inherits it, or none for a
     // type that does not.
     static fn member(_ member: Symbol, of type: NamedTypeSymbol) -> Symbol? {
-        let wanted = definition(of: member)
+        let wanted = member.unsubstituted
         return declaring(wanted, in: type).map({ Lowerer.member(wanted, declaredBy: $0) }) ?? none
     }
 
@@ -169,7 +152,7 @@ extension Lowerer {
             return wanted
         }
 
-        return candidate.getMembers(wanted.name).first(where: { definition(of: $0) === wanted })
+        return candidate.getMembers(wanted.name).first(where: { $0.unsubstituted === wanted })
     }
 
     // The same, for the many calls of the bodies of one type: its chain is
@@ -184,7 +167,7 @@ extension Lowerer {
             ancestry = (type: type, declaring: types)
         }
 
-        let wanted = Lowerer.definition(of: member)
+        let wanted = member.unsubstituted
         guard let owner = wanted.containingType?.originalDefinition, let candidate = ancestry!.declaring[owner] else {
             return none
         }
@@ -244,7 +227,7 @@ extension Lowerer {
                     return candidate
                 }
             } else if let property = own as? PropertySymbol, type.typeKind != .Protocol {
-                let isLinked = Lowerer.definition(of: property) is MetadataPropertySymbol && (kind == .PropertyGetter ? property.hasGetter : property.hasSetter)
+                let isLinked = property.unsubstituted is MetadataPropertySymbol && (kind == .PropertyGetter ? property.hasGetter : property.hasSetter)
                 if isLinked || findBody(property, kind) != none {
                     return property
                 }
@@ -271,7 +254,7 @@ extension Lowerer {
 
         let known = concrete(member)
         guard let owner = receiverType(receiver), let own = self.known(known, of: owner) else {
-            return functions[FunctionKey(canonical(known), kind)] ?? functions[FunctionKey(Lowerer.definition(of: known), kind)]
+            return functions[FunctionKey(canonical(known), kind)] ?? functions[FunctionKey(known.unsubstituted, kind)]
         }
 
         // `base` names a body, and not what takes its place.
