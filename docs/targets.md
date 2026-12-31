@@ -54,7 +54,8 @@ and the one in a `.rvnfx`) has them under `Names`, each with what it is of:
 - **Push constants** are a uniform of a struct, `litPushConstants`, to be set field by field.
 - **`SV_InstanceID`** begins at the draw's first instance. The host sets `uniform int SPIRV_Cross_BaseInstance` to
   it.
-- **A name can change** on the way: `größe` is `gr_e`, `a__b` is `a_b`, `sample` is `_sample`.
+- **A name can change** on the way: `größe` is `gr_e`, `a__b` is `a_b`, `sample` is `_sample`. Of two that would be
+  written alike in a program, one gets a number.
 
 - **`noperspective`** is in no version. The output requires `GL_NV_shader_noperspective_interpolation`, which
   not every device has; the compiler says so (`RVN4003`).

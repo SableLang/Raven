@@ -517,6 +517,23 @@ fn named(_ source: String, _ dialect: GlslDialect = .Essl300) async -> (units: G
     return (units: units, reflection: reflection)
 }
 
+/// #605: names that GLSL ES writes alike are told apart over all the stages,
+/// as a program has one uniform and one block of a name.
+@test
+fn namesWrittenAlikeAreTwoInTheProgram() async throws {
+    try requireSpirvCross()
+    let stages = { (type: String, first: String, second: String) in "package A\n\nshader Alike {\n    var a__b: \(type)\n    var a_b: \(type)\n    var s: Sampler\n\n    [VertexShader]\n    func V(p: float3): float4 => float4(p, 1f) + \(first)\n\n    [FragmentShader]\n    func F(uv: float2): float4 => \(second)\n}\n" }
+    let textures = await named(stages("Texture2D", "a__b.SampleLevel(s, p.xy, 0f)", "a_b.Sample(s, uv)"))
+    assertEqual(textures.reflection.names.map({ "\($0.name) = \($0.source)" }), ["a_b_1 = a__b", "a_b = a_b"])
+    expect(textures.units[0].code.contains("sampler2D a_b_1;"), textures.units[0].code)
+    expect(textures.units[1].code.contains("sampler2D a_b;"), textures.units[1].code)
+
+    let buffers = await named(stages("Buffer<float4>", "a__b[0]", "a_b[0]"), .Essl310)
+    assertEqual(buffers.reflection.names.map({ "\($0.name) = \($0.source)" }), ["a_bBlock = a__b", "a_bBlock_1 = a_b"])
+    expect(buffers.units[0].code.contains("buffer a_bBlock\n"), buffers.units[0].code)
+    expect(buffers.units[1].code.contains("buffer a_bBlock_1\n"), buffers.units[1].code)
+}
+
 /// #606: the name of a block and of the push constants is the one that is in
 /// the text.
 @test

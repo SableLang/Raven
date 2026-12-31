@@ -4,7 +4,6 @@
 module Raven.Transpile
 
 import Raven.Binding
-import Raven.CodeGen.Spirv
 import Raven.IR
 import Sable.Collections
 import Sable.IO
@@ -136,7 +135,7 @@ public enum SpirvCrossTranspiler {
     /// the program's stages (`pairs`): a uniform is the program's, so its
     /// name has to mean one pair in each. `slots` gives a binding, by its set
     /// and number, the binding point it has in GL, which has no sets, and
-    /// `naming` what the shader calls it.
+    /// `naming` what the shader calls it and what its block is to be called.
     public static fn transpile(_ spirv: U8[:], _ dialect: GlslDialect, _ stage: ShaderStage, _ interpolations: [U32: InterpolationMode] = [:], beside: CombinedSampler[:] = [], slots: BindingSlot[:] = [], naming: ProgramNames = ProgramNames()) throws(SpirvCrossError) -> TranspiledShader {
         var words = try wordsOf(spirv)
         let (bound, constants) = descriptors(words)
@@ -154,6 +153,13 @@ public enum SpirvCrossTranspiler {
 
         let compiler = try createCompiler(api, context, words, SpirvCross.backendGlsl, "GLSL")
         try configure(api, context, compiler, dialect)
+
+        // Each block by the name that is its own in the whole program.
+        for variable in bound {
+            if let block = variable.block, let name = naming.block(variable.set, variable.binding) {
+                setName(api, compiler, block, name)
+            }
+        }
 
         var combined = try nameCombinedSamplers(api, compiler, try combine(api, context, compiler, sources(bound, naming)), beside)
         // Every id is below the bound, the header's fourth word.
@@ -175,6 +181,7 @@ public enum SpirvCrossTranspiler {
             let name = variable.block == none ? nameOf(api, compiler, variable.id, "binding") : text(api.getBlockName(compiler, variable.id).cast(to: Opaque.self))
             return DescriptorName(set: variable.set, binding: variable.binding, name: name)
         })
+
         return TranspiledShader(source: text(compiled.value), combinedSamplers: combined.map({ $0.sampler }), descriptors: named, pushConstants: constants.map({ nameOf(api, compiler, $0, "constants") }))
     }
 
@@ -417,8 +424,10 @@ public enum SpirvCrossTranspiler {
     // The pairs, each once, and a name for each. A texture with one pair
     // takes its own name, so the GLSL identifier is the one the reflection
     // reports; one read through two samplers gives both `image_sampler`,
-    // deterministically, or that and a number when another pair has the name.
-    // A fetch keeps the texture's name beside them.
+    // deterministically. A fetch keeps the texture's name beside them. Names
+    // are compared as they are written, and where another pair has one, a
+    // number is put after it. The order of the pairs does not matter, as each
+    // stage has another.
     static fn names(_ pairs: CombinedSampler[]) -> CombinedSampler[] {
         var distinct: CombinedSampler[] = []
         var imageUses: [String: Int] = [:]
@@ -430,27 +439,28 @@ public enum SpirvCrossTranspiler {
         }
 
         // The pairs that keep their texture's name have it whatever comes
-        // first.
-        var taken = Set<String>()
-        for pair in distinct {
-            if imageUses[pair.image] == 1 || pair.sampler.isEmpty {
-                taken.insert(besideVaryings(SpirvNames.of(pair.image)))
+        // first, and of them the ones whose name is written as it is.
+        fn rank(_ pair: CombinedSampler) -> Int {
+            if imageUses[pair.image] != 1 && !pair.sampler.isEmpty {
+                return 2
             }
+
+            return ProgramNames.written(pair.image) == pair.image ? 0 : 1
         }
 
-        return distinct.map({ pair in
-            var name = besideVaryings(SpirvNames.of(pair.image))
-            if imageUses[pair.image] != 1 && !pair.sampler.isEmpty {
-                let base = besideVaryings("\(SpirvNames.of(pair.image))_\(SpirvNames.of(pair.sampler))")
-                name = base
-                var suffix = 1
-                while !taken.insert(name) {
-                    name = "\(base)_\(suffix)"
-                    suffix += 1
-                }
+        distinct.sort(by: { (left, right) in
+            let ranks = (rank(left), rank(right))
+            if ranks.0 != ranks.1 {
+                return ranks.0 < ranks.1
             }
 
-            return CombinedSampler(name: name, image: pair.image, sampler: pair.sampler)
+            return left.image == right.image ? left.sampler < right.sampler : left.image < right.image
+        })
+
+        var taken = Set<String>()
+        return distinct.map({ pair in
+            let whole = rank(pair) == 2 ? "\(pair.image)_\(pair.sampler)" : pair.image
+            return CombinedSampler(name: ProgramNames.free(besideVaryings(ProgramNames.written(whole)), &taken), image: pair.image, sampler: pair.sampler)
         })
     }
 

@@ -3,6 +3,7 @@
 
 module Raven.Transpile
 
+import Raven.CodeGen.Spirv
 import Raven.Reflection
 import Sable.Collections
 
@@ -18,23 +19,36 @@ struct BindingKey {
     }
 }
 
-/// What a shader calls its bindings, by their set and number.
+/// What the bindings of a shader are called: in Raven, and as the blocks of a
+/// GLSL ES program. A program is of several stages and has one block of a name,
+/// so the names are chosen for the whole shader and are the same in each.
 ///
 /// ```sable
 /// let shader = IrShader("S")
-/// shader.add(IrBinding(IrVariable("half", IrType.Texture(.Texture2D, IrType.Vector(.Float, 4)), .Global), .Texture, 0, none))
-/// assert(ProgramNames.of(BindingPlan.of(shader)).source(2, 0) == "half")
+/// for name in ["a__b", "a_b"] {
+///     shader.add(IrBinding(IrVariable(name, IrType.Array(IrType.float, none), .Global), .StorageBuffer, 0, none))
+/// }
+/// let names = ProgramNames.of(BindingPlan.of(shader))
+/// assert(names.source(2, 0) == "a__b" && names.block(2, 0) == "a_bBlock")
+/// assert(names.source(2, 1) == "a_b" && names.block(2, 1) == "a_bBlock_1")
 /// ```
 public struct ProgramNames {
     var sources: [BindingKey: String] = [:]
+    var blocks: [BindingKey: String] = [:]
 
     public init() { }
 
     /// The names for the bindings of a shader (`BindingPlan.of`).
     public static fn of(_ bindings: PlannedBinding[:]) -> ProgramNames {
         var names = ProgramNames()
+        var taken = Set<String>()
         for planned in bindings {
-            names.sources[BindingKey(Int(planned.resourceSet as U8), planned.binding)] = planned.name
+            let key = BindingKey(Int(planned.resourceSet as U8), planned.binding)
+            names.sources[key] = planned.name
+            if planned.kind == .StorageBuffer || planned.isBlock {
+                let isBuffer = planned.kind == .StorageBuffer || planned.isRecord
+                names.blocks[key] = ProgramNames.free(ProgramNames.written(isBuffer ? planned.name + "Block" : planned.name), &taken)
+            }
         }
 
         return names
@@ -43,5 +57,37 @@ public struct ProgramNames {
     /// The Raven name of the binding with that set and number, or none.
     public fn source(_ set: Int, _ binding: Int) -> String? {
         return sources[BindingKey(set, binding)]
+    }
+
+    /// The name of the block that the binding is, or none when it is none.
+    public fn block(_ set: Int, _ binding: Int) -> String? {
+        return blocks[BindingKey(set, binding)]
+    }
+
+    // A name that is not taken, which it then is: the given one, or it and
+    // the first number that is free.
+    static fn free(_ base: String, _ taken: inout Set<String>) -> String {
+        var name = base
+        var suffix = 1
+        while !taken.insert(name) {
+            name = "\(base)_\(suffix)"
+            suffix += 1
+        }
+
+        return name
+    }
+
+    // A name as SPIRV-Cross writes it: ASCII letters, digits and single
+    // underscores, and none that C++ or MSL reserves.
+    static fn written(_ name: String) -> String {
+        var written = ""
+        for c in SpirvNames.of(name) {
+            let kept = c.isAscii && (c.isLetter || (c.isDigit && !written.isEmpty))
+            if kept || !written.hasSuffix("_") {
+                written += kept ? "\(c)" : "_"
+            }
+        }
+
+        return written
     }
 }
