@@ -4,6 +4,7 @@
 module Raven.Transpile
 
 import Raven.Binding
+import Raven.CodeGen.Spirv
 import Raven.IR
 import Sable.Collections
 import Sable.IO
@@ -134,8 +135,9 @@ public enum SpirvCrossTranspiler {
     /// alone, and GLSL ES wants both ends to. `beside` are the pairs of all
     /// the program's stages (`pairs`): a uniform is the program's, so its
     /// name has to mean one pair in each. `slots` gives a binding, by its set
-    /// and number, the binding point it has in GL, which has no sets.
-    public static fn transpile(_ spirv: U8[:], _ dialect: GlslDialect, _ stage: ShaderStage, _ interpolations: [U32: InterpolationMode] = [:], beside: CombinedSampler[:] = [], slots: BindingSlot[:] = []) throws(SpirvCrossError) -> TranspiledShader {
+    /// and number, the binding point it has in GL, which has no sets, and
+    /// `naming` what the shader calls it.
+    public static fn transpile(_ spirv: U8[:], _ dialect: GlslDialect, _ stage: ShaderStage, _ interpolations: [U32: InterpolationMode] = [:], beside: CombinedSampler[:] = [], slots: BindingSlot[:] = [], naming: ProgramNames = ProgramNames()) throws(SpirvCrossError) -> TranspiledShader {
         var words = try wordsOf(spirv)
         let bound = descriptors(words)
         for variable in bound {
@@ -153,7 +155,7 @@ public enum SpirvCrossTranspiler {
         let compiler = try createCompiler(api, context, words, SpirvCross.backendGlsl, "GLSL")
         try configure(api, context, compiler, dialect)
 
-        var combined = try nameCombinedSamplers(api, compiler, try combine(api, context, compiler), beside)
+        var combined = try nameCombinedSamplers(api, compiler, try combine(api, context, compiler, sources(bound, naming)), beside)
         // Every id is below the bound, the header's fourth word.
         try nameVaryingsByLocation(api, context, compiler, stage, words.count > 3 ? words[3] : 0, interpolations)
 
@@ -173,8 +175,9 @@ public enum SpirvCrossTranspiler {
     }
 
     /// The texture/sampler pairs that a module reads, each with the name it
-    /// would have if there were no other stage.
-    public static fn pairs(_ spirv: U8[:]) throws(SpirvCrossError) -> CombinedSampler[] {
+    /// would have if there were no other stage. `naming` is what the shader
+    /// calls its bindings.
+    public static fn pairs(_ spirv: U8[:], naming: ProgramNames = ProgramNames()) throws(SpirvCrossError) -> CombinedSampler[] {
         let words = try wordsOf(spirv)
         let api = try SpirvCross.load()
         let context = try createContext(api)
@@ -183,12 +186,24 @@ public enum SpirvCrossTranspiler {
         }
 
         let compiler = try createCompiler(api, context, words, SpirvCross.backendGlsl, "GLSL")
-        return names(try combine(api, context, compiler).map({ CombinedSampler(name: "", image: $0.image, sampler: $0.sampler) }))
+        return names(try combine(api, context, compiler, sources(descriptors(words), naming)).map({ CombinedSampler(name: "", image: $0.image, sampler: $0.sampler) }))
+    }
+
+    // What the shader calls each variable of a module.
+    static fn sources(_ bound: ModuleBinding[], _ naming: ProgramNames) -> [U32: String] {
+        var sources: [U32: String] = [:]
+        for variable in bound {
+            if let source = naming.source(variable.set, variable.binding) {
+                sources[variable.id] = source
+            }
+        }
+
+        return sources
     }
 
     // Combines each texture with the samplers it is read through, and lists
     // the pairs.
-    static fn combine(_ api: SpirvCross, _ context: RawPtr<Opaque>, _ compiler: RawPtr<Opaque>) throws(SpirvCrossError) -> (id: U32, image: String, sampler: String)[] {
+    static fn combine(_ api: SpirvCross, _ context: RawPtr<Opaque>, _ compiler: RawPtr<Opaque>, _ sources: [U32: String]) throws(SpirvCrossError) -> (id: U32, image: String, sampler: String)[] {
         // Before the combining pass, and not optional: a `texture.Load(…)`
         // lowers to OpImageFetch on a bare image with no sampler, which has
         // no GLSL spelling (`texelFetch` takes a sampler2D), and SPIRV-Cross
@@ -203,7 +218,7 @@ public enum SpirvCrossTranspiler {
         // Before the compile: this rewrites the module, replacing each
         // (image, sampler) pair the code uses with one combined object.
         try check(api, context, api.buildCombined(compiler), "combine the samplers of")
-        return try listCombined(api, context, compiler, dummy)
+        return try listCombined(api, context, compiler, dummy, sources)
     }
 
     // A module's bytes as the words they are.
@@ -224,7 +239,7 @@ public enum SpirvCrossTranspiler {
 
     // The variables with a set and a binding, and which word is the binding:
     // the operand of the OpDecorate that says it.
-    static fn descriptors(_ words: U32[]) -> (id: U32, set: Int, binding: Int, word: Int)[] {
+    static fn descriptors(_ words: U32[]) -> ModuleBinding[] {
         let decorate: U32 = 71
         let binding: U32 = 33
         let set: U32 = 34
@@ -249,7 +264,7 @@ public enum SpirvCrossTranspiler {
             at += length
         }
 
-        return bindings.map({ (id: $0.0, set: sets[$0.0] ?? 0, binding: $0.1, word: $0.2) })
+        return bindings.map({ ModuleBinding(id: $0.0, set: sets[$0.0] ?? 0, binding: $0.1, word: $0.2) })
     }
 
     // A context, which owns everything made in it; the caller destroys it.
@@ -306,7 +321,7 @@ public enum SpirvCrossTranspiler {
     // The combined objects of a module, by the names of what they are of. A
     // fetch is paired with the dummy sampler, which is no sampler of the
     // shader's.
-    static fn listCombined(_ api: SpirvCross, _ context: RawPtr<Opaque>, _ compiler: RawPtr<Opaque>, _ dummy: U32) throws(SpirvCrossError) -> (id: U32, image: String, sampler: String)[] {
+    static fn listCombined(_ api: SpirvCross, _ context: RawPtr<Opaque>, _ compiler: RawPtr<Opaque>, _ dummy: U32, _ sources: [U32: String]) throws(SpirvCrossError) -> (id: U32, image: String, sampler: String)[] {
         var pairs = RawPtr<Opaque>.null
         var count: CSize = 0
         let result = Memory.withPointer(to: &pairs) { list in
@@ -330,8 +345,8 @@ public enum SpirvCrossTranspiler {
                 samplerId = fields.load(at: index * 3 + 2)
             }
 
-            let image = nameOf(api, compiler, imageId, "texture")
-            let sampler = samplerId == 0 || samplerId == dummy ? "" : nameOf(api, compiler, samplerId, "sampler")
+            let image = sources[imageId] ?? nameOf(api, compiler, imageId, "texture")
+            let sampler = samplerId == 0 || samplerId == dummy ? "" : sources[samplerId] ?? nameOf(api, compiler, samplerId, "sampler")
             raw.append((id: combinedId, image: image, sampler: sampler))
             index += 1
         }
@@ -383,14 +398,14 @@ public enum SpirvCrossTranspiler {
         var taken = Set<String>()
         for pair in distinct {
             if imageUses[pair.image] == 1 || pair.sampler.isEmpty {
-                taken.insert(besideVaryings(pair.image))
+                taken.insert(besideVaryings(SpirvNames.of(pair.image)))
             }
         }
 
         return distinct.map({ pair in
-            var name = besideVaryings(pair.image)
+            var name = besideVaryings(SpirvNames.of(pair.image))
             if imageUses[pair.image] != 1 && !pair.sampler.isEmpty {
-                let base = besideVaryings("\(pair.image)_\(pair.sampler)")
+                let base = besideVaryings("\(SpirvNames.of(pair.image))_\(SpirvNames.of(pair.sampler))")
                 name = base
                 var suffix = 1
                 while !taken.insert(name) {
@@ -510,6 +525,15 @@ public enum SpirvCrossTranspiler {
         let said = message.trimmed().isEmpty ? ", and said nothing about why." : ": \(message)"
         throw SpirvCrossError("SPIRV-Cross could not \(what) this module (\(SpirvCross.resultName(result)))\(said)")
     }
+}
+
+// A variable of a module with a set and a binding: which word is the binding,
+// the operand of the OpDecorate that says it.
+struct ModuleBinding {
+    let id: U32
+    let set: Int
+    let binding: Int
+    let word: Int
 }
 
 // The C string at a pointer SPIRV-Cross gave, copied.

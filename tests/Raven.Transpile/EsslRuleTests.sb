@@ -497,3 +497,32 @@ fn anIndexThatVariesIsRefused() throws {
     require(made.errors.count == 1, "\(made.errors)")
     expect("\(made.errors[0])".contains("RVN4001") && "\(made.errors[0])".contains("differs between invocations"), "\(made.errors[0])")
 }
+
+// A program in GLSL ES, checked and, where it draws, linked: its units, and
+// what a host finds its things by.
+fn named(_ source: String, _ dialect: GlslDialect = .Essl300) async -> (units: GeneratedSource[], reflection: RavenReflection) {
+    let irModule = Lowerer.lower(.create("Test", [.parse(source, path: "Test.rvn")]), DiagnosticBag())
+    let bag = DiagnosticBag()
+    let units = EsslBackend(dialect).generate(irModule, bag)
+    assertEqual(bag.toArray().map({ $0.message }), [])
+    var reflection = ReflectionBuilder.describe(irModule.shaders[0])
+    for unit in units {
+        reflection.add(names: unit.names)
+        if validator() != none {
+            let verdict = await validate(unit.code, unit.stage)
+            expect(verdict.accepted, "\(verdict.log)\n\(unit.code)")
+        }
+    }
+
+    return (units: units, reflection: reflection)
+}
+
+/// #607: `Source` and `Sampler` are the names of the bindings, also where they
+/// are words of C++ or MSL.
+@test
+fn theSourceOfANameIsTheBindings() async throws {
+    try requireSpirvCross()
+    let made = await named("package A\n\nshader Words {\n    var half: Texture2D\n    var constant: Sampler\n\n    [FragmentShader]\n    func F(uv: float2): float4 => half.Sample(constant, uv)\n}\n")
+    assertEqual(made.reflection.names.map({ "\($0.name) = \($0.source) + \($0.sampler)" }), ["half_ = half + constant"])
+    assertEqual(made.reflection.sets[0].bindings.map({ $0.name }), ["half", "constant"])
+}
