@@ -648,25 +648,42 @@ extension SourceNamedTypeSymbol {
 
     // A shader has its base's fields, each of which it can have once.
     fn reportInheritedNames() {
-        var inherited: [String: FieldSymbol] = [:]
+        let fields = memberList!.compactMap({ $0 as? FieldSymbol })
+
+        // What a library's base declares is not linked (RVN5010).
+        let inherited = inheritedFields(fields, where: { base, _ in base.originalDefinition is SourceNamedTypeSymbol })
+        for field in fields {
+            if let other = inherited[field.name], !(field.isShared && other.isShared) {
+                reportDuplicate(field)
+            }
+        }
+    }
+
+    // The fields of the bases that have the names of these, of each name the
+    // nearest. A type that declares none has no base to look at.
+    fn inheritedFields(_ fields: FieldSymbol[], where counts: (NamedTypeSymbol, FieldSymbol) -> Bool) -> [String: FieldSymbol] {
+        var found: [String: FieldSymbol] = [:]
+        if fields.isEmpty {
+            return found
+        }
+
         var seen = Set<NamedTypeSymbol>()
         var current = baseType
         while let base = current, seen.insert(base) {
-            // What a library's base declares is not linked (RVN5010).
-            for member in base.getMembers() where base.originalDefinition is SourceNamedTypeSymbol {
-                if let field = member as? FieldSymbol, inherited[field.name] == none {
-                    inherited[field.name] = field
+            outerBinder.compilation.basesVisited += 1
+            for name in fields.map({ $0.name }) where found[name] == none {
+                for member in base.getMembers(name) {
+                    if let field = member as? FieldSymbol, counts(base, field) {
+                        found[name] = field
+                        break
+                    }
                 }
             }
 
             current = base.baseType
         }
 
-        for member in memberList! {
-            if let field = member as? FieldSymbol, let other = inherited[field.name], !(field.isShared && other.isShared) {
-                reportDuplicate(field)
-            }
-        }
+        return found
     }
 
     // Whether a member replaces what it says it does, or does without saying.
@@ -729,13 +746,7 @@ extension SourceNamedTypeSymbol {
             return
         }
 
-        var inherited = Set<String>()
-        for field in layoutStorage(self) {
-            if field.containingSymbol !== self {
-                inherited.insert(field.name)
-            }
-        }
-
+        let inherited = inheritedFields(memberList!.compactMap({ $0 as? FieldSymbol }), where: { _, field in !field.isConst && !field.isCompose && !field.isStream })
         for member in memberList! {
             guard let field = member as? SourceFieldSymbol else {
                 continue
@@ -749,7 +760,7 @@ extension SourceNamedTypeSymbol {
                 add(SemanticDiagnostics.structFieldCannotHaveInitializer, locationOf(field), [field.name, name])
             }
 
-            if inherited.contains(field.name) {
+            if inherited[field.name] != none {
                 reportDuplicate(field)
             }
         }

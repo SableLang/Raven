@@ -27,6 +27,9 @@ public final class SourceNamedTypeSymbol: NamedTypeSymbol {
     var nested: SourceNamedTypeSymbol[] = []
     var resolvedBase: NamedTypeSymbol? = none
     var basesResolved: Bool = false
+
+    // Whether its bases are known to lead to no cycle.
+    var leadsNowhere: Bool = false
     var membersByName: [String: Symbol[]]? = none
     var memberList: Symbol[]? = none
     var protocols: NamedTypeSymbol[] = []
@@ -247,16 +250,27 @@ public final class SourceNamedTypeSymbol: NamedTypeSymbol {
                 return true
             }
 
-            if !seen.insert(type) {
+            // This type's bases are not resolved yet, so one whose own all are
+            // does not lead here.
+            if (type as? SourceNamedTypeSymbol)?.leadsNowhere == true || !seen.insert(type) {
                 continue
             }
 
+            outerBinder.compilation.basesVisited += 1
             if let base = type.baseType {
                 pending.append(base.originalDefinition)
             }
 
             for proto in type.interfaces {
                 pending.append(proto.originalDefinition)
+            }
+        }
+
+        // One that is still at it may yet get a base that leads back.
+        let sources = seen.compactMap({ $0 as? SourceNamedTypeSymbol })
+        if sources.allSatisfy({ $0.basesResolved }) {
+            for type in sources {
+                type.leadsNowhere = true
             }
         }
 

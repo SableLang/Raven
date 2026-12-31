@@ -1196,6 +1196,26 @@ fn aChainOfStructsIsWalkedOnce() {
     assertNoDiagnostics("\(box)struct S {\n    var a: Box<Tag<int>>\n    var b: Tag<S>\n}\n")
 }
 
+/// #610: twice the chain is twice the work.
+@test
+fn aChainOfBasesIsNotWalkedForEachType() {
+    for kind in ["shader", "struct", "protocol"] {
+        let visited = [200, 400].map({ count in
+            let chain = (1..<count).map({ "\(kind) T\($0) : T\($0 - 1) {\n}\n" }).joined(separator: "\n")
+            let compilation = Compilation.create("Test", [.parse("package A\n\n\(kind) T0 {\n}\n\n\(chain)", path: "Test.rvn")])
+            assertEqual(ids(compilation.getDiagnostics()), [])
+            return compilation.basesVisited
+        })
+        expect(visited[1] <= visited[0] * 2 + 2, "\(kind) \(visited)")
+    }
+
+    // Through a protocol, from any of them, and beside a chain that is fine.
+    for bases in [["B", "C", "A"], ["B", "A", "A"]] {
+        let types = ["A", "B", "C"].enumerated().map({ "protocol \($0.1): \(bases[$0.0]) {\n}\n" }).joined(separator: "\n")
+        assertEqual(ids(diagnose("package A\n\nprotocol D: A {\n}\n\n\(types)")), ["RVN2007"], types)
+    }
+}
+
 /// #609: what is kept of a chain of structs grows as the chain does.
 @test
 fn aChainOfStructsKeepsEachFieldOnce() {
