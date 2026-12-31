@@ -1225,3 +1225,17 @@ fn aLibraryWithAnUnknownMethodKindIsRefused() {
     let error = expectThrows(ArtifactError.self) { try CompiledLibraryReader.read(changed(bytes, "\"MethodKind\":\"Operator\"", "\"MethodKind\":\"LocalFunction\"")).check() }
     expectContains("LocalFunction", error?.message ?? "")
 }
+
+/// #843: two type parameters of one ordinal, as only a damaged file has them,
+/// each keep their own constraints, of a type and of a method.
+@test
+fn aTypeParameterKeepsItsOwnConstraints() {
+    let library = buildLibrary("Lib", "package Lib\n\nprotocol Q {\n    func F(): float\n}\n\nstruct Box<T, U> where U : Q {\n    var t: T\n\n    static func G<A, B>(a: A, b: B): float where B : Q => b.F()\n}\n")
+    let damaged = changed(CompiledLibraryWriter.write(library), "\"Ordinal\":1", "\"Ordinal\":0")
+    let compilation = Compilation.create("App", [], references: [RavenReference.fromLibrary(try! CompiledLibraryReader.read(damaged))])
+    let box = require(compilation.getReferencedTypes().first(where: { $0.name == "Box" }))
+    let method = box.getMembers("G")[0] as! MethodSymbol
+    for parameters in [box.typeParameters, method.typeParameters] {
+        assertEqual(parameters.map({ $0.constraintTypes.count }), [0, 1])
+    }
+}

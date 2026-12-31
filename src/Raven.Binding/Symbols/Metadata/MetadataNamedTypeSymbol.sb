@@ -62,36 +62,31 @@ public final class MetadataNamedTypeSymbol: NamedTypeSymbol {
     /// The types declared in it.
     public var nestedTypes: MetadataNamedTypeSymbol[] => nested
 
+    // The type parameters of a type or a method, in the order of their
+    // ordinals, with the declaration of each. They have no constraints yet.
+    static fn parameters(of container: Symbol, _ declared: LibraryTypeParameter[]) -> (TypeParameterSymbol[], LibraryTypeParameter[]) {
+        var models = declared.enumerated().toArray()
+        models.sort(by: { $0.1.ordinal != $1.1.ordinal ? $0.1.ordinal < $1.1.ordinal : $0.0 < $1.0 })
+        return (models.map({ TypeParameterSymbol(container, $0.1.name, $0.1.ordinal) }), models.map({ $0.1 }))
+    }
+
+    static fn constrain(_ parameters: TypeParameterSymbol[], _ models: LibraryTypeParameter[], _ resolve: (LibraryTypeReference) -> TypeSymbol) {
+        for (i, model) in models.enumerated() where !model.constraints.isEmpty {
+            parameters[i].setConstraintTypes(model.constraints.map({ resolve($0) }))
+        }
+    }
+
     public override var typeParameters: TypeParameterSymbol[] {
         get {
             if let made = typeParameterList {
                 return made
             }
 
-            var parameters: TypeParameterSymbol[] = []
-            var ordered = declaration.typeParameters
-            ordered.sort(by: { $0.ordinal < $1.ordinal })
-            for parameter in ordered {
-                parameters.append(TypeParameterSymbol(self, parameter.name, parameter.ordinal))
-            }
-
+            let (parameters, models) = MetadataNamedTypeSymbol.parameters(of: self, declaration.typeParameters)
             // Stored before the constraints are resolved: a constraint may name a
             // type whose signature reads these parameters back.
             typeParameterList = parameters
-            for parameter in parameters {
-                for model in declaration.typeParameters {
-                    if model.ordinal == parameter.ordinal && !model.constraints.isEmpty {
-                        var constraints: TypeSymbol[] = []
-                        for constraint in model.constraints {
-                            constraints.append(resolve(constraint))
-                        }
-
-                        parameter.setConstraintTypes(constraints)
-                        break
-                    }
-                }
-            }
-
+            MetadataNamedTypeSymbol.constrain(parameters, models, { self.resolve($0) })
             return parameters
         }
     }
