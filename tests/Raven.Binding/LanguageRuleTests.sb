@@ -1491,7 +1491,17 @@ fn aDefaultIsAConstant() {
     let types = "enum Mode {\n    Off,\n    On\n}\n\nstruct K {\n    const val None: int = default(int)\n    const val Size: int = None + 4\n    const val Zero: int3 = default(int3)\n    const val No: bool = default(bool)\n    const val Way: int = int(default(Mode)) + 2\n}\n\nstruct P {\n    var a: float[K.Size]\n    var b: float[K.Zero.y + 1]\n    var c: float[K.Way]\n    var d: float[K.No ? 1 : 3]\n}\n"
     let compiled = compile(program("var p: P = P()\nbf[0] = p.a[3] + p.b[0] + p.c[1] + p.d[2]", types: types))
     assertEqual(compiled.compilation.getDiagnostics().map({ "\($0)" }), [])
-    reports(["RVN2118"], "var p: P = P()\nbf[0] = p.a[4]", types: types)
+    reports(["RVN2117"], "var p: P = P()\nbf[0] = p.a[4]", types: types)
     reports(["RVN2164"], "switch (k) {\ncase 0: return\ncase default(int): return\n}")
     accepts("val u: uint = default(int)\nTake()\nbf[0] = default(float)", members: "    func Take(x: int = default(int), y: float3 = default(float3)) {\n    }\n")
+}
+
+/// #644: a part of a constant is a constant.
+@test
+fn aPartOfAConstantIsAConstant() {
+    let types = "struct P {\n    var i: int\n    var v: int2\n}\n\nstruct K {\n    const val Table: int[3] = [4, 5, 6]\n    const val Second: int = Table[1]\n    const val Pair: P = P(3, int2(7, 8))\n    const val Count: int = Pair.i\n    const val Lane: int = Pair.v.y\n    const val Pairs: P[2] = [P(1, int2(1, 1)), Pair]\n    const val Deep: int = Pairs[1].v.x\n    const val M: mat2 = mat2(1f, 2f, 3f, 4f)\n    const val Third: int = int(M[1].x)\n    const val Wide: float[2] = [1, 2]\n    const val Real: float = Wide[1] / 4f\n}\n\nstruct Arr {\n    var a: float[K.Second]\n    var b: float[K.Count]\n    var c: float[K.Lane]\n    var d: float[K.Deep]\n    var e: float[K.Third]\n    var f: float[K.Real == 0.5f ? 2 : 1]\n}\n"
+    accepts("var p: Arr = Arr()\nbf[0] = p.a[4] + p.b[2] + p.c[7] + p.d[6] + p.e[2] + p.f[1]", types: types)
+    for read in ["p.a[5]", "p.b[3]", "p.c[8]", "p.d[7]", "p.e[3]", "p.f[2]"] {
+        reports(["RVN2117"], "var p: Arr = Arr()\nbf[0] = \(read)", types: types)
+    }
 }

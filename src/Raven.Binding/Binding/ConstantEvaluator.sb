@@ -18,7 +18,7 @@ public enum ConstantEvaluator {
         }
 
         if let field = expression as? BoundFieldExpression, !(field.field is SynthesizedFieldSymbol) {
-            return field.field.isConst ? field.field.knownValue : none
+            return field.constantValue
         }
 
         if let conversion = expression as? BoundConversionExpression {
@@ -51,6 +51,67 @@ public enum ConstantEvaluator {
         }
 
         return value
+    }
+
+    // The expression that a part of a constant is, found where the constant is
+    // made: `Table[1]` in `[4, 5, 6]`. What is no such part is itself, and
+    // none is an element or a field that is not known.
+    static fn part(_ expression: BoundExpression) -> BoundExpression? {
+        if let field = expression as? BoundFieldExpression {
+            if field.field.isConst {
+                return field.field.constantParts.flatMap({ part($0) })
+            }
+
+            guard let receiver = field.receiver, !(field.field is SynthesizedFieldSymbol), let made = part(receiver) as? BoundObjectCreationExpression, made.constructor == none else {
+                return none
+            }
+
+            let fields = ((made.type as? NamedTypeSymbol)?.getMembers() ?? []).compactMap({ $0 as? FieldSymbol }).filter({ !$0.isStatic })
+            guard fields.count == made.arguments.count, let index = fields.firstIndex(where: { $0 === field.field }) else {
+                return none
+            }
+
+            return part(made.arguments[index])
+        }
+
+        if let access = expression as? BoundArrayAccessExpression {
+            guard access.indices.count == 1, let made = part(access.receiver) as? BoundCollectionExpression, let index = evaluate(access.indices[0])?.asCount else {
+                return none
+            }
+
+            if index < 0 || index >= made.elements.count || made.elements.contains(where: { $0.isSpread }) {
+                return none
+            }
+
+            return part(made.elements[index].expression)
+        }
+
+        if let conversion = expression as? BoundConversionExpression, conversion.type is ArrayTypeSymbol {
+            return part(conversion.operand)
+        }
+
+        if let choice = expression as? BoundConditionalExpression, let test = evaluate(choice.condition)?.asBool {
+            return part(test ? choice.whenTrue : choice.whenFalse)
+        }
+
+        return expression
+    }
+
+    // A column of a constant matrix that is written with its numbers.
+    static fn column(_ access: BoundArrayAccessExpression) -> ConstantValue? {
+        guard let matrix = access.receiver.type as? PrimitiveTypeSymbol, matrix.typeKind == .Matrix, access.indices.count == 1 else {
+            return none
+        }
+
+        guard let made = part(access.receiver) as? BoundObjectCreationExpression, let index = evaluate(access.indices[0])?.asCount, index >= 0 && index < matrix.columns else {
+            return none
+        }
+
+        guard case .Vector(let lanes)? = evaluateVector(matrix, made.arguments), let column = BuiltInTypes.vector(matrix.componentSpecialType, matrix.rows) else {
+            return none
+        }
+
+        return cast(.Vector(lanes.slice(from: index * matrix.rows, to: (index + 1) * matrix.rows).toArray()), column)
     }
 
     // What an operator or a construction gives of constants. The node keeps

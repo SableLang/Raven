@@ -193,7 +193,16 @@ public final class BoundFieldExpression: BoundExpression {
                 return ConstantEvaluator.fold(self)
             }
 
-            return self.field.knownValue
+            if self.field.isConst || receiver == none {
+                return self.field.knownValue
+            }
+
+            // A field of a constant struct.
+            guard let part = ConstantEvaluator.part(self), part !== self, let value = ConstantEvaluator.evaluate(part) else {
+                return none
+            }
+
+            return ConstantEvaluator.cast(value, type)
         }
     }
 
@@ -580,7 +589,24 @@ public final class BoundArrayAccessExpression: BoundExpression {
 
     public override var type: TypeSymbol => resultType
 
-    public override var constantValue: ConstantValue? => receiver.type.typeKind == .Vector ? ConstantEvaluator.fold(self) : none
+    public override var constantValue: ConstantValue? {
+        get {
+            if receiver.type.typeKind == .Vector {
+                return ConstantEvaluator.fold(self)
+            }
+
+            // An element of a constant array, or a column of a matrix.
+            if let column = ConstantEvaluator.column(self) {
+                return column
+            }
+
+            guard let part = ConstantEvaluator.part(self), part !== self, let value = ConstantEvaluator.evaluate(part) else {
+                return none
+            }
+
+            return ConstantEvaluator.cast(value, type)
+        }
+    }
 
     public override var children: BoundNode[] {
         get {
