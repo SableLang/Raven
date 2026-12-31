@@ -3,6 +3,7 @@
 
 module Raven.Binding
 
+import Sable.Collections
 import Raven.Diagnostics
 import Raven.Syntax
 import Sable.Syntax
@@ -282,6 +283,21 @@ extension Binder {
         return BoundReturnStatement(node, convert(value, type, expressionSyntax.node))
     }
 
+    // A number for each value of one type, the same for those that are equal:
+    // `0f` and `-0f` are. None for what equals nothing.
+    static fn caseKey(_ value: ConstantValue) -> U64? {
+        return match value {
+            case .Bool(let v)                    => v ? 1 : 0
+            case .Int(let v)                     => (v as I64) unchecked as U64
+            case .UInt(let v)                    => v as U64
+            case .Int64(let v)                   => v unchecked as U64
+            case .UInt64(let v)                  => v
+            case .Float(let v) where v == v      => v == 0 ? 0 : v.bits as U64
+            case .Double(let v) where v == v     => v == 0 ? 0 : v.bits
+            default                              => none
+        }
+    }
+
     fn bindSwitch(_ syntax: SwitchStatementSyntax) -> BoundStatement {
         var governing = bindValue(syntax.expression)
         let type = governing.type
@@ -291,7 +307,7 @@ extension Binder {
         }
 
         var sections: BoundSwitchSection[] = []
-        var seen: ConstantValue[] = []
+        var seen = Set<U64>()
         var hasDefault = false
         for section in syntax.sections {
             // Each section is its own scope: a local declared in one case is not
@@ -306,12 +322,8 @@ extension Binder {
                     let bound = binder.convert(binder.bindValue(value.value), governing.type, value.value.node)
                     labels.append(bound)
                     // One that is no constant is compared when it runs.
-                    if let known = ConstantEvaluator.evaluate(bound) {
-                        if seen.contains(where: { $0 == known }) {
-                            report(SemanticDiagnostics.duplicateCase, value.value.node, ["case \(value.value.node.text)"])
-                        }
-
-                        seen.append(known)
+                    if !governing.type.isErrorType, let known = ConstantEvaluator.evaluate(bound).flatMap({ Binder.caseKey($0) }), !seen.insert(known) {
+                        report(SemanticDiagnostics.duplicateCase, value.value.node, ["case \(value.value.node.text)"])
                     }
                 } else if label.asDefaultSwitchLabel != none {
                     if hasDefault {
