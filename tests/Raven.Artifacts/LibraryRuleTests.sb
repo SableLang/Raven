@@ -866,3 +866,17 @@ fn aPackageOfVeryManyPartsDoesNotStopTheCompiler() {
     assertEqual(compilation.metadata!.topLevelTypes[0].toDisplayString().utf8.count, parts * 2 + 3)
     compilation.release()
 }
+
+/// #599: `A` and `A<T>` are two types, and each is looked at for a cycle.
+@test
+fn aGenericTypeThatIsItsOwnBaseIsReportedBesideOneOfItsName() {
+    let parameter = LibraryTypeReference(kind: .TypeParameter, name: "T")
+    let itself = LibraryTypeReference(kind: .Named, name: "Lib.A", typeArguments: [parameter])
+    let field = LibraryField(name: "x", type: LibraryTypeReference(kind: .Primitive, special: .Float))
+    let generic = LibraryType(namespace: "Lib", name: "A", kind: .Struct, baseType: itself, typeParameters: [LibraryTypeParameter(name: "T", ordinal: 0)], fields: [field])
+    let library = CompiledLibrary(name: "Lib", types: [LibraryType(namespace: "Lib", name: "A", kind: .Struct), generic])
+    let source = "package App\n\nimport Lib\n\nshader S {\n    var m: A<float>\n\n    [FragmentShader]\n    func Fragment(): float4 => float4(m.x)\n}\n"
+    let compilation = Compilation.create("App", references: [throughTheContainer(library)], [RavenSyntaxTree.parse(source, path: "use.rvn")])
+    assertEqual(ids(compilation.getDiagnostics()).filter({ $0 == "RVN5011" }).count, 1)
+    _ = Lowerer.lower(compilation, DiagnosticBag())
+}

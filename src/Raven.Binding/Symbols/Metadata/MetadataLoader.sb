@@ -229,13 +229,14 @@ public final class MetadataLoader {
 
     // Reports and cuts every base or protocol that leads back to the type
     // it is of, over all the libraries. The walk keeps its own stack: a
-    // library can have a chain of any length.
+    // library can have a chain of any length. Types are told apart by their
+    // identity, as `A` and `A<T>` are two.
     fn cutCycles() {
         // Absent: not seen. False: on the way here. True: done.
         var done: [String: Bool] = [:]
         var names: String[] = []
-        for (name, _) in byQualifiedName {
-            names.append(name)
+        for (identity, _) in byIdentity {
+            names.append(identity)
         }
 
         names.sort(by: { $0 < $1 })
@@ -256,9 +257,9 @@ public final class MetadataLoader {
                 path[path.count - 1] = (type, above, next + 1)
                 let parent = above[next]
                 if done[parent] == .Some(false) {
-                    let symbol = byQualifiedName[type]!
+                    let symbol = byIdentity[type]!
                     symbol.cutBases.insert(parent)
-                    diagnostics.add(LibraryDiagnostics.libraryDamaged, .nowhere, [symbol.libraryName, "the type '\(type)' is its own base"])
+                    diagnostics.add(LibraryDiagnostics.libraryDamaged, .nowhere, [symbol.libraryName, "the type '\(symbol.declaration.qualifiedName)' is its own base"])
                 } else if done[parent] == none {
                     done[parent] = false
                     path.append((parent, parents(parent), 0))
@@ -267,21 +268,40 @@ public final class MetadataLoader {
         }
     }
 
-    // The loaded types that a type names as its base or as a protocol.
-    fn parents(_ name: String) -> String[] {
-        let declaration = byQualifiedName[name]!.declaration
+    // The identities of the loaded types that a type names as its base or as
+    // a protocol.
+    fn parents(_ identity: String) -> String[] {
+        let declaration = byIdentity[identity]!.declaration
         var found: String[] = []
-        if let base = declaration.baseType?.name, byQualifiedName[base] != none {
-            found.append(base)
+        if let base = declaration.baseType, let given = loadedIdentity(base) {
+            found.append(given)
         }
 
         for proto in declaration.interfaces {
-            if let given = proto.name, byQualifiedName[given] != none {
+            if let given = loadedIdentity(proto) {
                 found.append(given)
             }
         }
 
         return found
+    }
+
+    // The loaded type that a reference names: the one of its number of type
+    // arguments, or the first of the name.
+    fn named(_ reference: LibraryTypeReference) -> MetadataNamedTypeSymbol? {
+        guard let name = reference.name else {
+            return none
+        }
+
+        return byIdentity[MetadataLoader.identity(name, reference.typeArguments.count)] ?? byQualifiedName[name]
+    }
+
+    fn loadedIdentity(_ reference: LibraryTypeReference) -> String? {
+        guard let declaration = named(reference)?.declaration else {
+            return none
+        }
+
+        return MetadataLoader.identity(declaration.qualifiedName, declaration.typeParameters.count)
     }
 
     static fn identity(_ name: String, _ arity: Int) -> String {
@@ -419,7 +439,7 @@ public final class MetadataLoader {
             return ErrorTypeSymbol.instance
         }
 
-        guard let definition = byIdentity[MetadataLoader.identity(qualified, reference.typeArguments.count)] ?? byQualifiedName[qualified] else {
+        guard let definition = named(reference) else {
             // A missing reference is a command-line mistake: without saying
             // so, its symptom is a member that cannot be found on a type
             // whose source nobody has.
