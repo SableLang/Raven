@@ -29,7 +29,8 @@ The function is called `main`.
   has no barrier that only orders. Raven does not check either.
 - **A derivative** in such a place, and `Sample` is one, is undefined as in the other targets. The module says
   `diagnostic(off, derivative_uniformity)`, or a browser would refuse it.
-- **`discard`** makes the pixel a helper, which goes on with no effect, where the other targets stop it.
+- **`discard`** makes the pixel a helper, which goes on with no effect, where the other targets stop it. In a stage
+  that has a loop, it leaves the stage, as the loop might have no end for the pixel.
 - **`[NoContraction]`** has no word in WGSL (`RVN4003`).
 - **What a device must have.** The formats of a storage image that WebGPU has not in its core, such as `rg16f`, need
   the feature `texture-formats-tier1`, and a stage may use only as many buffers as the device allows, which may be

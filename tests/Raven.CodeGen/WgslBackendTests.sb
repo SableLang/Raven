@@ -323,13 +323,36 @@ fn aTextureIsReadAsWgslSpellsIt(_ text: String) {
     expectContains(text, unit(everything, "Pixels.frag"))
 }
 
-// `discard` goes on in WGSL, so a loop is left as well.
+/// #622: `discard` goes on in WGSL, so where a loop could have no end for the
+/// pixel, the stage is left as well.
 @test
-fn aDiscardLeavesALoop() {
-    let code = unit(everything, "Pixels.frag")
+fn aDiscardLeavesWhereThereIsALoop() {
+    fn code(_ body: String, _ members: String = "") -> String {
+        return unit("package G\n\nshader Guard {\n    var by: float\n    var seen: RWBuffer<int>\n\(members)\n    [FragmentShader]\n    func Fragment(): float4 {\n        var t = 0f\n\(body)\n        return float4(t)\n    }\n}\n", "Guard.frag")
+    }
 
-    expectContains("discard;\n            return vec4<f32>();", code)
-    expectContains("        discard;\n    }\n", code)
+    let left = "discard;\n        return vec4<f32>();\n    }\n"
+    let test = "if (by <= 0f) {\ndiscard\n}\n"
+    // Without a loop it has nothing to be kept in.
+    expectContains("discard;\n    }\n", code("\(test)t += by"))
+    expectContains(left, code("\(test)while (t < 1f) {\nt += by\n}"))
+    expectContains(left, code("\(test)t = float(atomicCompareExchange(seen[0], 0, 1))"))
+    expectContains("discard;\n            return vec4<f32>();", unit(everything, "Pixels.frag"))
+
+    // One in a function is said to those that call it.
+    let fail = "    static func Fail(x: float): float {\n        if (x < 0f) {\n            discard\n        }\n        return x\n    }\n\n    static func Outer(x: float): float => Fail(x) * 2f\n"
+    let called = code("while (true) {\nt = Outer(by)\nif (t > 1f) {\nbreak\n}\n}", fail)
+    expectContains("var<private> discarded: bool;", called)
+    expectContains("discard;\n        discarded = true;\n        return 0f;", called)
+    expectContains("if (discarded) {\n        return 0f;", called)
+    expectContains("if (discarded) {\n            return vec4<f32>();", called)
+
+    // Nothing returns from a `continuing`.
+    let repeated = code("repeat {\nt += 1f\n} while (Fail(by) > 2f)", fail)
+    expectContains(" || discarded;\n        }\n    }\n    if (discarded) {\n        return vec4<f32>();", repeated)
+    let parts = repeated.split("continuing {")
+    assertEqual(parts.count, 2)
+    expectDoesNotContain("return", parts[1].split("break if")[0].toString())
 }
 
 @test(arguments: [
