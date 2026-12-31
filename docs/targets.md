@@ -107,6 +107,7 @@ a buffer's `Length`, and is never read.
 - **Workgroup size.** Metal takes it with the dispatch and not from the shader, so a host reads it
   from the reflection: `workgroupSize`, or `WorkgroupSize` in the `.reflect.json` and the `.rvnfx`.
 - **A dispatch from a base** gives it as `[[grid_origin]]`, in threads.
+- **`ddx_fine`, `ddx_coarse`** and their like are Metal's one derivative. The compiler says so (`RVN4003`).
 - **An unbounded array** has room for 128 elements where another array of the same set comes after it, as
   element 128 would be the first of that one. The compiler says so (`RVN4003`). Declare it last, or in a set
   of its own, for more.
