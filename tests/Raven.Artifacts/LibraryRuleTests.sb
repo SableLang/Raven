@@ -994,3 +994,17 @@ fn aTypeInAGenericOneIsFoundThere() {
     _ = Lowerer.lower(compilation, bag)
     assertEqual(bag.toArray().map({ "\($0)" }), [])
 }
+
+/// #657: a library's struct has the fields of the instantiation it derives
+/// from.
+@test
+fn aFieldOfAGenericBaseIsRead() {
+    let library = buildLibrary("Lib", "package Lib\n\nstruct Root<A, B> {\n    var first: A\n    var second: B\n}\n\nstruct Box<T> : Root<T, int> {\n    var item: T\n}\n\nstruct Plain : Box<float> {\n    var more: float\n}\n\nstruct Use {\n    static func Get(b: Plain): float => b.item + b.more\n}\n")
+    let user = RavenSyntaxTree.parse("package App\n\nimport Lib\n\nstruct Mine : Plain {\n    var last: float\n}\n\nshader S {\n    var b: Plain\n    var m: Mine\n    [FragmentShader]\n    func Fragment(): float4 => float4(b.item + b.more + b.first + float(b.second) + Use.Get(b) + m.item + m.last)\n}\n", path: "App.rvn")
+    let compilation = Compilation.create("App", references: [throughTheContainer(library)], [user])
+    assertEqual(compilation.getDiagnostics().map({ "\($0)" }), [])
+    let bag = DiagnosticBag()
+    let lowered = Lowerer.lower(compilation, bag)
+    assertEqual(bag.toArray().map({ "\($0)" }), [])
+    assertEqual(lowered.structs.first(where: { $0.name == "Plain" })?.fields.map({ $0.name }) ?? [], ["first", "second", "item", "more"])
+}
