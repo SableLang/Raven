@@ -2581,3 +2581,27 @@ fn anArrayIsReadAsTheLoopGoes() async {
     let copied = await both(program("\(start)for (x in Copy(a)) {\na[2] = 10\nsum += x\n}\nbi[0] = sum", members: "    func Copy(a: int[3]): int[3] => a\n"))
     expectContains("x_source[", copied.glsl)
 }
+
+/// #748: a refusal names what the author wrote.
+@test
+fn aRefusalNamesWhatIsInTheSource() {
+    let traced = generate("package A\n\nshader S {\n    var scene: AccelerationStructure\n    var bf: RWBuffer<float>\n\n    [ComputeShader(1)]\n    func Main() {\n        bf[0] = scene.Trace(float3(0f), 0f, float3(1f), 10f).x\n    }\n}\n", "wgsl")
+    expect(traced.diagnostics.contains(where: { $0.message.hasPrefix("'Trace' of 'AccelerationStructure' cannot") }))
+    let wide = generate(program("bf[0] = float(double(f) * 2d)"), "wgsl")
+    assertEqual(wide.diagnostics.map({ $0.message }), ["The type 'double' in 'Main' cannot be expressed in WGSL"])
+    expect(!traced.diagnostics.contains(where: { $0.message.contains("%") }))
+}
+
+/// #748: and the name of an operation is the one that the binder takes.
+@test
+fn everyIntrinsicHasItsSourceName() {
+    var seen = Set<IrIntrinsic>()
+    for method in Intrinsics.all {
+        if let intrinsic = Lowerer.mapIntrinsic(method.name, none) {
+            seen.insert(intrinsic)
+            assertEqual(Lowerer.mapIntrinsic(intrinsic.sourceName, none), intrinsic)
+        }
+    }
+
+    expect(seen.count > 70, "\(seen.count)")
+}
