@@ -699,7 +699,7 @@ Of a `double` and its vectors there are the first two rows, `sqrt`, `rsqrt`, `mo
 | `[PushConstant]` | a uniform value | puts it in the push constants, of which Vulkan promises 128 bytes |
 | `[Shared]` | a binding | is one resource with every other `[Shared]` one of its name in the shader and what it is composed of |
 | `[DynamicOffset]` | a uniform value or a buffer | tells the host, through the reflection, that its set is bound at an offset for each draw |
-| `[MaterialIndex]`, `[MaterialIndex("Key")]` | a `uint` a shader reads | makes set 2's uniform values one record of a buffer, indexed by it; with a key, in the variants where that `bool` permutation key is `true` |
+| `[MaterialIndex]`, `[MaterialIndex("Key")]` | a `uint` a shader reads | makes set 2's uniform values one record of a buffer, indexed by it; with a key, in the variants where that `bool` permutation key is `true`, by `-D` or by its default |
 | `[Format("…")]` | an `RWTexture2D` or `RWTexture3D`, a parameter too | its texel format, which it must have |
 | `[Permutation]` | a shader's `val` | makes it a key that `-D` sets, a variant for each value |
 | `[NoContraction]` | a method | keeps its multiplications and additions apart, so that two shaders that compute one value agree |
