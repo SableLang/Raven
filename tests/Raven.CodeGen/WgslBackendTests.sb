@@ -462,6 +462,19 @@ fn anImageOfFourChannelsIsNotBothReadAndWritten() {
     expectContains("The storage image 'image'", refusals(source))
 }
 
+/// #623: WebGPU lets a vertex stage read a buffer or an image, and no more.
+@test
+fn aVertexStageWritesToNothing() {
+    fn source(_ body: String) -> String {
+        return "package B\n\nshader S {\n    var output: RWBuffer<float>\n    var count: RWBuffer<int>\n    [Format(\"r32f\")] var image: RWTexture2D<float4>\n\n    [VertexShader]\n    func Vertex(at: float4, [Semantic(\"SV_VertexID\")] id: int): float4 {\n        \(body)\n    }\n}\n"
+    }
+
+    expectContains("The buffer 'output', which a vertex stage writes to,", refusals(source("output[id] = at.x\nreturn at")))
+    expectContains("The buffer 'count', which a vertex stage writes to,", refusals(source("atomicAdd(count[0], 1)\nreturn at")))
+    expectContains("The storage image 'image', which a vertex stage writes to,", refusals(source("image.Store(int2(id, 0), at)\nreturn at")))
+    expectContains("var<storage, read> output", unit(source("return at * output[id] + image.Load(int2(id, 0))"), "S.vert"))
+}
+
 /// #621: a local hides no struct and no helper of the module.
 @test
 fn aLocalIsNotNamedAsWhatTheModuleDeclares() {

@@ -35,7 +35,7 @@ The function is called `main`.
   the feature `texture-formats-tier1`, and a stage may use only as many buffers as the device allows, which may be
   8. Raven does not check either.
 - **Refused** with RVN4001: push constants (a uniform does the same), `double`, 64-bit integers, ray queries, arrays of
-  textures and of samplers, `SV_PrimitiveID`, and a storage image that one stage both reads and writes, unless it is
+  textures and of samplers, `SV_PrimitiveID`, a buffer or a storage image that a vertex stage writes to, and a storage image that one stage both reads and writes, unless it is
   `r32f`, `r32i` or `r32ui`.
 
 ## GLSL ES
