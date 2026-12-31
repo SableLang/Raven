@@ -420,31 +420,30 @@ final class FunctionVerifier {
                 switchDepth -= 1
             }
             case .Loop(let loop) => {
-                // The condition's values live long enough to test them.
+                // The condition's values live long enough to test them, and
+                // are there for a body that runs after it.
                 var conditionValues: Int[] = []
                 let outside = loopDepth
                 let outsideSwitches = switchDepth
-                loopDepth = 0
                 switchDepth = 0
+                if !loop.testBeforeBody {
+                    verifyRound(loop)
+                }
+
+                loopDepth = 0
                 headDepth += 1
                 for nested in loop.condition.statements {
                     verifyStatement(nested, &conditionValues)
                 }
 
                 headDepth -= 1
-                loopDepth = outside
-
                 requireDefined(loop.conditionValue)
                 requireType(loop.conditionValue, .bool, "loop condition")
-                loopDepth += 1
-                verifyBlock(loop.body)
-                loopDepth = 0
-                headDepth += 1
-                if let step = loop.step {
-                    verifyBlock(step)
+                loopDepth = outside
+                if loop.testBeforeBody {
+                    verifyRound(loop)
                 }
 
-                headDepth -= 1
                 loopDepth = outside
                 switchDepth = outsideSwitches
                 for id in conditionValues {
@@ -479,6 +478,19 @@ final class FunctionVerifier {
                 }
             }
         }
+    }
+
+    // What a loop does each time round, but for its test.
+    fn verifyRound(_ loop: IrLoopStatement) {
+        loopDepth += 1
+        verifyBlock(loop.body)
+        loopDepth = 0
+        headDepth += 1
+        if let step = loop.step {
+            verifyBlock(step)
+        }
+
+        headDepth -= 1
     }
 
     // Each label is of the subject's type, and is there once.
