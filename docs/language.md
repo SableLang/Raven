@@ -152,11 +152,20 @@ Name the operand in a `val`, or use `+=`.
 
 ## Numbers
 
+| Form | Type |
+|---|---|
+| `12`, `1_000` | an `int`, or the first of `uint`, `int64` and `uint64` that holds it |
+| `0x1F`, `0b101` | hexadecimal and binary, the same |
+| `7u`, `0x1Fu` | a `uint` |
+| `1.5f`, `2f`, `1e3f` | a `float` |
+| `1.5`, `1e-3`, `1.5d`, `2d` | a `double` |
+
+A `_` may stand between two digits of any of them, and `X`, `B`, `E`, `U`, `F` and `D` are as good.
+
 - A constant beside an operand that is none takes that one's type where it fits: `u + 1` is a `uint`, `f * 0.5` a
   `float` and `0 .. n` a range of `n`'s type. A real one beside an integer is a `float`. Alone, `0.5` is a `double`, and
   so is `0.5d` anywhere.
-- A digit follows the point of a real literal: `1.0f` or `1f`, not `1.f`. The `f`, the `d` and the `u` after a number may
-  be capitals.
+- A digit follows the point of a real literal: `1.0f` or `1f`, not `1.f`.
 - A leading zero says nothing: `010` is 10, and not the octal 8 of HLSL and GLSL, which `RVN1005` warns of.
 - A decimal number with a minus before it is an `int`, or an `int64` where it has to be: `-3000000000` is never a `uint`.
 - An integer literal too large for `int` is a `uint`, one too large for that an `int64` or a `uint64`, and one that
