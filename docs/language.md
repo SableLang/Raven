@@ -750,7 +750,8 @@ One on another statement, or beside its opposite, is `RVN2201`.
 An attribute that stands where nothing reads it, that is given more than it takes or that is written
 twice is a warning. A second stage on a method and a `[Semantic]` without a name are errors.
 
-An attribute of another name is ignored, with the warning `RVN2138`.
+An attribute of another name is ignored, with the warning `RVN2138`. The name may end in `Attribute`:
+`[PermutationAttribute]` is `[Permutation]`. It has no package before it: `[App.Permutation]` is none of these.
 
 ## Reserved words
 
