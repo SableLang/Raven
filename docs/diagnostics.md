@@ -1233,6 +1233,14 @@ Error. Binding.
 
 A protocol or a shader as the type of a value — `RVN2202`.
 
+## RVN2203: Index is below zero
+
+Error. Binding.
+
+> Index {0} of '{1}' is below zero, where nothing is
+
+A constant index below zero of what has no length — `RVN2203`.
+
 ## RVN3001: Type is not representable on the target
 
 Error. Lowering.
