@@ -27,6 +27,24 @@ public final class SourceFieldSymbol: FieldSymbol {
     var parts: BoundExpression? = none
     var isMadeOfGiven: Bool = false
     var evaluatingDeclaredValue: Bool = false
+    var knownFacts: FieldFacts? = none
+
+    // How often its attributes were read, for the tests.
+    package var attributesRead: Int = 0
+
+    // What its modifiers and attributes say, read once.
+    var facts: FieldFacts {
+        get {
+            if let known = knownFacts {
+                return known
+            }
+
+            attributesRead += 1
+            let made = FieldFacts(syntax)
+            knownFacts = made
+            return made
+        }
+    }
 
     init(_ containingType: NamedTypeSymbol, _ syntax: FieldDeclarationSyntax, _ binder: Binder) {
         self.syntax = syntax
@@ -42,13 +60,13 @@ public final class SourceFieldSymbol: FieldSymbol {
 
     public override var declaringSyntax: SyntaxNode? => syntax.node
 
-    public override var isPermutation: Bool => DeclarationFacts.isPermutation(syntax.attributeLists)
+    public override var isPermutation: Bool => facts.isPermutation
 
-    public override var isCompose: Bool => DeclarationFacts.has(syntax.modifiers, .ComposeKeyword)
+    public override var isCompose: Bool => facts.isCompose
 
-    public override var isStream: Bool => DeclarationFacts.has(syntax.modifiers, .StreamKeyword)
+    public override var isStream: Bool => facts.isStream
 
-    public override var isGroupShared: Bool => DeclarationFacts.has(syntax.modifiers, .GroupSharedKeyword)
+    public override var isGroupShared: Bool => facts.isGroupShared
 
     /// The compilation's binding first, then this slot's own default; source
     /// before references. The kind and protocol checks are the validation
@@ -117,13 +135,13 @@ public final class SourceFieldSymbol: FieldSymbol {
         }
     }
 
-    public override var isConst: Bool => isPermutation || DeclarationFacts.has(syntax.modifiers, .ConstKeyword)
+    public override var isConst: Bool => isPermutation || facts.isConst
 
-    public override var isStatic: Bool => isConst || DeclarationFacts.has(syntax.modifiers, .StaticKeyword)
+    public override var isStatic: Bool => isConst || facts.isStatic
 
     /// Whether it is declared `val`, `const` or `readonly` (a permutation
     /// key's `isReadOnly` is true whatever it is declared).
-    public var isDeclaredReadOnly: Bool => declaration.keyword.kind == RavenKind.ValKeyword.raw || DeclarationFacts.has(syntax.modifiers, .ConstKeyword) || DeclarationFacts.has(syntax.modifiers, .ReadOnlyKeyword)
+    public var isDeclaredReadOnly: Bool => declaration.keyword.kind == RavenKind.ValKeyword.raw || facts.isConst || facts.isReadOnly
 
     public override var isReadOnly: Bool => isConst || isDeclaredReadOnly
 
@@ -139,9 +157,9 @@ public final class SourceFieldSymbol: FieldSymbol {
         }
     }
 
-    public override var semanticName: String? => DeclarationFacts.semanticName(syntax.attributeLists)
+    public override var semanticName: String? => facts.semanticName
 
-    public override var interpolation: InterpolationMode => DeclarationFacts.interpolation(syntax.attributeLists).0 ?? .Smooth
+    public override var interpolation: InterpolationMode => facts.interpolation ?? .Smooth
 
     /// The value its initializer folds to, const or not. A scalar's default
     /// is a literal and a vector's a construction; both reach the host (a
@@ -275,17 +293,17 @@ public final class SourceFieldSymbol: FieldSymbol {
         }
     }
 
-    public override var resourceSet: ResourceSet => DeclarationFacts.resourceSet(syntax.attributeLists) ?? .PerMaterial
+    public override var resourceSet: ResourceSet => facts.resourceSet ?? .PerMaterial
 
-    public override var isPushConstant: Bool => DeclarationFacts.isPushConstant(syntax.attributeLists)
+    public override var isPushConstant: Bool => facts.isPushConstant
 
-    public override var isShared: Bool => DeclarationFacts.isShared(syntax.attributeLists)
+    public override var isShared: Bool => facts.isShared
 
-    public override var isDynamicOffset: Bool => DeclarationFacts.isDynamicOffset(syntax.attributeLists)
+    public override var isDynamicOffset: Bool => facts.isDynamicOffset
 
     public override var materialIndexDefine: String? {
         get {
-            guard let condition = DeclarationFacts.materialIndexCondition(syntax.attributeLists) else {
+            guard let condition = facts.materialIndexCondition else {
                 return none
             }
 
@@ -298,11 +316,11 @@ public final class SourceFieldSymbol: FieldSymbol {
     /// declared default, and one that nothing declares is false.
     public override var isMaterialIndex: Bool {
         get {
-            if !DeclarationFacts.isMaterialIndex(syntax.attributeLists) {
+            if !facts.isMaterialIndex {
                 return false
             }
 
-            guard let condition = DeclarationFacts.materialIndexCondition(syntax.attributeLists) else {
+            guard let condition = facts.materialIndexCondition else {
                 return true
             }
 
@@ -311,7 +329,7 @@ public final class SourceFieldSymbol: FieldSymbol {
         }
     }
 
-    public override var imageFormat: ImageFormat? => ImageFormats.lookup(DeclarationFacts.imageFormat(syntax.attributeLists))
+    public override var imageFormat: ImageFormat? => ImageFormats.lookup(facts.imageFormat)
 
     fn resolveType() -> TypeSymbol {
         if resolving {
@@ -480,5 +498,46 @@ public final class SourceEnumMemberSymbol: FieldSymbol {
 
     fn reportOutOfRange() {
         binder.diagnostics.add(SemanticDiagnostics.enumMemberOutOfRange, binder.location(syntax.identifier), [name])
+    }
+}
+
+// What the modifiers and attributes of a field say.
+struct FieldFacts {
+    let isPermutation: Bool
+    let isCompose: Bool
+    let isStream: Bool
+    let isGroupShared: Bool
+    let isConst: Bool
+    let isStatic: Bool
+    let isReadOnly: Bool
+    let isPushConstant: Bool
+    let isShared: Bool
+    let isDynamicOffset: Bool
+    let isMaterialIndex: Bool
+    let materialIndexCondition: String?
+    let semanticName: String?
+    let imageFormat: String?
+    let interpolation: InterpolationMode?
+    let resourceSet: ResourceSet?
+
+    init(_ syntax: FieldDeclarationSyntax) {
+        let attributes = syntax.attributeLists
+        let modifiers = syntax.modifiers
+        self.isPermutation = DeclarationFacts.isPermutation(attributes)
+        self.isCompose = DeclarationFacts.has(modifiers, .ComposeKeyword)
+        self.isStream = DeclarationFacts.has(modifiers, .StreamKeyword)
+        self.isGroupShared = DeclarationFacts.has(modifiers, .GroupSharedKeyword)
+        self.isConst = DeclarationFacts.has(modifiers, .ConstKeyword)
+        self.isStatic = DeclarationFacts.has(modifiers, .StaticKeyword)
+        self.isReadOnly = DeclarationFacts.has(modifiers, .ReadOnlyKeyword)
+        self.isPushConstant = DeclarationFacts.isPushConstant(attributes)
+        self.isShared = DeclarationFacts.isShared(attributes)
+        self.isDynamicOffset = DeclarationFacts.isDynamicOffset(attributes)
+        self.isMaterialIndex = DeclarationFacts.isMaterialIndex(attributes)
+        self.materialIndexCondition = DeclarationFacts.materialIndexCondition(attributes)
+        self.semanticName = DeclarationFacts.semanticName(attributes)
+        self.imageFormat = DeclarationFacts.imageFormat(attributes)
+        self.interpolation = DeclarationFacts.interpolation(attributes).0
+        self.resourceSet = DeclarationFacts.resourceSet(attributes)
     }
 }
