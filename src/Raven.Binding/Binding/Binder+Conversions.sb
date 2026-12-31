@@ -53,13 +53,18 @@ extension Binder {
             wide = v
         }
 
+        var isWide = false
+        if case .UInt64(_) = value {
+            isWide = true
+        }
+
         let nonNegative = (value.asInt ?? -1) >= 0 || isUInt || (wide ?? -1) >= 0
         return match destination.componentSpecialType {
             // Only a non-negative value may take an unsigned shape.
             case .UInt => nonNegative && wide == none
             // A real constant never silently becomes an integer.
             case .Int                                                     => isInt || (isUInt && Binder.tooLarge(expression, target) == none)
-            case .Int64                                                   => isInt || isUInt || wide != none
+            case .Int64                                                   => isInt || isUInt || wide != none || (isWide && Binder.isBits(expression))
             case .UInt64                                                  => nonNegative
             case .Float where Binder.tooLarge(expression, target) != none => false
             case .Float, .Double => match value {
@@ -72,6 +77,12 @@ extension Binder {
         }
     }
 
+    // Whether it is a literal written as bits, which is a pattern of them.
+    static fn isBits(_ expression: BoundExpression) -> Bool {
+        let text = expression.syntax.text.lowercased()
+        return expression is BoundLiteralExpression && (text.hasPrefix("0x") || text.hasPrefix("0b"))
+    }
+
     // The constant as text when it is too large for the target: a whole
     // number for `int`, unless it is written as bits, or a real that is
     // infinite as a `float`.
@@ -81,9 +92,7 @@ extension Binder {
         }
 
         if case .UInt(let v) = value, destination.componentSpecialType == .Int, v > 2147483647 {
-            let text = expression.syntax.text.lowercased()
-            let isBits = expression is BoundLiteralExpression && (text.hasPrefix("0x") || text.hasPrefix("0b"))
-            return isBits ? none : "\(value)"
+            return Binder.isBits(expression) ? none : "\(value)"
         }
 
         if case .Int64(let v) = value, destination.componentSpecialType == .Int, v > 2147483647 || v < -2147483648 {

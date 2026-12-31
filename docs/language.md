@@ -162,7 +162,7 @@ Name the operand in a `val`, or use `+=`.
 - An integer literal too large for `int` is a `uint`, one too large for that an `int64` or a `uint64`, and one that
   fits none is `RVN2147`. So is a real one its type cannot hold, and any constant that the type it is given to
   cannot: `val x: int = 3000000000`.
-- A literal written as bits is a pattern of them, so `val x: int = 0xFFFFFFFF` is -1. A conversion that is written
+- A literal written as bits is a pattern of them, so `val x: int = 0xFFFFFFFF` is -1, and one of 64 bits an `int64`. A conversion that is written
   wraps: `int(3000000000)`.
 - Arithmetic on integers wraps, signed or not and on every target. Two divisions have no value to count on, by `/`
   or by `%`: one by 0, and one of the smallest `int` or `int64` by -1.
