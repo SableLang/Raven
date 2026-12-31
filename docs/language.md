@@ -232,7 +232,7 @@ pipeline supplies or takes instead, and one that the stage has not is an error (
 | fragment, parameter | `SV_Position` | `float4` | the pixel, counted from the upper left corner, its depth and 1/w; in GLSL ES [from the lower left](targets.md#gles) |
 | fragment, parameter | `SV_IsFrontFace` | `bool` | |
 | fragment, parameter | `SV_PrimitiveID`, `SV_SampleIndex`, `SV_Coverage` | `int` | in GLSL ES from 3.20 |
-| fragment, result | `SV_Target0` to `SV_Target7` | a scalar or vector | `SV_Target` is the first |
+| fragment, result | `SV_Target0` to `SV_Target7` | a scalar or vector | `SV_Target` is the first; a field counted past the last is `RVN2212` |
 | fragment, result | `SV_Depth` | `float` | in place of the depth of the triangle |
 | fragment, result | `SV_Coverage` | `int` | the samples that are written, a bit each; in GLSL ES from 3.20 |
 
