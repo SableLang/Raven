@@ -37,6 +37,9 @@ public final class Uniformity {
     var steady: Set<IrVariable> = Set()
     var changed: Bool = true
 
+    // The values that are written as constants.
+    var constants: [IrFunction: VaryingValues] = [:]
+
     // The functions whose result may differ.
     var returning: Set<IrFunction> = Set()
 
@@ -71,6 +74,14 @@ public final class Uniformity {
         let functions = CallGraph.reachable(entryPoint.function)
         for reached in functions {
             values[reached] = VaryingValues()
+            let known = VaryingValues()
+            for instruction in reached.body.instructions() {
+                if case .Constant(let constant) = instruction {
+                    known.ids.insert(constant.result.id)
+                }
+            }
+
+            constants[reached] = known
             facts[reached] = SequenceFacts(reached.body, &looked)
         }
 
@@ -97,14 +108,26 @@ public final class Uniformity {
         return values[owner]?.ids.contains(value.id) ?? false
     }
 
+    /// Whether a value of that function is a constant.
+    public fn isConstant(_ value: IrValue, in owner: IrFunction) -> Bool {
+        return constants[owner]?.ids.contains(value.id) ?? false
+    }
+
     /// Whether what a parameter is given may differ.
     public fn varies(_ parameter: IrVariable) -> Bool => variables.contains(parameter)
 
     /// Whether an entry point indexes an array of textures or samplers with
     /// what differs between invocations.
     public static fn variesAnIndex(_ entryPoint: IrEntryPoint, _ shader: IrShader) -> Bool {
+        return Uniformity.indexing(entryPoint, shader).varies
+    }
+
+    /// How an entry point indexes arrays of textures or samplers: with
+    /// anything but a constant, and with what differs between invocations.
+    public static fn indexing(_ entryPoint: IrEntryPoint, _ shader: IrShader) -> (isDynamic: Bool, varies: Bool) {
+        var found = (isDynamic: false, varies: false)
         if !shader.bindings.contains(where: { $0.type.isArrayOfResources }) {
-            return false
+            return found
         }
 
         let uniformity = Uniformity(entryPoint, shader)
@@ -114,13 +137,18 @@ public final class Uniformity {
                     continue
                 }
 
+                if !uniformity.isConstant(index, in: reached) {
+                    found.isDynamic = true
+                }
+
                 if uniformity.varies(index, in: reached) {
-                    return true
+                    found.varies = true
+                    return found
                 }
             }
         }
 
-        return false
+        return found
     }
 
     fn varies(_ value: IrValue) -> Bool {

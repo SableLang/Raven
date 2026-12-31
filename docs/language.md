@@ -480,8 +480,9 @@ cubes.
 
 The index of an array of textures may be an `int` or a `uint`, as any index may. One that may differ between the pixels of a draw, such as a
 varying, is marked as non-uniform, which asks a device for `shaderSampledImageArrayNonUniformIndexing` (the
-capability `NonUniformIndexing`), and `essl` refuses it. A constant, a uniform and the counter of a loop are the
-same for all, so a loop that looks for the index asks for nothing.
+capability `NonUniformIndexing`), and `essl` refuses it. A uniform and the counter of a loop are the same for all.
+They ask, as every index but a constant does, for `shaderSampledImageArrayDynamicIndexing` (the capability
+`DynamicIndexing`). A constant asks for nothing.
 
 A cube array is the capability `TextureCubeArray`, and GLSL ES has it only from 3.20: before, it is `RVN4001`.
 
