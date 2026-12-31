@@ -6,8 +6,9 @@ module Raven.Binding
 import Sable.Collections
 
 /// The values a compilation gives its permutation keys and value parameters,
-/// by name (`UseShadows`, or `Blur.TapCount` for one shader's): a bool, an
-/// int or a uint each. A key a shader declares and the compilation does not
+/// by name (`UseShadows`, or `Blur.TapCount` for one shader's, or
+/// `Post.Blur.TapCount` where two packages have a `Blur`): a bool, an int or a
+/// uint each. A key a shader declares and the compilation does not
 /// supply takes its declared default.
 ///
 /// ```sable
@@ -112,11 +113,28 @@ public final class PermutationValues: Sequence {
         return values[key]
     }
 
-    /// The name that gives a key of a shader its value: `Lit.Taps` when there
-    /// is a value for it, which wins, or `Taps`.
+    /// The name that gives a key of a shader its value, the shader named with
+    /// its package: the first of `Vixen.Lit.Taps`, `Lit.Taps` and `Taps` that
+    /// there is a value for, or `Taps`.
     package fn define(for key: String, in shader: String) -> String {
-        let qualified = "\(shader).\(key)"
-        return contains(qualified) ? qualified : key
+        return PermutationValues.names(of: key, in: shader).first(where: { contains($0) }) ?? key
+    }
+
+    // What a key or a slot of a shader may be named by, the narrowest first.
+    static fn names(of key: String, in shader: String) -> String[] {
+        var names: String[] = []
+        var owner = shader
+        while true {
+            names.append("\(owner).\(key)")
+            guard let rest = owner.splitOnce(".") else {
+                break
+            }
+
+            owner = "\(rest.1)"
+        }
+
+        names.append(key)
+        return names
     }
 
     /// Whether a value of that name is given.
@@ -169,7 +187,8 @@ public final class PermutationValues: Sequence {
 }
 
 /// Which shader each compose slot is bound to: `light=PointLight` for every
-/// shader's `light`, `Lit.light=PointLight` for one shader's.
+/// shader's `light`, `Lit.light=PointLight` for one shader's, and
+/// `Scene.Lit.light=PointLight` for the `Lit` of one package.
 ///
 /// ```sable
 /// let bindings = ComposeBindings.parse(["light=PointLight", "Lit.light = SpotLight"])
@@ -241,10 +260,10 @@ public final class ComposeBindings: Sequence {
         return (map.isEmpty ? .empty : ComposeBindings(map), none)
     }
 
-    /// The shader bound to the slot of that shader: its own binding, then
-    /// every shader's.
+    /// The shader bound to the slot of that shader, which may be named with its
+    /// package: its own binding, then every shader's.
     public fn resolve(_ containingShader: String, _ slot: String) -> String? {
-        return bindings["\(containingShader).\(slot)"] ?? bindings[slot]
+        return PermutationValues.names(of: slot, in: containingShader).first(where: { bindings[$0] != none }).flatMap({ bindings[$0] })
     }
 
     // What was given for exactly that name.

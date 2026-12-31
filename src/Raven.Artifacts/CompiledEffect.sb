@@ -77,7 +77,8 @@ public struct CompiledEffect {
 
     /// The permutation values that made it, by name (only the keys that were
     /// read), and the compose slots, by `Shader.slot`. The cache key. A key is
-    /// `Taps`, or `Lit.Taps` where a value was given for that shader alone.
+    /// `Taps`, or `Lit.Taps` where a value was given for that shader alone, or
+    /// `Vixen.Lit.Taps` where it was given for the one of that package.
     /// `default` is a key without a value, or a slot without a binding, that
     /// has what the source declares. `isValid` compares it.
     public var permutationKey: SortedDictionary<String, String> = SortedDictionary()
@@ -157,11 +158,23 @@ public struct CompiledEffect {
         }
 
         for (key, made) in permutationKey {
-            let parts = key.split(".")
-            let owner = parts.count == 2 ? parts[0] : ""
+            // The shader, which may have its package before it, and the name.
+            let parts = key.splitLastOnce(".")
+            let owner = parts.map({ "\($0.0)" }) ?? ""
+            let name = parts.map({ "\($0.1)" }) ?? key
             if !reflection.usedPermutationKeys.contains(key) {
-                // A slot, by the shader in it with its package.
-                let given = bindings.resolve(owner, parts.last!)
+                // A slot, by the shader in it with its package. The effect does
+                // not say in which package its shader is: a binding for the
+                // slot of one of that name may be for it.
+                if let (_, bound) = bindings.first(where: { $0.0.hasSuffix(".\(key)") }) {
+                    if made == bound || made.hasSuffix(".\(bound)") {
+                        continue
+                    }
+
+                    return false
+                }
+
+                let given = bindings.resolve(owner, name)
                 if given.map({ made == $0 || made.hasSuffix(".\($0)") }) ?? (made == "default") {
                     continue
                 }
@@ -177,7 +190,6 @@ public struct CompiledEffect {
                 owners.append(contentsOf: reflection.composedPermutations.filter({ $0.name == key }).map({ $0.shader }))
             }
 
-            let name = parts.last!
             if owners.isEmpty || owners.contains("") {
                 // Whose it is is not known: a value for any one may be for it.
                 for (given, _) in values.values where given.hasSuffix(".\(name)") {
@@ -188,7 +200,15 @@ public struct CompiledEffect {
             }
 
             for shader in owners {
-                if CompiledEffect.format(values.value(of: "\(shader).\(name)") ?? values.value(of: name)) != made {
+                if !shader.isEmpty, let (_, given) = values.values.first(where: { $0.0.hasSuffix(".\(shader).\(name)") }) {
+                    if CompiledEffect.format(given) != made {
+                        return false
+                    }
+
+                    continue
+                }
+
+                if CompiledEffect.format(values.value(of: values.define(for: name, in: shader))) != made {
                     return false
                 }
             }

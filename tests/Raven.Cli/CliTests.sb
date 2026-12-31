@@ -1083,3 +1083,26 @@ fn syntaxErrorsAreInTheOrderOfTheFile() {
     expect(after[after.count - 1].contains("O.rvn(7,"), scratch.errors)
     scratch.remove()
 }
+
+/// #794: a key and a slot of one of two shaders of one name are named with the
+/// package.
+@test
+fn twoShadersOfOneNameAreGivenTheirOwnValues() {
+    let scratch = Scratch()
+    fn source(_ name: String) -> String {
+        return "package \(name)\n\nprotocol Light {\n    func Get(): float\n}\n\nshader Sun : Light {\n    func Get(): float => 0.5\n}\n\nshader Moon : Light {\n    func Get(): float => 0.25\n}\n\nshader Lit {\n    [Permutation]\n    val Count: int = 1\n\n    compose val light: Light = Sun\n\n    [FragmentShader]\n    [Semantic(\"SV_Target\")]\n    func Fragment(): float4 => float4(float(Count), 0f, light.Get(), 1f)\n}\n"
+    }
+
+    let one = scratch.write("one.rvn", source("One"))
+    let two = scratch.write("two.rvn", source("Two"))
+    for (name, count, light) in [("One", "3.0", "0.25"), ("Two", "1.0", "0.5")] {
+        scratch.errors = ""
+        let code = scratch.invoke(["compile", one, scratch.at(name), "--source", two, "--shader", "\(name).Lit", "-D", "One.Lit.Count=3", "-C", "One.Lit.light=One.Moon"])
+        assertEqual(code, 0, scratch.errors)
+        assertEqual(scratch.errors, "")
+        let made = (try! Directory.list(scratch.at(name))).filter({ $0.hasSuffix(".frag.glsl") }).map({ scratch.read("\(name)/\($0)") }).joined(separator: "")
+        expect(made.contains(count) && made.contains(light), made)
+    }
+
+    scratch.remove()
+}
