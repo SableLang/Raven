@@ -30,6 +30,14 @@ The GLSL requires these extensions, each only in a stage that needs it:
 
 - **`[NoContraction]`** is `precise` in GLSL and the decoration `NoContraction` in SPIR-V.
 
+- **Refused** with RVN4001 by `spirv`, and so by `essl` and `metal`, which are made from it, as the specification has
+  a limit there:
+  - a function of more than 255 parameters
+  - a struct, or the uniform values of one set together, of more than 16,383 members
+  - structs nested more than 255 deep
+  - an array literal, or another value made at once, of more than about 65,500 elements
+  - a copy of more than 16,384 values in or out of a buffer, which would be as many instructions
+
 ## WGSL
 
 `--target wgsl` writes WGSL, WebGPU's language and the only one a browser takes, one `.wgsl` per entry point.
