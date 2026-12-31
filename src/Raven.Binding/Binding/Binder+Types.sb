@@ -25,6 +25,33 @@ extension Binder {
         return type
     }
 
+    /// The type of something that has a value: a field, a parameter, a local,
+    /// a result. A protocol and a shader have none (RVN2202), nor do arrays
+    /// and tuples of them.
+    fn bindValueType(_ syntax: TypeSyntax, allowsVoid: Bool = false) -> TypeSymbol {
+        let type = bindType(syntax, allowsVoid: allowsVoid)
+        guard let valueless = Binder.valueless(type) else {
+            return type
+        }
+
+        let instead = valueless.typeKind == .Protocol ? "take any type 'T' with 'where T: \(valueless.name)', or give a shader a slot with 'compose val'" : "a shader is a pipeline, and only a 'compose val' slot holds one"
+        report(SemanticDiagnostics.typeHasNoValues, syntax.node, [valueless.toDisplayString(), instead])
+        return ErrorTypeSymbol.instance
+    }
+
+    // The protocol or shader that a value of the type would hold.
+    static fn valueless(_ type: TypeSymbol) -> TypeSymbol? {
+        if let array = type as? ArrayTypeSymbol {
+            return valueless(array.elementType)
+        }
+
+        if let tuple = type as? TupleTypeSymbol {
+            return tuple.elementTypes.compactMap({ valueless($0) }).first
+        }
+
+        return type.typeKind == .Protocol || type.typeKind == .Shader ? type : none
+    }
+
     fn bindTypeCore(_ syntax: TypeSyntax) -> TypeSymbol {
         if let predefined = syntax.asPredefinedType {
             guard let kind = predefined.keyword.ravenKind else {

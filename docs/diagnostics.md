@@ -1225,6 +1225,14 @@ Error. Binding.
 
 A hint on a statement that it is not for, or beside its opposite — `RVN2201`.
 
+## RVN2202: Type has no values
+
+Error. Binding.
+
+> '{0}' is not the type of a value: {1}
+
+A protocol or a shader as the type of a value — `RVN2202`.
+
 ## RVN3001: Type is not representable on the target
 
 Error. Lowering.
