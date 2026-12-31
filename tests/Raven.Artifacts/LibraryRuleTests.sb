@@ -11,6 +11,7 @@ import ArtifactTestSupport
 import LoweringTestSupport
 import Raven.Artifacts
 import Raven.Binding
+import Raven.CodeGen.Spirv
 import Raven.Diagnostics
 import Raven.IR
 import Raven.Lowering
@@ -888,4 +889,23 @@ fn aGenericTypeNamesItselfThroughALibrary() {
     let library = "package Lib\n\nstruct Box {\n    var y: float\n}\n\nstruct Box<T> {\n    var item: T\n\n    func Same(): Box<T> => self\n\n    func Either(other: Box<T>, first: bool): Box<T> => first ? self : other\n\n    static func Plain(): Box => Box(2f)\n}\n\nstruct Use {\n    static func Get(b: Box<float>): float => b.Same().item + b.Either(b, true).item + Box<float>.Plain().y\n}\n"
     let made = mains(library, consumer("var b: Box<float>\nb.item = bf[1]\nbf[0] = b.Same().item + b.Either(b, true).item + Use.Get(b) + Box<float>.Plain().y"))
     assertExpected(made.source, made.library)
+}
+
+/// #618: a name that a damaged library has is no more than a name in the module
+/// and in its listing.
+@test
+fn aNameWithAQuoteOrANulIsCleaned() {
+    let library = CompiledLibraryWriter.write(buildLibrary("Lib", "package Lib\n\nstruct M {\n    static func Twice(x: float): float {\n        val kept = x * 2f\n        return kept + kept\n    }\n}\n"))
+    for name in ["k\\u0000ept and more", "k\\u0022ept", "k\\nOpNop", "k\\\\ept"] {
+        let reference = RavenReference.fromLibrary(try! CompiledLibraryReader.read(changed(library, "\"kept\"", "\"\(name)\"")))
+        let compilation = Compilation.create("Consumer", references: [reference], [.parse(consumer("bf[0] = M.Twice(1f)"), path: "Consumer.rvn")])
+        let bag = DiagnosticBag()
+        let units = SpirvBackend().generate(Lowerer.lower(compilation, bag), bag)
+        assertEqual(ids(bag.toArray()), [])
+        let named = units[0].code.split("\n").filter({ $0.contains("OpName") && $0.contains("\"k") })
+        assertEqual(named.count, 1, name)
+        expect(named[0].hasSuffix("ept\"") || named[0].hasSuffix("and more\"") || named[0].hasSuffix("OpNop\""), named[0].toString())
+        assertEqual(named[0].split("\"").count, 3, name)
+        expect(!named[0].contains("\0") && !named[0].contains("\\"), name)
+    }
 }
