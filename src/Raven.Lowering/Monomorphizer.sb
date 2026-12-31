@@ -38,13 +38,18 @@ struct InstantiationKey {
 /// Finds every instantiation a compilation uses, so lowering emits one
 /// concrete copy of each and never an open generic: from each declaration's
 /// signatures and bodies, then from each instantiation's, to a fixed point.
-/// A nesting deeper than 16 is given up on (`overflowed`), as `Box<Box<…>>`
-/// built by recursion has no fixed point; so is the 4097th of them.
+/// What comes from within 16 others of the same generic is given up on
+/// (`overflowed`), as `Box<Box<…>>` built by recursion has no fixed point; so
+/// are the 4097th of them, and one whose name is longer than 4096 bytes.
 public final class Monomorphizer {
+    // How many of one generic may each be named in the one before.
     static let maxDepth: Int = 16
 
     /// How many instantiations a compilation may have.
     public static let maxCount: Int = 4096
+
+    // How many bytes an instantiation may be written in: its generic with its
+    // type arguments, and for a method the type it is called on too.
     static let maxName: Int = 4096
 
     static var isTooLong: String => "with its type arguments its name is longer than \(maxName) bytes"
@@ -53,7 +58,10 @@ public final class Monomorphizer {
     var methods: [InstantiationKey: SubstitutedMethodSymbol] = [:]
     var canonicalMembers: [InstantiationKey: Symbol] = [:]
     var ordered: Instantiation[] = []
-    var depths: Int[] = []
+
+    // For each, the one whose signatures and bodies named it first: none for
+    // what a declaration names.
+    var parents: Int?[] = []
     var next: Int = 0
     let bodiesOf: (Symbol) -> BoundBody[]
 
@@ -62,7 +70,8 @@ public final class Monomorphizer {
     var place: SyntaxNode? = none
     var overflow: InstantiationOverflow? = none
 
-    /// Whether some instantiation nested deeper than it expands.
+    /// Whether an instantiation was given up on, for any of the three limits.
+    /// None is made after it.
     public var overflowed: Bool => overflow != none
 
     public init(_ bodiesOf: @escaping (Symbol) -> BoundBody[]) {
@@ -120,22 +129,22 @@ public final class Monomorphizer {
     /// Walks a declaration's signatures and bodies for the instantiations
     /// they reach.
     public fn seed(_ type: NamedTypeSymbol) {
-        members(of: type, 0)
+        members(of: type, none)
     }
 
     // Walks what a type has, its bases' too: a body is emitted for each type
     // that has it, and a generic method is instantiated for that type.
-    fn members(of type: NamedTypeSymbol, _ depth: Int) {
+    fn members(of type: NamedTypeSymbol, _ from: Int?) {
         // A base is named by the declaration, and not by what was walked last.
         place = type.originalDefinition.declaringSyntax
-        reach(type.baseType, none, depth)
+        reach(type.baseType, none, from)
         var types = [type]
         types.append(contentsOf: Lowerer.baseChain(type))
         for declaring in types {
             let map = Lowerer.map(of: declaring)
             for member in declaring.getMembers() {
-                signature(member, map, depth)
-                bodies(member, map, type, depth)
+                signature(member, map, from)
+                bodies(member, map, type, from)
             }
         }
     }
@@ -175,55 +184,55 @@ public final class Monomorphizer {
     public fn close() {
         while next < ordered.count && overflow == none {
             let work = ordered[next]
-            let depth = depths[next]
+            let from = next
             next += 1
             if let constructed = work.type {
-                members(of: constructed, depth + 1)
+                members(of: constructed, from)
                 continue
             }
 
-            signature(work.method!, work.map, depth + 1)
-            bodies(work.method!, work.map, work.method!.containingType, depth + 1)
+            signature(work.method!, work.map, from)
+            bodies(work.method!, work.map, work.method!.containingType, from)
         }
     }
 
-    fn signature(_ member: Symbol, _ through: TypeMap?, _ depth: Int) {
+    fn signature(_ member: Symbol, _ through: TypeMap?, _ from: Int?) {
         place = member.declaringSyntax
         if let field = member as? FieldSymbol {
-            reach(field.type, through, depth)
+            reach(field.type, through, from)
         } else if let property = member as? PropertySymbol {
-            reach(property.type, through, depth)
+            reach(property.type, through, from)
         } else if let method = member as? MethodSymbol {
-            reach(method.returnType, through, depth)
+            reach(method.returnType, through, from)
             for parameter in method.parameters {
-                reach(parameter.type, through, depth)
+                reach(parameter.type, through, from)
             }
         }
     }
 
     // A body is bound once, against the open definition; what it reaches is
     // read through the map.
-    fn bodies(_ member: Symbol, _ through: TypeMap?, _ owner: NamedTypeSymbol?, _ depth: Int) {
+    fn bodies(_ member: Symbol, _ through: TypeMap?, _ owner: NamedTypeSymbol?, _ from: Int?) {
         for body in bodiesOf(Monomorphizer.definition(member)) {
             for node in body.body.descendantsAndSelf() {
                 place = node.syntax
                 if let expression = node as? BoundExpression {
-                    reach(expression.type, through, depth)
+                    reach(expression.type, through, from)
                     if let invocation = expression as? BoundInvocationExpression, let generic = invocation.method as? SubstitutedMethodSymbol {
                         // What a static one is called on is no expression.
-                        reach(generic.containingType, through, depth)
-                        reachMethod(generic, through, Lowerer.receiverType(invocation.receiver, through, owner), invocation.receiver is BoundBaseExpression, depth)
+                        reach(generic.containingType, through, from)
+                        reachMethod(generic, through, Lowerer.receiverType(invocation.receiver, through, owner), invocation.receiver is BoundBaseExpression, from)
                     } else if let property = expression as? BoundPropertyExpression {
-                        reach(property.property.containingType, through, depth)
+                        reach(property.property.containingType, through, from)
                     }
                 } else if let declaration = node as? BoundLocalDeclarationStatement {
-                    reach(declaration.local.type, through, depth)
+                    reach(declaration.local.type, through, from)
                 }
             }
         }
     }
 
-    fn reach(_ symbol: TypeSymbol?, _ through: TypeMap?, _ depth: Int) {
+    fn reach(_ symbol: TypeSymbol?, _ through: TypeMap?, _ from: Int?) {
         // Nothing is made after the first that is not.
         if overflow != none {
             return
@@ -248,23 +257,23 @@ public final class Monomorphizer {
             }
 
             for argument in arguments {
-                reach(argument, none, depth)
+                reach(argument, none, from)
             }
 
-            add(constructed, depth)
+            add(constructed, from)
         } else if let array = type as? ArrayTypeSymbol {
-            reach(array.elementType, none, depth)
+            reach(array.elementType, none, from)
         } else if let buffer = type as? BufferTypeSymbol {
-            reach(buffer.elementType, none, depth)
+            reach(buffer.elementType, none, from)
         } else if let tuple = type as? TupleTypeSymbol {
             for element in tuple.elementTypes {
-                reach(element, none, depth)
+                reach(element, none, from)
             }
         }
     }
 
     // A generic method's instantiation, only when its arguments are all closed.
-    fn reachMethod(_ method: SubstitutedMethodSymbol, _ through: TypeMap?, _ receiver: NamedTypeSymbol?, _ isBase: Bool, _ depth: Int) {
+    fn reachMethod(_ method: SubstitutedMethodSymbol, _ through: TypeMap?, _ receiver: NamedTypeSymbol?, _ isBase: Bool, _ from: Int?) {
         if method.typeArguments.isEmpty || overflow != none {
             return
         }
@@ -275,7 +284,7 @@ public final class Monomorphizer {
         }
 
         for argument in resolved.typeArguments {
-            reach(argument, none, depth)
+            reach(argument, none, from)
         }
 
         let key = Monomorphizer.key(resolved)
@@ -284,27 +293,27 @@ public final class Monomorphizer {
         }
 
         methods[key] = resolved
-        enqueue(Instantiation(type: none, method: resolved, map: resolved.map), depth)
+        enqueue(Instantiation(type: none, method: resolved, map: resolved.map), from)
     }
 
-    fn add(_ constructed: ConstructedNamedTypeSymbol, _ depth: Int) {
+    fn add(_ constructed: ConstructedNamedTypeSymbol, _ from: Int?) {
         if types[constructed] != none {
             return
         }
 
         types[constructed] = constructed
-        enqueue(Instantiation(type: constructed, method: none, map: TypeMap(constructed.originalDefinition.typeParameters, constructed.typeArguments)), depth)
+        enqueue(Instantiation(type: constructed, method: none, map: TypeMap(constructed.originalDefinition.typeParameters, constructed.typeArguments)), from)
     }
 
-    fn enqueue(_ work: Instantiation, _ depth: Int) {
+    fn enqueue(_ work: Instantiation, _ from: Int?) {
         if overflow != none {
             return
         }
 
         let name = work.type.map({ $0.toDisplayString() }) ?? Monomorphizer.name(work.method!)
         var reason: String? = none
-        if depth >= Monomorphizer.maxDepth {
-            reason = "it takes instantiating \(Monomorphizer.maxDepth) generics, each from within the one before"
+        if repeats(work, from) >= Monomorphizer.maxDepth {
+            reason = "it comes from within \(Monomorphizer.maxDepth) others of the same generic, each in the one before"
         } else if ordered.count >= Monomorphizer.maxCount {
             reason = "there are \(Monomorphizer.maxCount) instantiations already"
         } else if Monomorphizer.length(work, name) > Monomorphizer.maxName {
@@ -317,7 +326,33 @@ public final class Monomorphizer {
         }
 
         ordered.append(work)
-        depths.append(depth)
+        parents.append(from)
+    }
+
+    // How many of those that led to an instantiation are of its generic: a
+    // recursion without an end comes back to one, and a chain of different
+    // generics does not.
+    fn repeats(_ work: Instantiation, _ from: Int?) -> Int {
+        let wanted = Monomorphizer.generic(work)
+        var count = 0
+        var current = from
+        while let index = current {
+            if Monomorphizer.generic(ordered[index]) === wanted {
+                count += 1
+            }
+
+            current = parents[index]
+        }
+
+        return count
+    }
+
+    static fn generic(_ work: Instantiation) -> Symbol {
+        if let type = work.type {
+            return type.originalDefinition
+        }
+
+        return work.method!.originalDefinition
     }
 
     static fn isOpen(_ type: TypeSymbol) -> Bool {

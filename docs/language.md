@@ -767,6 +767,8 @@ matrices:
 
 - Calls that nest more than 400 deep are `RVN3025`.
 - A struct has at most 400 structs in it, each in the one before (`RVN3028`).
+- A program has at most 4096 instantiations of its generics. One comes from within at most 16 others of
+  the same generic, each named in the one before, and is written in at most 4096 bytes (`RVN3023`).
 - A type has at most 400 types above it, each the base of the one before (`RVN2206`).
 - `ddx` and `ddy` need a fragment stage, however they are reached (`RVN3014`).
 - Nesting deeper than the parser reads is `RVN1003`, and the rest of the file is skipped. Each `else if`
