@@ -171,7 +171,7 @@ Name the operand in a `val`, or use `+=`.
 ## Matrices
 
 - `matRxC` has R rows and C columns, as HLSL's `floatRxC` has and unlike GLSL's `matCxR`: `mat2x3` is
-  GLSL's `mat3x2`. `mat3` is `mat3x3`.
+  GLSL's `mat3x2`. `mat3x3` is `mat3`, by its other name.
 - An index gives a **column**, as in GLSL and unlike HLSL: `m[0]` of a `mat2x3` is a `float2`, and there are
   three. A constructor takes its elements column by column too: `mat2x3(1f, 2f, 3f, 4f, 5f, 6f)[0]` is
   `(1, 2)`.
