@@ -293,13 +293,13 @@ fn aBadCommandLineIsAUsageError() {
     // each is caught by the parser, so `raven` never starts compiling.
     let scratch = Scratch()
     expect(refused(["compile"]))
-    expect(refused(["compile", lambert]))
+    assertEqual(Scratch().invoke(["compile", lambert]), 2)
     expect(refused(["compile", "-t", "hlsl", lambert, scratch.at("")]))
 
     assertEqual(scratch.invoke(["compile", "-t", "hlsl", lambert, scratch.at("")]), 2)
     // The error, then the usage, as System.CommandLine said both.
     expect(scratch.errors.hasPrefix("error: 'hlsl' is not a value of '--target'"), scratch.errors)
-    expectContains(scratch.errors, "Usage: raven compile [options] <input> <output>")
+    expectContains(scratch.errors, "Usage: raven compile [options] <input> [<output>]")
     expect(scratch.files(endingWith: ".glsl").isEmpty)
     scratch.remove()
 }
@@ -1185,4 +1185,32 @@ fn aByteOrderMarkMakesNoDifference() {
     assertEqual(CompiledEffect.hash(["\u{FEFF}" + text], []), CompiledEffect.hash([text], []))
     scratch.remove()
     other.remove()
+}
+
+/// #940: a shader is checked, for its target too, and nothing is written.
+@test
+fn aCheckWritesNothing() {
+    let scratch = Scratch()
+    let one = scratch.write("one.rvn", "package A\n\nshader One {\n    var d: double\n\n    [FragmentShader]\n    func F(): float4 => float4(float(d))\n}\n")
+    assertEqual(scratch.invoke(["compile", one, "--check"]), 0)
+    assertEqual(scratch.invoke(["compile", one, "--check", "--emit-effect", "--emit-ir"]), 0)
+    assertEqual(scratch.output + scratch.errors, "")
+    assertEqual(scratch.invoke(["compile", one, "--check", "-t", "wgsl"]), 1)
+    expectContains(scratch.errors, "RVN4001")
+    assertEqual(scratch.invoke(["compile", one, "--check", "--emit-library"]), 0)
+    assertEqual(try! Directory.list(scratch.at("")).count, 1)
+    scratch.remove()
+}
+
+/// #940: one stage's text can be printed.
+@test
+fn oneStageIsPrinted() {
+    let scratch = Scratch()
+    let one = scratch.write("one.rvn", "package A\n\nshader One {\n    [FragmentShader]\n    func F(): float4 => float4(1f)\n}\n")
+    assertEqual(scratch.invoke(["compile", one, "-"]), 0)
+    expect(scratch.output.hasPrefix("#version 450"), scratch.output)
+    assertEqual(scratch.invoke(["compile", one, "-", "-t", "spirv"]), 2)
+    assertEqual(scratch.invoke(["compile", one, "-", "--emit-ir"]), 2)
+    expect(!Directory.exists("-"))
+    scratch.remove()
 }

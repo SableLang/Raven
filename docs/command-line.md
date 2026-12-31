@@ -7,6 +7,7 @@ raven compile <input> <output> [options]
 The input is a `.rvn` file. The output is a file when it has an extension, and then the shader must make exactly
 one file. Otherwise it is a directory, which is created if it is missing.
 A file that is called as another target's are, `a.spv` for GLSL, is refused.
+The output `-` prints the text of the one stage there is.
 
 ```sh
 # GLSL: out/Lambert.vert.glsl and out/Lambert.frag.glsl
@@ -21,6 +22,11 @@ raven compile Lit.rvn out -D UseDetail=true -C light=PointLight
 # A shader that imports a package, from its source or from a compiled library
 raven compile Lit.rvn out --source Math.rvn
 raven compile Lit.rvn out --reference libs/Math.rvnlib
+```
+
+```sh
+# Only the diagnostics, those of the target too
+raven compile Lit.rvn --check --target essl
 ```
 
 ## Options
@@ -39,6 +45,7 @@ raven compile Lit.rvn out --reference libs/Math.rvnlib
 | `--emit-reflection` | also write each shader's reflection as JSON (`.reflect.json`) |
 | `--emit-effect` | also write each shader's compiled effect (`.rvnfx`), what a runtime loads |
 | `--capabilities` | print the target features each shader that is written requires |
+| `--check` | write nothing, and end with the status that compiling would; the output is then not needed |
 | `-v`, `--verbose` | name every file as it is written |
 | `--deny-warnings` | fail when there is a warning, with status 1, and write nothing |
 | `--no-color` | never color the diagnostics (they are colored only on a terminal, and not with `NO_COLOR` set or `TERM=dumb`) |

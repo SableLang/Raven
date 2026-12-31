@@ -50,19 +50,19 @@ public enum CompileDriver {
 
         // An unset variable of a script, as a rule. The current directory is
         // written `.`.
-        for (what, values) in [("the input path", request.inputs[..<1].toArray()), ("a --source", request.inputs[1...].toArray()), ("a --reference", request.references), ("a --shader", request.shaders), ("the output path", [request.output]), ("a --define", request.defines), ("a --compose", request.composes)] {
+        for (what, values) in [("the input path", request.inputs[..<1].toArray()), ("a --source", request.inputs[1...].toArray()), ("a --reference", request.references), ("a --shader", request.shaders), ("the output path", request.check ? [] : [request.output]), ("a --define", request.defines), ("a --compose", request.composes)] {
             if values.contains(where: { $0.trimmed().isEmpty }) {
                 errors.writeLine("error: \(what) is empty")
                 return .UsageError
             }
         }
 
-        if CompileDriver.namesFile(request.output) && request.output.lowercased().hasSuffix(".rvn") {
+        if !request.check && CompileDriver.namesFile(request.output) && request.output.lowercased().hasSuffix(".rvn") {
             errors.writeLine("error: the output '\(request.output)' is called as a shader source is, which no target writes. Give a second input with --source.")
             return .UsageError
         }
 
-        if let told = CompileDriver.misnamed(request, backend) {
+        if !request.check, let told = CompileDriver.misnamed(request, backend) {
             errors.writeLine("error: \(told)")
             return .UsageError
         }
@@ -75,6 +75,13 @@ public enum CompileDriver {
                     return .UsageError
                 }
             }
+        }
+
+        // One text goes there, and nothing beside it.
+        let isPrinted = request.output == "-" && !request.check
+        for (given, option) in [(request.emitLibrary, "--emit-library"), (request.emitIr, "--emit-ir"), (request.emitListing, "--emit-listing"), (request.emitReflection, "--emit-reflection"), (request.emitEffect, "--emit-effect"), (request.showCapabilities, "--capabilities")] where isPrinted && given {
+            errors.writeLine("error: \(option) cannot be given with the output '-', which is one stage's text")
+            return .UsageError
         }
 
         var trees: RavenSyntaxTree[] = []
@@ -221,6 +228,20 @@ public enum CompileDriver {
         if request.emitListing && !generated.contains(where: { $0.isBinary }) {
             errors.writeLine("error: --emit-listing is for a binary target, and \(backend.name) writes text")
             return .UsageError
+        }
+
+        if request.check {
+            return .Success
+        }
+
+        if isPrinted {
+            if generated.count > 1 || generated[0].isBinary {
+                errors.writeLine(generated.count > 1 ? "error: \(generated.count) translation units were generated (\(generated.map({ $0.name }).joined(separator: ", "))), and '-' takes one" : "error: \(backend.name) writes bytes, and '-' takes text")
+                return .UsageError
+            }
+
+            output.write(generated[0].code)
+            return .Success
         }
 
         return CompileDriver.write(request, backend, chosen, generated, compilation, permutations, &output, &errors)
@@ -372,6 +393,10 @@ public enum CompileDriver {
 
         if CompileDriver.reportNew(bag, &seen, &errors, formatting) {
             return .CompilationFailed
+        }
+
+        if request.check {
+            return .Success
         }
 
         // An output path with no extension names a directory, as for a

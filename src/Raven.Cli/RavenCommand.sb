@@ -77,7 +77,7 @@ public enum RavenCommand {
     static fn compile(named name: String = "compile") -> ArgumentParser {
         return ArgumentParser(name, about: "Compile shaders to a target language.")
             .argument("input", help: "Shader source file (.rvn).")
-            .argument("output", help: "Where to write. A path with an extension names a single file; anything else, a path that ends in a separator, and a directory that is there already is a directory, which is what a shader with more than one stage needs.")
+            .argument("output", help: "Where to write. A path with an extension names a single file; anything else, a path that ends in a separator, and a directory that is there already is a directory, which is what a shader with more than one stage needs. `-` prints the one stage there is. Not needed with --check.", isRequired: false)
             .option("target", short: 't', help: "Backend to generate for.", choices: TargetBackends.names, defaultValue: "glsl")
             .option("define", short: 'D', help: "Set a [Permutation] key: --define UseSkinning=true, --define TapCount=8. A bare name means true. Repeatable.", repeats: true, takesSeveral: true)
             .option("compose", short: 'C', help: "Fill a compose slot: --compose diffuse=Lambert. Qualify with the shader when two declare the same slot name: Lit.diffuse=Lambert. Repeatable.", repeats: true, takesSeveral: true)
@@ -90,6 +90,7 @@ public enum RavenCommand {
             .flag("emit-reflection", help: "Also write the reflection (descriptor sets, offsets, parameters) as JSON.")
             .flag("emit-effect", help: "Also write a .rvnfx per shader — the compiled effect the runtime loads.")
             .flag("capabilities", help: "Print the target features each shader requires (Float64, Texture3D, …).")
+            .flag("check", help: "Compile as far as the target's code, say what is wrong, and write nothing.")
             .flag("verbose", short: 'v', help: "Name every file as it is written.")
             .flag("deny-warnings", help: "Fail when there is a warning, with status 1, and write nothing.")
             .flag("no-color", help: "Never color the diagnostics.")
@@ -111,7 +112,7 @@ public enum RavenCommand {
         inputs.append(contentsOf: parsed.values("source"))
         return CompileRequest(
             inputs: inputs,
-            output: parsed.value("output")!,
+            output: parsed.value("output") ?? "",
             target: parsed.value("target") ?? "glsl",
             defines: parsed.values("define"),
             composes: parsed.values("compose"),
@@ -125,7 +126,8 @@ public enum RavenCommand {
             emitEffect: parsed.flag("emit-effect"),
             verbose: parsed.flag("verbose"),
             useColor: useColor && !parsed.flag("no-color"),
-            denyWarnings: parsed.flag("deny-warnings")
+            denyWarnings: parsed.flag("deny-warnings"),
+            check: parsed.flag("check")
         )
     }
 
@@ -142,6 +144,11 @@ public enum RavenCommand {
         let parser = RavenCommand.create()
         do {
             let parsed = try parser.parse(arguments.toArray())
+            if parsed.value("output") == none && !parsed.flag("check") {
+                RavenCommand.refuse("<output> is missing, and --check is not given", parser, arguments, &errors)
+                return ExitCode.UsageError.value
+            }
+
             let color = RavenCommand.colorIsWelcome(errorIsTerminal: errorIsTerminal, environment: environment)
             return CompileDriver.run(RavenCommand.request(parsed, useColor: color), &output, &errors).value
         } catch {
@@ -152,13 +159,17 @@ public enum RavenCommand {
 
             // Let the error and the usage be said, but report a bad command
             // line as its own kind of failure rather than as a bad shader.
-            errors.writeLine("error: " + error.description())
-            errors.writeLine("")
-            errors.writeLine(RavenCommand.usage(parser, arguments))
-            errors.writeLine("")
-            errors.writeLine("For more information, try '--help'.")
+            RavenCommand.refuse(error.description(), parser, arguments, &errors)
             return ExitCode.UsageError.value
         }
+    }
+
+    static fn refuse<Failure: TextWriter>(_ what: String, _ parser: ArgumentParser, _ arguments: String[:], _ errors: inout Failure) {
+        errors.writeLine("error: " + what)
+        errors.writeLine("")
+        errors.writeLine(RavenCommand.usage(parser, arguments))
+        errors.writeLine("")
+        errors.writeLine("For more information, try '--help'.")
     }
 
     /// Color only when a terminal is there to read it: redirected output is
