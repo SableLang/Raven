@@ -1201,6 +1201,8 @@ extension SourceNamedTypeSymbol {
                 continue
             }
 
+            // Of a method that takes the place of an entry point, that one's.
+            let stage = (member as? MethodSymbol).map({ $0.stage == .None ? (self.overriddenStage($0)?.stage ?? .None) : $0.stage }) ?? .None
             reportTypeParameter(member)
             for parameter in (member as? MethodSymbol)?.typeParameters ?? [] {
                 reportTypeParameter(parameter)
@@ -1216,7 +1218,7 @@ extension SourceNamedTypeSymbol {
                     method!.methodKind == .Constructor ? .Constructor : method!.methodKind == .Operator ? .Operator : .Method
                 }
 
-                reportAttributes(declared.attributeLists, place, member.name, stage: method.map({ $0.stage == .None ? (self.overriddenStage($0)?.stage ?? .None) : $0.stage }) ?? .None)
+                reportAttributes(declared.attributeLists, place, member.name, stage: stage)
                 for accessor in PropertyDeclarationSyntax.cast(declared.node)?.accessorList?.accessors.toArray() ?? [] {
                     reportAttributes(accessor.attributeLists, .Accessor, "\(member.name).\(accessor.keyword.text)")
                 }
@@ -1225,7 +1227,7 @@ extension SourceNamedTypeSymbol {
             for parameter in (member as? MethodSymbol)?.parameters ?? [] {
                 if let source = parameter as? SourceParameterSymbol {
                     reportImageFormatIssues(source.attributeLists, source.type, source.name, locationOf(source))
-                    reportAttributes(source.attributeLists, .Parameter, source.name)
+                    reportAttributes(source.attributeLists, .Parameter, source.name, stage: stage)
                 }
             }
         }
@@ -1244,8 +1246,9 @@ extension SourceNamedTypeSymbol {
                 continue
             }
 
-            // Of the methods, only a vertex stage has a position.
-            let isElsewhere = attributeName == "Invariant" && made != .Vertex
+            // Of the methods, only a vertex stage has a position, and only one
+            // with a stage takes and gives what a semantic binds.
+            let isElsewhere = (attributeName == "Invariant" && made != .Vertex) || (attributeName == "Semantic" && place != .Field && made == .None)
             if !rule.places.contains(place) || isElsewhere {
                 add(SemanticDiagnostics.attributeHasNoEffect, location, [attributeName, place.words, on, rule.goesOn])
                 continue
