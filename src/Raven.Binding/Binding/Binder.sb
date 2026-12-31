@@ -19,6 +19,9 @@ public final class BindingContext {
     var declaredSymbols: [SyntaxNode: Symbol] = [:]
     var convertedTypes: [SyntaxNode: TypeSymbol] = [:]
 
+    // Where locals and parameters can be named.
+    var scopes: NamedScope[] = []
+
     public init(_ compilation: Compilation, _ diagnostics: DiagnosticBag) {
         self.compilation = compilation
         self.diagnostics = diagnostics
@@ -34,6 +37,13 @@ public final class BindingContext {
 
     fn recordDeclaration(_ syntax: SyntaxNode, _ symbol: Symbol) {
         declaredSymbols[syntax] = symbol
+    }
+
+    // Symbols that can be named inside the node, from an offset on.
+    fn recordScope(_ syntax: SyntaxNode, _ symbols: Symbol[], from: Int) {
+        if !symbols.isEmpty {
+            scopes.append(NamedScope(syntax: syntax, symbols: symbols, from: from))
+        }
     }
 
     // Every symbol what it recorded names.
@@ -52,12 +62,19 @@ public final class BindingContext {
         for (_, type) in convertedTypes {
             release.reach(type)
         }
+
+        for scope in scopes {
+            for symbol in scope.symbols {
+                release.reach(symbol)
+            }
+        }
     }
 
     fn letGo() {
         boundNodes = [:]
         declaredSymbols = [:]
         convertedTypes = [:]
+        scopes = []
     }
 
     /// The bound node recorded for the syntax, or none.
@@ -185,6 +202,12 @@ public open class Binder {
         return []
     }
 
+    /// All that can be named in this scope alone. What is in one list hides
+    /// what has its name in those after it.
+    public open fn symbolsInScope() -> Symbol[][] {
+        return []
+    }
+
     /// Where the node is, in its tree.
     public fn location(_ node: SyntaxNode) -> SourceLocation {
         return compilation.location(of: node)
@@ -224,6 +247,19 @@ public final class GlobalBinder: Binder {
 
         return results
     }
+
+    public override fn symbolsInScope() -> Symbol[][] {
+        var results = compilation.globalNamespace.getMembers()
+        for type in BuiltInTypes.all {
+            results.append(type)
+        }
+
+        for method in Intrinsics.all {
+            results.append(method)
+        }
+
+        return [results]
+    }
 }
 
 /// A type's scope: its type parameters, then its members and its bases'.
@@ -251,6 +287,15 @@ public final class NamedTypeBinder: Binder {
         }
 
         return Binder.lookupMembers(type, name)
+    }
+
+    public override fn symbolsInScope() -> Symbol[][] {
+        var results: Symbol[][] = [type.typeParameters.map({ $0 as Symbol })]
+        for current in type.typeAndBases() {
+            results.append(current.getMembers())
+        }
+
+        return results
     }
 }
 
@@ -301,7 +346,11 @@ public final class BlockBinder: Binder {
     let isLoopBody: Bool
     let isSection: Bool
 
-    public init(_ next: Binder, isLoopBody: Bool = false, isSection: Bool = false) {
+    // What it is the scope of.
+    let syntax: SyntaxNode
+
+    public init(_ next: Binder, _ syntax: SyntaxNode, isLoopBody: Bool = false, isSection: Bool = false) {
+        self.syntax = syntax
         self.isLoopBody = isLoopBody
         self.isSection = isSection
         super.init(next)
@@ -515,5 +564,41 @@ public final class ImportBinder: Binder {
         }
 
         return results
+    }
+
+    public override fn symbolsInScope() -> Symbol[][] {
+        ensureResolved()
+        var results: Symbol[] = []
+        for ns in packageChain! {
+            results.append(contentsOf: ns.getMembers())
+        }
+
+        for ns in importedNamespaces! {
+            results.append(contentsOf: ns.getMembers())
+        }
+
+        for type in staticImports {
+            for current in type.typeAndBases() {
+                for member in current.getMembers() where member.isStatic && !results.contains(where: { $0 === member }) {
+                    results.append(member)
+                }
+            }
+        }
+
+        return [results]
+    }
+}
+
+// Symbols, and where they can be named.
+struct NamedScope {
+    let syntax: SyntaxNode
+    let symbols: Symbol[]
+    let from: Int
+
+    // Whether the offset is in the node. After a `}` it is not, and at the end
+    // of anything else it is, where more of it can be written.
+    static fn isInside(_ syntax: SyntaxNode, _ offset: Int) -> Bool {
+        let span = syntax.span
+        return offset >= span.start && (offset < span.end || (offset == span.end && !syntax.text.hasSuffix("}")))
     }
 }

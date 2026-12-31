@@ -9,6 +9,7 @@ module SemanticModelTests
 import Raven.Binding
 import Raven.Parsing
 import Raven.Syntax
+import RavenTestSupport
 import SemanticTestSupport
 import Sable.Syntax
 import Sable.Testing
@@ -86,6 +87,7 @@ fn queriesAboutUnboundNodesComeBackEmpty() {
     let keyword = shader.keyword
     assertEqual(keyword.text, "shader")
     expect(compiled.model.getSymbolInfo(keyword).isEmpty)
+    expect(compiled.model.getSymbolInfo(shader.identifier).isEmpty)
     expect(compiled.model.getDeclaredSymbol(keyword) == none)
     // And a node nothing was bound for.
     expect(compiled.model.getSymbolInfo(shader.node).isEmpty)
@@ -151,4 +153,78 @@ fn aCalledNameIsTheChosenOverload() {
 
     assertEqual(model.getSymbolInfo(name).candidateSymbols.count, 2)
     assertEqual(model.getDeclaredSymbol(findNode(compiled.tree, .TypeParameter))?.name, "T")
+}
+
+/// #630: an editor asks for what can be named at the cursor.
+@test
+fn aPositionKnowsTheNamesInScope() {
+    let text = """
+        package A
+
+        struct Outer<K> {
+            var x: float
+
+            func F<T>(p: float): float {
+                @1
+                val a = p@2
+                for (i in 0 ..< 3) {
+                    val x = a
+                    @3
+                }
+                @4
+                return a * x
+            }
+
+            var both: float {
+                get => x@5
+                set { x = value@6 }
+            }
+        }
+
+        struct Other {
+            var y: float@7
+        }
+
+        """
+    var source = text
+    var places: Int[] = []
+    for i in 1...7 {
+        let at = offset(of: "@\(i)", in: source)
+        places.append(at)
+        source = source.replacing("@\(i)", with: "")
+    }
+
+    let compiled = compile(source)
+    expect(compiled.compilation.getDiagnostics().isEmpty)
+    for (i, expected) in [["p", "T", "K", "F"], ["p", "T"], ["a", "i", "p", "x"], ["a", "p", "x"], ["x", "K"], ["value", "x"], ["y"]].enumerated() {
+        let names = compiled.model.lookupSymbols(at: places[i]).map({ $0.name })
+        for name in ["a", "i", "p", "T", "K", "F", "x", "y", "value"] where !["T", "K", "F", "x"].contains(name) || i == 6 {
+            assertEqual(names.contains(name), expected.contains(name), "\(name) at \(i + 1)")
+        }
+
+        for wanted in [expected, ["Outer", "Other", "dot"]] {
+            for name in wanted {
+                expect(names.contains(name), "\(name) at \(i + 1)")
+            }
+        }
+    }
+
+    // The nearest hides the others of its name.
+    assertEqual(compiled.model.lookupSymbols(at: places[2], name: "x").map({ $0 is LocalSymbol }), [true])
+    assertEqual(compiled.model.lookupSymbols(at: places[3], name: "x").map({ $0 is FieldSymbol }), [true])
+    expect(compiled.model.lookupSymbols(at: places[0], name: "none").isEmpty)
+    expect(compiled.model.lookupSymbols(at: 100000, name: "p").isEmpty)
+}
+
+/// #630: a token under the cursor has the symbol of what it names.
+@test
+fn aTokenHasTheSymbolOfItsName() {
+    let compiled = compile(source)
+    let used = require(compiled.tree.root.token(at: offset(of: "tint * factor", in: source)))
+    assertEqual(compiled.model.getSymbolInfo(used).symbol?.toDisplayString(), "Vixen.Test.Lit.tint")
+    expect(compiled.model.getDeclaredSymbol(used) == none)
+    for name in ["Lit", "tint", "Shade", "factor", "scaled"] {
+        let token = require(compiled.tree.root.token(at: offset(of: name, in: source)))
+        assertEqual(compiled.model.getDeclaredSymbol(token)?.name, name)
+    }
 }

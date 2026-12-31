@@ -35,5 +35,18 @@ the output.
 | `Raven.Artifacts` | reads and writes `.rvnfx` and `.rvnlib` files |
 | `Raven.Diagnostics` | the descriptor of each `RVN` code |
 
+An editor asks the semantic model with what is under the cursor:
+
+```sable
+let model = compilation.getSemanticModel(tree)
+if let token = tree.root.token(at: offset) {
+    // What the name refers to, or what it declares.
+    let symbol = model.getSymbolInfo(token).symbol ?? model.getDeclaredSymbol(token)
+}
+
+// Everything that can be written there, nearest first.
+let names = model.lookupSymbols(at: offset).map({ $0.name })
+```
+
 The texts and the diagnostics themselves (`SourceText`, `Diagnostic`, `DiagnosticBag`, `DiagnosticFormatter`) are
 those of `Sable.Syntax`.

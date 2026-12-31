@@ -47,7 +47,7 @@ extension Binder {
 
     /// A block, in a scope of its own.
     public fn bindBlock(_ syntax: BlockSyntax) -> BoundBlockStatement {
-        let binder = BlockBinder(self)
+        let binder = BlockBinder(self, syntax.node)
         var statements: BoundStatement[] = []
         for statement in syntax.statements {
             statements.append(binder.bindStatement(statement))
@@ -79,10 +79,10 @@ extension Binder {
 
         if let ifStatement = syntax.asIfStatement {
             let condition = bindCondition(ifStatement.condition)
-            let consequence = BlockBinder(self).bindStatement(ifStatement.statement)
+            let consequence = BlockBinder(self, ifStatement.statement.node).bindStatement(ifStatement.statement)
             var alternative: BoundStatement? = none
             if let elseClause = ifStatement.`else` {
-                alternative = BlockBinder(self).bindStatement(elseClause.statement)
+                alternative = BlockBinder(self, elseClause.statement.node).bindStatement(elseClause.statement)
             }
 
             return BoundIfStatement(node, condition, consequence, alternative)
@@ -90,12 +90,12 @@ extension Binder {
 
         if let whileStatement = syntax.asWhileStatement {
             let condition = bindCondition(whileStatement.condition)
-            let body = BlockBinder(self, isLoopBody: true).bindStatement(whileStatement.statement)
+            let body = BlockBinder(self, whileStatement.statement.node, isLoopBody: true).bindStatement(whileStatement.statement)
             return BoundWhileStatement(node, condition, body)
         }
 
         if let repeatStatement = syntax.asRepeatStatement {
-            let body = BlockBinder(self, isLoopBody: true).bindStatement(repeatStatement.statement)
+            let body = BlockBinder(self, repeatStatement.statement.node, isLoopBody: true).bindStatement(repeatStatement.statement)
             return BoundRepeatStatement(node, body, bindCondition(repeatStatement.condition))
         }
 
@@ -222,7 +222,7 @@ extension Binder {
             report(SemanticDiagnostics.notIterable, syntax.expression.node, [sequence.type.toDisplayString()])
         }
 
-        let binder = BlockBinder(self, isLoopBody: true)
+        let binder = BlockBinder(self, syntax.statement.node, isLoopBody: true)
         let iterationVariable = LocalSymbol(containingMember, syntax.identifier.text, elementType, isReadOnly: true, syntax: syntax.node)
         binder.declareLocal(iterationVariable, syntax.node)
         let body = binder.bindStatement(syntax.statement)
@@ -291,7 +291,7 @@ extension Binder {
         for section in syntax.sections {
             // Each section is its own scope: a local declared in one case is not
             // in scope in the next.
-            let binder = BlockBinder(self, isSection: true)
+            let binder = BlockBinder(self, section.node, isSection: true)
             var labels: BoundExpression[] = []
             var isDefault = false
             for label in section.labels {
@@ -339,6 +339,10 @@ extension Binder {
                 }
 
                 context.recordDeclaration(syntax, symbol)
+                // A loop's variable is there from the start of its body, and
+                // another from the end of what declares it.
+                let isAround = syntax.span.end >= block.syntax.span.end
+                context.recordScope(block.syntax, [symbol], from: isAround ? block.syntax.span.start : syntax.span.end + 1)
                 return
             }
 

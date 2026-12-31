@@ -6,6 +6,7 @@ module Raven.Binding
 import Raven.Diagnostics
 import Raven.Parsing
 import Raven.Syntax
+import Sable.Collections
 import Sable.Syntax
 
 /// The symbol a node refers to: the one it binds to, or none, and the
@@ -107,15 +108,70 @@ public final class SemanticModel {
         return SymbolInfo(symbol, [symbol])
     }
 
-    /// A token's symbol: none, as a token is never bound.
-    public fn getSymbolInfo(_ _token: SyntaxToken) -> SymbolInfo {
-        ensureBound()
-        return .nothing
+    /// The symbol that the name the token is refers to: what is under a
+    /// cursor. Nothing for a token that is no name.
+    public fn getSymbolInfo(_ token: SyntaxToken) -> SymbolInfo {
+        guard token.kind == RavenKind.IdentifierToken.raw, let name = token.parent else {
+            return .nothing
+        }
+
+        return getSymbolInfo(name)
     }
 
-    /// A token declares nothing.
-    public fn getDeclaredSymbol(_ _token: SyntaxToken) -> Symbol? {
+    /// The symbol of the declaration that the token is the name in, or none.
+    public fn getDeclaredSymbol(_ token: SyntaxToken) -> Symbol? {
+        guard token.kind == RavenKind.IdentifierToken.raw, let declaration = token.parent else {
+            return none
+        }
+
+        return getDeclaredSymbol(declaration)
+    }
+
+    /// What can be named at the offset, nearest first: the locals declared
+    /// before it, the parameters, the type parameters and the members, then
+    /// the types and packages of its package and of the imported ones, and
+    /// what is built in. What a nearer one of the same name hides is not
+    /// there. With a name, only what has it.
+    public fn lookupSymbols(at offset: Int, name: String? = none) -> Symbol[] {
         ensureBound()
+        // The innermost starts last, and what is in one starts with it.
+        let around = context.scopes.filter({ $0.from <= offset && NamedScope.isInside($0.syntax, offset) })
+        let starts = Set(around.map({ $0.syntax.span.start })).toArray().sorted().reversed()
+        var layers: Symbol[][] = []
+        for start in starts {
+            layers.append(around.filter({ $0.syntax.span.start == start }).flatMap({ $0.symbols }))
+        }
+
+        let index = compilation.indexOf(syntaxTree)
+        var binder: Binder? = SemanticModel.innermost(compilation.sourceTypes(index), offset)?.typeBinder ?? compilation.importBinders[index]
+        while let current = binder {
+            layers.append(contentsOf: current.symbolsInScope())
+            binder = current.next
+        }
+
+        var seen: Set<String> = Set()
+        var results: Symbol[] = []
+        for layer in layers {
+            // A constructor and an operator are not named.
+            let named = layer.filter({ symbol in
+                let kind = (symbol as? MethodSymbol)?.methodKind
+                return kind != .Constructor && kind != .Operator && kind != .Conversion && !seen.contains(symbol.name) && (name == none || symbol.name == name!)
+            })
+
+            for symbol in named {
+                seen.insert(symbol.name)
+                results.append(symbol)
+            }
+        }
+
+        return results
+    }
+
+    static fn innermost(_ types: SourceNamedTypeSymbol[], _ offset: Int) -> SourceNamedTypeSymbol? {
+        for type in types where NamedScope.isInside(type.declaration.syntax.node, offset) {
+            return innermost(type.nestedTypes, offset) ?? type
+        }
+
         return none
     }
 
@@ -226,7 +282,7 @@ public final class SemanticModel {
         }
 
         let value = clause.value
-        let binder = memberScope(type, field, none)
+        let binder = memberScope(type, field, value.node, none)
         var initializer = binder.bindValue(value)
         // Only when the type was declared; otherwise it came from here.
         if field.declaration.type != none {
@@ -246,7 +302,7 @@ public final class SemanticModel {
         }
 
         if let arrow = property.expressionBody {
-            let binder = memberScope(type, property, property.type, property.parameters)
+            let binder = memberScope(type, property, arrow.node, property.type, property.parameters)
             let bound = binder.convert(binder.bindValue(arrow.expression), property.type, arrow.expression.node)
             record(property, .PropertyGetter, property.parameters, property.type, SemanticModel.wrap(bound, property.type, arrow.expression.node))
         }
@@ -309,7 +365,7 @@ public final class SemanticModel {
         }
 
         let returnType = isGetter ? property.type : BuiltInTypes.void
-        let binder = memberScope(type, property, returnType, parameters)
+        let binder = memberScope(type, property, accessor.node, returnType, parameters)
         let kind: BoundBodyKind = isGetter ? .PropertyGetter : .PropertySetter
         if let block = accessor.body {
             recordAccessor(property, kind, accessor, parameters, returnType, binder.bindBlock(block))
@@ -349,7 +405,7 @@ public final class SemanticModel {
             }
         }
 
-        let binder = memberScope(type, method, method.returnType, method.parameters, method.typeParameters)
+        let binder = memberScope(type, method, method.declaringSyntax!, method.returnType, method.parameters, method.typeParameters)
         let kind: BoundBodyKind = method.isConstructor ? .Constructor : .Method
         if let block = method.body {
             record(method, kind, method.parameters, method.returnType, binder.bindBlock(block))
@@ -385,7 +441,13 @@ public final class SemanticModel {
         return BoundBlockStatement(syntax, [statement])
     }
 
-    fn memberScope(_ type: SourceNamedTypeSymbol, _ member: Symbol, _ returnType: TypeSymbol?, _ parameters: ParameterSymbol[] = [], _ typeParameters: TypeParameterSymbol[] = []) -> Binder {
+    fn memberScope(_ type: SourceNamedTypeSymbol, _ member: Symbol, _ syntax: SyntaxNode, _ returnType: TypeSymbol?, _ parameters: ParameterSymbol[] = [], _ typeParameters: TypeParameterSymbol[] = []) -> Binder {
+        var symbols = parameters.map({ $0 as Symbol })
+        for parameter in typeParameters {
+            symbols.append(parameter)
+        }
+
+        context.recordScope(syntax, symbols, from: syntax.span.start)
         return MemberBinder(ContextBinder(type.typeBinder, context), member, returnType, parameters, typeParameters)
     }
 }
