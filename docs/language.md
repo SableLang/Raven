@@ -700,7 +700,7 @@ differ.
 | `floor`, `ceil`, `round`, `trunc`, `frac` | the usual parts of a `T`; `round` takes a half to the even number, and `frac(x)` is `x - floor(x)` |
 | `saturate(x)` | `clamp(x, 0, 1)` |
 | `sqrt`, `rsqrt`, `exp`, `exp2`, `log`, `log2`, `pow(a, b)` | `rsqrt(x)` is `1 / sqrt(x)`; `pow` of a negative number is undefined |
-| `log10`, `fma(a, b, c)`, `mad(a, b, c)`, `ldexp(x, n)` | `fma` is `a * b + c` rounded once, and GLSL ES has it from 3.20; `mad` is the plain sum; `ldexp` is `x * 2^n` for an `int` `n` |
+| `log10`, `fma(a, b, c)`, `mad(a, b, c)`, `ldexp(x, n)` | `fma` is `a * b + c` rounded once, and GLSL ES has it from 3.20; `mad` is the plain sum; `ldexp` is `x * 2^n` for an `int` `n`, from GLSL ES 3.10 |
 | `modf(x)`, `frexp(x)` | two values: `modf(x).whole` is `trunc(x)` and `.fraction` the rest; `frexp(x).fraction`, from 0.5 up to 1, times 2 to the power of `.exponent`, an `int`, is `x`. Both are 0 for a 0, and undefined for what is not finite |
 | `isnan`, `isinf`, `isfinite` | a `bool` for each lane |
 | `sinh`, `cosh`, `tanh`, `asinh`, `acosh`, `atanh`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2(y, x)`, `radians`, `degrees` | angles are in radians |
@@ -713,9 +713,9 @@ differ.
 | `determinant(m)`, `inverse(m)`, `outerProduct(column, row)` | the first two of a square matrix; `inverse` of one whose determinant is 0 is undefined |
 | `all(b)`, `any(b)` | of a vector of `bool` or of numbers, where what is not 0 is true |
 | `select(c, a, b)` | `a` where the `bool` lane of `c` is true and `b` where it is not, of numbers or of `bool`s; both are worked out |
-| `reversebits(x)`, `bitfieldExtract(x, offset, count)`, `bitfieldInsert(x, insert, offset, count)` | of an `int`, a `uint` or a vector of them; a field that ends past bit 32 is undefined |
+| `reversebits(x)`, `bitfieldExtract(x, offset, count)`, `bitfieldInsert(x, insert, offset, count)` | of an `int`, a `uint` or a vector of them; a field that ends past bit 32 is undefined; GLSL ES has the last two from 3.10 |
 | `f32tof16`, `f16tof32` | a 16-bit float in the low half of a `uint`, lane by lane |
-| `packHalf2x16`, `packUnorm2x16`, `packSnorm2x16`, `packUnorm4x8`, `packSnorm4x8`, `unpackHalf2x16`, `unpackUnorm2x16`, `unpackSnorm2x16`, `unpackUnorm4x8`, `unpackSnorm4x8` | a `float2` or `float4` in a `uint`, its first lane lowest, and back |
+| `packHalf2x16`, `packUnorm2x16`, `packSnorm2x16`, `packUnorm4x8`, `packSnorm4x8`, `unpackHalf2x16`, `unpackUnorm2x16`, `unpackSnorm2x16`, `unpackUnorm4x8`, `unpackSnorm4x8` | a `float2` or `float4` in a `uint`, its first lane lowest, and back; GLSL ES has those of `4x8` from 3.10 |
 | `asfloat`, `asint`, `asuint` | the same bits as another type, lane by lane |
 | `ddx`, `ddy`, `fwidth` | the change across a pixel, in a fragment stage; `fwidth(x)` is `abs(ddx(x)) + abs(ddy(x))` |
 | `ddx_fine`, `ddx_coarse`, `ddy_fine`, `ddy_coarse` | the same, of the two pixels themselves or of the four; the capability `DerivativeControl`, which GLSL ES has not |

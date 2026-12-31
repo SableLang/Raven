@@ -103,7 +103,8 @@ and the one in a `.rvnfx`) has them under `Names`, each with what it is of:
   not every device has; the compiler says so (`RVN4003`).
 - **Refused** with RVN4001: `double`, 64-bit integers, ray queries, bindless textures and arrays of samplers,
   which GLSL ES has not, and compute, storage buffers, storage images, arrays of textures and cube arrays, which
-  3.00 has not (cube arrays need 3.20). A storage image has one of the thirteen formats ES knows, and is only
+  3.00 has not (arrays of textures and cube arrays need 3.20). A function that a version has not is
+  refused too: the [table of functions](language.md#functions) says from which version it is. A storage image has one of the thirteen formats ES knows, and is only
   read or only written in a stage unless it is `r32f`, `r32i` or `r32ui`. Of an array of arrays, 3.00 can read and write an element, and copy no row.
 
 ## Metal

@@ -605,3 +605,28 @@ fn aBindingThatNoStageUsesMayHaveABuiltInsName() {
         assertEqual(bag.toArray().filter({ $0.code == "RVN2142" }).count, expected)
     }
 }
+
+/// #921: which version has what, as the pages say.
+@test
+fn whatALaterVersionHasIsRefusedBeforeIt() {
+    let before: (String, GlslDialect[])[] = [
+        ("float4(ldexp(uv.x, 2))", [.Essl300]),
+        ("float4(float(bitfieldExtract(uint(k), 1, 2)))", [.Essl300]),
+        ("float4(float(bitfieldInsert(uint(k), 1u, 1, 2)))", [.Essl300]),
+        ("float4(float(packUnorm4x8(uv.xyxy)))", [.Essl300]),
+        ("float4(float(packSnorm4x8(uv.xyxy)))", [.Essl300]),
+        ("unpackUnorm4x8(uint(k))", [.Essl300]),
+        ("unpackSnorm4x8(uint(k))", [.Essl300]),
+        ("float4(fma(uv.x, uv.y, 1f))", [.Essl300, .Essl310]),
+        ("maps[k].Sample(s, uv)", [.Essl300, .Essl310]),
+        ("cubes.Sample(s, uv.xyxy)", [.Essl300, .Essl310]),
+    ]
+    let dialects: GlslDialect[] = [.Essl300, .Essl310, .Essl320]
+    for (value, without) in before {
+        let source = "package A\n\nshader S {\n    var maps: Texture2D[4]\n    var cubes: TextureCubeArray\n    var s: Sampler\n    var k: int\n\n    [FragmentShader]\n    func F(uv: float2): float4 => \(value)\n}\n"
+        for dialect in dialects {
+            let isRefused = compute(source, EsslBackend(dialect)).errors.contains(where: { $0.code == "RVN4001" })
+            assertEqual(isRefused, without.contains(where: { $0.version == dialect.version }), "\(value) \(dialect)")
+        }
+    }
+}
