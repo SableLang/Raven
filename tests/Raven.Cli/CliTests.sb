@@ -13,6 +13,7 @@ import Raven.Artifacts
 import Raven.Binding
 import Raven.Cli
 import Sable.CommandLine
+import Sable.Diagnostics
 import Sable.IO
 import Sable.Process
 import Sable.Testing
@@ -1038,5 +1039,26 @@ fn twoHelpersOfOneNameStopNothing() {
     assertEqual(scratch.invoke(["compile", made[0], scratch.at("out"), "-s", made[1], "--emit-effect", "--emit-reflection"]), 0)
     let files = (try! Directory.list(scratch.at("out"))).sorted()
     assertEqual(files, ["One.frag.glsl", "One.reflect.json", "One.rvnfx", "Two.frag.glsl", "Two.reflect.json", "Two.rvnfx"])
+    scratch.remove()
+}
+
+/// #715: a run leaves nothing of its compilation.
+@test
+fn aRunReleasesItsCompilation() {
+    let scratch = Scratch()
+    let broken = scratch.write("broken.rvn", "package A\n\nshader S {\n    func F(): float => missing\n}\n")
+    for (request, code) in [(CompileRequest(inputs: [lambert], output: scratch.at("out")), ExitCode.Success), (CompileRequest(inputs: [broken], output: scratch.at("out")), ExitCode.CompilationFailed)] {
+        let run = {
+            var output = ""
+            var errors = ""
+            assertEqual(CompileDriver.run(request, &output, &errors), code)
+        }
+
+        // Once for what is made once and kept.
+        run()
+        let left = Heap.watch { run() }
+        expect(left.isEmpty, left.description())
+    }
+
     scratch.remove()
 }
