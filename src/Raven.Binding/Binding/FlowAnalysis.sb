@@ -48,7 +48,7 @@ public enum FlowAnalysis {
         let state = FlowState(diagnostics, compilation)
         // Every parameter arrives assigned, a setter's `value` too.
         for parameter in body.parameters {
-            state.assigned.insert(parameter)
+            state.assigned.own.insert(parameter)
         }
 
         let exit = state.walk(body.body)
@@ -60,17 +60,72 @@ public enum FlowAnalysis {
     }
 }
 
-// A place jumps go to, and what is assigned on every one of them; none when
-// nothing gets there.
+// What is assigned at a point: what one branch assigns, over what was
+// assigned before it. A branch costs what it assigns itself.
+final class Assigned {
+    let before: Assigned?
+    var own: Set<Symbol>
+
+    init(_ before: Assigned?, _ own: Set<Symbol> = Set()) {
+        self.before = before
+        self.own = own
+    }
+
+    fn contains(_ symbol: Symbol) -> Bool {
+        var here: Assigned? = self
+        while let state = here {
+            if state.own.contains(symbol) {
+                return true
+            }
+
+            here = state.before
+        }
+
+        return false
+    }
+
+    // What is assigned since the other, which this is in or is.
+    fn since(_ start: Assigned) -> Set<Symbol> {
+        var all: Set<Symbol> = Set()
+        var here: Assigned? = self
+        while let state = here, state !== start {
+            for symbol in state.own {
+                all.insert(symbol)
+            }
+
+            here = state.before
+        }
+
+        return all
+    }
+
+    fn add(_ symbols: Set<Symbol>) {
+        for symbol in symbols {
+            own.insert(symbol)
+        }
+    }
+}
+
+// A place jumps go to, and what every one of them has assigned since the
+// statement around it began; none when nothing gets there.
 final class JumpTarget {
+    let start: Assigned
     var assigned: Set<Symbol>? = none
 
-    fn reach(_ state: Set<Symbol>) {
+    init(_ start: Assigned) {
+        self.start = start
+    }
+
+    // Gives how many symbols were looked at.
+    fn reach(_ state: Assigned) -> Int {
         if let so = assigned {
-            assigned = so.intersection(state)
-        } else {
-            assigned = state
+            assigned = so.filter({ state.contains($0) })
+            return so.count
         }
+
+        let all = state.since(start)
+        assigned = all
+        return all.count
     }
 }
 
@@ -78,7 +133,7 @@ final class JumpTarget {
 final class FlowState {
     let diagnostics: DiagnosticBag
     let compilation: Compilation
-    var assigned: Set<Symbol> = Set()
+    var assigned: Assigned = Assigned(none)
     var reported: Set<Symbol> = Set()
 
     // Where a `break` goes (the loops and switches around the statement) and
@@ -99,7 +154,7 @@ final class FlowState {
         if let declaration = statement as? BoundLocalDeclarationStatement {
             if let initializer = declaration.initializer {
                 read(initializer)
-                assigned.insert(declaration.local)
+                assigned.own.insert(declaration.local)
             }
 
             return .FallsThrough
@@ -122,7 +177,7 @@ final class FlowState {
             }
 
             // Out by a `break` alone.
-            assigned = after
+            add(after)
             return .FallsThrough
         }
 
@@ -132,7 +187,7 @@ final class FlowState {
 
         if let loop = statement as? BoundForStatement {
             read(loop.sequence)
-            assigned.insert(loop.iterationVariable)
+            assigned.own.insert(loop.iterationVariable)
             _ = walkLoop(loop.body)
             return .FallsThrough
         }
@@ -150,12 +205,12 @@ final class FlowState {
         }
 
         if statement is BoundBreakStatement {
-            breaks.last?.reach(assigned)
+            arrive(breaks.last)
             return .Breaks
         }
 
         if statement is BoundContinueStatement {
-            continues.last?.reach(assigned)
+            arrive(continues.last)
             return .Continues
         }
 
@@ -189,8 +244,8 @@ final class FlowState {
                 // Walked anyway: a mistake inside unreachable code is still
                 // one. A jump in it gets nowhere.
                 let (outerBreaks, outerContinues) = (breaks, continues)
-                breaks = [JumpTarget()]
-                continues = [JumpTarget()]
+                breaks = [JumpTarget(assigned)]
+                continues = [JumpTarget(assigned)]
                 _ = walk(statement)
                 breaks = outerBreaks
                 continues = outerContinues
@@ -206,15 +261,21 @@ final class FlowState {
     fn walkIf(_ conditional: BoundIfStatement) -> Exit {
         read(conditional.condition)
         let entry = assigned
+        assigned = Assigned(entry)
         let thenExit = walk(conditional.consequence)
-        let thenState = assigned
-        assigned = entry
+        let thenOwn = assigned.own
+        assigned = Assigned(entry)
+        defer {
+            assigned = entry
+        }
+
         if FlowAnalysis.isTrue(conditional.condition) {
             if let never = conditional.alternative {
                 _ = walk(never)
             }
 
-            assigned = thenState
+            assigned = entry
+            add(thenOwn)
             return thenExit
         }
 
@@ -224,31 +285,55 @@ final class FlowState {
         }
 
         let elseExit = walk(alternative)
-        merge(thenState, thenExit, elseExit)
+        let elseOwn = assigned.own
+        assigned = entry
+        if thenExit != .FallsThrough {
+            add(elseOwn)
+        } else if elseExit != .FallsThrough {
+            add(thenOwn)
+        } else {
+            add(common(thenOwn, elseOwn))
+        }
+
         return FlowState.combine(thenExit, elseExit)
+    }
+
+    // What is assigned here as well.
+    fn add(_ symbols: Set<Symbol>) {
+        compilation.assignmentsLookedAt += symbols.count
+        assigned.add(symbols)
+    }
+
+    fn common(_ one: Set<Symbol>, _ other: Set<Symbol>) -> Set<Symbol> {
+        compilation.assignmentsLookedAt += one.count.min(other: other.count)
+        return one.count < other.count ? one.filter({ other.contains($0) }) : other.filter({ one.contains($0) })
+    }
+
+    fn arrive(_ target: JumpTarget?) {
+        compilation.assignmentsLookedAt += target?.reach(assigned) ?? 0
     }
 
     fn walkSwitch(_ switchStatement: BoundSwitchStatement) -> Exit {
         read(switchStatement.governingExpression)
         let entry = assigned
-        var common: Set<Symbol>? = none
+        var shared: Set<Symbol>? = none
         let hasDefault = switchStatement.sections.contains(where: { $0.isDefault })
         var everySectionLeaves = !switchStatement.sections.isEmpty
         var leaving: Exit? = none
         for section in switchStatement.sections {
-            assigned = entry
+            assigned = Assigned(entry)
             for label in section.labels {
                 read(label)
             }
 
-            let after = JumpTarget()
+            let after = JumpTarget(entry)
             breaks.append(after)
             let sectionExit = walkBlock(section.statements)
             breaks.removeLast()
             // A section reaches the code after the switch by running out, and
             // by each `break`, which has added what is assigned there.
             if sectionExit == .FallsThrough {
-                after.reach(assigned)
+                arrive(after)
             } else if let others = leaving {
                 leaving = FlowState.combine(others, sectionExit)
             } else {
@@ -260,10 +345,10 @@ final class FlowState {
             }
 
             everySectionLeaves = false
-            if let so = common {
-                common = so.intersection(reaching)
+            if let so = shared {
+                shared = common(so, reaching)
             } else {
-                common = reaching
+                shared = reaching
             }
         }
 
@@ -271,10 +356,8 @@ final class FlowState {
         // Without a `default` the value may match nothing, a path that
         // assigns nothing.
         if hasDefault {
-            if let all = common {
-                for symbol in all {
-                    assigned.insert(symbol)
-                }
+            if let all = shared {
+                add(all)
             }
         }
 
@@ -289,8 +372,9 @@ final class FlowState {
     // Gives what is assigned at every `break` out of it, or none without one.
     fn walkLoop(_ body: BoundStatement) -> Set<Symbol>? {
         let entry = assigned
-        breaks.append(JumpTarget())
-        continues.append(JumpTarget())
+        breaks.append(JumpTarget(entry))
+        continues.append(JumpTarget(entry))
+        assigned = Assigned(entry)
         _ = walk(body)
         let broken = breaks.removeLast()
         continues.removeLast()
@@ -301,32 +385,37 @@ final class FlowState {
     // The body runs before the first test, so what it assigns on every way to
     // the test is assigned there, and after the loop what is on every way out.
     fn walkRepeat(_ loop: BoundRepeatStatement) -> Exit {
-        let broken = JumpTarget()
-        let tested = JumpTarget()
+        let entry = assigned
+        let broken = JumpTarget(entry)
+        let tested = JumpTarget(entry)
         breaks.append(broken)
         continues.append(tested)
+        assigned = Assigned(entry)
         let exit = walk(loop.body)
         breaks.removeLast()
         continues.removeLast()
         if exit == .FallsThrough {
-            tested.reach(assigned)
+            arrive(tested)
         }
 
         if let atTest = tested.assigned {
-            assigned = atTest
+            assigned = Assigned(entry, atTest)
             read(loop.condition)
             if !FlowAnalysis.isTrue(loop.condition) {
-                broken.reach(assigned)
+                arrive(broken)
             }
         } else {
             read(loop.condition)
         }
 
+        let last = assigned.own
+        assigned = entry
         guard let after = broken.assigned else {
+            add(last)
             return FlowAnalysis.leaves(exit) ? exit : .Stays
         }
 
-        assigned = after
+        add(after)
         return .FallsThrough
     }
 
@@ -363,11 +452,14 @@ final class FlowState {
         if let conditional = expression as? BoundConditionalExpression {
             read(conditional.condition)
             let entry = assigned
+            assigned = Assigned(entry)
             read(conditional.whenTrue)
-            let whenTrue = assigned
-            assigned = entry
+            let whenTrue = assigned.own
+            assigned = Assigned(entry)
             read(conditional.whenFalse)
-            assigned = whenTrue.intersection(assigned)
+            let whenFalse = assigned.own
+            assigned = entry
+            add(common(whenTrue, whenFalse))
             return
         }
 
@@ -375,6 +467,7 @@ final class FlowState {
         if let binary = expression as? BoundBinaryExpression, binary.operatorKind == .LogicalAnd || binary.operatorKind == .LogicalOr {
             read(binary.left)
             let entry = assigned
+            assigned = Assigned(entry)
             read(binary.right)
             assigned = entry
             return
@@ -423,7 +516,7 @@ final class FlowState {
 
     fn assign(_ target: BoundExpression) {
         if let local = FlowState.root(target) as? BoundLocalExpression {
-            assigned.insert(local.local)
+            assigned.own.insert(local.local)
         }
     }
 
@@ -448,19 +541,6 @@ final class FlowState {
         }
 
         return expression
-    }
-
-    fn merge(_ thenState: Set<Symbol>, _ thenExit: Exit, _ elseExit: Exit) {
-        if thenExit != .FallsThrough {
-            return
-        }
-
-        if elseExit != .FallsThrough {
-            assigned = thenState
-            return
-        }
-
-        assigned = thenState.intersection(assigned)
     }
 
     // Two different jumps: neither reaches the next statement, and leaving
