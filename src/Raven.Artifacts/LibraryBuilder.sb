@@ -223,7 +223,7 @@ public enum LibraryBuilder {
 
                 for callee in CallGraph.calls(function.body) {
                     if let reason = unexportable[callee] {
-                        unexportable[function] = reason
+                        unexportable[function] = reason.called(as: callee)
                         changed = true
                         break
                     }
@@ -314,10 +314,29 @@ enum UnexportableKind {
     Parameter
 }
 
-// What stops a body from being exported: the shader-level name it reaches.
+// What stops a body from being exported: the shader-level name it reaches,
+// itself or by the functions it calls, the last of which is the one that does.
 struct Unexportable {
     let name: String
     let kind: UnexportableKind
+    var through: IrFunction[] = []
+
+    init(name: String, kind: UnexportableKind) {
+        self.name = name
+        self.kind = kind
+    }
+
+    // Of what calls the function that this is of. The next and the last are
+    // enough to find it by.
+    fn called(as callee: IrFunction) -> Unexportable {
+        var reason = self
+        reason.through = [callee]
+        if let last = through.last {
+            reason.through.append(last)
+        }
+
+        return reason
+    }
 }
 
 // The per-build state of the type walk.
@@ -497,6 +516,16 @@ final class LibraryTypeBuilder {
         return none
     }
 
+    // Who a refusal is about: what is exported, and what it calls that is
+    // the reason.
+    static fn subject(_ description: String, _ reason: Unexportable) -> String {
+        if reason.through.isEmpty {
+            return description
+        }
+
+        return "\(description) calls \(reason.through.map({ "'\($0.name)'" }).joined(separator: ", and so ")), which"
+    }
+
     // The key to record for a member's body, or none when there is nothing
     // to export. The key comes from the declaration, not the IR function's
     // name, which is unique only in the module that made it: two packages'
@@ -523,7 +552,7 @@ final class LibraryTypeBuilder {
                 case .Parameter   => LibraryDiagnostics.bufferParameterNotExportable
             }
 
-            diagnostics.add(descriptor, location(of: member), [description, reason.name])
+            diagnostics.add(descriptor, location(of: member), [LibraryTypeBuilder.subject(description, reason), reason.name])
             return none
         }
 
