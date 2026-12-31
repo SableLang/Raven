@@ -124,7 +124,7 @@ public enum ReflectionBuilder {
         let (offsets, size) = ShaderLayout.members(constants.map({ $0.type }), .Std430)
         var members: MemberInfo[] = []
         for (i, constant) in constants.enumerated() {
-            ReflectionBuilder.member(constant, offsets[i], .Std430, &members)
+            ReflectionBuilder.member(constant, BindingPlan.pushConstantAliases(shader, of: constant), offsets[i], .Std430, &members)
         }
 
         let stages = StageUse.stages(uses, { !BindingPlan.pushConstants(shader, usedBy: $0).isEmpty })
@@ -133,11 +133,11 @@ public enum ReflectionBuilder {
 
     // A member of a block and those in it. The declared default is the
     // member's the author wrote, the first entry `flatten` adds: its leaves
-    // are a struct's fields.
-    static fn member(_ binding: IrBinding, _ offset: Int, _ rule: LayoutRule, _ members: inout MemberInfo[]) {
+    // are a struct's fields. Any declaration of a `[Shared]` one may give it.
+    static fn member(_ binding: IrBinding, _ aliases: IrBinding[], _ offset: Int, _ rule: LayoutRule, _ members: inout MemberInfo[]) {
         let top = members.count
         ReflectionBuilder.flatten(binding.name, binding.type, offset, rule, &members, [])
-        if let declared = binding.defaultValue {
+        if let declared = binding.defaultValue ?? aliases.first(where: { $0.defaultValue != none })?.defaultValue {
             members[top] = members[top].withDefault(ReflectionBuilder.format(declared))
         }
     }
@@ -153,7 +153,7 @@ public enum ReflectionBuilder {
         let (offsets, size) = ShaderLayout.members(uniforms.map({ $0.type }), rule)
         var members: MemberInfo[] = []
         for (i, uniform) in uniforms.enumerated() {
-            ReflectionBuilder.member(uniform, offsets[i], rule, &members)
+            ReflectionBuilder.member(uniform, planned.aliases(of: uniform), offsets[i], rule, &members)
         }
 
         // A record is a storage buffer (a uniform-buffer descriptor against a

@@ -21,6 +21,7 @@ import Raven.Diagnostics
 import Raven.IR
 import Raven.Lowering
 import Raven.Parsing
+import Raven.Reflection
 import Sable.Syntax
 import SemanticTestSupport
 import Sable.Testing
@@ -120,4 +121,26 @@ fn sharedDeclarationsAreOfOneType(_ one: String, _ other: String) {
     assertEqual(found.map({ $0.code }), ["RVN3011"])
     expect(!found[0].location.isNone)
     expectEmpty(verified(source(one, one)))
+}
+
+/// #603: the default and the `[DynamicOffset]` may be on any declaration of a
+/// shared uniform, and two defaults that differ are refused.
+@test(arguments: ["[PerFrame]", "[PushConstant]"])
+fn whatAnySharedDeclarationSaysCounts(_ mark: String) {
+    let offset = mark == "[PerFrame]" ? "[DynamicOffset] " : ""
+    let source = { (first: String, second: String) in "package A\n\nprotocol P {\n    func G(): float4\n}\n\nshader PA : P {\n    [Shared] \(mark) \(first)\n\n    func G(): float4 => float4(k)\n}\n\nshader PB : P {\n    [Shared] \(mark) \(second)\n\n    func G(): float4 => float4(k)\n}\n\nshader Top {\n    compose val x: P\n    compose val y: P\n\n    [FragmentShader]\n    func F(): float4 => x.G() + y.G()\n}\n" }
+    for slots in [["x=PA", "y=PB"], ["x=PB", "y=PA"]] {
+        let bag = DiagnosticBag()
+        let irModule = Lowerer.lower(compileCleanly(source("var k: float", "\(offset)var k: float = 2f"), .empty, ComposeBindings.parse(slots)), bag)
+        _ = IrVerifier.verify(irModule, bag)
+        expectEmpty(bag.toArray())
+        let reflection = ReflectionBuilder.describe(findShader(irModule, "Top"))
+        let members = mark == "[PerFrame]" ? single(single(reflection.sets).bindings).members : single(reflection.pushConstants).members
+        assertEqual(members.map({ $0.defaultValue }), ["2"])
+        assertEqual(reflection.sets.contains(where: { $0.bindings[0].isDynamicOffset }), !offset.isEmpty)
+
+        let refused = DiagnosticBag()
+        _ = IrVerifier.verify(Lowerer.lower(compileCleanly(source("var k: float = 3f", "var k: float = 2f"), .empty, ComposeBindings.parse(slots)), refused), refused)
+        assertEqual(ids(refused.toArray()), ["RVN3011"])
+    }
 }
