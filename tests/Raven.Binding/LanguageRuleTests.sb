@@ -1429,3 +1429,19 @@ fn aChoiceOfConstantsBesideAnOperandFitsIt() {
     reports(["RVN2022"], "val a = uint(k) + (f > 1f ? 1 : -1)")
     reports(["RVN2020"], "val a: float = f * (f > 1f ? 0.5d : 1.0d)")
 }
+
+/// #638: the target of a `+=` with a declared operator is in its tree once.
+@test
+fn aNestedCompoundAssignmentIsWalkedOnce() {
+    let counts = [4, 8, 16].map({ depth in
+        var index = "0"
+        for _ in 0..<depth {
+            index = "(data[\(index)] += by).i"
+        }
+
+        let compiled = compile("package A\n\nstruct P {\n    var i: int\n    P operator +(a: P, b: P) => P(a.i + b.i)\n}\n\nshader S {\n    var data: RWBuffer<P>\n    var by: P\n    [ComputeShader(1)]\n    func Main() {\n        data[\(index)] += by\n    }\n}\n")
+        expect(compiled.compilation.getDiagnostics().isEmpty)
+        return compiled.model.getBoundBodies().map({ $0.body.descendantsAndSelf().count }).max()!
+    })
+    assertEqual(counts[2] - counts[1], (counts[1] - counts[0]) * 2)
+}
