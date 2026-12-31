@@ -334,3 +334,17 @@ fn aVaryingSamplerMarksTheSampledImage() async {
         expectContains(combined, decoratedNonUniform(made.spirv))
     }
 }
+
+/// #705: a texture taken at an index that varies is so in a function too.
+@test
+fn aVaryingTextureStaysNonUniformInAFunction() async {
+    for (body, op, spelled) in [("t.SampleLevel(s, uv, 0f)", "OpImageSampleExplicitLod", "nonuniformEXT(sampler2D(nonuniformEXT(t)"), ("t.Load(int3(int2(uv), 0))", "OpImageFetch", "nonuniformEXT(t)")] {
+        for (index, varies) in [("which", true), ("steady", false)] {
+            let made = await both("package P\n\nshader S {\n    var textures: Texture2D[4]\n    var one: Sampler\n    var steady: int\n    static func Read(t: Texture2D, s: Sampler, uv: float2): float4 => \(body)\n\n    [FragmentShader]\n    func Fragment(uv: float2, [Interpolation(\"flat\")] which: int): float4 => Read(textures[\(index)], one, uv)\n}\n")
+            assertEqual(made.glsl.contains(spelled), varies, "\(body) \(index)")
+            let line = single(lines(made.spirv).filter({ $0.contains(op) }))
+            let image = line.split(op)[1].split(" ").filter({ $0.hasPrefix("%") })[1]
+            assertEqual(decoratedNonUniform(made.spirv).contains(image), varies, "\(body) \(index)")
+        }
+    }
+}
