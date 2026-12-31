@@ -27,12 +27,13 @@ the output.
 | Module | What it has |
 |---|---|
 | `Raven.Parsing` | `RavenSyntaxTree`: parses a file into a tree that keeps every byte of it, and parses again only what an edit changed |
-| `Raven.Binding` | `Compilation`, its symbols and its semantic model: for tools and editors, too |
+| `Raven.Binding` | `Compilation`, its symbols and its semantic model: for tools and editors, too; reads and writes `.rvnlib` files, and `RavenReference`, to compile against one |
 | `Raven.Lowering` | takes a compilation to what the targets read |
 | `Raven.CodeGen.Targets` | `TargetBackends`: the targets by name |
 | `Raven.Transpile` | the `essl` and `metal` targets, which need [SPIRV-Cross](command-line.md#spirv-cross) |
 | `Raven.Reflection` | `RavenReflection`: the bindings, offsets and inputs of a shader |
-| `Raven.Artifacts` | reads and writes `.rvnfx` and `.rvnlib` files |
+| `Raven.Artifacts` | reads and writes `.rvnfx` files and the JSON of a reflection; `LibraryBuilder`, which makes a library of a compilation |
+| `Raven.Json` | `ArtifactError`, what is thrown for a file that cannot be read or written |
 | `Raven.Diagnostics` | the descriptor of each `RVN` code |
 
 An editor asks the semantic model with what is under the cursor:
