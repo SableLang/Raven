@@ -2457,3 +2457,14 @@ fn aPartOfAProtocolsMemberIsAssigned() async {
         assertEqual(times("set_pos(", glsl) >= calls + 1, calls > 0, glsl)
     }
 }
+
+/// #688: a long chain of calls that ends in a cycle goes no further.
+@test
+fn aLongChainInFrontOfACycle() {
+    let count = 5000
+    let chain = (0..<count).map({ "    func C\($0)(): float => \($0 + 1 == count ? "A()" : "C\($0 + 1)()")\n" }).joined()
+    let source = "package A\n\nshader Base {\n    stream var uv: float2\n    func A(): float => B()\n    func B(): float => 1f\n}\n\nshader S : Base {\n\(chain)\n    override func B(): float => A()\n\n    [VertexShader]\n    func Vertex(position: float4): float4 {\n        uv = position.xy\n        return position * C0()\n    }\n\n    [FragmentShader]\n    func Fragment(): float4 => float4(uv, 0f, 1f)\n}\n"
+    let bag = DiagnosticBag()
+    _ = Lowerer.lower(.create("T", [.parse(source)]), bag)
+    assertEqual(ids(bag.toArray()), ["RVN2139"])
+}
