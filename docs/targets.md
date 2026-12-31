@@ -34,7 +34,8 @@ The function is called `main`.
 - **`[NoContraction]`** has no word in WGSL (`RVN4003`).
 - **What a device must have.** The formats of a storage image that WebGPU has not in its core, such as `rg16f`, need
   the feature `texture-formats-tier1`, and a stage may use only as many buffers as the device allows, which may be
-  8. Raven does not check either.
+  8. A workgroup may have 256 invocations in all, and be 256 wide in x and in y and 64 in z, unless the host asks
+  for more when it requests the device. Raven checks none of these.
 - **Refused** with RVN4001: push constants (a uniform does the same), `double`, 64-bit integers, ray queries, arrays of
   textures and of samplers, `SV_PrimitiveID`, a buffer or a storage image that a vertex stage writes to, and a storage image that one stage both reads and writes, unless it is
   `r32f`, `r32i` or `r32ui`.
