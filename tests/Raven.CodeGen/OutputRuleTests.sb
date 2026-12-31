@@ -2106,6 +2106,35 @@ fn anIntegerStaysOneInModAndDot() async {
     expectContains("OpDot", real.spirv)
 }
 
+/// #617: glslang takes names of up to 1,024 characters. The names of nested
+/// generic types are longer, and stay as many as there are types.
+@test
+fn aNameIsNotTooLongForAnotherCompiler() async {
+    var type = "float"
+    var value = "f"
+    for _ in 0..<8 {
+        type = "Pair<\(type), \(type)>"
+    }
+
+    for level in 0..<8 {
+        value = "Twice<\((0..<level).reduce("float", { inner, _ in "Pair<\(inner), \(inner)>" }))>(\(value))"
+    }
+
+    let long = "x".repeated(1025)
+    let source = program("val a: \(type) = \(value)\nval b = a\(".a".repeated(8))\nval \(long)a = b\nval \(long)b = b * 2f\nbf[0] = \(long)a + \(long)b", members: "    static func Twice<T>(x: T): Pair<T, T> => Pair<T, T>(x, x)\n", types: "struct Pair<A, B> {\n    var a: A\n    var b: B\n}\n")
+    let made = await both(source)
+    let wgsl = generateClean(source, "wgsl")[0].code
+    for code in [made.glsl, wgsl] {
+        var size = 0
+        for c in code {
+            size = c.isLetter || c.isDigit || c == '_' ? size + 1 : 0
+            require(size <= 1023, code)
+        }
+
+        assertEqual(code.split("struct Pair").count, 9)
+    }
+}
+
 /// #588: each type of a chain gets what it inherits, and no more is asked for
 /// that than there are members for it to get: a chain twice as long asks four
 /// times as often, and not eight.
