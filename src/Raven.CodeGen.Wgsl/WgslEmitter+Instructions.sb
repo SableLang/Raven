@@ -13,6 +13,9 @@ extension WgslEmitter {
     // The most elements an array is read or written with one by one.
     static var longestSpelled: Int => 8
 
+    // And how many values it has then, with all that is in its elements.
+    static var mostSpelled: Int => 64
+
     fn emitInstruction(_ instruction: IrInstruction) {
         match instruction {
             // Constants are pure: written at every use, never named.
@@ -449,21 +452,60 @@ extension WgslEmitter {
         return match type {
             case .Matrix(_, _, let size) => "\(typeName(type))(\((0..<size).map({ "\(text)[\($0)].value" }).joined(separator: ", ")))"
             case .Struct(let structType) => {
-                let fields = structType.fields.enumerated().map({ (i, field) in
-                    self.loaded("\(text).\(self.fieldName(structType, i))", field.type, shape.within("\(i)/"))
-                })
+                if shape.atomics.isEmpty && type.valueCount(upTo: WgslEmitter.mostSpelled) > WgslEmitter.mostSpelled {
+                    return "\(loader(type, structType, shape))(\(text))"
+                }
 
-                return "\(typeName(type))(\(fields.joined(separator: ", ")))"
+                return spelled(text, type, structType, shape)
             }
             case .Array(let element, let length) => loadedArray(text, type, element, length ?? 0, shape)
             default                              => text
         }
     }
 
+    fn spelled(_ text: String, _ type: IrType, _ structType: IrStructType, _ shape: HostShape) -> String {
+        let fields = structType.fields.enumerated().map({ (i, field) in
+            self.loaded("\(text).\(self.fieldName(structType, i))", field.type, shape.within("\(i)/"))
+        })
+
+        return "\(typeName(type))(\(fields.joined(separator: ", ")))"
+    }
+
+    // The function that makes a large struct of what lies in a buffer. A
+    // struct may hold two of another, and that two of a third: written out,
+    // each level is twice as long as the one in it.
+    fn loader(_ type: IrType, _ structType: IrStructType, _ shape: HostShape) -> String {
+        let host = hostType(type, shape, structType.name)
+        if let made = helperNames[host] {
+            return made
+        }
+
+        // Late, so none of the locals there are either.
+        let name = globalNames.unique("load\(host)", besides: everyLocal)
+        helperNames[host] = name
+        let outer = writer
+        writer = SourceWriter()
+        writer.line("fn \(name)(given: \(host)) -> \(typeName(type)) {")
+        writer.indent()
+        // An index that is not a constant is into a variable.
+        writer.line("var from = given;")
+        writer.line("return \(spelled("from", type, structType, shape));")
+        writer.outdent()
+        writer.line("}")
+        let text = writer.text()
+        writer = outer
+        for line in text.split("\n") {
+            helpers.line(line.toString())
+        }
+
+        helpers.blank()
+        return name
+    }
+
     fn loadedArray(_ text: String, _ type: IrType, _ element: IrType, _ count: Int, _ shape: HostShape) -> String {
         let end = shape.isSlotted(type) ? ".value" : ""
         let inside = shape.within("*/")
-        if count <= WgslEmitter.longestSpelled {
+        if count <= WgslEmitter.longestSpelled && type.valueCount(upTo: WgslEmitter.mostSpelled) <= WgslEmitter.mostSpelled {
             return "\(typeName(type))(\((0..<count).map({ self.loaded("\(text)[\($0)]\(end)", element, inside) }).joined(separator: ", ")))"
         }
 

@@ -485,6 +485,21 @@ fn anImageOfFourChannelsIsNotBothReadAndWritten() {
     expectContains("The storage image 'image'", refusals(source))
 }
 
+/// #624: the text of a copy out of a uniform does not grow with the number of
+/// its values.
+@test
+fn aCopyOfANestedValueIsNotWrittenOut() {
+    fn size(_ types: String, _ type: String, _ read: String) -> Int {
+        return unit("package F\n\n\(types)\nshader S {\n    [PerView] var output: RWBuffer<float>\n    [PerView] var idx: Buffer<int>\n    var deep: \(type)\n\n    [ComputeShader(1)]\n    func Main() {\n        val d = deep\n        output[0] = d\(read)\n    }\n}\n", "S.comp").count
+    }
+
+    let arrays = [2, 4, 6].map({ size("", "float\("[8]".repeated($0))", "[idx[0]]\("[0]".repeated($0 - 1))") })
+    expect(arrays[2] - arrays[1] < 1500 && arrays[1] < 5000, "\(arrays)")
+    let types = "struct S0 {\n    var a: float[2]\n}\n\n" + (1...12).map({ "struct S\($0) {\n    var a: S\($0 - 1)\n    var b: S\($0 - 1)\n}\n" }).joined(separator: "\n")
+    let structs = [4, 8, 12].map({ size(types, "S\($0)", ".b\(".a".repeated($0 - 1)).a[0]") })
+    expect(structs[2] - structs[1] < (structs[1] - structs[0]) * 2, "\(structs)")
+}
+
 /// #623: WebGPU lets a vertex stage read a buffer or an image, and no more.
 @test
 fn aVertexStageWritesToNothing() {
