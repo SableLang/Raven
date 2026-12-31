@@ -3,6 +3,7 @@
 
 module Raven.Parsing
 
+import Raven.Diagnostics
 import Raven.Syntax
 import Sable.Syntax
 
@@ -105,9 +106,26 @@ public final class RavenSyntaxTree: Sendable {
     }
 
     /// A tree of a node that was made and not parsed: its text is the node's,
-    /// and its reparse a whole parse.
+    /// and its reparse a whole parse. Each token that is missing in it is an
+    /// error (RVN1001), as it was where the node was parsed.
+    ///
+    /// ```sable
+    /// let broken = RavenSyntaxTree.parse("package A\n\nstruct {\n}\n")
+    /// assert(RavenSyntaxTree.create(broken.root.green).diagnostics.map({ $0.code }) == ["RVN1001"])
+    /// ```
     public static fn create(_ root: GreenNode, path: String = "", options: ParseOptions = ParseOptions()) -> RavenSyntaxTree {
-        return RavenSyntaxTree(text: SourceText(SyntaxNode(root).fullText), filePath: path, options: options, root: root, diagnostics: [], reused: [], tokens: [], reach: [:], depths: [:])
+        let node = SyntaxNode(root)
+        let text = SourceText(node.fullText)
+        let bag = DiagnosticBag()
+        if node.containsMissing {
+            var last = -1
+            for token in node.descendantTokens() where token.isMissing && token.span.start != last {
+                last = token.span.start
+                bag.add(SyntaxDiagnostics.syntaxError, SourceLocation(path, token.span, text), ["expected \(RavenParser.expectation(token.kind as RavenKind)), which is missing"])
+            }
+        }
+
+        return RavenSyntaxTree(text: text, filePath: path, options: options, root: root, diagnostics: bag.toArray(), reused: [], tokens: [], reach: [:], depths: [:])
     }
 
     /// The tree of an edited text, its path and options kept: what a hot
