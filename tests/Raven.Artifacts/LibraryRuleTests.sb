@@ -1239,3 +1239,30 @@ fn aTypeParameterKeepsItsOwnConstraints() {
         assertEqual(parameters.map({ $0.constraintTypes.count }), [0, 1])
     }
 }
+
+/// #845: declarations that cannot be so are refused by the reader, or told of
+/// once.
+@test
+fn aLibraryWhoseDeclarationsCannotBeSoIsRefused() {
+    let library = buildLibrary("Lib", "package Lib\n\nstruct Box<T> {\n    var item: T\n    var other: T\n}\n\nstruct H {\n    var few: float[5]\n    var one: Box<float>\n}\n")
+    let bytes = CompiledLibraryWriter.write(library)
+    for (old, new) in [("\"Kind\":\"Struct\"", "\"Kind\":\"Vector\""), ("\"Length\":5", "\"Length\":-5"), ("\"Length\":5", "\"Length\":0")] {
+        expect(expectThrows(ArtifactError.self) { try CompiledLibraryReader.read(changed(bytes, old, new)) } != none, new)
+    }
+
+    let damaged = { (types: LibraryType[]) in
+        let compilation = Compilation.create("App", [], references: [RavenReference.fromLibrary(CompiledLibrary(name: "Lib", types: types))])
+        for type in compilation.getReferencedTypes() {
+            for member in type.getMembers() {
+                _ = (member as? FieldSymbol)?.type
+            }
+        }
+
+        return compilation.getDiagnostics().map({ $0.code })
+    }
+    let parameter = LibraryTypeReference(kind: .TypeParameter, name: "Q")
+    assertEqual(damaged([LibraryType(namespace: "Lib", name: "H", kind: .Struct, fields: [LibraryField(name: "a", type: parameter), LibraryField(name: "b", type: parameter)])]), ["RVN5011"])
+    let given = LibraryTypeReference(kind: .Named, name: "Lib.Box", typeArguments: [LibraryTypeReference.primitive(.Float), LibraryTypeReference.primitive(.Int)])
+    let box = LibraryType(namespace: "Lib", name: "Box", kind: .Struct, typeParameters: [LibraryTypeParameter(name: "T", ordinal: 0)])
+    assertEqual(damaged([box, LibraryType(namespace: "Lib", name: "H", kind: .Struct, fields: [LibraryField(name: "a", type: given), LibraryField(name: "b", type: given)])]), ["RVN5011"])
+}

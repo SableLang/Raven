@@ -36,6 +36,9 @@ public final class MetadataLoader {
     // The types that a library declares and one before it did too.
     var duplicates: DuplicateType[] = []
 
+    // What was said of a library, to say it once.
+    var reported: Set<String> = Set()
+
     // Every type made, in a namespace or not.
     var everyType: MetadataNamedTypeSymbol[] = []
 
@@ -436,7 +439,7 @@ public final class MetadataLoader {
             case .Array                         => resolveArray(reference, scope, libraryName)
             case .Buffer                        => resolveBuffer(reference, scope, libraryName)
             case .Tuple                         => resolveTuple(reference, scope, libraryName)
-            case .TypeParameter                 => resolveTypeParameter(reference, scope)
+            case .TypeParameter                 => resolveTypeParameter(reference, scope, libraryName)
             case .SampledTexture, .StorageImage => resolveTexture(reference, scope, libraryName)
             case .Error                         => ErrorTypeSymbol.instance
         }
@@ -497,12 +500,13 @@ public final class MetadataLoader {
         return TupleTypeSymbol(elements, reference.elementNames)
     }
 
-    fn resolveTypeParameter(_ reference: LibraryTypeReference, _ scope: MetadataScope) -> TypeSymbol {
+    fn resolveTypeParameter(_ reference: LibraryTypeReference, _ scope: MetadataScope, _ libraryName: String) -> TypeSymbol {
         guard let name = reference.name else {
             return ErrorTypeSymbol.instance
         }
 
         guard let parameter = scope.find(name) else {
+            reportDamaged(libraryName, "'\(scope.type?.toDisplayString() ?? "")' names a type parameter '\(name)', which nothing declares")
             return ErrorTypeSymbol.instance
         }
 
@@ -540,7 +544,15 @@ public final class MetadataLoader {
             return ConstructedNamedTypeSymbol(definition, arguments)
         }
 
-        return definition
+        reportDamaged(libraryName, "it gives '\(qualified)' \(arguments.count) type argument(s), and that takes \(definition.arity)")
+        return ErrorTypeSymbol.instance
+    }
+
+    // Said once of a library, however many members lead to it.
+    fn reportDamaged(_ libraryName: String, _ what: String) {
+        if reported.insert("\(libraryName) \(what)") {
+            diagnostics.add(LibraryDiagnostics.libraryDamaged, .nowhere, [libraryName, what])
+        }
     }
 }
 
