@@ -150,6 +150,11 @@ public enum CompileDriver {
         }
 
         if CompileDriver.report(compilation.getDiagnostics(), &errors, formatting) {
+            // It may be what is wrong, as a slot with nothing in it is.
+            for warning in CompileDriver.unusedNames(request, compilation, none) {
+                errors.writeLine("warning: \(warning)")
+            }
+
             return .CompilationFailed
         }
 
@@ -285,9 +290,9 @@ public enum CompileDriver {
 
     // What to say of each define and binding that no shader takes. Of the
     // command line only: a host may give one set to many shaders on purpose.
-    static fn unusedNames(_ request: CompileRequest, _ compilation: Compilation, _ irModule: IrModule) -> String[] {
+    static fn unusedNames(_ request: CompileRequest, _ compilation: Compilation, _ irModule: IrModule?) -> String[] {
         var keys: String[] = []
-        for shader in irModule.shaders {
+        for shader in irModule?.shaders ?? [] {
             keys.append(contentsOf: shader.conditionDefines)
             for key in [shader.permutations, shader.composedPermutations].joined() {
                 keys.append(key.name)
@@ -305,10 +310,13 @@ public enum CompileDriver {
         var slots: String[] = []
         for type in compilation.getAllTypes() {
             for member in type.getMembers() {
-                if let slot = member as? FieldSymbol, slot.isCompose {
-                    slots.append(slot.name)
-                    slots.append("\(type.name).\(slot.name)")
-                    slots.append("\(MetadataLoader.qualifiedName(type)).\(slot.name)")
+                if let field = member as? FieldSymbol {
+                    let names = [field.name, "\(type.name).\(field.name)", "\(MetadataLoader.qualifiedName(type)).\(field.name)"]
+                    if field.isCompose {
+                        slots.append(contentsOf: names)
+                    } else if irModule == none && (field.isPermutation || field.isValueParameter) {
+                        keys.append(contentsOf: names)
+                    }
                 }
             }
         }
@@ -321,12 +329,37 @@ public enum CompileDriver {
                     continue
                 }
 
+                if option == "-C", let (library, slot) = CompileDriver.filled(name, compilation) {
+                    let value = "\(entry.splitOnce("=")!.1.trimmed())"
+                    if slot.value != value && !slot.value.hasSuffix(".\(value)") {
+                        said.append("-C names '\(name)', which is '\(slot.value)' in the library '\(library)' and cannot be changed here")
+                    }
+
+                    continue
+                }
+
+                // Which keys a shader reads is known once it is lowered.
+                if option == "-D" && irModule == none && CompileDriver.nearest(name, known) == none {
+                    continue
+                }
+
                 let near = CompileDriver.nearest(name, known).map({ "; did you mean '\($0)'?" }) ?? ""
                 said.append("\(option) names '\(name)', which \(what)\(near)")
             }
         }
 
         return said
+    }
+
+    // The slot of that name that a library was built with, and the library.
+    static fn filled(_ name: String, _ compilation: Compilation) -> (String, LibrarySetting)? {
+        for library in compilation.metadata?.libraries ?? [] {
+            if let slot = library.compositions.first(where: { $0.name == name || $0.name.hasSuffix(".\(name)") }) {
+                return (library.name, slot)
+            }
+        }
+
+        return none
     }
 
     // The name most like one that is not among those known: the same member

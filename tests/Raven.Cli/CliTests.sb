@@ -1225,3 +1225,20 @@ fn anEffectsTargetIsNamedAsTheBackendIs() throws {
     assertEqual(try CompiledEffectReader.readFile(scratch.at("out/Lambert.rvnfx")).target, "glsl")
     scratch.remove()
 }
+
+/// #943: the slot of a library's shader is one.
+@test
+fn aSlotOfALibrarysShaderIsKnown() {
+    let scratch = Scratch()
+    let base = scratch.write("base.rvn", "package Core\n\nprotocol I {\n    func Value(): float\n}\n\nshader Dim : I {\n    func Value(): float => 0.25f\n}\n\nshader Bright : I {\n    func Value(): float => 0.75f\n}\n\nshader Base {\n    compose val inner: I = Dim\n    func G(): float => inner.Value()\n}\n")
+    let derived = scratch.write("derived.rvn", "package App\n\nimport Core\n\nshader S : Base {\n    [FragmentShader]\n    func Fragment(): float4 => float4(G(), 0f, 0f, 1f)\n}\n")
+    let library = scratch.at("base.rvnlib")
+    assertEqual(scratch.invoke(["compile", base, library, "--emit-library"]), 0)
+    let same = Scratch()
+    assertEqual(same.invoke(["compile", derived, scratch.at("out"), "-r", library, "-C", "Base.inner=Dim", "--deny-warnings"]), 0)
+    assertEqual(same.errors, "")
+    assertEqual(same.invoke(["compile", derived, scratch.at("out"), "-r", library, "-C", "inner=Bright"]), 0)
+    assertEqual(same.errors, "warning: -C names 'inner', which is 'Core.Dim' in the library 'base' and cannot be changed here\n")
+    same.remove()
+    scratch.remove()
+}
