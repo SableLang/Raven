@@ -89,6 +89,7 @@ public final class WgslEmitter {
     var hostNames: [IrStructType: [String: String]] = [:]
     var slotNames: [String: String] = [:]
     var helperNames: [String: String] = [:]
+    var helpersMade: Set<String> = Set<String>()
 
     // The atomics of each variable, by path (HostShape).
     var atomics: [IrVariable: String[]] = [:]
@@ -136,6 +137,16 @@ public final class WgslEmitter {
         writer = SourceWriter()
         for function in functions {
             functionNames[function] = reserve(function.name)
+        }
+
+        // Every name of the module before the first local, which would hide
+        // one that came after it.
+        for helper in ["inverse2", "inverse3", "inverse4", "floatFromBits"] {
+            helperNames[helper] = reserve(helper)
+        }
+
+        for function in functions {
+            declareStructs(in: function)
         }
 
         for function in functions {
@@ -539,6 +550,24 @@ public final class WgslEmitter {
         }
 
         return found
+    }
+
+    fn declareStructs(in function: IrFunction) {
+        at(function.location)
+        for parameter in function.parameters {
+            declareStructs(parameter.type)
+        }
+
+        for local in function.locals {
+            declareStructs(local.type)
+        }
+
+        declareStructs(function.returnType)
+        for instruction in function.body.instructions() {
+            if let result = instruction.result {
+                declareStructs(result.type)
+            }
+        }
     }
 
     fn emitFunction(_ function: IrFunction) {
