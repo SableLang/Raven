@@ -729,6 +729,16 @@ twice is a warning. A second stage on a method and a `[Semantic]` without a name
 
 An attribute of another name is ignored, with the warning `RVN2138`.
 
+## Reserved words
+
+These are words of the language and no names, after a dot too, and so are the names of the scalars, the vectors and the
+matrices:
+
+`base`, `break`, `case`, `compose`, `const`, `continue`, `default`, `didSet`, `discard`, `else`, `enum`, `false`,
+`for`, `func`, `get`, `groupshared`, `if`, `import`, `in`, `init`, `inout`, `operator`, `override`, `package`,
+`protocol`, `readonly`, `repeat`, `return`, `self`, `set`, `shader`, `static`, `stream`, `struct`, `switch`, `true`,
+`val`, `var`, `where`, `while`, `willSet`.
+
 ## Limits
 
 - Calls that nest more than 400 deep are `RVN3025`.
