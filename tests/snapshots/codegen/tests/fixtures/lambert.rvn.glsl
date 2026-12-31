@@ -129,4 +129,4 @@ vec4 Fragment() {
 void main() {
     out_result = Fragment();
 }
-!tests/fixtures/lambert.rvn(11,1): info RVN4003: Binding defaults in shader 'Lambert' stay host-side data: a uniform cannot carry an initializer
+!tests/fixtures/lambert.rvn(11,8): info RVN4003: Binding defaults in shader 'Lambert' stay host-side data: a uniform cannot carry an initializer

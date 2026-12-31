@@ -2198,7 +2198,7 @@ vec3 TransformPoint(mat4 m, vec3 position) {
     mat4 _1 = m;
     vec3 _2 = position;
     vec4 _4 = vec4(_2, 1.0);
-    vec4 _5 = (_1 * _4);
+    precise vec4 _5 = (_1 * _4);
     vec3 _0 = _5.xyz;
     return _0;
 }
@@ -2710,7 +2710,7 @@ vec3 TransformPoint(mat4 m, vec3 position) {
     mat4 _1 = m;
     vec3 _2 = position;
     vec4 _4 = vec4(_2, 1.0);
-    vec4 _5 = (_1 * _4);
+    precise vec4 _5 = (_1 * _4);
     vec3 _0 = _5.xyz;
     return _0;
 }
@@ -2731,18 +2731,18 @@ vec3 RotateByQuaternion(vec4 q, vec3 v) {
     vec3 _1 = v;
     vec3 _2 = cross(_0, _1);
     vec3 _4 = vec3(2.0);
-    vec3 _5 = (_2 * _4);
+    precise vec3 _5 = (_2 * _4);
     t = _5;
     vec3 _6 = v;
     vec3 _7 = t;
     float _8 = q.w;
     vec3 _9 = vec3(_8);
-    vec3 _10 = (_7 * _9);
-    vec3 _11 = (_6 + _10);
+    precise vec3 _10 = (_7 * _9);
+    precise vec3 _11 = (_6 + _10);
     vec3 _12 = q.xyz;
     vec3 _13 = t;
     vec3 _14 = cross(_12, _13);
-    vec3 _15 = (_11 + _14);
+    precise vec3 _15 = (_11 + _14);
     return _15;
 }
 
@@ -2751,18 +2751,18 @@ vec4 NormalizeWeights(vec4 weights) {
 
     float _0 = weights.x;
     float _1 = weights.y;
-    float _2 = (_0 + _1);
+    precise float _2 = (_0 + _1);
     float _3 = weights.z;
-    float _4 = (_2 + _3);
+    precise float _4 = (_2 + _3);
     float _5 = weights.w;
-    float _6 = (_4 + _5);
+    precise float _6 = (_4 + _5);
     total = _6;
     float _7 = total;
     bool _9 = (_7 > 0.0001);
     vec4 _10 = weights;
     float _11 = total;
     vec4 _12 = vec4(_11);
-    vec4 _13 = (_10 / _12);
+    precise vec4 _13 = (_10 / _12);
     vec4 _18 = vec4(1.0, 0.0, 0.0, 0.0);
     vec4 _19 = _9 ? _13 : _18;
     return _19;
@@ -2777,25 +2777,25 @@ mat4 BlendMatrix(BonePalette palette, vec4 weights) {
     w = _1;
     mat4 _2 = palette.bone0;
     float _3 = w.x;
-    mat4 _4 = (_2 * _3);
+    precise mat4 _4 = (_2 * _3);
     blended = _4;
     mat4 _5 = blended;
     mat4 _6 = palette.bone1;
     float _7 = w.y;
-    mat4 _8 = (_6 * _7);
-    mat4 _9 = (_5 + _8);
+    precise mat4 _8 = (_6 * _7);
+    precise mat4 _9 = (_5 + _8);
     blended = _9;
     mat4 _10 = blended;
     mat4 _11 = palette.bone2;
     float _12 = w.z;
-    mat4 _13 = (_11 * _12);
-    mat4 _14 = (_10 + _13);
+    precise mat4 _13 = (_11 * _12);
+    precise mat4 _14 = (_10 + _13);
     blended = _14;
     mat4 _15 = blended;
     mat4 _16 = palette.bone3;
     float _17 = w.w;
-    mat4 _18 = (_16 * _17);
-    mat4 _19 = (_15 + _18);
+    precise mat4 _18 = (_16 * _17);
+    precise mat4 _19 = (_15 + _18);
     blended = _19;
     mat4 _20 = blended;
     return _20;
@@ -2805,7 +2805,7 @@ vec4 ObjectToClip(mat4 worldViewProjection, vec3 position) {
     mat4 _0 = worldViewProjection;
     vec3 _1 = position;
     vec4 _3 = vec4(_1, 1.0);
-    vec4 _4 = (_0 * _3);
+    precise vec4 _4 = (_0 * _3);
     return _4;
 }
 
@@ -2874,8 +2874,8 @@ vec3 Place(CullInstance instance, vec3 point) {
     vec3 _3 = RotateByQuaternion(_1, _2);
     float _4 = instance.scale;
     vec3 _5 = vec3(_4);
-    vec3 _6 = (_3 * _5);
-    vec3 _7 = (_0 + _6);
+    precise vec3 _6 = (_3 * _5);
+    precise vec3 _7 = (_0 + _6);
     return _7;
 }
 
@@ -3064,8 +3064,8 @@ ResolvedVertex ClusterRaster_Decode(PageCluster cluster, uint local, bool shaded
     vec3 _36 = vec3(_31, _33, _35);
     float _37 = mesh.quantizationStep;
     vec3 _38 = vec3(_37);
-    vec3 _39 = (_36 * _38);
-    vec3 _40 = (_29 + _39);
+    precise vec3 _39 = (_36 * _38);
+    precise vec3 _40 = (_29 + _39);
     position = _40;
     vec3 _42 = vec3(0.0);
     normal = _42;
@@ -3107,11 +3107,11 @@ ResolvedVertex ClusterRaster_Decode(PageCluster cluster, uint local, bool shaded
         delta = _79;
         vec3 _80 = position;
         vec3 _81 = delta.position;
-        vec3 _82 = (_80 + _81);
+        precise vec3 _82 = (_80 + _81);
         position = _82;
         vec3 _83 = normal;
         vec3 _84 = delta.normal;
-        vec3 _85 = (_83 + _84);
+        precise vec3 _85 = (_83 + _84);
         normal = _85;
     }
     uint _86 = mesh.influenceOffset;
@@ -3276,8 +3276,8 @@ MorphDelta ClusterRaster_Morphed(PageCluster cluster, uint local, bool shaded) {
         vec3 _82 = vec3(_77, _79, _81);
         float _83 = weight.x;
         vec3 _84 = vec3(_83);
-        vec3 _85 = (_82 * _84);
-        vec3 _86 = (_75 + _85);
+        precise vec3 _85 = (_82 * _84);
+        precise vec3 _86 = (_75 + _85);
         position = _86;
         bool _87 = shaded;
         if (_87) {
@@ -3291,8 +3291,8 @@ MorphDelta ClusterRaster_Morphed(PageCluster cluster, uint local, bool shaded) {
             vec3 _95 = vec3(_90, _92, _94);
             float _96 = weight.y;
             vec3 _97 = vec3(_96);
-            vec3 _98 = (_95 * _97);
-            vec3 _99 = (_88 + _98);
+            precise vec3 _98 = (_95 * _97);
+            precise vec3 _99 = (_88 + _98);
             normal = _99;
         }
     }
@@ -3651,7 +3651,7 @@ vec3 TransformPoint(mat4 m, vec3 position) {
     mat4 _1 = m;
     vec3 _2 = position;
     vec4 _4 = vec4(_2, 1.0);
-    vec4 _5 = (_1 * _4);
+    precise vec4 _5 = (_1 * _4);
     vec3 _0 = _5.xyz;
     return _0;
 }
@@ -3672,18 +3672,18 @@ vec3 RotateByQuaternion(vec4 q, vec3 v) {
     vec3 _1 = v;
     vec3 _2 = cross(_0, _1);
     vec3 _4 = vec3(2.0);
-    vec3 _5 = (_2 * _4);
+    precise vec3 _5 = (_2 * _4);
     t = _5;
     vec3 _6 = v;
     vec3 _7 = t;
     float _8 = q.w;
     vec3 _9 = vec3(_8);
-    vec3 _10 = (_7 * _9);
-    vec3 _11 = (_6 + _10);
+    precise vec3 _10 = (_7 * _9);
+    precise vec3 _11 = (_6 + _10);
     vec3 _12 = q.xyz;
     vec3 _13 = t;
     vec3 _14 = cross(_12, _13);
-    vec3 _15 = (_11 + _14);
+    precise vec3 _15 = (_11 + _14);
     return _15;
 }
 
@@ -3692,18 +3692,18 @@ vec4 NormalizeWeights(vec4 weights) {
 
     float _0 = weights.x;
     float _1 = weights.y;
-    float _2 = (_0 + _1);
+    precise float _2 = (_0 + _1);
     float _3 = weights.z;
-    float _4 = (_2 + _3);
+    precise float _4 = (_2 + _3);
     float _5 = weights.w;
-    float _6 = (_4 + _5);
+    precise float _6 = (_4 + _5);
     total = _6;
     float _7 = total;
     bool _9 = (_7 > 0.0001);
     vec4 _10 = weights;
     float _11 = total;
     vec4 _12 = vec4(_11);
-    vec4 _13 = (_10 / _12);
+    precise vec4 _13 = (_10 / _12);
     vec4 _18 = vec4(1.0, 0.0, 0.0, 0.0);
     vec4 _19 = _9 ? _13 : _18;
     return _19;
@@ -3718,25 +3718,25 @@ mat4 BlendMatrix(BonePalette palette, vec4 weights) {
     w = _1;
     mat4 _2 = palette.bone0;
     float _3 = w.x;
-    mat4 _4 = (_2 * _3);
+    precise mat4 _4 = (_2 * _3);
     blended = _4;
     mat4 _5 = blended;
     mat4 _6 = palette.bone1;
     float _7 = w.y;
-    mat4 _8 = (_6 * _7);
-    mat4 _9 = (_5 + _8);
+    precise mat4 _8 = (_6 * _7);
+    precise mat4 _9 = (_5 + _8);
     blended = _9;
     mat4 _10 = blended;
     mat4 _11 = palette.bone2;
     float _12 = w.z;
-    mat4 _13 = (_11 * _12);
-    mat4 _14 = (_10 + _13);
+    precise mat4 _13 = (_11 * _12);
+    precise mat4 _14 = (_10 + _13);
     blended = _14;
     mat4 _15 = blended;
     mat4 _16 = palette.bone3;
     float _17 = w.w;
-    mat4 _18 = (_16 * _17);
-    mat4 _19 = (_15 + _18);
+    precise mat4 _18 = (_16 * _17);
+    precise mat4 _19 = (_15 + _18);
     blended = _19;
     mat4 _20 = blended;
     return _20;
@@ -3746,7 +3746,7 @@ vec4 ObjectToClip(mat4 worldViewProjection, vec3 position) {
     mat4 _0 = worldViewProjection;
     vec3 _1 = position;
     vec4 _3 = vec4(_1, 1.0);
-    vec4 _4 = (_0 * _3);
+    precise vec4 _4 = (_0 * _3);
     return _4;
 }
 
@@ -3983,8 +3983,8 @@ vec3 Place(CullInstance instance, vec3 point) {
     vec3 _3 = RotateByQuaternion(_1, _2);
     float _4 = instance.scale;
     vec3 _5 = vec3(_4);
-    vec3 _6 = (_3 * _5);
-    vec3 _7 = (_0 + _6);
+    precise vec3 _6 = (_3 * _5);
+    precise vec3 _7 = (_0 + _6);
     return _7;
 }
 
@@ -4579,8 +4579,8 @@ ResolvedVertex ClusterSoftwareRaster_Decode(PageCluster cluster, uint local, boo
     vec3 _36 = vec3(_31, _33, _35);
     float _37 = mesh.quantizationStep;
     vec3 _38 = vec3(_37);
-    vec3 _39 = (_36 * _38);
-    vec3 _40 = (_29 + _39);
+    precise vec3 _39 = (_36 * _38);
+    precise vec3 _40 = (_29 + _39);
     position = _40;
     vec3 _42 = vec3(0.0);
     normal = _42;
@@ -4622,11 +4622,11 @@ ResolvedVertex ClusterSoftwareRaster_Decode(PageCluster cluster, uint local, boo
         delta = _79;
         vec3 _80 = position;
         vec3 _81 = delta.position;
-        vec3 _82 = (_80 + _81);
+        precise vec3 _82 = (_80 + _81);
         position = _82;
         vec3 _83 = normal;
         vec3 _84 = delta.normal;
-        vec3 _85 = (_83 + _84);
+        precise vec3 _85 = (_83 + _84);
         normal = _85;
     }
     uint _86 = mesh.influenceOffset;
@@ -4791,8 +4791,8 @@ MorphDelta ClusterSoftwareRaster_Morphed(PageCluster cluster, uint local, bool s
         vec3 _82 = vec3(_77, _79, _81);
         float _83 = weight.x;
         vec3 _84 = vec3(_83);
-        vec3 _85 = (_82 * _84);
-        vec3 _86 = (_75 + _85);
+        precise vec3 _85 = (_82 * _84);
+        precise vec3 _86 = (_75 + _85);
         position = _86;
         bool _87 = shaded;
         if (_87) {
@@ -4806,8 +4806,8 @@ MorphDelta ClusterSoftwareRaster_Morphed(PageCluster cluster, uint local, bool s
             vec3 _95 = vec3(_90, _92, _94);
             float _96 = weight.y;
             vec3 _97 = vec3(_96);
-            vec3 _98 = (_95 * _97);
-            vec3 _99 = (_88 + _98);
+            precise vec3 _98 = (_95 * _97);
+            precise vec3 _99 = (_88 + _98);
             normal = _99;
         }
     }
@@ -6398,7 +6398,7 @@ vec3 TransformPoint(mat4 m, vec3 position) {
     mat4 _1 = m;
     vec3 _2 = position;
     vec4 _4 = vec4(_2, 1.0);
-    vec4 _5 = (_1 * _4);
+    precise vec4 _5 = (_1 * _4);
     vec3 _0 = _5.xyz;
     return _0;
 }
@@ -6593,7 +6593,7 @@ vec3 TransformPoint(mat4 m, vec3 position) {
     mat4 _1 = m;
     vec3 _2 = position;
     vec4 _4 = vec4(_2, 1.0);
-    vec4 _5 = (_1 * _4);
+    precise vec4 _5 = (_1 * _4);
     vec3 _0 = _5.xyz;
     return _0;
 }
@@ -6619,7 +6619,7 @@ vec4 ObjectToClip(mat4 worldViewProjection, vec3 position) {
     mat4 _0 = worldViewProjection;
     vec3 _1 = position;
     vec4 _3 = vec4(_1, 1.0);
-    vec4 _4 = (_0 * _3);
+    precise vec4 _4 = (_0 * _3);
     return _4;
 }
 
@@ -6974,7 +6974,7 @@ vec3 TransformPoint(mat4 m, vec3 position) {
     mat4 _1 = m;
     vec3 _2 = position;
     vec4 _4 = vec4(_2, 1.0);
-    vec4 _5 = (_1 * _4);
+    precise vec4 _5 = (_1 * _4);
     vec3 _0 = _5.xyz;
     return _0;
 }
@@ -9039,7 +9039,7 @@ vec3 TransformPoint(mat4 m, vec3 position) {
     mat4 _1 = m;
     vec3 _2 = position;
     vec4 _4 = vec4(_2, 1.0);
-    vec4 _5 = (_1 * _4);
+    precise vec4 _5 = (_1 * _4);
     vec3 _0 = _5.xyz;
     return _0;
 }
@@ -9065,7 +9065,7 @@ vec4 ObjectToClip(mat4 worldViewProjection1, vec3 position) {
     mat4 _0 = worldViewProjection1;
     vec3 _1 = position;
     vec4 _3 = vec4(_1, 1.0);
-    vec4 _4 = (_0 * _3);
+    precise vec4 _4 = (_0 * _3);
     return _4;
 }
 
@@ -9902,7 +9902,7 @@ vec3 TransformPoint(mat4 m, vec3 position) {
     mat4 _1 = m;
     vec3 _2 = position;
     vec4 _4 = vec4(_2, 1.0);
-    vec4 _5 = (_1 * _4);
+    precise vec4 _5 = (_1 * _4);
     vec3 _0 = _5.xyz;
     return _0;
 }
@@ -10267,7 +10267,7 @@ vec3 TransformPoint(mat4 m, vec3 position) {
     mat4 _1 = m;
     vec3 _2 = position;
     vec4 _4 = vec4(_2, 1.0);
-    vec4 _5 = (_1 * _4);
+    precise vec4 _5 = (_1 * _4);
     vec3 _0 = _5.xyz;
     return _0;
 }
@@ -10519,7 +10519,7 @@ vec3 MapUv(mat4 viewProjection, vec3 world) {
     mat4 _0 = viewProjection;
     vec3 _1 = world;
     vec4 _3 = vec4(_1, 1.0);
-    vec4 _4 = (_0 * _3);
+    precise vec4 _4 = (_0 * _3);
     clip = _4;
     float _5 = clip.w;
     bool _7 = (_5 <= 0.0001);
@@ -10530,7 +10530,7 @@ vec3 MapUv(mat4 viewProjection, vec3 world) {
     vec3 _12 = clip.xyz;
     float _13 = clip.w;
     vec3 _14 = vec3(_13);
-    vec3 _15 = (_12 / _14);
+    precise vec3 _15 = (_12 / _14);
     ndc = _15;
     float _16 = ndc.z;
     bool _18 = (_16 < 0.0);
@@ -11340,7 +11340,7 @@ vec3 TransformPoint(mat4 m, vec3 position) {
     mat4 _1 = m;
     vec3 _2 = position;
     vec4 _4 = vec4(_2, 1.0);
-    vec4 _5 = (_1 * _4);
+    precise vec4 _5 = (_1 * _4);
     vec3 _0 = _5.xyz;
     return _0;
 }
@@ -11730,18 +11730,18 @@ vec3 RotateByQuaternion(vec4 q, vec3 v) {
     vec3 _1 = v;
     vec3 _2 = cross(_0, _1);
     vec3 _4 = vec3(2.0);
-    vec3 _5 = (_2 * _4);
+    precise vec3 _5 = (_2 * _4);
     t = _5;
     vec3 _6 = v;
     vec3 _7 = t;
     float _8 = q.w;
     vec3 _9 = vec3(_8);
-    vec3 _10 = (_7 * _9);
-    vec3 _11 = (_6 + _10);
+    precise vec3 _10 = (_7 * _9);
+    precise vec3 _11 = (_6 + _10);
     vec3 _12 = q.xyz;
     vec3 _13 = t;
     vec3 _14 = cross(_12, _13);
-    vec3 _15 = (_11 + _14);
+    precise vec3 _15 = (_11 + _14);
     return _15;
 }
 
@@ -11880,18 +11880,18 @@ vec4 NormalizeWeights(vec4 weights) {
 
     float _0 = weights.x;
     float _1 = weights.y;
-    float _2 = (_0 + _1);
+    precise float _2 = (_0 + _1);
     float _3 = weights.z;
-    float _4 = (_2 + _3);
+    precise float _4 = (_2 + _3);
     float _5 = weights.w;
-    float _6 = (_4 + _5);
+    precise float _6 = (_4 + _5);
     total = _6;
     float _7 = total;
     bool _9 = (_7 > 0.0001);
     vec4 _10 = weights;
     float _11 = total;
     vec4 _12 = vec4(_11);
-    vec4 _13 = (_10 / _12);
+    precise vec4 _13 = (_10 / _12);
     vec4 _18 = vec4(1.0, 0.0, 0.0, 0.0);
     vec4 _19 = _9 ? _13 : _18;
     return _19;
@@ -11906,25 +11906,25 @@ mat4 BlendMatrix(BonePalette palette, vec4 weights) {
     w = _1;
     mat4 _2 = palette.bone0;
     float _3 = w.x;
-    mat4 _4 = (_2 * _3);
+    precise mat4 _4 = (_2 * _3);
     blended = _4;
     mat4 _5 = blended;
     mat4 _6 = palette.bone1;
     float _7 = w.y;
-    mat4 _8 = (_6 * _7);
-    mat4 _9 = (_5 + _8);
+    precise mat4 _8 = (_6 * _7);
+    precise mat4 _9 = (_5 + _8);
     blended = _9;
     mat4 _10 = blended;
     mat4 _11 = palette.bone2;
     float _12 = w.z;
-    mat4 _13 = (_11 * _12);
-    mat4 _14 = (_10 + _13);
+    precise mat4 _13 = (_11 * _12);
+    precise mat4 _14 = (_10 + _13);
     blended = _14;
     mat4 _15 = blended;
     mat4 _16 = palette.bone3;
     float _17 = w.w;
-    mat4 _18 = (_16 * _17);
-    mat4 _19 = (_15 + _18);
+    precise mat4 _18 = (_16 * _17);
+    precise mat4 _19 = (_15 + _18);
     blended = _19;
     mat4 _20 = blended;
     return _20;
@@ -11934,7 +11934,7 @@ vec4 ObjectToClip(mat4 worldViewProjection, vec3 position) {
     mat4 _0 = worldViewProjection;
     vec3 _1 = position;
     vec4 _3 = vec4(_1, 1.0);
-    vec4 _4 = (_0 * _3);
+    precise vec4 _4 = (_0 * _3);
     return _4;
 }
 
@@ -12107,8 +12107,8 @@ vec3 Place(CullInstance instance, vec3 point) {
     vec3 _3 = RotateByQuaternion(_1, _2);
     float _4 = instance.scale;
     vec3 _5 = vec3(_4);
-    vec3 _6 = (_3 * _5);
-    vec3 _7 = (_0 + _6);
+    precise vec3 _6 = (_3 * _5);
+    precise vec3 _7 = (_0 + _6);
     return _7;
 }
 
@@ -13418,8 +13418,8 @@ ResolvedVertex Decode(PageCluster cluster, uint local, bool shaded) {
     vec3 _36 = vec3(_31, _33, _35);
     float _37 = mesh.quantizationStep;
     vec3 _38 = vec3(_37);
-    vec3 _39 = (_36 * _38);
-    vec3 _40 = (_29 + _39);
+    precise vec3 _39 = (_36 * _38);
+    precise vec3 _40 = (_29 + _39);
     position = _40;
     vec3 _42 = vec3(0.0);
     normal = _42;
@@ -13461,11 +13461,11 @@ ResolvedVertex Decode(PageCluster cluster, uint local, bool shaded) {
         delta = _79;
         vec3 _80 = position;
         vec3 _81 = delta.position;
-        vec3 _82 = (_80 + _81);
+        precise vec3 _82 = (_80 + _81);
         position = _82;
         vec3 _83 = normal;
         vec3 _84 = delta.normal;
-        vec3 _85 = (_83 + _84);
+        precise vec3 _85 = (_83 + _84);
         normal = _85;
     }
     uint _86 = mesh.influenceOffset;
@@ -13630,8 +13630,8 @@ MorphDelta Morphed(PageCluster cluster, uint local, bool shaded) {
         vec3 _82 = vec3(_77, _79, _81);
         float _83 = weight.x;
         vec3 _84 = vec3(_83);
-        vec3 _85 = (_82 * _84);
-        vec3 _86 = (_75 + _85);
+        precise vec3 _85 = (_82 * _84);
+        precise vec3 _86 = (_75 + _85);
         position = _86;
         bool _87 = shaded;
         if (_87) {
@@ -13645,8 +13645,8 @@ MorphDelta Morphed(PageCluster cluster, uint local, bool shaded) {
             vec3 _95 = vec3(_90, _92, _94);
             float _96 = weight.y;
             vec3 _97 = vec3(_96);
-            vec3 _98 = (_95 * _97);
-            vec3 _99 = (_88 + _98);
+            precise vec3 _98 = (_95 * _97);
+            precise vec3 _99 = (_88 + _98);
             normal = _99;
         }
     }
@@ -18057,7 +18057,7 @@ vec4 Smoothed(vec2 at) {
     float blend;
     float near;
     float far;
-    float average;
+    float average_;
     float subpixel;
 
     vec2 _3 = at;
@@ -18273,8 +18273,8 @@ vec4 Smoothed(vec2 at) {
     float _207 = far;
     float _208 = (_206 + _207);
     float _210 = (_208 / 12.0);
-    average = _210;
-    float _213 = average;
+    average_ = _210;
+    float _213 = average_;
     float _214 = lumaCentre;
     float _215 = (_213 - _214);
     float _216 = abs(_215);
@@ -24137,7 +24137,7 @@ vec3 TransformPoint(mat4 m, vec3 position) {
     mat4 _1 = m;
     vec3 _2 = position;
     vec4 _4 = vec4(_2, 1.0);
-    vec4 _5 = (_1 * _4);
+    precise vec4 _5 = (_1 * _4);
     vec3 _0 = _5.xyz;
     return _0;
 }
@@ -24399,7 +24399,7 @@ vec3 TransformPoint(mat4 m, vec3 position) {
     mat4 _1 = m;
     vec3 _2 = position;
     vec4 _4 = vec4(_2, 1.0);
-    vec4 _5 = (_1 * _4);
+    precise vec4 _5 = (_1 * _4);
     vec3 _0 = _5.xyz;
     return _0;
 }
@@ -33247,18 +33247,18 @@ vec3 RotateByQuaternion(vec4 q, vec3 v) {
     vec3 _1 = v;
     vec3 _2 = cross(_0, _1);
     vec3 _4 = vec3(2.0);
-    vec3 _5 = (_2 * _4);
+    precise vec3 _5 = (_2 * _4);
     t = _5;
     vec3 _6 = v;
     vec3 _7 = t;
     float _8 = q.w;
     vec3 _9 = vec3(_8);
-    vec3 _10 = (_7 * _9);
-    vec3 _11 = (_6 + _10);
+    precise vec3 _10 = (_7 * _9);
+    precise vec3 _11 = (_6 + _10);
     vec3 _12 = q.xyz;
     vec3 _13 = t;
     vec3 _14 = cross(_12, _13);
-    vec3 _15 = (_11 + _14);
+    precise vec3 _15 = (_11 + _14);
     return _15;
 }
 
@@ -33541,18 +33541,18 @@ vec3 RotateByQuaternion(vec4 q, vec3 v) {
     vec3 _1 = v;
     vec3 _2 = cross(_0, _1);
     vec3 _4 = vec3(2.0);
-    vec3 _5 = (_2 * _4);
+    precise vec3 _5 = (_2 * _4);
     t = _5;
     vec3 _6 = v;
     vec3 _7 = t;
     float _8 = q.w;
     vec3 _9 = vec3(_8);
-    vec3 _10 = (_7 * _9);
-    vec3 _11 = (_6 + _10);
+    precise vec3 _10 = (_7 * _9);
+    precise vec3 _11 = (_6 + _10);
     vec3 _12 = q.xyz;
     vec3 _13 = t;
     vec3 _14 = cross(_12, _13);
-    vec3 _15 = (_11 + _14);
+    precise vec3 _15 = (_11 + _14);
     return _15;
 }
 
@@ -33868,18 +33868,18 @@ vec3 RotateByQuaternion(vec4 q, vec3 v) {
     vec3 _1 = v;
     vec3 _2 = cross(_0, _1);
     vec3 _4 = vec3(2.0);
-    vec3 _5 = (_2 * _4);
+    precise vec3 _5 = (_2 * _4);
     t = _5;
     vec3 _6 = v;
     vec3 _7 = t;
     float _8 = q.w;
     vec3 _9 = vec3(_8);
-    vec3 _10 = (_7 * _9);
-    vec3 _11 = (_6 + _10);
+    precise vec3 _10 = (_7 * _9);
+    precise vec3 _11 = (_6 + _10);
     vec3 _12 = q.xyz;
     vec3 _13 = t;
     vec3 _14 = cross(_12, _13);
-    vec3 _15 = (_11 + _14);
+    precise vec3 _15 = (_11 + _14);
     return _15;
 }
 
@@ -34062,7 +34062,7 @@ vec3 TransformPoint(mat4 m, vec3 position) {
     mat4 _1 = m;
     vec3 _2 = position;
     vec4 _4 = vec4(_2, 1.0);
-    vec4 _5 = (_1 * _4);
+    precise vec4 _5 = (_1 * _4);
     vec3 _0 = _5.xyz;
     return _0;
 }
@@ -35331,18 +35331,18 @@ vec3 RotateByQuaternion(vec4 q, vec3 v) {
     vec3 _1 = v;
     vec3 _2 = cross(_0, _1);
     vec3 _4 = vec3(2.0);
-    vec3 _5 = (_2 * _4);
+    precise vec3 _5 = (_2 * _4);
     t = _5;
     vec3 _6 = v;
     vec3 _7 = t;
     float _8 = q.w;
     vec3 _9 = vec3(_8);
-    vec3 _10 = (_7 * _9);
-    vec3 _11 = (_6 + _10);
+    precise vec3 _10 = (_7 * _9);
+    precise vec3 _11 = (_6 + _10);
     vec3 _12 = q.xyz;
     vec3 _13 = t;
     vec3 _14 = cross(_12, _13);
-    vec3 _15 = (_11 + _14);
+    precise vec3 _15 = (_11 + _14);
     return _15;
 }
 
@@ -35736,18 +35736,18 @@ vec3 RotateByQuaternion(vec4 q, vec3 v) {
     vec3 _1 = v;
     vec3 _2 = cross(_0, _1);
     vec3 _4 = vec3(2.0);
-    vec3 _5 = (_2 * _4);
+    precise vec3 _5 = (_2 * _4);
     t = _5;
     vec3 _6 = v;
     vec3 _7 = t;
     float _8 = q.w;
     vec3 _9 = vec3(_8);
-    vec3 _10 = (_7 * _9);
-    vec3 _11 = (_6 + _10);
+    precise vec3 _10 = (_7 * _9);
+    precise vec3 _11 = (_6 + _10);
     vec3 _12 = q.xyz;
     vec3 _13 = t;
     vec3 _14 = cross(_12, _13);
-    vec3 _15 = (_11 + _14);
+    precise vec3 _15 = (_11 + _14);
     return _15;
 }
 
@@ -36195,18 +36195,18 @@ vec3 RotateByQuaternion(vec4 q, vec3 v) {
     vec3 _1 = v;
     vec3 _2 = cross(_0, _1);
     vec3 _4 = vec3(2.0);
-    vec3 _5 = (_2 * _4);
+    precise vec3 _5 = (_2 * _4);
     t = _5;
     vec3 _6 = v;
     vec3 _7 = t;
     float _8 = q.w;
     vec3 _9 = vec3(_8);
-    vec3 _10 = (_7 * _9);
-    vec3 _11 = (_6 + _10);
+    precise vec3 _10 = (_7 * _9);
+    precise vec3 _11 = (_6 + _10);
     vec3 _12 = q.xyz;
     vec3 _13 = t;
     vec3 _14 = cross(_12, _13);
-    vec3 _15 = (_11 + _14);
+    precise vec3 _15 = (_11 + _14);
     return _15;
 }
 
@@ -36442,7 +36442,7 @@ vec3 TransformPoint(mat4 m, vec3 position) {
     mat4 _1 = m;
     vec3 _2 = position;
     vec4 _4 = vec4(_2, 1.0);
-    vec4 _5 = (_1 * _4);
+    precise vec4 _5 = (_1 * _4);
     vec3 _0 = _5.xyz;
     return _0;
 }
@@ -38302,18 +38302,18 @@ vec3 RotateByQuaternion(vec4 q, vec3 v) {
     vec3 _1 = v;
     vec3 _2 = cross(_0, _1);
     vec3 _4 = vec3(2.0);
-    vec3 _5 = (_2 * _4);
+    precise vec3 _5 = (_2 * _4);
     t = _5;
     vec3 _6 = v;
     vec3 _7 = t;
     float _8 = q.w;
     vec3 _9 = vec3(_8);
-    vec3 _10 = (_7 * _9);
-    vec3 _11 = (_6 + _10);
+    precise vec3 _10 = (_7 * _9);
+    precise vec3 _11 = (_6 + _10);
     vec3 _12 = q.xyz;
     vec3 _13 = t;
     vec3 _14 = cross(_12, _13);
-    vec3 _15 = (_11 + _14);
+    precise vec3 _15 = (_11 + _14);
     return _15;
 }
 
@@ -38538,18 +38538,18 @@ vec3 RotateByQuaternion(vec4 q, vec3 v) {
     vec3 _1 = v;
     vec3 _2 = cross(_0, _1);
     vec3 _4 = vec3(2.0);
-    vec3 _5 = (_2 * _4);
+    precise vec3 _5 = (_2 * _4);
     t = _5;
     vec3 _6 = v;
     vec3 _7 = t;
     float _8 = q.w;
     vec3 _9 = vec3(_8);
-    vec3 _10 = (_7 * _9);
-    vec3 _11 = (_6 + _10);
+    precise vec3 _10 = (_7 * _9);
+    precise vec3 _11 = (_6 + _10);
     vec3 _12 = q.xyz;
     vec3 _13 = t;
     vec3 _14 = cross(_12, _13);
-    vec3 _15 = (_11 + _14);
+    precise vec3 _15 = (_11 + _14);
     return _15;
 }
 
@@ -39283,7 +39283,7 @@ vec4 ObjectToClip(mat4 worldViewProjection, vec3 position) {
     mat4 _0 = worldViewProjection;
     vec3 _1 = position;
     vec4 _3 = vec4(_1, 1.0);
-    vec4 _4 = (_0 * _3);
+    precise vec4 _4 = (_0 * _3);
     return _4;
 }
 
@@ -40254,7 +40254,7 @@ vec4 ObjectToClip(mat4 worldViewProjection, vec3 position) {
     mat4 _0 = worldViewProjection;
     vec3 _1 = position;
     vec4 _3 = vec4(_1, 1.0);
-    vec4 _4 = (_0 * _3);
+    precise vec4 _4 = (_0 * _3);
     return _4;
 }
 
@@ -40842,7 +40842,7 @@ vec4 ObjectToClip(mat4 worldViewProjection, vec3 position) {
     mat4 _0 = worldViewProjection;
     vec3 _1 = position;
     vec4 _3 = vec4(_1, 1.0);
-    vec4 _4 = (_0 * _3);
+    precise vec4 _4 = (_0 * _3);
     return _4;
 }
 
@@ -41523,7 +41523,7 @@ vec4 ObjectToClip(mat4 worldViewProjection, vec3 position) {
     mat4 _0 = worldViewProjection;
     vec3 _1 = position;
     vec4 _3 = vec4(_1, 1.0);
-    vec4 _4 = (_0 * _3);
+    precise vec4 _4 = (_0 * _3);
     return _4;
 }
 
@@ -42026,7 +42026,7 @@ vec3 TransformPoint(mat4 m, vec3 position) {
     mat4 _1 = m;
     vec3 _2 = position;
     vec4 _4 = vec4(_2, 1.0);
-    vec4 _5 = (_1 * _4);
+    precise vec4 _5 = (_1 * _4);
     vec3 _0 = _5.xyz;
     return _0;
 }
@@ -47726,7 +47726,7 @@ vec4 ObjectToClip(mat4 worldViewProjection, vec3 position) {
     mat4 _0 = worldViewProjection;
     vec3 _1 = position;
     vec4 _3 = vec4(_1, 1.0);
-    vec4 _4 = (_0 * _3);
+    precise vec4 _4 = (_0 * _3);
     return _4;
 }
 
@@ -47736,36 +47736,36 @@ vec2 Reduce(float radians_) {
     bool odd;
 
     float _0 = radians_;
-    float _3 = (1.0 / 3.1415927);
-    float _4 = (_0 * _3);
+    precise float _3 = (1.0 / 3.1415927);
+    precise float _4 = (_0 * _3);
     float _5 = roundEven(_4);
     halfCycles = _5;
     float _6 = radians_;
     float _7 = halfCycles;
-    float _9 = (_7 * 3.140625);
-    float _10 = (_6 - _9);
+    precise float _9 = (_7 * 3.140625);
+    precise float _10 = (_6 - _9);
     reduced = _10;
     float _11 = reduced;
     float _12 = halfCycles;
-    float _14 = (_12 * 0.00096702576);
-    float _15 = (_11 - _14);
+    precise float _14 = (_12 * 0.00096702576);
+    precise float _15 = (_11 - _14);
     reduced = _15;
     float _16 = reduced;
     float _17 = halfCycles;
-    float _19 = (_17 * 6.2772E-07);
-    float _20 = (_16 - _19);
+    precise float _19 = (_17 * 6.2772E-07);
+    precise float _20 = (_16 - _19);
     reduced = _20;
     float _21 = reduced;
     float _22 = halfCycles;
-    float _24 = (_22 * 1.2154201E-10);
-    float _25 = (_21 - _24);
+    precise float _24 = (_22 * 1.2154201E-10);
+    precise float _25 = (_21 - _24);
     reduced = _25;
     float _26 = halfCycles;
     float _28 = halfCycles;
-    float _30 = (_28 * 0.5);
+    precise float _30 = (_28 * 0.5);
     float _31 = roundEven(_30);
-    float _32 = (2.0 * _31);
-    float _33 = (_26 - _32);
+    precise float _32 = (2.0 * _31);
+    precise float _33 = (_26 - _32);
     float _34 = abs(_33);
     bool _36 = (_34 > 0.5);
     odd = _36;
@@ -47791,7 +47791,7 @@ vec2 SinCos(float radians_) {
     x = _2;
     float _3 = x;
     float _4 = x;
-    float _5 = (_3 * _4);
+    precise float _5 = (_3 * _4);
     square = _5;
     float _6 = x;
     float _8 = square;
@@ -47802,17 +47802,17 @@ vec2 SinCos(float radians_) {
     float _16 = square;
     float _18 = square;
     float _20 = -2.5052108E-08;
-    float _21 = (_18 * _20);
-    float _22 = (2.7557314E-06 + _21);
-    float _23 = (_16 * _22);
-    float _24 = (_15 + _23);
-    float _25 = (_13 * _24);
-    float _26 = (0.008333333 + _25);
-    float _27 = (_11 * _26);
-    float _28 = (_10 + _27);
-    float _29 = (_8 * _28);
-    float _30 = (1.0 + _29);
-    float _31 = (_6 * _30);
+    precise float _21 = (_18 * _20);
+    precise float _22 = (2.7557314E-06 + _21);
+    precise float _23 = (_16 * _22);
+    precise float _24 = (_15 + _23);
+    precise float _25 = (_13 * _24);
+    precise float _26 = (0.008333333 + _25);
+    precise float _27 = (_11 * _26);
+    precise float _28 = (_10 + _27);
+    precise float _29 = (_8 * _28);
+    precise float _30 = (1.0 + _29);
+    precise float _31 = (_6 * _30);
     s = _31;
     float _33 = square;
     float _35 = -0.5;
@@ -47822,23 +47822,23 @@ vec2 SinCos(float radians_) {
     float _41 = square;
     float _43 = square;
     float _45 = -2.755732E-07;
-    float _46 = (_43 * _45);
-    float _47 = (2.4801588E-05 + _46);
-    float _48 = (_41 * _47);
-    float _49 = (_40 + _48);
-    float _50 = (_38 * _49);
-    float _51 = (0.041666668 + _50);
-    float _52 = (_36 * _51);
-    float _53 = (_35 + _52);
-    float _54 = (_33 * _53);
-    float _55 = (1.0 + _54);
+    precise float _46 = (_43 * _45);
+    precise float _47 = (2.4801588E-05 + _46);
+    precise float _48 = (_41 * _47);
+    precise float _49 = (_40 + _48);
+    precise float _50 = (_38 * _49);
+    precise float _51 = (0.041666668 + _50);
+    precise float _52 = (_36 * _51);
+    precise float _53 = (_35 + _52);
+    precise float _54 = (_33 * _53);
+    precise float _55 = (1.0 + _54);
     c = _55;
     float _56 = s;
     float _57 = reduced.y;
-    float _58 = (_56 * _57);
+    precise float _58 = (_56 * _57);
     float _59 = c;
     float _60 = reduced.y;
-    float _61 = (_59 * _60);
+    precise float _61 = (_59 * _60);
     vec2 _62 = vec2(_58, _61);
     return _62;
 }
@@ -47858,20 +47858,20 @@ float SmoothStep(float edge0, float edge1, float value) {
     }
     float _9 = value;
     float _10 = edge0;
-    float _11 = (_9 - _10);
+    precise float _11 = (_9 - _10);
     float _12 = edge1;
     float _13 = edge0;
-    float _14 = (_12 - _13);
-    float _15 = (_11 / _14);
+    precise float _14 = (_12 - _13);
+    precise float _15 = (_11 / _14);
     float _16 = clamp(_15, float(0.0), float(1.0));
     t = _16;
     float _17 = t;
     float _18 = t;
-    float _19 = (_17 * _18);
+    precise float _19 = (_17 * _18);
     float _22 = t;
-    float _23 = (2.0 * _22);
-    float _24 = (3.0 - _23);
-    float _25 = (_19 * _24);
+    precise float _23 = (2.0 * _22);
+    precise float _24 = (3.0 - _23);
+    precise float _25 = (_19 * _24);
     return _25;
 }
 
@@ -47966,7 +47966,7 @@ WaterDisplacement Displace(vec2 position, float waterTime1, float damping) {
         wave = _18;
         float _19 = wave.amplitude;
         float _20 = damping;
-        float _21 = (_19 * _20);
+        precise float _21 = (_19 * _20);
         amplitude = _21;
         float _22 = amplitude;
         bool _24 = (_22 != 0.0);
@@ -47975,120 +47975,120 @@ WaterDisplacement Displace(vec2 position, float waterTime1, float damping) {
         bool _28 = (_24 && _27);
         if (_28) {
             float _30 = wave.wavelength;
-            float _31 = (6.2831855 / _30);
+            precise float _31 = (6.2831855 / _30);
             k = _31;
             float _33 = k;
-            float _34 = (9.80665 * _33);
+            precise float _34 = (9.80665 * _33);
             float _35 = sqrt(_34);
             speed = _35;
             float _36 = k;
             float _37 = wave.direction.x;
             float _38 = position.x;
-            float _39 = (_37 * _38);
+            precise float _39 = (_37 * _38);
             float _40 = wave.direction.y;
             float _41 = position.y;
-            float _42 = (_40 * _41);
-            float _43 = (_39 + _42);
-            float _44 = (_36 * _43);
+            precise float _42 = (_40 * _41);
+            precise float _43 = (_39 + _42);
+            precise float _44 = (_36 * _43);
             float _45 = speed;
             float _46 = waterTime1;
-            float _47 = (_45 * _46);
-            float _48 = (_44 + _47);
+            precise float _47 = (_45 * _46);
+            precise float _48 = (_44 + _47);
             float _49 = wave.phase;
-            float _50 = (_48 + _49);
+            precise float _50 = (_48 + _49);
             phase = _50;
             float _51 = phase;
             vec2 _52 = SinCos(_51);
             sc = _52;
             float _53 = wave.steepness;
             float _54 = amplitude;
-            float _55 = (_53 * _54);
+            precise float _55 = (_53 * _54);
             lateral = _55;
             float _56 = offsetX;
             float _57 = wave.direction.x;
             float _58 = lateral;
-            float _59 = (_57 * _58);
+            precise float _59 = (_57 * _58);
             float _60 = sc.y;
-            float _61 = (_59 * _60);
-            float _62 = (_56 + _61);
+            precise float _61 = (_59 * _60);
+            precise float _62 = (_56 + _61);
             offsetX = _62;
             float _63 = offsetY;
             float _64 = amplitude;
             float _65 = sc.x;
-            float _66 = (_64 * _65);
-            float _67 = (_63 + _66);
+            precise float _66 = (_64 * _65);
+            precise float _67 = (_63 + _66);
             offsetY = _67;
             float _68 = offsetZ;
             float _69 = wave.direction.y;
             float _70 = lateral;
-            float _71 = (_69 * _70);
+            precise float _71 = (_69 * _70);
             float _72 = sc.y;
-            float _73 = (_71 * _72);
-            float _74 = (_68 + _73);
+            precise float _73 = (_71 * _72);
+            precise float _74 = (_68 + _73);
             offsetZ = _74;
             float _75 = k;
             float _76 = sc.x;
-            float _77 = (_75 * _76);
+            precise float _77 = (_75 * _76);
             kSin = _77;
             float _78 = k;
             float _79 = sc.y;
-            float _80 = (_78 * _79);
+            precise float _80 = (_78 * _79);
             kCos = _80;
             float _81 = dxX;
             float _82 = wave.direction.x;
             float _83 = wave.direction.x;
-            float _84 = (_82 * _83);
+            precise float _84 = (_82 * _83);
             float _85 = lateral;
-            float _86 = (_84 * _85);
+            precise float _86 = (_84 * _85);
             float _87 = kSin;
-            float _88 = (_86 * _87);
-            float _89 = (_81 - _88);
+            precise float _88 = (_86 * _87);
+            precise float _89 = (_81 - _88);
             dxX = _89;
             float _90 = dxY;
             float _91 = wave.direction.x;
             float _92 = amplitude;
-            float _93 = (_91 * _92);
+            precise float _93 = (_91 * _92);
             float _94 = kCos;
-            float _95 = (_93 * _94);
-            float _96 = (_90 + _95);
+            precise float _95 = (_93 * _94);
+            precise float _96 = (_90 + _95);
             dxY = _96;
             float _97 = dxZ;
             float _98 = wave.direction.x;
             float _99 = wave.direction.y;
-            float _100 = (_98 * _99);
+            precise float _100 = (_98 * _99);
             float _101 = lateral;
-            float _102 = (_100 * _101);
+            precise float _102 = (_100 * _101);
             float _103 = kSin;
-            float _104 = (_102 * _103);
-            float _105 = (_97 - _104);
+            precise float _104 = (_102 * _103);
+            precise float _105 = (_97 - _104);
             dxZ = _105;
             float _106 = dzX;
             float _107 = wave.direction.y;
             float _108 = wave.direction.x;
-            float _109 = (_107 * _108);
+            precise float _109 = (_107 * _108);
             float _110 = lateral;
-            float _111 = (_109 * _110);
+            precise float _111 = (_109 * _110);
             float _112 = kSin;
-            float _113 = (_111 * _112);
-            float _114 = (_106 - _113);
+            precise float _113 = (_111 * _112);
+            precise float _114 = (_106 - _113);
             dzX = _114;
             float _115 = dzY;
             float _116 = wave.direction.y;
             float _117 = amplitude;
-            float _118 = (_116 * _117);
+            precise float _118 = (_116 * _117);
             float _119 = kCos;
-            float _120 = (_118 * _119);
-            float _121 = (_115 + _120);
+            precise float _120 = (_118 * _119);
+            precise float _121 = (_115 + _120);
             dzY = _121;
             float _122 = dzZ;
             float _123 = wave.direction.y;
             float _124 = wave.direction.y;
-            float _125 = (_123 * _124);
+            precise float _125 = (_123 * _124);
             float _126 = lateral;
-            float _127 = (_125 * _126);
+            precise float _127 = (_125 * _126);
             float _128 = kSin;
-            float _129 = (_127 * _128);
-            float _130 = (_122 - _129);
+            precise float _129 = (_127 * _128);
+            precise float _130 = (_122 - _129);
             dzZ = _130;
         }
     }
@@ -48110,7 +48110,7 @@ WaterDisplacement Displace(vec2 position, float waterTime1, float damping) {
     vec3 _151 = crossed;
     float _152 = len;
     vec3 _153 = vec3(_152);
-    vec3 _154 = (_151 / _153);
+    precise vec3 _154 = (_151 / _153);
     vec3 _158 = vec3(0.0, 1.0, 0.0);
     vec3 _159 = _150 ? _154 : _158;
     normal = _159;
@@ -48512,145 +48512,89 @@ void Main(uvec3 group, uint lane) {
 void main() {
     Main(gl_WorkGroupID, gl_LocalInvocationIndex);
 }
-!IrradianceFill.rvn(40,1): info RVN4003: Binding defaults in shader 'IrradianceFill' stay host-side data: a uniform cannot carry an initializer
-!MaterialFeatures.rvn(29,1): info RVN4003: Binding defaults in shader 'AnisotropySurface' stay host-side data: a uniform cannot carry an initializer
-!MaterialFeatures.rvn(38,1): info RVN4003: Binding defaults in shader 'ClearCoatSurface' stay host-side data: a uniform cannot carry an initializer
-!MaterialFeatures.rvn(53,1): info RVN4003: Binding defaults in shader 'ClearCoatNormalMapSurface' stay host-side data: a uniform cannot carry an initializer
-!MaterialFeatures.rvn(65,1): info RVN4003: Binding defaults in shader 'SheenSurface' stay host-side data: a uniform cannot carry an initializer
-!MaterialFeatures.rvn(80,1): info RVN4003: Binding defaults in shader 'SubsurfaceSurface' stay host-side data: a uniform cannot carry an initializer
-!MaterialFeatures.rvn(244,1): info RVN4003: Binding defaults in shader 'TexturedMaterialLayersSurface' stay host-side data: a uniform cannot carry an initializer
-!MaterialFeatures.rvn(451,1): info RVN4003: Binding defaults in shader 'ParallaxSurface' stay host-side data: a uniform cannot carry an initializer
-!MaterialFeatures.rvn(557,1): info RVN4003: Binding defaults in shader 'BlendSurface' stay host-side data: a uniform cannot carry an initializer
-!MaterialSurface.rvn(312,1): info RVN4003: Binding defaults in shader 'MetalRoughnessSurface' stay host-side data: a uniform cannot carry an initializer
-!MaterialSurface.rvn(458,1): info RVN4003: Binding defaults in shader 'TexturedMetalRoughnessSurface' stay host-side data: a uniform cannot carry an initializer
-!MaterialSurface.rvn(489,1): info RVN4003: Binding defaults in shader 'SpecularGlossinessSurface' stay host-side data: a uniform cannot carry an initializer
-!MaterialSurface.rvn(511,1): info RVN4003: Binding defaults in shader 'NormalMapSurface' stay host-side data: a uniform cannot carry an initializer
-!MaterialSurface.rvn(538,1): info RVN4003: Binding defaults in shader 'TexturedNormalMapSurface' stay host-side data: a uniform cannot carry an initializer
-!MaterialSurface.rvn(572,1): info RVN4003: Binding defaults in shader 'TexturedOrmSurface' stay host-side data: a uniform cannot carry an initializer
-!MaterialSurface.rvn(603,1): info RVN4003: Binding defaults in shader 'EmissiveSurface' stay host-side data: a uniform cannot carry an initializer
-!MaterialSurface.rvn(627,1): info RVN4003: Binding defaults in shader 'TexturedEmissiveSurface' stay host-side data: a uniform cannot carry an initializer
-!MaterialSurface.rvn(661,1): info RVN4003: Binding defaults in shader 'TexturedOpacitySurface' stay host-side data: a uniform cannot carry an initializer
-!MaterialSurface.rvn(695,1): info RVN4003: Binding defaults in shader 'TexturedOcclusionSurface' stay host-side data: a uniform cannot carry an initializer
-!MaterialSurface.rvn(713,1): info RVN4003: Binding defaults in shader 'OcclusionSurface' stay host-side data: a uniform cannot carry an initializer
-!ShadingModels.rvn(173,1): info RVN4003: Binding defaults in shader 'SubsurfaceShading' stay host-side data: a uniform cannot carry an initializer
-!ShadingModels.rvn(244,1): info RVN4003: Binding defaults in shader 'CelShading' stay host-side data: a uniform cannot carry an initializer
-!ClusterCulling.rvn(137,1): info RVN4003: Binding defaults in shader 'ClusterCulling' stay host-side data: a uniform cannot carry an initializer
-!Math.rvn(227,5): info RVN4003: 'TransformPoint' is [NoContraction], which the GLSL backend does not emit: GLSL expresses it as 'precise' on the values an expression contributes to, which is a different rule, so this body's arithmetic may be fused on this target
-!Math.rvn(227,5): info RVN4003: 'TransformPoint' is [NoContraction], which the GLSL backend does not emit: GLSL expresses it as 'precise' on the values an expression contributes to, which is a different rule, so this body's arithmetic may be fused on this target
-!Instancing.rvn(35,5): info RVN4003: 'RotateByQuaternion' is [NoContraction], which the GLSL backend does not emit: GLSL expresses it as 'precise' on the values an expression contributes to, which is a different rule, so this body's arithmetic may be fused on this target
-!Skinning.rvn(59,5): info RVN4003: 'NormalizeWeights' is [NoContraction], which the GLSL backend does not emit: GLSL expresses it as 'precise' on the values an expression contributes to, which is a different rule, so this body's arithmetic may be fused on this target
-!Skinning.rvn(70,5): info RVN4003: 'BlendMatrix' is [NoContraction], which the GLSL backend does not emit: GLSL expresses it as 'precise' on the values an expression contributes to, which is a different rule, so this body's arithmetic may be fused on this target
-!Transform.rvn(54,5): info RVN4003: 'ObjectToClip' is [NoContraction], which the GLSL backend does not emit: GLSL expresses it as 'precise' on the values an expression contributes to, which is a different rule, so this body's arithmetic may be fused on this target
-!Culling.rvn(286,5): info RVN4003: 'Place' is [NoContraction], which the GLSL backend does not emit: GLSL expresses it as 'precise' on the values an expression contributes to, which is a different rule, so this body's arithmetic may be fused on this target
-!ClusterPages.rvn(322,5): info RVN4003: 'ClusterRaster_Decode' is [NoContraction], which the GLSL backend does not emit: GLSL expresses it as 'precise' on the values an expression contributes to, which is a different rule, so this body's arithmetic may be fused on this target
-!ClusterPages.rvn(398,5): info RVN4003: 'ClusterRaster_Morphed' is [NoContraction], which the GLSL backend does not emit: GLSL expresses it as 'precise' on the values an expression contributes to, which is a different rule, so this body's arithmetic may be fused on this target
-!Math.rvn(227,5): info RVN4003: 'TransformPoint' is [NoContraction], which the GLSL backend does not emit: GLSL expresses it as 'precise' on the values an expression contributes to, which is a different rule, so this body's arithmetic may be fused on this target
-!Instancing.rvn(35,5): info RVN4003: 'RotateByQuaternion' is [NoContraction], which the GLSL backend does not emit: GLSL expresses it as 'precise' on the values an expression contributes to, which is a different rule, so this body's arithmetic may be fused on this target
-!Skinning.rvn(59,5): info RVN4003: 'NormalizeWeights' is [NoContraction], which the GLSL backend does not emit: GLSL expresses it as 'precise' on the values an expression contributes to, which is a different rule, so this body's arithmetic may be fused on this target
-!Skinning.rvn(70,5): info RVN4003: 'BlendMatrix' is [NoContraction], which the GLSL backend does not emit: GLSL expresses it as 'precise' on the values an expression contributes to, which is a different rule, so this body's arithmetic may be fused on this target
-!Transform.rvn(54,5): info RVN4003: 'ObjectToClip' is [NoContraction], which the GLSL backend does not emit: GLSL expresses it as 'precise' on the values an expression contributes to, which is a different rule, so this body's arithmetic may be fused on this target
-!Culling.rvn(286,5): info RVN4003: 'Place' is [NoContraction], which the GLSL backend does not emit: GLSL expresses it as 'precise' on the values an expression contributes to, which is a different rule, so this body's arithmetic may be fused on this target
-!ClusterPages.rvn(322,5): info RVN4003: 'ClusterSoftwareRaster_Decode' is [NoContraction], which the GLSL backend does not emit: GLSL expresses it as 'precise' on the values an expression contributes to, which is a different rule, so this body's arithmetic may be fused on this target
-!ClusterPages.rvn(398,5): info RVN4003: 'ClusterSoftwareRaster_Morphed' is [NoContraction], which the GLSL backend does not emit: GLSL expresses it as 'precise' on the values an expression contributes to, which is a different rule, so this body's arithmetic may be fused on this target
-!ClusteredShading.rvn(55,1): info RVN4003: Binding defaults in shader 'ClusteredShading' stay host-side data: a uniform cannot carry an initializer
-!Deferred.rvn(27,1): info RVN4003: Binding defaults in shader 'Deferred' stay host-side data: a uniform cannot carry an initializer
-!DepthOnly.rvn(20,1): info RVN4003: Binding defaults in shader 'DepthOnly' stay host-side data: a uniform cannot carry an initializer
-!Math.rvn(227,5): info RVN4003: 'TransformPoint' is [NoContraction], which the GLSL backend does not emit: GLSL expresses it as 'precise' on the values an expression contributes to, which is a different rule, so this body's arithmetic may be fused on this target
-!ForwardPlus.rvn(76,1): info RVN4003: Binding defaults in shader 'ForwardPlus' stay host-side data: a uniform cannot carry an initializer
-!Math.rvn(227,5): info RVN4003: 'TransformPoint' is [NoContraction], which the GLSL backend does not emit: GLSL expresses it as 'precise' on the values an expression contributes to, which is a different rule, so this body's arithmetic may be fused on this target
-!Transform.rvn(54,5): info RVN4003: 'ObjectToClip' is [NoContraction], which the GLSL backend does not emit: GLSL expresses it as 'precise' on the values an expression contributes to, which is a different rule, so this body's arithmetic may be fused on this target
-!Math.rvn(227,5): info RVN4003: 'TransformPoint' is [NoContraction], which the GLSL backend does not emit: GLSL expresses it as 'precise' on the values an expression contributes to, which is a different rule, so this body's arithmetic may be fused on this target
-!GBufferPass.rvn(29,1): info RVN4003: Binding defaults in shader 'GBufferPass' stay host-side data: a uniform cannot carry an initializer
-!Math.rvn(227,5): info RVN4003: 'TransformPoint' is [NoContraction], which the GLSL backend does not emit: GLSL expresses it as 'precise' on the values an expression contributes to, which is a different rule, so this body's arithmetic may be fused on this target
-!Transform.rvn(54,5): info RVN4003: 'ObjectToClip' is [NoContraction], which the GLSL backend does not emit: GLSL expresses it as 'precise' on the values an expression contributes to, which is a different rule, so this body's arithmetic may be fused on this target
-!MotionVectors.rvn(45,1): info RVN4003: Binding defaults in shader 'MotionVectors' stay host-side data: a uniform cannot carry an initializer
-!Math.rvn(227,5): info RVN4003: 'TransformPoint' is [NoContraction], which the GLSL backend does not emit: GLSL expresses it as 'precise' on the values an expression contributes to, which is a different rule, so this body's arithmetic may be fused on this target
-!ShadowCaster.rvn(27,1): info RVN4003: Binding defaults in shader 'ShadowCaster' stay host-side data: a uniform cannot carry an initializer
-!Math.rvn(227,5): info RVN4003: 'TransformPoint' is [NoContraction], which the GLSL backend does not emit: GLSL expresses it as 'precise' on the values an expression contributes to, which is a different rule, so this body's arithmetic may be fused on this target
-!VirtualShadows.rvn(127,5): info RVN4003: 'MapUv' is [NoContraction], which the GLSL backend does not emit: GLSL expresses it as 'precise' on the values an expression contributes to, which is a different rule, so this body's arithmetic may be fused on this target
-!Math.rvn(227,5): info RVN4003: 'TransformPoint' is [NoContraction], which the GLSL backend does not emit: GLSL expresses it as 'precise' on the values an expression contributes to, which is a different rule, so this body's arithmetic may be fused on this target
-!Instancing.rvn(35,5): info RVN4003: 'RotateByQuaternion' is [NoContraction], which the GLSL backend does not emit: GLSL expresses it as 'precise' on the values an expression contributes to, which is a different rule, so this body's arithmetic may be fused on this target
-!Skinning.rvn(59,5): info RVN4003: 'NormalizeWeights' is [NoContraction], which the GLSL backend does not emit: GLSL expresses it as 'precise' on the values an expression contributes to, which is a different rule, so this body's arithmetic may be fused on this target
-!Skinning.rvn(70,5): info RVN4003: 'BlendMatrix' is [NoContraction], which the GLSL backend does not emit: GLSL expresses it as 'precise' on the values an expression contributes to, which is a different rule, so this body's arithmetic may be fused on this target
-!Transform.rvn(54,5): info RVN4003: 'ObjectToClip' is [NoContraction], which the GLSL backend does not emit: GLSL expresses it as 'precise' on the values an expression contributes to, which is a different rule, so this body's arithmetic may be fused on this target
-!Culling.rvn(286,5): info RVN4003: 'Place' is [NoContraction], which the GLSL backend does not emit: GLSL expresses it as 'precise' on the values an expression contributes to, which is a different rule, so this body's arithmetic may be fused on this target
-!ClusterPages.rvn(322,5): info RVN4003: 'Decode' is [NoContraction], which the GLSL backend does not emit: GLSL expresses it as 'precise' on the values an expression contributes to, which is a different rule, so this body's arithmetic may be fused on this target
-!ClusterPages.rvn(398,5): info RVN4003: 'Morphed' is [NoContraction], which the GLSL backend does not emit: GLSL expresses it as 'precise' on the values an expression contributes to, which is a different rule, so this body's arithmetic may be fused on this target
-!AmbientCombine.rvn(131,1): info RVN4003: Binding defaults in shader 'AmbientCombine' stay host-side data: a uniform cannot carry an initializer
-!AutoExposure.rvn(48,1): info RVN4003: Binding defaults in shader 'AutoExposure' stay host-side data: a uniform cannot carry an initializer
-!Bloom.rvn(21,1): info RVN4003: Binding defaults in shader 'Bloom' stay host-side data: a uniform cannot carry an initializer
-!DepthOfField.rvn(23,1): info RVN4003: Binding defaults in shader 'DepthOfField' stay host-side data: a uniform cannot carry an initializer
-!DistanceFieldAo.rvn(27,1): info RVN4003: Binding defaults in shader 'DistanceFieldAo' stay host-side data: a uniform cannot carry an initializer
-!Fog.rvn(19,1): info RVN4003: Binding defaults in shader 'Fog' stay host-side data: a uniform cannot carry an initializer
-!Fxaa.rvn(25,1): info RVN4003: Binding defaults in shader 'Fxaa' stay host-side data: a uniform cannot carry an initializer
-!IndirectDiffuse.rvn(27,1): info RVN4003: Binding defaults in shader 'IndirectDiffuse' stay host-side data: a uniform cannot carry an initializer
-!LensFlare.rvn(41,1): info RVN4003: Binding defaults in shader 'LensFlare' stay host-side data: a uniform cannot carry an initializer
-!LightStreak.rvn(37,1): info RVN4003: Binding defaults in shader 'LightStreak' stay host-side data: a uniform cannot carry an initializer
-!LocalExposure.rvn(40,1): info RVN4003: Binding defaults in shader 'LocalExposure' stay host-side data: a uniform cannot carry an initializer
-!MotionBlur.rvn(35,1): info RVN4003: Binding defaults in shader 'MotionBlur' stay host-side data: a uniform cannot carry an initializer
-!Outline.rvn(22,1): info RVN4003: Binding defaults in shader 'Outline' stay host-side data: a uniform cannot carry an initializer
-!ScreenProbeUpsample.rvn(22,1): info RVN4003: Binding defaults in shader 'ScreenProbeUpsample' stay host-side data: a uniform cannot carry an initializer
-!Sharpen.rvn(19,1): info RVN4003: Binding defaults in shader 'Sharpen' stay host-side data: a uniform cannot carry an initializer
-!Sky.rvn(32,1): info RVN4003: Binding defaults in shader 'Sky' stay host-side data: a uniform cannot carry an initializer
-!Smaa.rvn(40,1): info RVN4003: Binding defaults in shader 'Smaa' stay host-side data: a uniform cannot carry an initializer
-!Ssao.rvn(54,1): info RVN4003: Binding defaults in shader 'Ssao' stay host-side data: a uniform cannot carry an initializer
-!Taa.rvn(29,1): info RVN4003: Binding defaults in shader 'Taa' stay host-side data: a uniform cannot carry an initializer
-!Tonemap.rvn(28,1): info RVN4003: Binding defaults in shader 'Tonemap' stay host-side data: a uniform cannot carry an initializer
-!Vignette.rvn(18,1): info RVN4003: Binding defaults in shader 'Vignette' stay host-side data: a uniform cannot carry an initializer
-!VolumetricFog.rvn(67,1): info RVN4003: Binding defaults in shader 'VolumetricFogInject' stay host-side data: a uniform cannot carry an initializer
-!Math.rvn(227,5): info RVN4003: 'TransformPoint' is [NoContraction], which the GLSL backend does not emit: GLSL expresses it as 'precise' on the values an expression contributes to, which is a different rule, so this body's arithmetic may be fused on this target
-!VolumetricFog.rvn(122,1): info RVN4003: Binding defaults in shader 'VolumetricFog' stay host-side data: a uniform cannot carry an initializer
-!Math.rvn(227,5): info RVN4003: 'TransformPoint' is [NoContraction], which the GLSL backend does not emit: GLSL expresses it as 'precise' on the values an expression contributes to, which is a different rule, so this body's arithmetic may be fused on this target
-!PunctualShadows.rvn(78,1): info RVN4003: Binding defaults in shader 'PunctualShadowAtlas' stay host-side data: a uniform cannot carry an initializer
-!ReflectionTrace.rvn(48,1): info RVN4003: Binding defaults in shader 'SkyMissSource' stay host-side data: a uniform cannot carry an initializer
-!ReflectionTrace.rvn(87,1): info RVN4003: Binding defaults in shader 'ReflectionProbeMissSource' stay host-side data: a uniform cannot carry an initializer
-!ReflectionTrace.rvn(157,1): info RVN4003: Binding defaults in shader 'ReflectionTrace' stay host-side data: a uniform cannot carry an initializer
-!ScreenProbeAccumulate.rvn(35,1): info RVN4003: Binding defaults in shader 'ScreenProbeAccumulate' stay host-side data: a uniform cannot carry an initializer
-!ScreenProbeFilter.rvn(23,1): info RVN4003: Binding defaults in shader 'ScreenProbeFilter' stay host-side data: a uniform cannot carry an initializer
-!ScreenProbeTrace.rvn(52,1): info RVN4003: Binding defaults in shader 'ScreenProbeTrace' stay host-side data: a uniform cannot carry an initializer
-!SurfaceCache.rvn(249,1): info RVN4003: Binding defaults in shader 'SurfaceCacheSource' stay host-side data: a uniform cannot carry an initializer
-!SurfaceCacheGather.rvn(26,1): info RVN4003: Binding defaults in shader 'SurfaceCacheGather' stay host-side data: a uniform cannot carry an initializer
-!SurfaceCacheLight.rvn(24,1): info RVN4003: Binding defaults in shader 'SurfaceCacheLight' stay host-side data: a uniform cannot carry an initializer
-!Foliage.rvn(39,1): info RVN4003: Binding defaults in shader 'FoliageBase' stay host-side data: a uniform cannot carry an initializer
-!Instancing.rvn(35,5): info RVN4003: 'RotateByQuaternion' is [NoContraction], which the GLSL backend does not emit: GLSL expresses it as 'precise' on the values an expression contributes to, which is a different rule, so this body's arithmetic may be fused on this target
-!Foliage.rvn(153,1): info RVN4003: Binding defaults in shader 'FoliageVelocity' stay host-side data: a uniform cannot carry an initializer
-!Instancing.rvn(35,5): info RVN4003: 'RotateByQuaternion' is [NoContraction], which the GLSL backend does not emit: GLSL expresses it as 'precise' on the values an expression contributes to, which is a different rule, so this body's arithmetic may be fused on this target
-!Foliage.rvn(205,1): info RVN4003: Binding defaults in shader 'FoliageLit' stay host-side data: a uniform cannot carry an initializer
-!Instancing.rvn(35,5): info RVN4003: 'RotateByQuaternion' is [NoContraction], which the GLSL backend does not emit: GLSL expresses it as 'precise' on the values an expression contributes to, which is a different rule, so this body's arithmetic may be fused on this target
-!Math.rvn(227,5): info RVN4003: 'TransformPoint' is [NoContraction], which the GLSL backend does not emit: GLSL expresses it as 'precise' on the values an expression contributes to, which is a different rule, so this body's arithmetic may be fused on this target
-!Grass.rvn(39,1): info RVN4003: Binding defaults in shader 'GrassBlade' stay host-side data: a uniform cannot carry an initializer
-!Instancing.rvn(35,5): info RVN4003: 'RotateByQuaternion' is [NoContraction], which the GLSL backend does not emit: GLSL expresses it as 'precise' on the values an expression contributes to, which is a different rule, so this body's arithmetic may be fused on this target
-!Grass.rvn(184,1): info RVN4003: Binding defaults in shader 'GrassVelocity' stay host-side data: a uniform cannot carry an initializer
-!Instancing.rvn(35,5): info RVN4003: 'RotateByQuaternion' is [NoContraction], which the GLSL backend does not emit: GLSL expresses it as 'precise' on the values an expression contributes to, which is a different rule, so this body's arithmetic may be fused on this target
-!Grass.rvn(256,1): info RVN4003: Binding defaults in shader 'GrassLit' stay host-side data: a uniform cannot carry an initializer
-!Instancing.rvn(35,5): info RVN4003: 'RotateByQuaternion' is [NoContraction], which the GLSL backend does not emit: GLSL expresses it as 'precise' on the values an expression contributes to, which is a different rule, so this body's arithmetic may be fused on this target
-!Math.rvn(227,5): info RVN4003: 'TransformPoint' is [NoContraction], which the GLSL backend does not emit: GLSL expresses it as 'precise' on the values an expression contributes to, which is a different rule, so this body's arithmetic may be fused on this target
-!Instancing.rvn(35,5): info RVN4003: 'RotateByQuaternion' is [NoContraction], which the GLSL backend does not emit: GLSL expresses it as 'precise' on the values an expression contributes to, which is a different rule, so this body's arithmetic may be fused on this target
-!Instancing.rvn(35,5): info RVN4003: 'RotateByQuaternion' is [NoContraction], which the GLSL backend does not emit: GLSL expresses it as 'precise' on the values an expression contributes to, which is a different rule, so this body's arithmetic may be fused on this target
-!Transform.rvn(54,5): info RVN4003: 'ObjectToClip' is [NoContraction], which the GLSL backend does not emit: GLSL expresses it as 'precise' on the values an expression contributes to, which is a different rule, so this body's arithmetic may be fused on this target
-!Transform.rvn(54,5): info RVN4003: 'ObjectToClip' is [NoContraction], which the GLSL backend does not emit: GLSL expresses it as 'precise' on the values an expression contributes to, which is a different rule, so this body's arithmetic may be fused on this target
-!Terrain.rvn(493,1): info RVN4003: Binding defaults in shader 'TerrainVelocity' stay host-side data: a uniform cannot carry an initializer
-!Transform.rvn(54,5): info RVN4003: 'ObjectToClip' is [NoContraction], which the GLSL backend does not emit: GLSL expresses it as 'precise' on the values an expression contributes to, which is a different rule, so this body's arithmetic may be fused on this target
-!Terrain.rvn(553,1): info RVN4003: Binding defaults in shader 'TerrainLit' stay host-side data: a uniform cannot carry an initializer
-!Transform.rvn(54,5): info RVN4003: 'ObjectToClip' is [NoContraction], which the GLSL backend does not emit: GLSL expresses it as 'precise' on the values an expression contributes to, which is a different rule, so this body's arithmetic may be fused on this target
-!Math.rvn(227,5): info RVN4003: 'TransformPoint' is [NoContraction], which the GLSL backend does not emit: GLSL expresses it as 'precise' on the values an expression contributes to, which is a different rule, so this body's arithmetic may be fused on this target
-!Blur.rvn(24,1): info RVN4003: Binding defaults in shader 'Blur' stay host-side data: a uniform cannot carry an initializer
-!Gradient.rvn(24,1): info RVN4003: Binding defaults in shader 'Gradient' stay host-side data: a uniform cannot carry an initializer
-!Msdf.rvn(27,1): info RVN4003: Binding defaults in shader 'Msdf' stay host-side data: a uniform cannot carry an initializer
-!RoundedRect.rvn(44,1): info RVN4003: Binding defaults in shader 'RoundedRect' stay host-side data: a uniform cannot carry an initializer
-!UiQuad.rvn(33,1): info RVN4003: Binding defaults in shader 'UiQuad' stay host-side data: a uniform cannot carry an initializer
-!ParticleBillboard.rvn(19,1): info RVN4003: Binding defaults in shader 'ParticleBillboard' stay host-side data: a uniform cannot carry an initializer
-!ParticleMesh.rvn(36,1): info RVN4003: Binding defaults in shader 'ParticleMesh' stay host-side data: a uniform cannot carry an initializer
-!ParticleRibbon.rvn(20,1): info RVN4003: Binding defaults in shader 'ParticleRibbon' stay host-side data: a uniform cannot carry an initializer
-!ParticleSprite.rvn(34,1): info RVN4003: Binding defaults in shader 'ParticleSprite' stay host-side data: a uniform cannot carry an initializer
-!ParticleUpdate.rvn(21,1): info RVN4003: Binding defaults in shader 'ParticleUpdate' stay host-side data: a uniform cannot carry an initializer
-!VirtualShadows.rvn(255,1): info RVN4003: Binding defaults in shader 'VirtualShadowLookup' stay host-side data: a uniform cannot carry an initializer
-!Ripples.rvn(39,1): info RVN4003: Binding defaults in shader 'RippleStep' stay host-side data: a uniform cannot carry an initializer
-!Underwater.rvn(41,1): info RVN4003: Binding defaults in shader 'Underwater' stay host-side data: a uniform cannot carry an initializer
-!Water.rvn(42,1): info RVN4003: Binding defaults in shader 'Water' stay host-side data: a uniform cannot carry an initializer
-!WaterMesh.rvn(90,1): info RVN4003: Binding defaults in shader 'WaterMesh' stay host-side data: a uniform cannot carry an initializer
-!Transform.rvn(54,5): info RVN4003: 'ObjectToClip' is [NoContraction], which the GLSL backend does not emit: GLSL expresses it as 'precise' on the values an expression contributes to, which is a different rule, so this body's arithmetic may be fused on this target
-!Surface.rvn(68,5): info RVN4003: 'Reduce' is [NoContraction], which the GLSL backend does not emit: GLSL expresses it as 'precise' on the values an expression contributes to, which is a different rule, so this body's arithmetic may be fused on this target
-!Surface.rvn(90,5): info RVN4003: 'SinCos' is [NoContraction], which the GLSL backend does not emit: GLSL expresses it as 'precise' on the values an expression contributes to, which is a different rule, so this body's arithmetic may be fused on this target
-!Surface.rvn(111,5): info RVN4003: 'SmoothStep' is [NoContraction], which the GLSL backend does not emit: GLSL expresses it as 'precise' on the values an expression contributes to, which is a different rule, so this body's arithmetic may be fused on this target
-!Surface.rvn(259,5): info RVN4003: 'Displace' is [NoContraction], which the GLSL backend does not emit: GLSL expresses it as 'precise' on the values an expression contributes to, which is a different rule, so this body's arithmetic may be fused on this target
+!IrradianceFill.rvn(40,8): info RVN4003: Binding defaults in shader 'IrradianceFill' stay host-side data: a uniform cannot carry an initializer
+!MaterialFeatures.rvn(29,8): info RVN4003: Binding defaults in shader 'AnisotropySurface' stay host-side data: a uniform cannot carry an initializer
+!MaterialFeatures.rvn(38,8): info RVN4003: Binding defaults in shader 'ClearCoatSurface' stay host-side data: a uniform cannot carry an initializer
+!MaterialFeatures.rvn(53,8): info RVN4003: Binding defaults in shader 'ClearCoatNormalMapSurface' stay host-side data: a uniform cannot carry an initializer
+!MaterialFeatures.rvn(65,8): info RVN4003: Binding defaults in shader 'SheenSurface' stay host-side data: a uniform cannot carry an initializer
+!MaterialFeatures.rvn(80,8): info RVN4003: Binding defaults in shader 'SubsurfaceSurface' stay host-side data: a uniform cannot carry an initializer
+!MaterialFeatures.rvn(244,8): info RVN4003: Binding defaults in shader 'TexturedMaterialLayersSurface' stay host-side data: a uniform cannot carry an initializer
+!MaterialFeatures.rvn(451,8): info RVN4003: Binding defaults in shader 'ParallaxSurface' stay host-side data: a uniform cannot carry an initializer
+!MaterialFeatures.rvn(557,8): info RVN4003: Binding defaults in shader 'BlendSurface' stay host-side data: a uniform cannot carry an initializer
+!MaterialSurface.rvn(312,8): info RVN4003: Binding defaults in shader 'MetalRoughnessSurface' stay host-side data: a uniform cannot carry an initializer
+!MaterialSurface.rvn(458,8): info RVN4003: Binding defaults in shader 'TexturedMetalRoughnessSurface' stay host-side data: a uniform cannot carry an initializer
+!MaterialSurface.rvn(489,8): info RVN4003: Binding defaults in shader 'SpecularGlossinessSurface' stay host-side data: a uniform cannot carry an initializer
+!MaterialSurface.rvn(511,8): info RVN4003: Binding defaults in shader 'NormalMapSurface' stay host-side data: a uniform cannot carry an initializer
+!MaterialSurface.rvn(538,8): info RVN4003: Binding defaults in shader 'TexturedNormalMapSurface' stay host-side data: a uniform cannot carry an initializer
+!MaterialSurface.rvn(572,8): info RVN4003: Binding defaults in shader 'TexturedOrmSurface' stay host-side data: a uniform cannot carry an initializer
+!MaterialSurface.rvn(603,8): info RVN4003: Binding defaults in shader 'EmissiveSurface' stay host-side data: a uniform cannot carry an initializer
+!MaterialSurface.rvn(627,8): info RVN4003: Binding defaults in shader 'TexturedEmissiveSurface' stay host-side data: a uniform cannot carry an initializer
+!MaterialSurface.rvn(661,8): info RVN4003: Binding defaults in shader 'TexturedOpacitySurface' stay host-side data: a uniform cannot carry an initializer
+!MaterialSurface.rvn(695,8): info RVN4003: Binding defaults in shader 'TexturedOcclusionSurface' stay host-side data: a uniform cannot carry an initializer
+!MaterialSurface.rvn(713,8): info RVN4003: Binding defaults in shader 'OcclusionSurface' stay host-side data: a uniform cannot carry an initializer
+!ShadingModels.rvn(173,8): info RVN4003: Binding defaults in shader 'SubsurfaceShading' stay host-side data: a uniform cannot carry an initializer
+!ShadingModels.rvn(244,8): info RVN4003: Binding defaults in shader 'CelShading' stay host-side data: a uniform cannot carry an initializer
+!ClusterCulling.rvn(137,8): info RVN4003: Binding defaults in shader 'ClusterCulling' stay host-side data: a uniform cannot carry an initializer
+!ClusteredShading.rvn(55,8): info RVN4003: Binding defaults in shader 'ClusteredShading' stay host-side data: a uniform cannot carry an initializer
+!Deferred.rvn(27,8): info RVN4003: Binding defaults in shader 'Deferred' stay host-side data: a uniform cannot carry an initializer
+!DepthOnly.rvn(20,8): info RVN4003: Binding defaults in shader 'DepthOnly' stay host-side data: a uniform cannot carry an initializer
+!ForwardPlus.rvn(76,8): info RVN4003: Binding defaults in shader 'ForwardPlus' stay host-side data: a uniform cannot carry an initializer
+!GBufferPass.rvn(29,8): info RVN4003: Binding defaults in shader 'GBufferPass' stay host-side data: a uniform cannot carry an initializer
+!MotionVectors.rvn(45,8): info RVN4003: Binding defaults in shader 'MotionVectors' stay host-side data: a uniform cannot carry an initializer
+!ShadowCaster.rvn(27,8): info RVN4003: Binding defaults in shader 'ShadowCaster' stay host-side data: a uniform cannot carry an initializer
+!AmbientCombine.rvn(131,8): info RVN4003: Binding defaults in shader 'AmbientCombine' stay host-side data: a uniform cannot carry an initializer
+!AutoExposure.rvn(48,8): info RVN4003: Binding defaults in shader 'AutoExposure' stay host-side data: a uniform cannot carry an initializer
+!Bloom.rvn(21,8): info RVN4003: Binding defaults in shader 'Bloom' stay host-side data: a uniform cannot carry an initializer
+!DepthOfField.rvn(23,8): info RVN4003: Binding defaults in shader 'DepthOfField' stay host-side data: a uniform cannot carry an initializer
+!DistanceFieldAo.rvn(27,8): info RVN4003: Binding defaults in shader 'DistanceFieldAo' stay host-side data: a uniform cannot carry an initializer
+!Fog.rvn(19,8): info RVN4003: Binding defaults in shader 'Fog' stay host-side data: a uniform cannot carry an initializer
+!Fxaa.rvn(25,8): info RVN4003: Binding defaults in shader 'Fxaa' stay host-side data: a uniform cannot carry an initializer
+!IndirectDiffuse.rvn(27,8): info RVN4003: Binding defaults in shader 'IndirectDiffuse' stay host-side data: a uniform cannot carry an initializer
+!LensFlare.rvn(41,8): info RVN4003: Binding defaults in shader 'LensFlare' stay host-side data: a uniform cannot carry an initializer
+!LightStreak.rvn(37,8): info RVN4003: Binding defaults in shader 'LightStreak' stay host-side data: a uniform cannot carry an initializer
+!LocalExposure.rvn(40,8): info RVN4003: Binding defaults in shader 'LocalExposure' stay host-side data: a uniform cannot carry an initializer
+!MotionBlur.rvn(35,8): info RVN4003: Binding defaults in shader 'MotionBlur' stay host-side data: a uniform cannot carry an initializer
+!Outline.rvn(22,8): info RVN4003: Binding defaults in shader 'Outline' stay host-side data: a uniform cannot carry an initializer
+!ScreenProbeUpsample.rvn(22,8): info RVN4003: Binding defaults in shader 'ScreenProbeUpsample' stay host-side data: a uniform cannot carry an initializer
+!Sharpen.rvn(19,8): info RVN4003: Binding defaults in shader 'Sharpen' stay host-side data: a uniform cannot carry an initializer
+!Sky.rvn(32,8): info RVN4003: Binding defaults in shader 'Sky' stay host-side data: a uniform cannot carry an initializer
+!Smaa.rvn(40,8): info RVN4003: Binding defaults in shader 'Smaa' stay host-side data: a uniform cannot carry an initializer
+!Ssao.rvn(54,8): info RVN4003: Binding defaults in shader 'Ssao' stay host-side data: a uniform cannot carry an initializer
+!Taa.rvn(29,8): info RVN4003: Binding defaults in shader 'Taa' stay host-side data: a uniform cannot carry an initializer
+!Tonemap.rvn(28,8): info RVN4003: Binding defaults in shader 'Tonemap' stay host-side data: a uniform cannot carry an initializer
+!Vignette.rvn(18,8): info RVN4003: Binding defaults in shader 'Vignette' stay host-side data: a uniform cannot carry an initializer
+!VolumetricFog.rvn(67,8): info RVN4003: Binding defaults in shader 'VolumetricFogInject' stay host-side data: a uniform cannot carry an initializer
+!VolumetricFog.rvn(122,8): info RVN4003: Binding defaults in shader 'VolumetricFog' stay host-side data: a uniform cannot carry an initializer
+!PunctualShadows.rvn(78,8): info RVN4003: Binding defaults in shader 'PunctualShadowAtlas' stay host-side data: a uniform cannot carry an initializer
+!ReflectionTrace.rvn(48,8): info RVN4003: Binding defaults in shader 'SkyMissSource' stay host-side data: a uniform cannot carry an initializer
+!ReflectionTrace.rvn(87,8): info RVN4003: Binding defaults in shader 'ReflectionProbeMissSource' stay host-side data: a uniform cannot carry an initializer
+!ReflectionTrace.rvn(157,8): info RVN4003: Binding defaults in shader 'ReflectionTrace' stay host-side data: a uniform cannot carry an initializer
+!ScreenProbeAccumulate.rvn(35,8): info RVN4003: Binding defaults in shader 'ScreenProbeAccumulate' stay host-side data: a uniform cannot carry an initializer
+!ScreenProbeFilter.rvn(23,8): info RVN4003: Binding defaults in shader 'ScreenProbeFilter' stay host-side data: a uniform cannot carry an initializer
+!ScreenProbeTrace.rvn(52,8): info RVN4003: Binding defaults in shader 'ScreenProbeTrace' stay host-side data: a uniform cannot carry an initializer
+!SurfaceCache.rvn(249,8): info RVN4003: Binding defaults in shader 'SurfaceCacheSource' stay host-side data: a uniform cannot carry an initializer
+!SurfaceCacheGather.rvn(26,8): info RVN4003: Binding defaults in shader 'SurfaceCacheGather' stay host-side data: a uniform cannot carry an initializer
+!SurfaceCacheLight.rvn(24,8): info RVN4003: Binding defaults in shader 'SurfaceCacheLight' stay host-side data: a uniform cannot carry an initializer
+!Foliage.rvn(39,8): info RVN4003: Binding defaults in shader 'FoliageBase' stay host-side data: a uniform cannot carry an initializer
+!Foliage.rvn(153,8): info RVN4003: Binding defaults in shader 'FoliageVelocity' stay host-side data: a uniform cannot carry an initializer
+!Foliage.rvn(205,8): info RVN4003: Binding defaults in shader 'FoliageLit' stay host-side data: a uniform cannot carry an initializer
+!Grass.rvn(39,8): info RVN4003: Binding defaults in shader 'GrassBlade' stay host-side data: a uniform cannot carry an initializer
+!Grass.rvn(184,8): info RVN4003: Binding defaults in shader 'GrassVelocity' stay host-side data: a uniform cannot carry an initializer
+!Grass.rvn(256,8): info RVN4003: Binding defaults in shader 'GrassLit' stay host-side data: a uniform cannot carry an initializer
+!Terrain.rvn(493,8): info RVN4003: Binding defaults in shader 'TerrainVelocity' stay host-side data: a uniform cannot carry an initializer
+!Terrain.rvn(553,8): info RVN4003: Binding defaults in shader 'TerrainLit' stay host-side data: a uniform cannot carry an initializer
+!Blur.rvn(24,8): info RVN4003: Binding defaults in shader 'Blur' stay host-side data: a uniform cannot carry an initializer
+!Gradient.rvn(24,8): info RVN4003: Binding defaults in shader 'Gradient' stay host-side data: a uniform cannot carry an initializer
+!Msdf.rvn(27,8): info RVN4003: Binding defaults in shader 'Msdf' stay host-side data: a uniform cannot carry an initializer
+!RoundedRect.rvn(44,8): info RVN4003: Binding defaults in shader 'RoundedRect' stay host-side data: a uniform cannot carry an initializer
+!UiQuad.rvn(33,8): info RVN4003: Binding defaults in shader 'UiQuad' stay host-side data: a uniform cannot carry an initializer
+!ParticleBillboard.rvn(19,8): info RVN4003: Binding defaults in shader 'ParticleBillboard' stay host-side data: a uniform cannot carry an initializer
+!ParticleMesh.rvn(36,8): info RVN4003: Binding defaults in shader 'ParticleMesh' stay host-side data: a uniform cannot carry an initializer
+!ParticleRibbon.rvn(20,8): info RVN4003: Binding defaults in shader 'ParticleRibbon' stay host-side data: a uniform cannot carry an initializer
+!ParticleSprite.rvn(34,8): info RVN4003: Binding defaults in shader 'ParticleSprite' stay host-side data: a uniform cannot carry an initializer
+!ParticleUpdate.rvn(21,8): info RVN4003: Binding defaults in shader 'ParticleUpdate' stay host-side data: a uniform cannot carry an initializer
+!VirtualShadows.rvn(255,8): info RVN4003: Binding defaults in shader 'VirtualShadowLookup' stay host-side data: a uniform cannot carry an initializer
+!Ripples.rvn(39,8): info RVN4003: Binding defaults in shader 'RippleStep' stay host-side data: a uniform cannot carry an initializer
+!Underwater.rvn(41,8): info RVN4003: Binding defaults in shader 'Underwater' stay host-side data: a uniform cannot carry an initializer
+!Water.rvn(42,8): info RVN4003: Binding defaults in shader 'Water' stay host-side data: a uniform cannot carry an initializer
+!WaterMesh.rvn(90,8): info RVN4003: Binding defaults in shader 'WaterMesh' stay host-side data: a uniform cannot carry an initializer

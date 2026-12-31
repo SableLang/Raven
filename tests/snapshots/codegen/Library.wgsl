@@ -11528,7 +11528,7 @@ fn Solve(pixel: vec2<f32>, clip0: vec4<f32>, clip1: vec4<f32>, clip2: vec4<f32>,
     var result1: Barycentrics;
     var inverse0: f32;
     var inverse1: f32;
-    var inverse2: f32;
+    var inverse21: f32;
     var ndc0: vec2<f32>;
     var ndc1: vec2<f32>;
     var ndc2: vec2<f32>;
@@ -11567,7 +11567,7 @@ fn Solve(pixel: vec2<f32>, clip0: vec4<f32>, clip1: vec4<f32>, clip2: vec4<f32>,
     inverse1 = _15;
     let _16 = clip2.w;
     let _17 = SafeReciprocal(_16);
-    inverse2 = _17;
+    inverse21 = _17;
     let _18 = clip0.x;
     let _19 = clip0.y;
     let _20 = vec2<f32>(_18, _19);
@@ -11585,7 +11585,7 @@ fn Solve(pixel: vec2<f32>, clip0: vec4<f32>, clip1: vec4<f32>, clip2: vec4<f32>,
     let _30 = clip2.x;
     let _31 = clip2.y;
     let _32 = vec2<f32>(_30, _31);
-    let _33 = inverse2;
+    let _33 = inverse21;
     let _34 = vec2<f32>(_33);
     let _35 = (_32 * _34);
     ndc2 = _35;
@@ -11692,7 +11692,7 @@ fn Solve(pixel: vec2<f32>, clip0: vec4<f32>, clip1: vec4<f32>, clip2: vec4<f32>,
     let _124 = inverse1;
     let _125 = (_123 * _124);
     let _126 = screen.z;
-    let _127 = inverse2;
+    let _127 = inverse21;
     let _128 = (_126 * _127);
     let _129 = vec3<f32>(_122, _125, _128);
     weighted = _129;
@@ -11711,7 +11711,7 @@ fn Solve(pixel: vec2<f32>, clip0: vec4<f32>, clip1: vec4<f32>, clip2: vec4<f32>,
     }
     let _140 = inverse0;
     let _141 = inverse1;
-    let _142 = inverse2;
+    let _142 = inverse21;
     let _143 = vec3<f32>(_140, _141, _142);
     reciprocals = _143;
     let _145 = sum;
@@ -34162,6 +34162,7 @@ fn FoliageLit_Fragment(fragment: vec4<f32>) -> TerrainTargets {
     let _6 = FoliageLit_Cutout(_4, _5);
     if (_6) {
         discard;
+        return TerrainTargets();
     }
     let _7 = sampled.xyz;
     let _8 = foliageLitPerMaterialUniforms.tintRange.x;
@@ -36569,6 +36570,7 @@ fn GrassLit_Fragment(fragment: vec4<f32>) -> TerrainTargets {
     let _6 = GrassLit_Cutout(_4, _5);
     if (_6) {
         discard;
+        return TerrainTargets();
     }
     let _7 = grassLitPerMaterialUniforms.tintRange.x;
     let _8 = grassLitPerMaterialUniforms.tintRange.y;
@@ -39490,6 +39492,7 @@ fn Terrain_Fragment() -> vec4<f32> {
     let _2 = Terrain_Hole(_1);
     if (_2) {
         discard;
+        return vec4<f32>();
     }
     let _3 = normalWS;
     let _4 = SafeNormalize(_3);
@@ -40085,6 +40088,7 @@ fn TerrainCaster_Fragment() {
     let _1 = TerrainCaster_Hole(_0);
     if (_1) {
         discard;
+        return;
     }
 }
 
@@ -40720,6 +40724,7 @@ fn TerrainVelocity_Fragment() -> vec4<f32> {
     let _1 = TerrainVelocity_Hole(_0);
     if (_1) {
         discard;
+        return vec4<f32>();
     }
     let _2 = currentClip;
     let _3 = previousClip;
@@ -42468,6 +42473,7 @@ fn TerrainLit_Fragment() -> TerrainTargets {
     let _2 = TerrainLit_Hole(_1);
     if (_2) {
         discard;
+        return TerrainTargets();
     }
     let _3 = normalWS;
     let _4 = SafeNormalize(_3);
@@ -47880,171 +47886,126 @@ fn Main(group: vec3<u32>, lane: u32) {
 fn main(input: WaterTilesInput) {
     Main(input.group, input.lane);
 }
-!IrradianceFill.rvn(40,1): info RVN4003: Binding defaults in shader 'IrradianceFill' stay host-side data: a uniform cannot carry an initializer
-!DistanceField.rvn(156,5): error RVN4001: The type 'Texture3D[4]' of 'GlobalDistanceField.distanceFieldLevels' cannot be expressed in WGSL
-!IrradianceFill.rvn(55,5): error RVN4001: The storage image 'fillL0', which one stage both reads and writes and is not r32f, r32i or r32ui, cannot be expressed in WGSL
-!IrradianceFill.rvn(56,5): error RVN4001: The storage image 'fillL1R', which one stage both reads and writes and is not r32f, r32i or r32ui, cannot be expressed in WGSL
-!IrradianceFill.rvn(57,5): error RVN4001: The storage image 'fillL1G', which one stage both reads and writes and is not r32f, r32i or r32ui, cannot be expressed in WGSL
-!IrradianceFill.rvn(58,5): error RVN4001: The storage image 'fillL1B', which one stage both reads and writes and is not r32f, r32i or r32ui, cannot be expressed in WGSL
-!IrradianceRepair.rvn(104,5): error RVN4001: The storage image 'repairL0', which one stage both reads and writes and is not r32f, r32i or r32ui, cannot be expressed in WGSL
-!IrradianceRepair.rvn(105,5): error RVN4001: The storage image 'repairL1R', which one stage both reads and writes and is not r32f, r32i or r32ui, cannot be expressed in WGSL
-!IrradianceRepair.rvn(106,5): error RVN4001: The storage image 'repairL1G', which one stage both reads and writes and is not r32f, r32i or r32ui, cannot be expressed in WGSL
-!IrradianceRepair.rvn(107,5): error RVN4001: The storage image 'repairL1B', which one stage both reads and writes and is not r32f, r32i or r32ui, cannot be expressed in WGSL
-!MaterialFeatures.rvn(29,1): info RVN4003: Binding defaults in shader 'AnisotropySurface' stay host-side data: a uniform cannot carry an initializer
-!MaterialFeatures.rvn(38,1): info RVN4003: Binding defaults in shader 'ClearCoatSurface' stay host-side data: a uniform cannot carry an initializer
-!MaterialFeatures.rvn(53,1): info RVN4003: Binding defaults in shader 'ClearCoatNormalMapSurface' stay host-side data: a uniform cannot carry an initializer
-!MaterialFeatures.rvn(65,1): info RVN4003: Binding defaults in shader 'SheenSurface' stay host-side data: a uniform cannot carry an initializer
-!MaterialFeatures.rvn(80,1): info RVN4003: Binding defaults in shader 'SubsurfaceSurface' stay host-side data: a uniform cannot carry an initializer
-!MaterialFeatures.rvn(244,1): info RVN4003: Binding defaults in shader 'TexturedMaterialLayersSurface' stay host-side data: a uniform cannot carry an initializer
-!MaterialFeatures.rvn(451,1): info RVN4003: Binding defaults in shader 'ParallaxSurface' stay host-side data: a uniform cannot carry an initializer
-!MaterialFeatures.rvn(557,1): info RVN4003: Binding defaults in shader 'BlendSurface' stay host-side data: a uniform cannot carry an initializer
-!MaterialSurface.rvn(312,1): info RVN4003: Binding defaults in shader 'MetalRoughnessSurface' stay host-side data: a uniform cannot carry an initializer
-!MaterialSurface.rvn(458,1): info RVN4003: Binding defaults in shader 'TexturedMetalRoughnessSurface' stay host-side data: a uniform cannot carry an initializer
-!MaterialSurface.rvn(489,1): info RVN4003: Binding defaults in shader 'SpecularGlossinessSurface' stay host-side data: a uniform cannot carry an initializer
-!MaterialSurface.rvn(511,1): info RVN4003: Binding defaults in shader 'NormalMapSurface' stay host-side data: a uniform cannot carry an initializer
-!MaterialSurface.rvn(538,1): info RVN4003: Binding defaults in shader 'TexturedNormalMapSurface' stay host-side data: a uniform cannot carry an initializer
-!MaterialSurface.rvn(572,1): info RVN4003: Binding defaults in shader 'TexturedOrmSurface' stay host-side data: a uniform cannot carry an initializer
-!MaterialSurface.rvn(603,1): info RVN4003: Binding defaults in shader 'EmissiveSurface' stay host-side data: a uniform cannot carry an initializer
-!MaterialSurface.rvn(627,1): info RVN4003: Binding defaults in shader 'TexturedEmissiveSurface' stay host-side data: a uniform cannot carry an initializer
-!MaterialSurface.rvn(661,1): info RVN4003: Binding defaults in shader 'TexturedOpacitySurface' stay host-side data: a uniform cannot carry an initializer
-!MaterialSurface.rvn(695,1): info RVN4003: Binding defaults in shader 'TexturedOcclusionSurface' stay host-side data: a uniform cannot carry an initializer
-!MaterialSurface.rvn(713,1): info RVN4003: Binding defaults in shader 'OcclusionSurface' stay host-side data: a uniform cannot carry an initializer
-!ShadingModels.rvn(173,1): info RVN4003: Binding defaults in shader 'SubsurfaceShading' stay host-side data: a uniform cannot carry an initializer
-!ShadingModels.rvn(244,1): info RVN4003: Binding defaults in shader 'CelShading' stay host-side data: a uniform cannot carry an initializer
-!ClusterCulling.rvn(137,1): info RVN4003: Binding defaults in shader 'ClusterCulling' stay host-side data: a uniform cannot carry an initializer
-!Math.rvn(227,5): info RVN4003: 'TransformPoint' is [NoContraction], which WGSL has no word for, so this body's arithmetic may be fused on this target
-!ClusterPages.rvn(398,5): info RVN4003: 'ClusterRaster_Morphed' is [NoContraction], which WGSL has no word for, so this body's arithmetic may be fused on this target
-!Skinning.rvn(59,5): info RVN4003: 'NormalizeWeights' is [NoContraction], which WGSL has no word for, so this body's arithmetic may be fused on this target
-!Skinning.rvn(70,5): info RVN4003: 'BlendMatrix' is [NoContraction], which WGSL has no word for, so this body's arithmetic may be fused on this target
-!Math.rvn(227,5): info RVN4003: 'TransformPoint' is [NoContraction], which WGSL has no word for, so this body's arithmetic may be fused on this target
-!Instancing.rvn(35,5): info RVN4003: 'RotateByQuaternion' is [NoContraction], which WGSL has no word for, so this body's arithmetic may be fused on this target
-!Culling.rvn(286,5): info RVN4003: 'Place' is [NoContraction], which WGSL has no word for, so this body's arithmetic may be fused on this target
-!ClusterPages.rvn(322,5): info RVN4003: 'ClusterRaster_Decode' is [NoContraction], which WGSL has no word for, so this body's arithmetic may be fused on this target
-!Transform.rvn(54,5): info RVN4003: 'ObjectToClip' is [NoContraction], which WGSL has no word for, so this body's arithmetic may be fused on this target
-!ClusterSoftwareRaster.rvn(163,5): error RVN4001: The type 'uint64' of 'depths' cannot be expressed in WGSL
-!ClusterPages.rvn(398,5): info RVN4003: 'ClusterSoftwareRaster_Morphed' is [NoContraction], which WGSL has no word for, so this body's arithmetic may be fused on this target
-!Skinning.rvn(59,5): info RVN4003: 'NormalizeWeights' is [NoContraction], which WGSL has no word for, so this body's arithmetic may be fused on this target
-!Skinning.rvn(70,5): info RVN4003: 'BlendMatrix' is [NoContraction], which WGSL has no word for, so this body's arithmetic may be fused on this target
-!Math.rvn(227,5): info RVN4003: 'TransformPoint' is [NoContraction], which WGSL has no word for, so this body's arithmetic may be fused on this target
-!Instancing.rvn(35,5): info RVN4003: 'RotateByQuaternion' is [NoContraction], which WGSL has no word for, so this body's arithmetic may be fused on this target
-!Culling.rvn(286,5): info RVN4003: 'Place' is [NoContraction], which WGSL has no word for, so this body's arithmetic may be fused on this target
-!ClusterPages.rvn(322,5): info RVN4003: 'ClusterSoftwareRaster_Decode' is [NoContraction], which WGSL has no word for, so this body's arithmetic may be fused on this target
-!Transform.rvn(54,5): info RVN4003: 'ObjectToClip' is [NoContraction], which WGSL has no word for, so this body's arithmetic may be fused on this target
-!ClusteredShading.rvn(55,1): info RVN4003: Binding defaults in shader 'ClusteredShading' stay host-side data: a uniform cannot carry an initializer
-!Deferred.rvn(27,1): info RVN4003: Binding defaults in shader 'Deferred' stay host-side data: a uniform cannot carry an initializer
-!DepthOnly.rvn(20,1): info RVN4003: Binding defaults in shader 'DepthOnly' stay host-side data: a uniform cannot carry an initializer
-!DepthOnly.rvn(35,5): error RVN4001: The push constant 'world', which a uniform would do for, cannot be expressed in WGSL
-!Math.rvn(227,5): info RVN4003: 'TransformPoint' is [NoContraction], which WGSL has no word for, so this body's arithmetic may be fused on this target
-!ForwardPlus.rvn(76,1): info RVN4003: Binding defaults in shader 'ForwardPlus' stay host-side data: a uniform cannot carry an initializer
-!ForwardPlus.rvn(251,5): error RVN4001: The push constant 'world', which a uniform would do for, cannot be expressed in WGSL
-!Math.rvn(227,5): info RVN4003: 'TransformPoint' is [NoContraction], which WGSL has no word for, so this body's arithmetic may be fused on this target
-!Transform.rvn(54,5): info RVN4003: 'ObjectToClip' is [NoContraction], which WGSL has no word for, so this body's arithmetic may be fused on this target
-!Math.rvn(227,5): info RVN4003: 'TransformPoint' is [NoContraction], which WGSL has no word for, so this body's arithmetic may be fused on this target
-!GBufferPass.rvn(29,1): info RVN4003: Binding defaults in shader 'GBufferPass' stay host-side data: a uniform cannot carry an initializer
-!Math.rvn(227,5): info RVN4003: 'TransformPoint' is [NoContraction], which WGSL has no word for, so this body's arithmetic may be fused on this target
-!Transform.rvn(54,5): info RVN4003: 'ObjectToClip' is [NoContraction], which WGSL has no word for, so this body's arithmetic may be fused on this target
-!MotionVectors.rvn(45,1): info RVN4003: Binding defaults in shader 'MotionVectors' stay host-side data: a uniform cannot carry an initializer
-!MotionVectors.rvn(83,5): error RVN4001: The push constant 'world', which a uniform would do for, cannot be expressed in WGSL
-!Math.rvn(227,5): info RVN4003: 'TransformPoint' is [NoContraction], which WGSL has no word for, so this body's arithmetic may be fused on this target
-!Placeholder.rvn(33,5): error RVN4001: The push constant 'world', which a uniform would do for, cannot be expressed in WGSL
-!ShadowCaster.rvn(27,1): info RVN4003: Binding defaults in shader 'ShadowCaster' stay host-side data: a uniform cannot carry an initializer
-!ShadowCaster.rvn(56,5): error RVN4001: The push constant 'world', which a uniform would do for, cannot be expressed in WGSL
-!Math.rvn(227,5): info RVN4003: 'TransformPoint' is [NoContraction], which WGSL has no word for, so this body's arithmetic may be fused on this target
-!VirtualShadows.rvn(127,5): info RVN4003: 'MapUv' is [NoContraction], which WGSL has no word for, so this body's arithmetic may be fused on this target
-!ClusterPages.rvn(398,5): info RVN4003: 'Morphed' is [NoContraction], which WGSL has no word for, so this body's arithmetic may be fused on this target
-!Skinning.rvn(59,5): info RVN4003: 'NormalizeWeights' is [NoContraction], which WGSL has no word for, so this body's arithmetic may be fused on this target
-!Skinning.rvn(70,5): info RVN4003: 'BlendMatrix' is [NoContraction], which WGSL has no word for, so this body's arithmetic may be fused on this target
-!Math.rvn(227,5): info RVN4003: 'TransformPoint' is [NoContraction], which WGSL has no word for, so this body's arithmetic may be fused on this target
-!Instancing.rvn(35,5): info RVN4003: 'RotateByQuaternion' is [NoContraction], which WGSL has no word for, so this body's arithmetic may be fused on this target
-!Culling.rvn(286,5): info RVN4003: 'Place' is [NoContraction], which WGSL has no word for, so this body's arithmetic may be fused on this target
-!ClusterPages.rvn(322,5): info RVN4003: 'Decode' is [NoContraction], which WGSL has no word for, so this body's arithmetic may be fused on this target
-!Transform.rvn(54,5): info RVN4003: 'ObjectToClip' is [NoContraction], which WGSL has no word for, so this body's arithmetic may be fused on this target
-!AmbientCombine.rvn(131,1): info RVN4003: Binding defaults in shader 'AmbientCombine' stay host-side data: a uniform cannot carry an initializer
-!AutoExposure.rvn(48,1): info RVN4003: Binding defaults in shader 'AutoExposure' stay host-side data: a uniform cannot carry an initializer
-!Bloom.rvn(21,1): info RVN4003: Binding defaults in shader 'Bloom' stay host-side data: a uniform cannot carry an initializer
-!DepthOfField.rvn(23,1): info RVN4003: Binding defaults in shader 'DepthOfField' stay host-side data: a uniform cannot carry an initializer
-!DistanceFieldAo.rvn(27,1): info RVN4003: Binding defaults in shader 'DistanceFieldAo' stay host-side data: a uniform cannot carry an initializer
-!DistanceField.rvn(156,5): error RVN4001: The type 'Texture3D[4]' of 'GlobalDistanceField.distanceFieldLevels' cannot be expressed in WGSL
-!Fog.rvn(19,1): info RVN4003: Binding defaults in shader 'Fog' stay host-side data: a uniform cannot carry an initializer
-!Fxaa.rvn(25,1): info RVN4003: Binding defaults in shader 'Fxaa' stay host-side data: a uniform cannot carry an initializer
-!IndirectDiffuse.rvn(27,1): info RVN4003: Binding defaults in shader 'IndirectDiffuse' stay host-side data: a uniform cannot carry an initializer
-!LensFlare.rvn(41,1): info RVN4003: Binding defaults in shader 'LensFlare' stay host-side data: a uniform cannot carry an initializer
-!LightStreak.rvn(37,1): info RVN4003: Binding defaults in shader 'LightStreak' stay host-side data: a uniform cannot carry an initializer
-!LocalExposure.rvn(40,1): info RVN4003: Binding defaults in shader 'LocalExposure' stay host-side data: a uniform cannot carry an initializer
-!MotionBlur.rvn(35,1): info RVN4003: Binding defaults in shader 'MotionBlur' stay host-side data: a uniform cannot carry an initializer
-!Outline.rvn(22,1): info RVN4003: Binding defaults in shader 'Outline' stay host-side data: a uniform cannot carry an initializer
-!ScreenProbeUpsample.rvn(22,1): info RVN4003: Binding defaults in shader 'ScreenProbeUpsample' stay host-side data: a uniform cannot carry an initializer
-!Sharpen.rvn(19,1): info RVN4003: Binding defaults in shader 'Sharpen' stay host-side data: a uniform cannot carry an initializer
-!Sky.rvn(32,1): info RVN4003: Binding defaults in shader 'Sky' stay host-side data: a uniform cannot carry an initializer
-!Smaa.rvn(40,1): info RVN4003: Binding defaults in shader 'Smaa' stay host-side data: a uniform cannot carry an initializer
-!Ssao.rvn(54,1): info RVN4003: Binding defaults in shader 'Ssao' stay host-side data: a uniform cannot carry an initializer
-!Taa.rvn(29,1): info RVN4003: Binding defaults in shader 'Taa' stay host-side data: a uniform cannot carry an initializer
-!Tonemap.rvn(28,1): info RVN4003: Binding defaults in shader 'Tonemap' stay host-side data: a uniform cannot carry an initializer
-!Vignette.rvn(18,1): info RVN4003: Binding defaults in shader 'Vignette' stay host-side data: a uniform cannot carry an initializer
-!VolumetricFog.rvn(67,1): info RVN4003: Binding defaults in shader 'VolumetricFogInject' stay host-side data: a uniform cannot carry an initializer
-!Math.rvn(227,5): info RVN4003: 'TransformPoint' is [NoContraction], which WGSL has no word for, so this body's arithmetic may be fused on this target
-!VolumetricFog.rvn(122,1): info RVN4003: Binding defaults in shader 'VolumetricFog' stay host-side data: a uniform cannot carry an initializer
-!Math.rvn(227,5): info RVN4003: 'TransformPoint' is [NoContraction], which WGSL has no word for, so this body's arithmetic may be fused on this target
-!PunctualShadows.rvn(78,1): info RVN4003: Binding defaults in shader 'PunctualShadowAtlas' stay host-side data: a uniform cannot carry an initializer
-!ReflectionTrace.rvn(48,1): info RVN4003: Binding defaults in shader 'SkyMissSource' stay host-side data: a uniform cannot carry an initializer
-!ReflectionTrace.rvn(87,1): info RVN4003: Binding defaults in shader 'ReflectionProbeMissSource' stay host-side data: a uniform cannot carry an initializer
-!ReflectionTrace.rvn(157,1): info RVN4003: Binding defaults in shader 'ReflectionTrace' stay host-side data: a uniform cannot carry an initializer
-!DistanceField.rvn(156,5): error RVN4001: The type 'Texture3D[4]' of 'GlobalDistanceField.distanceFieldLevels' cannot be expressed in WGSL
-!ScreenProbeAccumulate.rvn(35,1): info RVN4003: Binding defaults in shader 'ScreenProbeAccumulate' stay host-side data: a uniform cannot carry an initializer
-!ScreenProbeFilter.rvn(23,1): info RVN4003: Binding defaults in shader 'ScreenProbeFilter' stay host-side data: a uniform cannot carry an initializer
-!ScreenProbeTrace.rvn(52,1): info RVN4003: Binding defaults in shader 'ScreenProbeTrace' stay host-side data: a uniform cannot carry an initializer
-!DistanceField.rvn(156,5): error RVN4001: The type 'Texture3D[4]' of 'GlobalDistanceField.distanceFieldLevels' cannot be expressed in WGSL
-!SurfaceCache.rvn(249,1): info RVN4003: Binding defaults in shader 'SurfaceCacheSource' stay host-side data: a uniform cannot carry an initializer
-!SurfaceCacheGather.rvn(26,1): info RVN4003: Binding defaults in shader 'SurfaceCacheGather' stay host-side data: a uniform cannot carry an initializer
-!DistanceField.rvn(156,5): error RVN4001: The type 'Texture3D[4]' of 'GlobalDistanceField.distanceFieldLevels' cannot be expressed in WGSL
-!SurfaceCacheLight.rvn(24,1): info RVN4003: Binding defaults in shader 'SurfaceCacheLight' stay host-side data: a uniform cannot carry an initializer
-!DistanceField.rvn(156,5): error RVN4001: The type 'Texture3D[4]' of 'GlobalDistanceField.distanceFieldLevels' cannot be expressed in WGSL
-!SurfaceCardRaster.rvn(28,5): error RVN4001: The push constant 'captureViewProjection', which a uniform would do for, cannot be expressed in WGSL
-!Foliage.rvn(39,1): info RVN4003: Binding defaults in shader 'FoliageBase' stay host-side data: a uniform cannot carry an initializer
-!Instancing.rvn(35,5): info RVN4003: 'RotateByQuaternion' is [NoContraction], which WGSL has no word for, so this body's arithmetic may be fused on this target
-!Foliage.rvn(153,1): info RVN4003: Binding defaults in shader 'FoliageVelocity' stay host-side data: a uniform cannot carry an initializer
-!Instancing.rvn(35,5): info RVN4003: 'RotateByQuaternion' is [NoContraction], which WGSL has no word for, so this body's arithmetic may be fused on this target
-!Foliage.rvn(205,1): info RVN4003: Binding defaults in shader 'FoliageLit' stay host-side data: a uniform cannot carry an initializer
-!Instancing.rvn(35,5): info RVN4003: 'RotateByQuaternion' is [NoContraction], which WGSL has no word for, so this body's arithmetic may be fused on this target
-!Math.rvn(227,5): info RVN4003: 'TransformPoint' is [NoContraction], which WGSL has no word for, so this body's arithmetic may be fused on this target
-!Grass.rvn(39,1): info RVN4003: Binding defaults in shader 'GrassBlade' stay host-side data: a uniform cannot carry an initializer
-!Instancing.rvn(35,5): info RVN4003: 'RotateByQuaternion' is [NoContraction], which WGSL has no word for, so this body's arithmetic may be fused on this target
-!Grass.rvn(184,1): info RVN4003: Binding defaults in shader 'GrassVelocity' stay host-side data: a uniform cannot carry an initializer
-!Instancing.rvn(35,5): info RVN4003: 'RotateByQuaternion' is [NoContraction], which WGSL has no word for, so this body's arithmetic may be fused on this target
-!Grass.rvn(256,1): info RVN4003: Binding defaults in shader 'GrassLit' stay host-side data: a uniform cannot carry an initializer
-!Instancing.rvn(35,5): info RVN4003: 'RotateByQuaternion' is [NoContraction], which WGSL has no word for, so this body's arithmetic may be fused on this target
-!Math.rvn(227,5): info RVN4003: 'TransformPoint' is [NoContraction], which WGSL has no word for, so this body's arithmetic may be fused on this target
-!Instancing.rvn(35,5): info RVN4003: 'RotateByQuaternion' is [NoContraction], which WGSL has no word for, so this body's arithmetic may be fused on this target
-!Instancing.rvn(35,5): info RVN4003: 'RotateByQuaternion' is [NoContraction], which WGSL has no word for, so this body's arithmetic may be fused on this target
-!ImpostorFinish.rvn(67,5): error RVN4001: The storage image 'target', which one stage both reads and writes and is not r32f, r32i or r32ui, cannot be expressed in WGSL
-!Transform.rvn(54,5): info RVN4003: 'ObjectToClip' is [NoContraction], which WGSL has no word for, so this body's arithmetic may be fused on this target
-!Terrain.rvn(141,5): error RVN4001: The type 'Texture2D[]' of 'weightMaps' cannot be expressed in WGSL
-!Transform.rvn(54,5): info RVN4003: 'ObjectToClip' is [NoContraction], which WGSL has no word for, so this body's arithmetic may be fused on this target
-!Terrain.rvn(493,1): info RVN4003: Binding defaults in shader 'TerrainVelocity' stay host-side data: a uniform cannot carry an initializer
-!Transform.rvn(54,5): info RVN4003: 'ObjectToClip' is [NoContraction], which WGSL has no word for, so this body's arithmetic may be fused on this target
-!Terrain.rvn(553,1): info RVN4003: Binding defaults in shader 'TerrainLit' stay host-side data: a uniform cannot carry an initializer
-!Transform.rvn(54,5): info RVN4003: 'ObjectToClip' is [NoContraction], which WGSL has no word for, so this body's arithmetic may be fused on this target
-!Terrain.rvn(141,5): error RVN4001: The type 'Texture2D[]' of 'weightMaps' cannot be expressed in WGSL
-!Math.rvn(227,5): info RVN4003: 'TransformPoint' is [NoContraction], which WGSL has no word for, so this body's arithmetic may be fused on this target
-!Blur.rvn(24,1): info RVN4003: Binding defaults in shader 'Blur' stay host-side data: a uniform cannot carry an initializer
-!Gradient.rvn(24,1): info RVN4003: Binding defaults in shader 'Gradient' stay host-side data: a uniform cannot carry an initializer
-!Msdf.rvn(27,1): info RVN4003: Binding defaults in shader 'Msdf' stay host-side data: a uniform cannot carry an initializer
-!RoundedRect.rvn(44,1): info RVN4003: Binding defaults in shader 'RoundedRect' stay host-side data: a uniform cannot carry an initializer
-!UiQuad.rvn(33,1): info RVN4003: Binding defaults in shader 'UiQuad' stay host-side data: a uniform cannot carry an initializer
-!ParticleBillboard.rvn(19,1): info RVN4003: Binding defaults in shader 'ParticleBillboard' stay host-side data: a uniform cannot carry an initializer
-!ParticleMesh.rvn(36,1): info RVN4003: Binding defaults in shader 'ParticleMesh' stay host-side data: a uniform cannot carry an initializer
-!ParticleRibbon.rvn(20,1): info RVN4003: Binding defaults in shader 'ParticleRibbon' stay host-side data: a uniform cannot carry an initializer
-!ParticleSort.rvn(49,5): error RVN4001: The push constant 'particleCount', which a uniform would do for, cannot be expressed in WGSL
-!ParticleSort.rvn(103,5): error RVN4001: The push constant 'k', which a uniform would do for, cannot be expressed in WGSL
-!ParticleSprite.rvn(34,1): info RVN4003: Binding defaults in shader 'ParticleSprite' stay host-side data: a uniform cannot carry an initializer
-!ParticleUpdate.rvn(21,1): info RVN4003: Binding defaults in shader 'ParticleUpdate' stay host-side data: a uniform cannot carry an initializer
-!VirtualShadows.rvn(255,1): info RVN4003: Binding defaults in shader 'VirtualShadowLookup' stay host-side data: a uniform cannot carry an initializer
-!Ripples.rvn(39,1): info RVN4003: Binding defaults in shader 'RippleStep' stay host-side data: a uniform cannot carry an initializer
-!Underwater.rvn(41,1): info RVN4003: Binding defaults in shader 'Underwater' stay host-side data: a uniform cannot carry an initializer
-!Water.rvn(42,1): info RVN4003: Binding defaults in shader 'Water' stay host-side data: a uniform cannot carry an initializer
-!WaterMesh.rvn(90,1): info RVN4003: Binding defaults in shader 'WaterMesh' stay host-side data: a uniform cannot carry an initializer
-!Surface.rvn(111,5): info RVN4003: 'SmoothStep' is [NoContraction], which WGSL has no word for, so this body's arithmetic may be fused on this target
-!Surface.rvn(68,5): info RVN4003: 'Reduce' is [NoContraction], which WGSL has no word for, so this body's arithmetic may be fused on this target
-!Surface.rvn(90,5): info RVN4003: 'SinCos' is [NoContraction], which WGSL has no word for, so this body's arithmetic may be fused on this target
-!Surface.rvn(259,5): info RVN4003: 'Displace' is [NoContraction], which WGSL has no word for, so this body's arithmetic may be fused on this target
-!Transform.rvn(54,5): info RVN4003: 'ObjectToClip' is [NoContraction], which WGSL has no word for, so this body's arithmetic may be fused on this target
+!IrradianceFill.rvn(40,8): info RVN4003: Binding defaults in shader 'IrradianceFill' stay host-side data: a uniform cannot carry an initializer
+!DistanceField.rvn(156,20): error RVN4001: The type 'Texture3D[4]' of 'GlobalDistanceField.distanceFieldLevels' cannot be expressed in WGSL
+!IrradianceFill.rvn(55,29): error RVN4001: The storage image 'fillL0', which one stage both reads and writes and is not r32f, r32i or r32ui, cannot be expressed in WGSL
+!IrradianceFill.rvn(56,29): error RVN4001: The storage image 'fillL1R', which one stage both reads and writes and is not r32f, r32i or r32ui, cannot be expressed in WGSL
+!IrradianceFill.rvn(57,29): error RVN4001: The storage image 'fillL1G', which one stage both reads and writes and is not r32f, r32i or r32ui, cannot be expressed in WGSL
+!IrradianceFill.rvn(58,29): error RVN4001: The storage image 'fillL1B', which one stage both reads and writes and is not r32f, r32i or r32ui, cannot be expressed in WGSL
+!IrradianceRepair.rvn(104,29): error RVN4001: The storage image 'repairL0', which one stage both reads and writes and is not r32f, r32i or r32ui, cannot be expressed in WGSL
+!IrradianceRepair.rvn(105,29): error RVN4001: The storage image 'repairL1R', which one stage both reads and writes and is not r32f, r32i or r32ui, cannot be expressed in WGSL
+!IrradianceRepair.rvn(106,29): error RVN4001: The storage image 'repairL1G', which one stage both reads and writes and is not r32f, r32i or r32ui, cannot be expressed in WGSL
+!IrradianceRepair.rvn(107,29): error RVN4001: The storage image 'repairL1B', which one stage both reads and writes and is not r32f, r32i or r32ui, cannot be expressed in WGSL
+!MaterialFeatures.rvn(29,8): info RVN4003: Binding defaults in shader 'AnisotropySurface' stay host-side data: a uniform cannot carry an initializer
+!MaterialFeatures.rvn(38,8): info RVN4003: Binding defaults in shader 'ClearCoatSurface' stay host-side data: a uniform cannot carry an initializer
+!MaterialFeatures.rvn(53,8): info RVN4003: Binding defaults in shader 'ClearCoatNormalMapSurface' stay host-side data: a uniform cannot carry an initializer
+!MaterialFeatures.rvn(65,8): info RVN4003: Binding defaults in shader 'SheenSurface' stay host-side data: a uniform cannot carry an initializer
+!MaterialFeatures.rvn(80,8): info RVN4003: Binding defaults in shader 'SubsurfaceSurface' stay host-side data: a uniform cannot carry an initializer
+!MaterialFeatures.rvn(244,8): info RVN4003: Binding defaults in shader 'TexturedMaterialLayersSurface' stay host-side data: a uniform cannot carry an initializer
+!MaterialFeatures.rvn(451,8): info RVN4003: Binding defaults in shader 'ParallaxSurface' stay host-side data: a uniform cannot carry an initializer
+!MaterialFeatures.rvn(557,8): info RVN4003: Binding defaults in shader 'BlendSurface' stay host-side data: a uniform cannot carry an initializer
+!MaterialSurface.rvn(312,8): info RVN4003: Binding defaults in shader 'MetalRoughnessSurface' stay host-side data: a uniform cannot carry an initializer
+!MaterialSurface.rvn(458,8): info RVN4003: Binding defaults in shader 'TexturedMetalRoughnessSurface' stay host-side data: a uniform cannot carry an initializer
+!MaterialSurface.rvn(489,8): info RVN4003: Binding defaults in shader 'SpecularGlossinessSurface' stay host-side data: a uniform cannot carry an initializer
+!MaterialSurface.rvn(511,8): info RVN4003: Binding defaults in shader 'NormalMapSurface' stay host-side data: a uniform cannot carry an initializer
+!MaterialSurface.rvn(538,8): info RVN4003: Binding defaults in shader 'TexturedNormalMapSurface' stay host-side data: a uniform cannot carry an initializer
+!MaterialSurface.rvn(572,8): info RVN4003: Binding defaults in shader 'TexturedOrmSurface' stay host-side data: a uniform cannot carry an initializer
+!MaterialSurface.rvn(603,8): info RVN4003: Binding defaults in shader 'EmissiveSurface' stay host-side data: a uniform cannot carry an initializer
+!MaterialSurface.rvn(627,8): info RVN4003: Binding defaults in shader 'TexturedEmissiveSurface' stay host-side data: a uniform cannot carry an initializer
+!MaterialSurface.rvn(661,8): info RVN4003: Binding defaults in shader 'TexturedOpacitySurface' stay host-side data: a uniform cannot carry an initializer
+!MaterialSurface.rvn(695,8): info RVN4003: Binding defaults in shader 'TexturedOcclusionSurface' stay host-side data: a uniform cannot carry an initializer
+!MaterialSurface.rvn(713,8): info RVN4003: Binding defaults in shader 'OcclusionSurface' stay host-side data: a uniform cannot carry an initializer
+!ShadingModels.rvn(173,8): info RVN4003: Binding defaults in shader 'SubsurfaceShading' stay host-side data: a uniform cannot carry an initializer
+!ShadingModels.rvn(244,8): info RVN4003: Binding defaults in shader 'CelShading' stay host-side data: a uniform cannot carry an initializer
+!ClusterCulling.rvn(137,8): info RVN4003: Binding defaults in shader 'ClusterCulling' stay host-side data: a uniform cannot carry an initializer
+!Math.rvn(228,17): info RVN4003: 'TransformPoint' is [NoContraction], which WGSL has no word for, so this body's arithmetic may be fused on this target
+!ClusterPages.rvn(399,10): info RVN4003: 'ClusterRaster_Morphed' is [NoContraction], which WGSL has no word for, so this body's arithmetic may be fused on this target
+!Skinning.rvn(60,17): info RVN4003: 'NormalizeWeights' is [NoContraction], which WGSL has no word for, so this body's arithmetic may be fused on this target
+!Skinning.rvn(71,17): info RVN4003: 'BlendMatrix' is [NoContraction], which WGSL has no word for, so this body's arithmetic may be fused on this target
+!Instancing.rvn(36,17): info RVN4003: 'RotateByQuaternion' is [NoContraction], which WGSL has no word for, so this body's arithmetic may be fused on this target
+!Culling.rvn(287,17): info RVN4003: 'Place' is [NoContraction], which WGSL has no word for, so this body's arithmetic may be fused on this target
+!ClusterPages.rvn(323,10): info RVN4003: 'ClusterRaster_Decode' is [NoContraction], which WGSL has no word for, so this body's arithmetic may be fused on this target
+!Transform.rvn(55,17): info RVN4003: 'ObjectToClip' is [NoContraction], which WGSL has no word for, so this body's arithmetic may be fused on this target
+!ClusterSoftwareRaster.rvn(163,9): error RVN4001: The type 'uint64' of 'depths' cannot be expressed in WGSL
+!ClusterPages.rvn(399,10): info RVN4003: 'ClusterSoftwareRaster_Morphed' is [NoContraction], which WGSL has no word for, so this body's arithmetic may be fused on this target
+!ClusterPages.rvn(323,10): info RVN4003: 'ClusterSoftwareRaster_Decode' is [NoContraction], which WGSL has no word for, so this body's arithmetic may be fused on this target
+!ClusteredShading.rvn(55,8): info RVN4003: Binding defaults in shader 'ClusteredShading' stay host-side data: a uniform cannot carry an initializer
+!Deferred.rvn(27,8): info RVN4003: Binding defaults in shader 'Deferred' stay host-side data: a uniform cannot carry an initializer
+!DepthOnly.rvn(20,8): info RVN4003: Binding defaults in shader 'DepthOnly' stay host-side data: a uniform cannot carry an initializer
+!DepthOnly.rvn(35,24): error RVN4001: The push constant 'world', which a uniform would do for, cannot be expressed in WGSL
+!ForwardPlus.rvn(76,8): info RVN4003: Binding defaults in shader 'ForwardPlus' stay host-side data: a uniform cannot carry an initializer
+!ForwardPlus.rvn(251,24): error RVN4001: The push constant 'world', which a uniform would do for, cannot be expressed in WGSL
+!GBufferPass.rvn(29,8): info RVN4003: Binding defaults in shader 'GBufferPass' stay host-side data: a uniform cannot carry an initializer
+!MotionVectors.rvn(45,8): info RVN4003: Binding defaults in shader 'MotionVectors' stay host-side data: a uniform cannot carry an initializer
+!MotionVectors.rvn(83,24): error RVN4001: The push constant 'world', which a uniform would do for, cannot be expressed in WGSL
+!Placeholder.rvn(33,24): error RVN4001: The push constant 'world', which a uniform would do for, cannot be expressed in WGSL
+!ShadowCaster.rvn(27,8): info RVN4003: Binding defaults in shader 'ShadowCaster' stay host-side data: a uniform cannot carry an initializer
+!ShadowCaster.rvn(56,24): error RVN4001: The push constant 'world', which a uniform would do for, cannot be expressed in WGSL
+!VirtualShadows.rvn(128,17): info RVN4003: 'MapUv' is [NoContraction], which WGSL has no word for, so this body's arithmetic may be fused on this target
+!ClusterPages.rvn(399,10): info RVN4003: 'Morphed' is [NoContraction], which WGSL has no word for, so this body's arithmetic may be fused on this target
+!ClusterPages.rvn(323,10): info RVN4003: 'Decode' is [NoContraction], which WGSL has no word for, so this body's arithmetic may be fused on this target
+!AmbientCombine.rvn(131,8): info RVN4003: Binding defaults in shader 'AmbientCombine' stay host-side data: a uniform cannot carry an initializer
+!AutoExposure.rvn(48,8): info RVN4003: Binding defaults in shader 'AutoExposure' stay host-side data: a uniform cannot carry an initializer
+!Bloom.rvn(21,8): info RVN4003: Binding defaults in shader 'Bloom' stay host-side data: a uniform cannot carry an initializer
+!DepthOfField.rvn(23,8): info RVN4003: Binding defaults in shader 'DepthOfField' stay host-side data: a uniform cannot carry an initializer
+!DistanceFieldAo.rvn(27,8): info RVN4003: Binding defaults in shader 'DistanceFieldAo' stay host-side data: a uniform cannot carry an initializer
+!Fog.rvn(19,8): info RVN4003: Binding defaults in shader 'Fog' stay host-side data: a uniform cannot carry an initializer
+!Fxaa.rvn(25,8): info RVN4003: Binding defaults in shader 'Fxaa' stay host-side data: a uniform cannot carry an initializer
+!IndirectDiffuse.rvn(27,8): info RVN4003: Binding defaults in shader 'IndirectDiffuse' stay host-side data: a uniform cannot carry an initializer
+!LensFlare.rvn(41,8): info RVN4003: Binding defaults in shader 'LensFlare' stay host-side data: a uniform cannot carry an initializer
+!LightStreak.rvn(37,8): info RVN4003: Binding defaults in shader 'LightStreak' stay host-side data: a uniform cannot carry an initializer
+!LocalExposure.rvn(40,8): info RVN4003: Binding defaults in shader 'LocalExposure' stay host-side data: a uniform cannot carry an initializer
+!MotionBlur.rvn(35,8): info RVN4003: Binding defaults in shader 'MotionBlur' stay host-side data: a uniform cannot carry an initializer
+!Outline.rvn(22,8): info RVN4003: Binding defaults in shader 'Outline' stay host-side data: a uniform cannot carry an initializer
+!ScreenProbeUpsample.rvn(22,8): info RVN4003: Binding defaults in shader 'ScreenProbeUpsample' stay host-side data: a uniform cannot carry an initializer
+!Sharpen.rvn(19,8): info RVN4003: Binding defaults in shader 'Sharpen' stay host-side data: a uniform cannot carry an initializer
+!Sky.rvn(32,8): info RVN4003: Binding defaults in shader 'Sky' stay host-side data: a uniform cannot carry an initializer
+!Smaa.rvn(40,8): info RVN4003: Binding defaults in shader 'Smaa' stay host-side data: a uniform cannot carry an initializer
+!Ssao.rvn(54,8): info RVN4003: Binding defaults in shader 'Ssao' stay host-side data: a uniform cannot carry an initializer
+!Taa.rvn(29,8): info RVN4003: Binding defaults in shader 'Taa' stay host-side data: a uniform cannot carry an initializer
+!Tonemap.rvn(28,8): info RVN4003: Binding defaults in shader 'Tonemap' stay host-side data: a uniform cannot carry an initializer
+!Vignette.rvn(18,8): info RVN4003: Binding defaults in shader 'Vignette' stay host-side data: a uniform cannot carry an initializer
+!VolumetricFog.rvn(67,8): info RVN4003: Binding defaults in shader 'VolumetricFogInject' stay host-side data: a uniform cannot carry an initializer
+!VolumetricFog.rvn(122,8): info RVN4003: Binding defaults in shader 'VolumetricFog' stay host-side data: a uniform cannot carry an initializer
+!PunctualShadows.rvn(78,8): info RVN4003: Binding defaults in shader 'PunctualShadowAtlas' stay host-side data: a uniform cannot carry an initializer
+!ReflectionTrace.rvn(48,8): info RVN4003: Binding defaults in shader 'SkyMissSource' stay host-side data: a uniform cannot carry an initializer
+!ReflectionTrace.rvn(87,8): info RVN4003: Binding defaults in shader 'ReflectionProbeMissSource' stay host-side data: a uniform cannot carry an initializer
+!ReflectionTrace.rvn(157,8): info RVN4003: Binding defaults in shader 'ReflectionTrace' stay host-side data: a uniform cannot carry an initializer
+!ScreenProbeAccumulate.rvn(35,8): info RVN4003: Binding defaults in shader 'ScreenProbeAccumulate' stay host-side data: a uniform cannot carry an initializer
+!ScreenProbeFilter.rvn(23,8): info RVN4003: Binding defaults in shader 'ScreenProbeFilter' stay host-side data: a uniform cannot carry an initializer
+!ScreenProbeTrace.rvn(52,8): info RVN4003: Binding defaults in shader 'ScreenProbeTrace' stay host-side data: a uniform cannot carry an initializer
+!SurfaceCache.rvn(249,8): info RVN4003: Binding defaults in shader 'SurfaceCacheSource' stay host-side data: a uniform cannot carry an initializer
+!SurfaceCacheGather.rvn(26,8): info RVN4003: Binding defaults in shader 'SurfaceCacheGather' stay host-side data: a uniform cannot carry an initializer
+!SurfaceCacheLight.rvn(24,8): info RVN4003: Binding defaults in shader 'SurfaceCacheLight' stay host-side data: a uniform cannot carry an initializer
+!SurfaceCardRaster.rvn(28,24): error RVN4001: The push constant 'captureViewProjection', which a uniform would do for, cannot be expressed in WGSL
+!Foliage.rvn(39,8): info RVN4003: Binding defaults in shader 'FoliageBase' stay host-side data: a uniform cannot carry an initializer
+!Foliage.rvn(153,8): info RVN4003: Binding defaults in shader 'FoliageVelocity' stay host-side data: a uniform cannot carry an initializer
+!Foliage.rvn(205,8): info RVN4003: Binding defaults in shader 'FoliageLit' stay host-side data: a uniform cannot carry an initializer
+!Grass.rvn(39,8): info RVN4003: Binding defaults in shader 'GrassBlade' stay host-side data: a uniform cannot carry an initializer
+!Grass.rvn(184,8): info RVN4003: Binding defaults in shader 'GrassVelocity' stay host-side data: a uniform cannot carry an initializer
+!Grass.rvn(256,8): info RVN4003: Binding defaults in shader 'GrassLit' stay host-side data: a uniform cannot carry an initializer
+!ImpostorFinish.rvn(67,27): error RVN4001: The storage image 'target', which one stage both reads and writes and is not r32f, r32i or r32ui, cannot be expressed in WGSL
+!Terrain.rvn(141,9): error RVN4001: The type 'Texture2D[]' of 'weightMaps' cannot be expressed in WGSL
+!Terrain.rvn(493,8): info RVN4003: Binding defaults in shader 'TerrainVelocity' stay host-side data: a uniform cannot carry an initializer
+!Terrain.rvn(553,8): info RVN4003: Binding defaults in shader 'TerrainLit' stay host-side data: a uniform cannot carry an initializer
+!Blur.rvn(24,8): info RVN4003: Binding defaults in shader 'Blur' stay host-side data: a uniform cannot carry an initializer
+!Gradient.rvn(24,8): info RVN4003: Binding defaults in shader 'Gradient' stay host-side data: a uniform cannot carry an initializer
+!Msdf.rvn(27,8): info RVN4003: Binding defaults in shader 'Msdf' stay host-side data: a uniform cannot carry an initializer
+!RoundedRect.rvn(44,8): info RVN4003: Binding defaults in shader 'RoundedRect' stay host-side data: a uniform cannot carry an initializer
+!UiQuad.rvn(33,8): info RVN4003: Binding defaults in shader 'UiQuad' stay host-side data: a uniform cannot carry an initializer
+!ParticleBillboard.rvn(19,8): info RVN4003: Binding defaults in shader 'ParticleBillboard' stay host-side data: a uniform cannot carry an initializer
+!ParticleMesh.rvn(36,8): info RVN4003: Binding defaults in shader 'ParticleMesh' stay host-side data: a uniform cannot carry an initializer
+!ParticleRibbon.rvn(20,8): info RVN4003: Binding defaults in shader 'ParticleRibbon' stay host-side data: a uniform cannot carry an initializer
+!ParticleSort.rvn(49,24): error RVN4001: The push constant 'particleCount', which a uniform would do for, cannot be expressed in WGSL
+!ParticleSort.rvn(103,24): error RVN4001: The push constant 'k', which a uniform would do for, cannot be expressed in WGSL
+!ParticleSprite.rvn(34,8): info RVN4003: Binding defaults in shader 'ParticleSprite' stay host-side data: a uniform cannot carry an initializer
+!ParticleUpdate.rvn(21,8): info RVN4003: Binding defaults in shader 'ParticleUpdate' stay host-side data: a uniform cannot carry an initializer
+!VirtualShadows.rvn(255,8): info RVN4003: Binding defaults in shader 'VirtualShadowLookup' stay host-side data: a uniform cannot carry an initializer
+!Ripples.rvn(39,8): info RVN4003: Binding defaults in shader 'RippleStep' stay host-side data: a uniform cannot carry an initializer
+!Underwater.rvn(41,8): info RVN4003: Binding defaults in shader 'Underwater' stay host-side data: a uniform cannot carry an initializer
+!Water.rvn(42,8): info RVN4003: Binding defaults in shader 'Water' stay host-side data: a uniform cannot carry an initializer
+!WaterMesh.rvn(90,8): info RVN4003: Binding defaults in shader 'WaterMesh' stay host-side data: a uniform cannot carry an initializer
+!Surface.rvn(112,17): info RVN4003: 'SmoothStep' is [NoContraction], which WGSL has no word for, so this body's arithmetic may be fused on this target
+!Surface.rvn(69,17): info RVN4003: 'Reduce' is [NoContraction], which WGSL has no word for, so this body's arithmetic may be fused on this target
+!Surface.rvn(91,17): info RVN4003: 'SinCos' is [NoContraction], which WGSL has no word for, so this body's arithmetic may be fused on this target
+!Surface.rvn(260,10): info RVN4003: 'Displace' is [NoContraction], which WGSL has no word for, so this body's arithmetic may be fused on this target
