@@ -66,3 +66,22 @@ fn aStreamsFirstWriteIsTheFirstInTheSource(_ on: String, _ label: String) {
     assertEqual(found.code, "RVN3005")
     expect("\(found)".hasPrefix("Test.rvn(11,"), "\(found)")
 }
+
+/// #881: a stage is named as its author named it, so what is wrong in a base
+/// is told once, however many shaders have it.
+@test
+fn aMistakeInABaseIsReportedOnce() {
+    let source = "package A\n\nshader Base {\n    stream var uv: float2\n    var t: float\n\n    [VertexShader]\n    func Vertex(p: float3): float4 {\n        if (t > 0f) {\n            discard\n        }\n\n        return float4(p, 1f)\n    }\n\n    [FragmentShader]\n    func Fragment(): float4 {\n        uv = float2(1f)\n        return float4(t)\n    }\n}\n\nshader One : Base {\n    var a: float\n}\n\nshader Two : Base {\n    var b: float\n}\n"
+    let found = loweringDiagnosticsOf(source)
+    assertEqual(found.map({ $0.code }), ["RVN3005", "RVN3008"])
+    expectContains("'Fragment'", found[0].message)
+    expectContains("'Vertex'", found[1].message)
+}
+
+/// #884: a derivative in a base is one mistake, as a sample is, whatever the
+/// stages that reach it are called.
+@test
+fn whatOnlyOneStageMayDoIsReportedOnce() {
+    let source = "package P\n\nshader Base {\n    var t: Texture2D\n    var s: Sampler\n\n    func Slope(x: float): float => ddx(x)\n    func Look(x: float): float => t.Sample(s, float2(x, x)).x\n}\n\nshader One : Base {\n    [VertexShader]\n    func VertexOne(p: float3): float4 => float4(p, Slope(p.x) + Look(p.x))\n}\n\nshader Two : Base {\n    [VertexShader]\n    func VertexTwo(p: float3): float4 => float4(p, Slope(p.x) + Look(p.x))\n}\n"
+    assertEqual(loweringDiagnosticsOf(source).map({ $0.code }), ["RVN3013", "RVN3014"])
+}

@@ -30,7 +30,7 @@ extension Lowerer {
 
             for entryPoint in shader.entryPoints {
                 var touched = Set<IrVariable>()
-                for reached in CallGraph.reachable(entryPoint.function) {
+                for reached in functions(of: entryPoint) {
                     for instruction in reached.body.instructions() {
                         if let place = instruction.place {
                             if declared.contains(place.root) {
@@ -47,60 +47,51 @@ extension Lowerer {
                 }
 
                 for shared in entryPoint.sharedVariables {
-                    diagnostics.add(LoweringDiagnostics.workgroupStorageOutsideCompute, locationOf(syntaxOf(shared.variable)), ["the group-shared variable '\(shared.name)'", entryPoint.stage.name, entryPoint.function.name])
+                    diagnostics.add(LoweringDiagnostics.workgroupStorageOutsideCompute, locationOf(syntaxOf(shared.variable)), ["the group-shared variable '\(shared.name)'", entryPoint.stage.name, entryName(entryPoint)])
                 }
             }
         }
     }
 
-    // Refuses a barrier a stage other than compute reaches.
-    fn reportBarriersOutsideComputeStages() {
-        var said = Set<IrFunction>()
-        for shader in irModule.shaders {
-            for entryPoint in shader.entryPoints {
-                if entryPoint.stage == .Compute {
-                    continue
-                }
-
-                for reached in CallGraph.reachable(entryPoint.function) {
-                    if !reached.body.contains(IrIntrinsic.barriers) || !said.insert(reached) {
-                        continue
-                    }
-
-                    diagnostics.add(LoweringDiagnostics.workgroupStorageOutsideCompute, locationOf(barriers[reached]), ["a barrier", entryPoint.stage.name, entryPoint.function.name])
-                }
-            }
-        }
+    // Notes that the function being lowered does what only one stage may.
+    fn note(_ bound: StageBound, _ syntax: SyntaxNode, _ intrinsic: IrIntrinsic?) {
+        stageUses[function, default: []].append(StageUse(bound: bound, syntax: syntax, intrinsic: intrinsic))
     }
 
-    // Warns about a derivative-implied sample a stage other than fragment
-    // reaches: both kinds, as a shadow lookup takes its level of detail
-    // from the quad as a color sample does.
-    fn reportImplicitLodOutsideFragmentStages() {
-        var said = Set<IrFunction>()
-        // One written once is one mistake, in however many copies.
-        var places = Set<String>()
-        for shader in irModule.shaders {
-            for entryPoint in shader.entryPoints {
-                if entryPoint.stage == .Fragment {
-                    continue
-                }
+    // The functions that an entry point reaches, worked out once.
+    fn functions(of entryPoint: IrEntryPoint) -> IrFunction[] {
+        if let known = stageFunctions[entryPoint.function] {
+            return known
+        }
 
-                for reached in CallGraph.reachable(entryPoint.function) {
-                    if !reached.body.contains(IrIntrinsic.implicitSamples) || !said.insert(reached) {
-                        continue
-                    }
+        let found = CallGraph.reachable(entryPoint.function)
+        stageFunctions[entryPoint.function] = found
+        return found
+    }
 
-                    // A library's function says no place, and is one.
-                    let known = implicitSamples[reached] ?? []
-                    if known.isEmpty {
-                        reportImplicitLod(.nowhere, IrIntrinsic.implicitSamples.first(where: { reached.body.contains([$0]) })!, entryPoint)
-                    }
+    // An entry point as its author named it.
+    fn entryName(_ entryPoint: IrEntryPoint) -> String {
+        return authored[entryPoint.function]?.member.name ?? entryPoint.function.name
+    }
 
-                    for (syntax, intrinsic) in known {
-                        let place = locationOf(syntax)
-                        if places.insert("\(place)") {
-                            reportImplicitLod(place, intrinsic, entryPoint)
+    // Refuses, or warns of, what a stage reaches and only another one may do.
+    // One written once is one mistake, in however many copies and whatever
+    // stages reach it.
+    fn reportWhatAnotherStageMayDo() {
+        var known: [IrFunction: StageBound[]] = [:]
+        var said = Set<String>()
+        for bound in StageBound.cases() {
+            for shader in irModule.shaders {
+                for entryPoint in shader.entryPoints where entryPoint.stage != bound.stage {
+                    for function in functions(of: entryPoint) {
+                        let does = known[function] ?? StageBound.cases().filter({ $0.isIn(function) })
+                        known[function] = does
+                        if !does.contains(bound) {
+                            continue
+                        }
+
+                        for (place, intrinsic) in places(of: bound, in: function) where said.insert("\(bound) \(place.isNone ? function.name : "\(place)")") {
+                            report(bound, place, intrinsic, entryPoint)
                         }
                     }
                 }
@@ -108,28 +99,33 @@ extension Lowerer {
         }
     }
 
-    fn reportImplicitLod(_ place: SourceLocation, _ intrinsic: IrIntrinsic, _ entryPoint: IrEntryPoint) {
-        let compares = intrinsic == .SampleTextureCompare
-        diagnostics.add(LoweringDiagnostics.implicitLodOutsideFragmentStage, place, [compares ? "SampleCompare" : intrinsic == .SampleTextureBias ? "SampleBias" : "Sample", entryPoint.stage.name, entryPoint.function.name, compares ? "SampleCompareLevelZero" : "SampleLevel"])
+    // Each sample, as the level is to be stated at each; of the others the
+    // first in the source. A library's function says no place, and is one.
+    fn places(of bound: StageBound, in function: IrFunction) -> (SourceLocation, IrIntrinsic?)[] {
+        var noted = (stageUses[function] ?? []).filter({ $0.bound == bound })
+        if noted.isEmpty {
+            return [(.nowhere, bound.intrinsics.first(where: { function.body.contains([$0]) }))]
+        }
+
+        if bound != .ImplicitLod {
+            noted = [noted.min(by: { $0.syntax.span.start < $1.syntax.span.start })!]
+        }
+
+        return noted.map({ (locationOf($0.syntax), $0.intrinsic) })
     }
 
-    // Refuses a derivative a stage other than fragment reaches: only
-    // fragments are shaded in the quads it is a difference across.
-    fn reportDerivativesOutsideFragmentStages() {
-        var said = Set<IrFunction>()
-        for shader in irModule.shaders {
-            for entryPoint in shader.entryPoints {
-                if entryPoint.stage == .Fragment {
-                    continue
-                }
-
-                for reached in CallGraph.reachable(entryPoint.function) {
-                    if !reached.body.contains(IrIntrinsic.derivatives) || !said.insert(reached) {
-                        continue
-                    }
-
-                    diagnostics.add(LoweringDiagnostics.derivativeOutsideFragmentStage, locationOf(derivatives[reached]), [entryPoint.stage.name, entryPoint.function.name])
-                }
+    fn report(_ bound: StageBound, _ place: SourceLocation, _ intrinsic: IrIntrinsic?, _ entryPoint: IrEntryPoint) {
+        let stage = entryPoint.stage.name
+        let name = entryName(entryPoint)
+        match bound {
+            case .Discard    => diagnostics.add(LoweringDiagnostics.discardOutsideFragmentStage, place, [stage, name])
+            case .Barrier    => diagnostics.add(LoweringDiagnostics.workgroupStorageOutsideCompute, place, ["a barrier", stage, name])
+            case .Derivative => diagnostics.add(LoweringDiagnostics.derivativeOutsideFragmentStage, place, [stage, name])
+            case .ImplicitLod => {
+                // Both kinds of sample, as a shadow lookup takes its level of
+                // detail from the quad as a color sample does.
+                let compares = intrinsic == .SampleTextureCompare
+                diagnostics.add(LoweringDiagnostics.implicitLodOutsideFragmentStage, place, [compares ? "SampleCompare" : intrinsic == .SampleTextureBias ? "SampleBias" : "Sample", stage, name, compares ? "SampleCompareLevelZero" : "SampleLevel"])
             }
         }
     }
@@ -209,7 +205,7 @@ extension Lowerer {
 
                 var written = Set<Int>()
                 var wholesale = false
-                for reached in CallGraph.reachable(entryPoint.function) {
+                for reached in functions(of: entryPoint) {
                     for instruction in reached.body.instructions() {
                         guard case .Store(let store) = instruction else {
                             // A value of the struct made whole, by its
@@ -327,7 +323,7 @@ extension Lowerer {
                 for (i, input) in entryPoint.inputs.enumerated() where StageBuiltIns.of(input.semantic, .Fragment) == none {
                     located += 1
                     if located > given && entryPoint.readsInput(i) {
-                        diagnostics.add(LoweringDiagnostics.parameterNotFed, input.location, [input.name, entryPoint.function.name, vertex.function.name])
+                        diagnostics.add(LoweringDiagnostics.parameterNotFed, input.location, [input.name, entryName(entryPoint), entryName(vertex)])
                     }
                 }
             }
@@ -375,7 +371,7 @@ extension Lowerer {
                 names.append("'\(name)'")
             }
 
-            diagnostics.add(LoweringDiagnostics.streamPartlyWritten, locationOf(syntaxOf(stream.variable)), [stream.name, entry.entryPoint.function.name, names.joined(separator: " and ")])
+            diagnostics.add(LoweringDiagnostics.streamPartlyWritten, locationOf(syntaxOf(stream.variable)), [stream.name, entryName(entry.entryPoint), names.joined(separator: " and ")])
         }
     }
 
@@ -388,7 +384,7 @@ extension Lowerer {
         }
 
         for stream in entryPoint.streamInputs where !earlier.contains(where: { $0.streamOutputs.contains(stream) }) {
-            diagnostics.add(LoweringDiagnostics.streamNotFed, locationOf(syntaxOf(stream.variable)), [stream.name, entryPoint.function.name])
+            diagnostics.add(LoweringDiagnostics.streamNotFed, locationOf(syntaxOf(stream.variable)), [stream.name, entryName(entryPoint)])
         }
     }
 
@@ -403,7 +399,7 @@ extension Lowerer {
         all.append(contentsOf: entryPoint.streamOutputs)
         all.append(contentsOf: entryPoint.privateStreams)
         for stream in Lowerer.distinct(all) {
-            diagnostics.add(LoweringDiagnostics.streamInComputeStage, locationOf(syntaxOf(stream.variable)), [stream.name, entryPoint.function.name])
+            diagnostics.add(LoweringDiagnostics.streamInComputeStage, locationOf(syntaxOf(stream.variable)), [stream.name, entryName(entryPoint)])
         }
     }
 
@@ -419,11 +415,11 @@ extension Lowerer {
         all.append(contentsOf: entryPoint.privateStreams)
         for stream in Lowerer.distinct(all) where !entry.uses.readBack.contains(stream.variable) {
             var written: SyntaxNode? = none
-            for reached in CallGraph.reachable(entryPoint.function) {
+            for reached in functions(of: entryPoint) {
                 written = written ?? streamWrites[StreamWrite(function: reached, stream: stream.variable)]
             }
 
-            diagnostics.add(LoweringDiagnostics.streamNotConsumed, locationOf(written ?? syntaxOf(stream.variable)), [stream.name, entryPoint.function.name])
+            diagnostics.add(LoweringDiagnostics.streamNotConsumed, locationOf(written ?? syntaxOf(stream.variable)), [stream.name, entryName(entryPoint)])
         }
     }
 
@@ -437,6 +433,11 @@ extension Lowerer {
         }
 
         return result
+    }
+
+    // A function as the binder's check of recursion names it: `Base.Slope`.
+    fn authoredName(_ function: IrFunction) -> String {
+        return authored[function].map({ RecursionCheck.describe($0.member, $0.kind) }) ?? function.name
     }
 
     // Refuses functions that reach themselves again. RecursionCheck finds
@@ -458,7 +459,7 @@ extension Lowerer {
                 said.insert(function)
             }
 
-            diagnostics.add(SemanticDiagnostics.recursiveCall, route[0].location, [route[0].name, route.map({ $0.name }).joined(separator: " → ")])
+            diagnostics.add(SemanticDiagnostics.recursiveCall, route[0].location, [authoredName(route[0]), route.map({ authoredName($0) }).joined(separator: " → ")])
         }
 
         if !cycles.isEmpty {
@@ -475,7 +476,7 @@ extension Lowerer {
             }
 
             if depth > Lowerer.deepestCall {
-                diagnostics.add(LoweringDiagnostics.callsTooDeep, function.location, [function.name, "\(Lowerer.deepestCall)"])
+                diagnostics.add(LoweringDiagnostics.callsTooDeep, function.location, [authoredName(function), "\(Lowerer.deepestCall)"])
                 return true
             }
 
@@ -489,29 +490,44 @@ extension Lowerer {
     /// small thread holds them.
     static var deepestCall: Int => 400
 
-    // Refuses a `discard` a stage other than fragment reaches.
-    fn reportDiscardsOutsideFragmentStages() {
-        var said = Set<IrFunction>()
-        for shader in irModule.shaders {
-            for entryPoint in shader.entryPoints {
-                if entryPoint.stage == .Fragment {
-                    continue
-                }
+    fn syntaxOf(_ variable: IrVariable) -> SyntaxNode? {
+        return globalFields[variable]?.declaringSyntax
+    }
+}
 
-                for reached in CallGraph.reachable(entryPoint.function) {
-                    if !reached.discards || !said.insert(reached) {
-                        continue
-                    }
+// What only one stage may do.
+@derive(Equatable, Hashable, Debug, CaseIterable)
+enum StageBound {
+    Discard
+    Barrier
+    ImplicitLod
+    Derivative
 
-                    diagnostics.add(LoweringDiagnostics.discardOutsideFragmentStage, locationOf(discards[reached]), [entryPoint.stage.name, entryPoint.function.name])
-                }
+    // Only a fragment stage has fragments, and the quads that a derivative is
+    // a difference across; only a dispatch has workgroups.
+    var stage: ShaderStage => self == .Barrier ? .Compute : .Fragment
+
+    var intrinsics: IrIntrinsic[] {
+        get {
+            return match self {
+                case .Discard     => []
+                case .Barrier     => IrIntrinsic.barriers
+                case .ImplicitLod => IrIntrinsic.implicitSamples
+                case .Derivative  => IrIntrinsic.derivatives
             }
         }
     }
 
-    fn syntaxOf(_ variable: IrVariable) -> SyntaxNode? {
-        return globalFields[variable]?.declaringSyntax
+    fn isIn(_ function: IrFunction) -> Bool {
+        return self == .Discard ? function.discards : function.body.contains(intrinsics)
     }
+}
+
+// Where a function does it.
+struct StageUse {
+    let bound: StageBound
+    let syntax: SyntaxNode
+    let intrinsic: IrIntrinsic?
 }
 
 // A stream that a function writes.

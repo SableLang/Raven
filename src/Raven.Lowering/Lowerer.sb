@@ -133,13 +133,16 @@ public final class Lowerer {
     var inherited: [InheritedKey: IrFunction] = [:]
     var inheritedShells: [InheritedKey: FunctionShell] = [:]
 
-    // Where each function's first discard and barrier, and every
-    // derivative-implied sample, were written: whether a stage may have one
-    // is known only once every body is lowered.
-    var discards: [IrFunction: SyntaxNode] = [:]
-    var barriers: [IrFunction: SyntaxNode] = [:]
-    var implicitSamples: [IrFunction: (SyntaxNode, IrIntrinsic)[]] = [:]
-    var derivatives: [IrFunction: SyntaxNode] = [:]
+    // Where each function does what only one stage may: whether its stage is
+    // that one is known only once every body is lowered.
+    var stageUses: [IrFunction: StageUse[]] = [:]
+
+    // The member that each function is of, for a message: its own name may be
+    // one that is nowhere in the source.
+    var authored: [IrFunction: FunctionKey] = [:]
+
+    // The functions that each entry point reaches, once they are all there.
+    var stageFunctions: [IrFunction: IrFunction[]] = [:]
 
     // Where each function first writes each stream, and the statement being
     // lowered.
@@ -401,11 +404,8 @@ public final class Lowerer {
         resolveWrittenTargets()
         resolveInputUses()
         resolveSharedVariables()
-        reportDiscardsOutsideFragmentStages()
-        reportBarriersOutsideComputeStages()
-        reportImplicitLodOutsideFragmentStages()
+        reportWhatAnotherStageMayDo()
         reportUnfedParameters()
-        reportDerivativesOutsideFragmentStages()
         return irModule
     }
 
@@ -1175,6 +1175,7 @@ public final class Lowerer {
         }
 
         let made = IrFunction(name, returnType, at: locationOf(body.member.declaringSyntax))
+        authored[made] = FunctionKey(body.member, body.kind)
         made.noContraction = declaration?.noContraction ?? false
         var shellSelfParameter: IrVariable? = none
         var shellSelfLocal: IrVariable? = none
