@@ -242,7 +242,7 @@ The constructor of a vector converts each argument, as a cast does: `int3(f)`, `
 ## What a stage takes and gives
 
 A parameter of a vertex stage is a vertex attribute, and one of a fragment stage a value from the stage
-before. Each is a scalar or a vector of 32-bit components: a struct is not taken apart, so give its parts
+before. Each is a scalar or a vector of 32-bit components, or an enum, which is an `int`: a struct is not taken apart, so give its parts
 as parameters, or as streams between the stages. A vertex stage writes only its position and its streams,
 so a fragment stage of the same shader takes the rest from streams too (`RVN3022`). A `[Semantic]` that starts with `SV_` names what the
 pipeline supplies or takes instead, and one that the stage has not is an error (`RVN2180`):
@@ -303,7 +303,7 @@ shader Lit {
 You do not say which way it goes: Raven finds out from what each stage's code does, in the functions it calls too, as
 `WriteNormal` shows.
 
-- A stream is a scalar or a vector of 32-bit components.
+- A stream is a scalar or a vector of 32-bit components, or an enum, which crosses as an `int`.
 - **Locations.** A stream's location is its place among the shader's streams. A fragment stage's own parameters come
   after them. A vertex stage's parameters are its attributes, which start at 0 whatever streams there are, and a stream
   that the vertex stage reads is an attribute after those. The reflection has them all.
