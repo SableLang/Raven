@@ -690,8 +690,9 @@ differ.
 | `ddx_fine`, `ddx_coarse`, `ddy_fine`, `ddy_coarse` | the same, of the two pixels themselves or of the four; the capability `DerivativeControl`, which GLSL ES has not |
 | `barrier()`, `memoryBarrierShared()`, `memoryBarrierBuffer()`, `memoryBarrierImage()` | in a compute stage: the first waits for the workgroup, the others order (and in `wgsl` wait as well) writes to `groupshared` variables, storage buffers and storage images |
 
-Of a `double` and its vectors there are the first two rows, `sqrt`, `rsqrt`, `mod`, `lerp`, `mix`, `step`, `smoothstep`,
-`length`, `distance`, `dot`, `normalize`, `fma`, `mad` and the tests. A constant alone is a `float` to a function:
+Of a `double` and its vectors there are `abs`, `sign`, `min`, `max`, `clamp`, `floor`, `ceil`, `round`, `trunc`, `frac`,
+`saturate`, `sqrt`, `rsqrt`, `fma`, `mad`, `isnan`, `isinf`, `isfinite`, `mod`, `lerp`, `mix`, `step`, `smoothstep`,
+`length`, `distance`, `dot`, `normalize`, `all`, `any` and `select`. A constant alone is a `float` to a function:
 `sqrt(0.5)` is one.
 
 A `const`, the length of an array and the default of a parameter can use these of constants: `abs`, `sign`, `min`,
