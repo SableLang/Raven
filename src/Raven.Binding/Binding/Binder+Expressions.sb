@@ -789,58 +789,31 @@ extension Binder {
         report(SemanticDiagnostics.cannotWriteToBinding, syntax, [field.name, reason])
     }
 
-    // Whether an expression is part of a buffer that a function was given.
-    static fn isInBufferParameter(_ expression: BoundExpression) -> Bool {
+    // The first that fits of an expression and what it is a part of, outwards.
+    static fn outward(_ expression: BoundExpression, _ fits: (BoundExpression) -> Bool) -> BoundExpression? {
         var current: BoundExpression? = expression
         while let outer = current {
-            if outer is BoundParameterExpression {
-                return outer.type is BufferTypeSymbol
+            if fits(outer) {
+                return outer
             }
 
             current = Binder.container(outer)
         }
 
-        return false
+        return none
+    }
+
+    // Whether an expression is part of a buffer that a function was given.
+    static fn isInBufferParameter(_ expression: BoundExpression) -> Bool {
+        return outward(expression, { $0 is BoundParameterExpression && $0.type is BufferTypeSymbol }) != none
     }
 
     static fn rootBinding(_ expression: BoundExpression) -> FieldSymbol? {
-        if let field = expression as? BoundFieldExpression {
-            if field.field.isBinding {
-                return field.field
-            }
-
-            guard let receiver = field.receiver else {
-                return none
-            }
-
-            return Binder.rootBinding(receiver)
-        }
-
-        if let access = expression as? BoundArrayAccessExpression {
-            return Binder.rootBinding(access.receiver)
-        }
-
-        return none
+        return (outward(expression, { ($0 as? BoundFieldExpression)?.field.isBinding ?? false }) as? BoundFieldExpression)?.field
     }
 
     static fn rootGroupShared(_ expression: BoundExpression) -> FieldSymbol? {
-        if let field = expression as? BoundFieldExpression {
-            if field.field.isGroupShared {
-                return field.field
-            }
-
-            guard let receiver = field.receiver else {
-                return none
-            }
-
-            return Binder.rootGroupShared(receiver)
-        }
-
-        if let access = expression as? BoundArrayAccessExpression {
-            return Binder.rootGroupShared(access.receiver)
-        }
-
-        return none
+        return (outward(expression, { ($0 as? BoundFieldExpression)?.field.isGroupShared ?? false }) as? BoundFieldExpression)?.field
     }
 
     fn isInsideInitializerOf(_ field: FieldSymbol) -> Bool {
