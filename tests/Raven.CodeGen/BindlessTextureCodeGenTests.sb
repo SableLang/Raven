@@ -13,6 +13,7 @@ module BindlessTextureCodeGenTests
 
 import CodeGenTestSupport
 import LoweringTestSupport
+import OutputRuleTests
 import Raven.IR
 import Raven.Reflection
 import ReflectionTestSupport
@@ -320,5 +321,16 @@ fn whatASampleTakesIsNonUniform(_ read: String, _ count: Int) async {
     assertEqual(glsl.code.contains("nonuniformEXT(sampler2D(maps[nonuniformEXT("), count == 4)
     if glslCompiler() != none {
         _ = await glslToSpirv(glsl.code, glsl.stage)
+    }
+}
+
+/// #704: a sampler that differs makes a sampled image that does.
+@test
+fn aVaryingSamplerMarksTheSampledImage() async {
+    for (texture, sampler, sample) in [("Texture2D", "Sampler", "Sample(samplers[which], uv)"), ("DepthTexture2D", "ComparisonSampler", "SampleCompare(samplers[which], uv, 0.5f)")] {
+        let made = await both("package P\n\nshader S {\n    var tex: \(texture)\n    var samplers: \(sampler)[4]\n\n    [FragmentShader]\n    func Fragment(uv: float2, [Interpolation(\"flat\")] which: int): float4 => float4(tex.\(sample))\n}\n")
+        expectContains("nonuniformEXT(sampler2D", made.glsl)
+        let combined = single(results(lines(made.spirv), "OpSampledImage"))
+        expectContains(combined, decoratedNonUniform(made.spirv))
     }
 }
