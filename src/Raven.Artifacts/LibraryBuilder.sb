@@ -62,23 +62,27 @@ public enum LibraryBuilder {
         // no consumer's define reaches back in: said, as the symptom is
         // otherwise a define that appears to be ignored.
         let permutations = LibraryBuilder.permutations(compilation, types, builder)
-        for key in permutations {
-            diagnostics.add(LibraryDiagnostics.permutationBakedIn, .nowhere, [key.name])
+        for (key, field) in permutations {
+            diagnostics.add(LibraryDiagnostics.permutationBakedIn, builder.location(of: field), [key.name])
         }
 
         let compositions = LibraryBuilder.compositions(types)
-        for slot in compositions {
-            diagnostics.add(LibraryDiagnostics.compositionBakedIn, .nowhere, [slot.name, slot.value])
+        for (slot, field) in compositions {
+            diagnostics.add(LibraryDiagnostics.compositionBakedIn, builder.location(of: field), [slot.name, slot.value])
         }
+
+        let keys = permutations.map({ $0.0 })
+        let slots = compositions.map({ $0.0 })
 
         let references = (compilation.metadata?.libraries ?? []).map({ LibrarySetting($0.name, $0.sourceHash) })
-        let library = CompiledLibrary(name: compilation.assemblyName, types: exported, ir: ir, sourceHash: LibraryBuilder.hash(compilation, permutations, compositions, references), permutations: permutations, compositions: compositions, references: references, compiler: RavenCompiler.version)
+        let library = CompiledLibrary(name: compilation.assemblyName, types: exported, ir: ir, sourceHash: LibraryBuilder.hash(compilation, keys, slots, references), permutations: keys, compositions: slots, references: references, compiler: RavenCompiler.version)
         for function in CompiledLibraryWriter.functionsTooDeep(library) {
-            diagnostics.add(LibraryDiagnostics.functionTooDeep, .nowhere, [function.key])
+            let location = builder.functions.first(where: { builder.keys[$0] == function.key })?.location
+            diagnostics.add(LibraryDiagnostics.functionTooDeep, location ?? .nowhere, [function.key])
         }
 
-        for type in CompiledLibraryWriter.typesTooDeep(library) {
-            diagnostics.add(LibraryDiagnostics.typeTooDeep, .nowhere, [type.name])
+        for (i, type) in exported.enumerated() where CompiledLibraryWriter.isTooDeep(type) {
+            diagnostics.add(LibraryDiagnostics.typeTooDeep, builder.location(of: types[i]), [type.name])
         }
 
         return library
@@ -87,10 +91,10 @@ public enum LibraryBuilder {
     // The keys that the exported bodies and the declarations read, each with
     // the value it had. They are found by name: one that is named and not
     // read is there too, and none is missing.
-    static fn permutations(_ compilation: Compilation, _ types: NamedTypeSymbol[], _ builder: LibraryTypeBuilder) -> LibrarySetting[] {
+    static fn permutations(_ compilation: Compilation, _ types: NamedTypeSymbol[], _ builder: LibraryTypeBuilder) -> (LibrarySetting, FieldSymbol)[] {
         let used = Set(compilation.usedPermutationKeys)
         let named = types.map({ LibraryBuilder.names(in: $0, builder) })
-        var found: LibrarySetting[] = []
+        var found: (LibrarySetting, FieldSymbol)[] = []
         for type in types {
             for member in type.getMembers() {
                 guard let field = member as? FieldSymbol, field.isPermutation || field.isValueParameter else {
@@ -108,7 +112,7 @@ public enum LibraryBuilder {
                 }
 
                 if isRead, let value = LibraryValue.from(compilation.permutationValues.value(of: define) ?? field.declaredValue) {
-                    found.append(LibrarySetting("\(MetadataLoader.qualifiedName(type)).\(field.name)", value.text))
+                    found.append((LibrarySetting("\(MetadataLoader.qualifiedName(type)).\(field.name)", value.text), field))
                 }
             }
         }
@@ -161,12 +165,12 @@ public enum LibraryBuilder {
         return names
     }
 
-    static fn compositions(_ types: NamedTypeSymbol[]) -> LibrarySetting[] {
-        var found: LibrarySetting[] = []
+    static fn compositions(_ types: NamedTypeSymbol[]) -> (LibrarySetting, FieldSymbol)[] {
+        var found: (LibrarySetting, FieldSymbol)[] = []
         for type in types {
             for member in type.getMembers() {
                 if let slot = member as? FieldSymbol, slot.isCompose, let bound = slot.composedType {
-                    found.append(LibrarySetting("\(MetadataLoader.qualifiedName(type)).\(slot.name)", bound.toDisplayString()))
+                    found.append((LibrarySetting("\(MetadataLoader.qualifiedName(type)).\(slot.name)", bound.toDisplayString()), slot))
                 }
             }
         }
@@ -328,6 +332,9 @@ final class LibraryTypeBuilder {
     var functions: IrFunction[] = []
     var keys: [IrFunction: String] = [:]
 
+    // The declaration whose types are written now.
+    var subject: Symbol? = none
+
     init(_ compilation: Compilation, _ lowered: LoweringResult, _ unexportable: [IrFunction: Unexportable], _ diagnostics: DiagnosticBag) {
         self.compilation = compilation
         self.lowered = lowered
@@ -342,7 +349,13 @@ final class LibraryTypeBuilder {
         return keys[function] ?? lowered.artifactName(function)
     }
 
+    // Where a symbol is declared, by its name.
+    fn location(of symbol: Symbol) -> SourceLocation {
+        return symbol.declaringSyntax.map({ self.compilation.location(ofName: $0) }) ?? .nowhere
+    }
+
     fn buildType(_ type: NamedTypeSymbol) -> LibraryType {
+        subject = type
         reportGeneric(type)
         // None for what has no storage, and for a struct whose IR came from a
         // referenced library, which that library exports. The key, not the
@@ -399,6 +412,7 @@ final class LibraryTypeBuilder {
     }
 
     fn field(_ field: FieldSymbol) -> LibraryField {
+        subject = field
         // The declared value, not the constant one: that answers with this
         // compilation's value of a permutation key, which is per variant, and
         // reading it would record a use.
@@ -414,17 +428,19 @@ final class LibraryTypeBuilder {
     }
 
     fn property(_ property: PropertySymbol) -> LibraryProperty {
+        subject = property
         let getter = export(property, .PropertyGetter, "\(property.toDisplayString()):get", "get_\(property.name)")
         let setter = export(property, .PropertySetter, "\(property.toDisplayString()):set", "set_\(property.name)")
         return LibraryProperty(name: property.name, type: reference(property.type), hasGetter: property.hasGetter, hasSetter: property.hasSetter, isStatic: property.isStatic, irGetter: getter, irSetter: setter)
     }
 
     fn method(_ declaringType: NamedTypeSymbol, _ method: MethodSymbol) -> LibraryMethod {
+        subject = method
         // A stage is generated per effect from the shader that declares it:
         // said rather than dropped.
         let stage = method.stage
         if stage != .None {
-            diagnostics.add(LibraryDiagnostics.entryPointNotExported, .nowhere, ["\(declaringType.name).\(method.name)", "\(stage)"])
+            diagnostics.add(LibraryDiagnostics.entryPointNotExported, location(of: method), ["\(declaringType.name).\(method.name)", "\(stage)"])
         }
 
         let kind = method.isConstructor ? .Constructor : BoundBodyKind.Method
@@ -466,8 +482,7 @@ final class LibraryTypeBuilder {
         }
 
         for generic in generics {
-            let location = generic.declaringSyntax.map({ self.compilation.location(of: $0) }) ?? .nowhere
-            diagnostics.add(LibraryDiagnostics.genericNotExported, location, [generic.toDisplayString()])
+            diagnostics.add(LibraryDiagnostics.genericNotExported, location(of: generic), [generic.toDisplayString()])
         }
     }
 
@@ -508,12 +523,7 @@ final class LibraryTypeBuilder {
                 case .Parameter   => LibraryDiagnostics.bufferParameterNotExportable
             }
 
-            var location = SourceLocation.nowhere
-            if let syntax = member.declaringSyntax {
-                location = compilation.location(of: syntax)
-            }
-
-            diagnostics.add(descriptor, location, [description, reason.name])
+            diagnostics.add(descriptor, location(of: member), [description, reason.name])
             return none
         }
 
@@ -646,7 +656,7 @@ final class LibraryTypeBuilder {
             return .errorType
         }
 
-        diagnostics.add(LibraryDiagnostics.typeNotExportable, .nowhere, [type.toDisplayString()])
+        diagnostics.add(LibraryDiagnostics.typeNotExportable, subject.map({ self.location(of: $0) }) ?? .nowhere, [type.toDisplayString()])
         return .errorType
     }
 }

@@ -760,6 +760,8 @@ fn whatNestsTooDeeplyIsNotExported() {
 
     let deep = buildLibraryWithDiagnostics("Lib", choosing(200, bySwitch: false))
     assertEqual(ids(deep.diagnostics), ["RVN5021"])
+    // #931
+    expect(!deep.diagnostics[0].location.isNone, "\(deep.diagnostics[0])")
     expect(isRefused(deep.library))
     var least = 200
     while !buildLibraryWithDiagnostics("Lib", choosing(least - 1, bySwitch: false)).diagnostics.isEmpty {
@@ -1371,5 +1373,18 @@ fn refusal(_ read: () throws(ArtifactError) -> Void) -> String {
         return ""
     } catch {
         return error.message
+    }
+}
+
+/// #931: what is said while a library is built is at the declaration it is
+/// about.
+@test
+fn whatIsSaidOfALibraryHasItsPlace() {
+    let source = "package Lib\n\nprotocol I {\n    func Value(): float\n}\n\nshader One : I {\n    func Value(): float => 1f\n}\n\nshader Fog {\n    [Permutation] val Fast: bool = false\n    compose val light: I = One\n\n    func Get(): float => Fast ? 1f : light.Value()\n\n    [FragmentShader]\n    func Shade(): float4 => float4(1f)\n}\n"
+    let built = buildLibraryWithDiagnostics("Lib", source)
+    for (code, place, said) in [("RVN5006", "(12,23)", "'Lib.Fog.Fast'"), ("RVN5017", "(13,17)", "'Lib.Fog.light'"), ("RVN5002", "(18,10)", "'Fog.Shade'")] {
+        let found = built.diagnostics.filter({ $0.code == code })
+        assertEqual(found.count, 1, code)
+        expect("\(found[0])".contains(place) && found[0].message.contains(said), "\(found[0])")
     }
 }
