@@ -83,37 +83,55 @@ extension Binder {
         return expression is BoundLiteralExpression && (text.hasPrefix("0x") || text.hasPrefix("0b"))
     }
 
-    // The constant as text when it is too large for the target: a whole
-    // number for `int`, unless it is written as bits, or a real that is
+    // The constant as text when the target cannot hold it: a whole number out
+    // of an integer's range, unless it is written as bits, or a real that is
     // infinite as a `float`.
     static fn tooLarge(_ expression: BoundExpression, _ target: TypeSymbol) -> String? {
         guard let value = expression.constantValue, let destination = target as? PrimitiveTypeSymbol else {
             return none
         }
 
-        if case .UInt(let v) = value, destination.componentSpecialType == .Int, v > 2147483647 {
-            return Binder.isBits(expression) ? none : "\(value)"
+        if case .Double(let v) = value {
+            return destination.componentSpecialType == .Float && v.isFinite && (v as F32).isInfinite ? "\(value)" : none
         }
 
-        if case .Int64(let v) = value, destination.componentSpecialType == .Int, v > 2147483647 || v < -2147483648 {
-            return "\(value)"
+        // Below zero, or as large as it is.
+        var small: I64 = 0
+        var large: U64 = 0
+        if case .UInt(let v) = value {
+            large = v as U64
+        } else if case .UInt64(let v) = value {
+            large = v
+        } else if case .Int(let v) = value {
+            small = v as I64
+        } else if case .Int64(let v) = value {
+            small = v
+        } else {
+            return none
         }
 
-        if case .Double(let v) = value, destination.componentSpecialType == .Float, v.isFinite && (v as F32).isInfinite {
-            return "\(value)"
+        if small > 0 {
+            large = small as U64
         }
 
-        return none
+        let (isOut, width) = match destination.componentSpecialType {
+            case .Int    => (small < -2147483648 || large > 2147483647, 4294967295 as U64)
+            case .UInt   => (small < 0 || large > 4294967295, 4294967295 as U64)
+            case .Int64  => (large > 9223372036854775807, U64.max)
+            case .UInt64 => (small < 0, U64.max)
+            default      => (false, U64.max)
+        }
+
+        return isOut && !(small == 0 && large <= width && Binder.isBits(expression)) ? "\(value)" : none
     }
 
-    // Reports a constant too large for the target, and says whether it did.
+    // Reports a constant that the target cannot hold, and says whether it did.
     fn reportTooLarge(_ expression: BoundExpression, _ target: TypeSymbol, _ syntax: SyntaxNode) -> Bool {
-        guard let text = Binder.tooLarge(expression, target) else {
+        guard let text = Binder.tooLarge(expression, target), let holder = (target as? PrimitiveTypeSymbol)?.componentType.toDisplayString() else {
             return false
         }
 
-        let holder = (target as? PrimitiveTypeSymbol)?.componentSpecialType == .Float ? "a 'float'" : "an 'int'"
-        report(SemanticDiagnostics.literalTooLarge, syntax, [text, holder])
+        report(SemanticDiagnostics.literalTooLarge, syntax, [text, holder.hasPrefix("i") ? "an '\(holder)'" : "a '\(holder)'"])
         return true
     }
 
