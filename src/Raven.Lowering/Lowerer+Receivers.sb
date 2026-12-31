@@ -60,8 +60,11 @@ extension Lowerer {
             }
         }
 
+        let implemented = protocolMembers(imported, &pending)
         while let found = pending.popLast() {
-            for member in Lowerer.replaced(by: found) {
+            var reached = Lowerer.replaced(by: found)
+            reached.append(contentsOf: implemented[found] ?? [])
+            for member in reached {
                 for caller in callers[member] ?? [] {
                     if changesReceiver.insert(caller) {
                         pending.append(caller)
@@ -69,6 +72,56 @@ extension Lowerer {
                 }
             }
         }
+    }
+
+    // The protocols' members that each member of a struct stands for: a call
+    // through a constraint is a call of the protocol's, and changes its
+    // receiver when any struct's does. Those for which a library's struct
+    // does are put into `pending`.
+    fn protocolMembers(_ imported: Set<String>, _ pending: inout FunctionKey[]) -> [FunctionKey: FunctionKey[]] {
+        var implemented: [FunctionKey: FunctionKey[]] = [:]
+        var types = compilation.getAllTypes()
+        types.append(contentsOf: compilation.getReferencedTypes())
+        for type in types where type.typeKind == .Struct {
+            var chain = [type]
+            chain.append(contentsOf: Lowerer.baseChain(type))
+            for proto in Lowerer.protocols(of: chain) {
+                for wanted in proto.getMembers() {
+                    let kinds: BoundBodyKind[] = wanted is MethodSymbol ? [.Method] : [.PropertyGetter, .PropertySetter]
+                    for member in chain.flatMap({ $0.getMembers(wanted.name) }) {
+                        for kind in kinds {
+                            let call = FunctionKey(Lowerer.definition(of: wanted), kind)
+                            var own: FunctionKey[] = []
+                            if changes(member, kind, imported, &own) {
+                                pending.append(call)
+                            }
+
+                            for key in own {
+                                implemented[key, default: []].append(call)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        return implemented
+    }
+
+    // The protocols that types conform to, and those that these ask for, once
+    // each.
+    static fn protocols(of types: NamedTypeSymbol[]) -> NamedTypeSymbol[] {
+        var found: NamedTypeSymbol[] = []
+        var seen = Set<Symbol>()
+        var open = types.flatMap({ $0.interfaces })
+        while let next = open.popLast() {
+            if seen.insert(next.originalDefinition) {
+                found.append(next)
+                open.append(contentsOf: next.interfaces)
+            }
+        }
+
+        return found
     }
 
     // A member, and those of its type's bases that a call of may reach it.
@@ -103,6 +156,11 @@ extension Lowerer {
                 }
             } else if let property = node as? BoundPropertyExpression {
                 if Lowerer.isPartOfSelf(property.receiver) && changes(property.property, .PropertyGetter, imported, &called) {
+                    return true
+                }
+            } else if let field = node as? BoundFieldExpression {
+                // A protocol's field may be a property of what stands for it.
+                if field.field.containingType?.typeKind == .Protocol && Lowerer.isPartOfSelf(field.receiver) && changes(field.field, .PropertyGetter, imported, &called) {
                     return true
                 }
             } else if let unary = node as? BoundUnaryExpression {
@@ -166,17 +224,18 @@ extension Lowerer {
     // Whether a call of the member changes its receiver, when it is a
     // library's; any other is added to `called`.
     fn changes(_ member: Symbol, _ kind: BoundBodyKind, _ imported: Set<String>, _ called: inout FunctionKey[]) -> Bool {
-        var definition = member
-        if let method = member as? MethodSymbol {
-            definition = Lowerer.definition(method)
-            if let made = definition as? MetadataMethodSymbol, let name = made.irFunctionName {
-                return imported.contains(name)
-            }
-        } else if let property = member as? SubstitutedPropertySymbol {
-            definition = property.originalDefinition
+        let definition = Lowerer.definition(of: member)
+        if let method = definition as? MetadataMethodSymbol, let name = method.irFunctionName {
+            return imported.contains(name)
         } else if let property = member as? MetadataPropertySymbol {
             let name = kind == .PropertyGetter ? property.irGetterName : property.irSetterName
             return name != none && imported.contains(name!)
+        }
+
+        // A field may stand for a protocol's property, and a write to it has
+        // no body that could be asked.
+        if kind == .PropertySetter && definition.containingType?.typeKind == .Protocol {
+            return true
         }
 
         called.append(FunctionKey(definition, kind))
