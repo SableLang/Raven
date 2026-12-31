@@ -34,30 +34,9 @@ public final class GlslBackend: TargetBackend {
     public var fileExtension: String => ".glsl"
 
     public fn generate(_ irModule: IrModule, _ told: DiagnosticBag) -> GeneratedSource[] {
-        let diagnostics = DiagnosticBag()
-        defer {
-            told.addDistinct(diagnostics)
-        }
-
-        var generated: GeneratedSource[] = []
         let order = ModuleOrder(irModule)
-        for shader in irModule.shaders {
-            if !shader.initializer.statements.isEmpty {
-                // Once per shader, as every target says it.
-                diagnostics.add(BackendDiagnostics.dropped, shader.location, [BackendDiagnostics.defaultsStayWithTheHost(shader.name)])
-            }
-
-            for entryPoint in shader.entryPoints {
-                // Refused before now, but the module is there all the same.
-                if let function = CallGraph.recursive(entryPoint.function) {
-                    let location = function.location
-                    diagnostics.add(BackendDiagnostics.notExpressible, location.isNone ? shader.location : location, ["The function '\(function.name)', which calls itself,", "GLSL"])
-                    continue
-                }
-
-                let emitter = GlslEmitter(order, shader, entryPoint, diagnostics)
-                generated.append(GeneratedSource(entryPoint, of: shader, emitter.emit()))
-            }
+        let generated = EntryPoints.emit(irModule, target: "GLSL", told) { shader, entryPoint, diagnostics in
+            GeneratedSource(entryPoint, of: shader, GlslEmitter(order, shader, entryPoint, diagnostics).emit())
         }
 
         looked = order.looked

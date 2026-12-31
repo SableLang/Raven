@@ -2832,3 +2832,20 @@ fn everyExtensionIsInTheDocuments() throws {
 
     expect(count >= 6)
 }
+
+/// #906: every backend says the same of a module before it writes any of it.
+@test
+fn theBackendsSayTheSameOfAModule() {
+    let source = "package A\n\nshader S {\n    var k: float = 2f\n    var o: RWBuffer<float>\n\n    func F() {\n        G()\n    }\n\n    func G() {\n        F()\n    }\n\n    [ComputeShader(1)]\n    func Main() {\n        o[0] = k\n        F()\n    }\n}\n"
+    let lowered = Lowerer.lower(.create("Test", [.parse(source, path: "Test.rvn")]), DiagnosticBag())
+    var said: String[][] = []
+    for (target, name) in [("glsl", "GLSL"), ("spirv", "SPIR-V"), ("wgsl", "WGSL")] {
+        let bag = DiagnosticBag()
+        expect(TargetBackends.create(target)!.generate(lowered, bag).isEmpty)
+        assertEqual(ids(bag.toArray()), ["RVN4003", "RVN4001"], target)
+        said.append(bag.toArray().map({ "\($0)".replacing(name, with: "TARGET") }))
+    }
+
+    assertEqual(said[1], said[0])
+    assertEqual(said[2], said[0])
+}

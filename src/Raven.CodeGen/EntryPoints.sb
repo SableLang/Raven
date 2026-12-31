@@ -1,0 +1,43 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.CodeGen
+
+import Raven.Diagnostics
+import Raven.IR
+import Sable.Syntax
+
+// What every backend does with a module before it writes an entry point.
+package enum EntryPoints {
+    // The units that `made` writes of the module's entry points. What no
+    // target can take is refused here, and what the backend says is told once.
+    package static fn emit(_ irModule: IrModule, target: String, _ told: DiagnosticBag, _ made: (IrShader, IrEntryPoint, DiagnosticBag) -> GeneratedSource?) -> GeneratedSource[] {
+        let diagnostics = DiagnosticBag()
+        var units: GeneratedSource[] = []
+        for shader in irModule.shaders {
+            if !shader.initializer.statements.isEmpty {
+                // A variable in a descriptor set takes no initializer, so the
+                // default of a binding is the host's to write. Said once for
+                // the shader, not for each stage.
+                diagnostics.add(BackendDiagnostics.dropped, shader.location, [BackendDiagnostics.defaultsStayWithTheHost(shader.name)])
+            }
+
+            for entryPoint in shader.entryPoints {
+                // Refused before now, but the module is there all the same.
+                if let function = CallGraph.recursive(entryPoint.function) {
+                    diagnostics.add(BackendDiagnostics.notExpressible, place(of: function, in: shader), ["The function '\(function.name)', which calls itself,", target])
+                } else if let unit = made(shader, entryPoint, diagnostics) {
+                    units.append(unit)
+                }
+            }
+        }
+
+        told.addDistinct(diagnostics)
+        return units
+    }
+
+    // Where a function is declared, or its shader when that is nowhere.
+    package static fn place(of function: IrFunction, in shader: IrShader) -> SourceLocation {
+        return function.location.isNone ? shader.location : function.location
+    }
+}

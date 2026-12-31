@@ -40,40 +40,15 @@ public final class SpirvBackend: TargetBackend {
     public var fileExtension: String => ".spv"
 
     public fn generate(_ irModule: IrModule, _ told: DiagnosticBag) -> GeneratedSource[] {
-        let diagnostics = DiagnosticBag()
-        defer {
-            told.addDistinct(diagnostics)
-        }
-
-        var generated: GeneratedSource[] = []
-        for shader in irModule.shaders {
-            if !shader.initializer.statements.isEmpty {
-                // A descriptor-backed variable takes no initializer, so a
-                // binding's default stays host-side data. Said once per
-                // shader, not per stage.
-                diagnostics.add(BackendDiagnostics.dropped, shader.location, [BackendDiagnostics.defaultsStayWithTheHost(shader.name)])
+        return EntryPoints.emit(irModule, target: "SPIR-V", told) { shader, entryPoint, diagnostics in
+            let built = SpirvEmitter(shader, BoundParameters.resolved(entryPoint, shader), self.options, diagnostics).emit()
+            // No unit of a module that no reader could take.
+            if let passed = SpirvLimits.passed(built) {
+                diagnostics.add(BackendDiagnostics.notExpressible, EntryPoints.place(of: entryPoint.function, in: shader), [passed, "SPIR-V"])
+                return none
             }
 
-            for entryPoint in shader.entryPoints {
-                // Refused before now, but the module is there all the same.
-                if let function = CallGraph.recursive(entryPoint.function) {
-                    let location = function.location
-                    diagnostics.add(BackendDiagnostics.notExpressible, location.isNone ? shader.location : location, ["The function '\(function.name)', which calls itself,", "SPIR-V"])
-                    continue
-                }
-
-                let built = SpirvEmitter(shader, BoundParameters.resolved(entryPoint, shader), options, diagnostics).emit()
-                // No unit of a module that no reader could take.
-                if let passed = SpirvLimits.passed(built) {
-                    let location = entryPoint.function.location
-                    diagnostics.add(BackendDiagnostics.notExpressible, location.isNone ? shader.location : location, [passed, "SPIR-V"])
-                    continue
-                }
-
-                generated.append(GeneratedSource(entryPoint, of: shader, binary: built.toBytes(), listing: { built.toAssembly() }))
-            }
+            return GeneratedSource(entryPoint, of: shader, binary: built.toBytes(), listing: { built.toAssembly() })
         }
-
-        return generated
     }
 }

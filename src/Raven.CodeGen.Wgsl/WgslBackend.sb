@@ -30,35 +30,13 @@ public final class WgslBackend: TargetBackend {
     public var fileExtension: String => ".wgsl"
 
     public fn generate(_ irModule: IrModule, _ told: DiagnosticBag) -> GeneratedSource[] {
-        let diagnostics = DiagnosticBag()
-        defer {
-            told.addDistinct(diagnostics)
-        }
-
-        var generated: GeneratedSource[] = []
-        for shader in irModule.shaders {
-            if !shader.initializer.statements.isEmpty {
-                // Once per shader, as every target says it.
-                diagnostics.add(BackendDiagnostics.dropped, shader.location, [BackendDiagnostics.defaultsStayWithTheHost(shader.name)])
+        return EntryPoints.emit(irModule, target: "WGSL", told) { shader, entryPoint, diagnostics in
+            if entryPoint.stage == .Geometry {
+                diagnostics.add(BackendDiagnostics.notExpressible, EntryPoints.place(of: entryPoint.function, in: shader), ["A geometry stage", "WGSL"])
+                return none
             }
 
-            for entryPoint in shader.entryPoints {
-                let location = entryPoint.function.location.isNone ? shader.location : entryPoint.function.location
-                // Refused before now, but the module is there all the same.
-                if let function = CallGraph.recursive(entryPoint.function) {
-                    diagnostics.add(BackendDiagnostics.notExpressible, function.location.isNone ? shader.location : function.location, ["The function '\(function.name)', which calls itself,", "WGSL"])
-                    continue
-                }
-
-                if entryPoint.stage == .Geometry {
-                    diagnostics.add(BackendDiagnostics.notExpressible, location, ["A geometry stage", "WGSL"])
-                    continue
-                }
-
-                generated.append(GeneratedSource(entryPoint, of: shader, WgslEmitter(shader, entryPoint, diagnostics).emit()))
-            }
+            return GeneratedSource(entryPoint, of: shader, WgslEmitter(shader, entryPoint, diagnostics).emit())
         }
-
-        return generated
     }
 }
