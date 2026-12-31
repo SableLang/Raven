@@ -34,6 +34,23 @@ public enum BoundParameters {
     /// called than there is memory for; those past it are passed the array.
     public static let maxArrayCopies: Int = 1024
 
+    /// How many copies are made for the storage images of one stage. One that
+    /// needs more is refused.
+    public static let maxImageCopies: Int = 1024
+
+    /// The function that a stage would need too many copies of for the storage
+    /// images it is given, or none.
+    public static fn refused(_ entryPoint: IrEntryPoint) -> IrFunction? {
+        let copies = BoundCopies(entryPoint.function, Set())
+        if !copies.passing.contains(entryPoint.function) {
+            return none
+        }
+
+        _ = copies.of(entryPoint.function, [])
+        copies.writeAll()
+        return copies.refused
+    }
+
     /// The entry point with no storage image passed to a function, or itself
     /// when nothing is taken out. One whose image is not known when compiling
     /// keeps its parameter.
@@ -87,13 +104,13 @@ public enum BoundParameters {
 
 // What a parameter stands for: a variable, and the way into it. An index on
 // the way is a parameter of the copy, as it is a value of the caller's.
-@derive(Equatable)
+@derive(Equatable, Hashable)
 struct BoundPlace {
     let root: IrVariable
     let steps: BoundStep[]
 }
 
-@derive(Equatable)
+@derive(Equatable, Hashable)
 union BoundStep {
     Field(Int)
     Index(IrType)
@@ -116,11 +133,23 @@ struct PendingCopy {
     let bound: [IrVariable: IrPlace]
 }
 
-// The copies made for one stage. `places` is parallel to a function's
-// parameters: what each stands for, or none.
+// What a copy is found by. `places` is parallel to the function's parameters:
+// what each stands for, or none.
+@derive(Equatable, Hashable)
+struct CopyKey {
+    let function: IrFunction
+    let places: BoundPlace?[]
+}
+
+// The copies made for one stage.
 final class BoundCopies {
-    var made: [IrFunction: (places: BoundPlace?[], copy: IrFunction)[]] = [:]
+    var made: [CopyKey: IrFunction] = [:]
     var arrayCopies: Int = 0
+    var imageCopies: Int = 0
+
+    // The first function that was not copied for its images, as there were too
+    // many copies already.
+    var refused: IrFunction? = none
 
     // The bindings that nothing writes to while the shader runs.
     let steady: Set<IrVariable>
@@ -315,7 +344,8 @@ final class BoundCopies {
         }
 
         arrayCopies += takesArray ? 1 : 0
-        made[function, default: []].append((places: places, copy: copy))
+        imageCopies += takesArray || bound.isEmpty ? 0 : 1
+        made[CopyKey(function: function, places: places)] = copy
         pending.append(PendingCopy(function: function, copy: copy, bound: bound))
         return copy
     }
@@ -326,7 +356,7 @@ final class BoundCopies {
             return function
         }
 
-        return made[function]?.first(where: { $0.places == places })?.copy
+        return made[CopyKey(function: function, places: places)]
     }
 }
 
@@ -444,6 +474,12 @@ final class CopyWriter {
         var places = placesOf(call, loaded, withArrays: true)
         if copies.arrayCopies >= BoundParameters.maxArrayCopies && copies.existing(call.function, places) == none {
             places = placesOf(call, loaded, withArrays: false)
+        }
+
+        // An image has to have its place: without one the stage is refused.
+        if copies.imageCopies >= BoundParameters.maxImageCopies && copies.existing(call.function, places) == none {
+            copies.refused = copies.refused ?? call.function
+            places = places.map({ _ in none })
         }
 
         var arguments: IrArgument[] = []

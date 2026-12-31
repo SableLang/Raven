@@ -2350,3 +2350,26 @@ fn aConstraintNamesTheParameterOfTheType() async {
     expectContains("* 0.5", made.glsl)
     _ = assertDiagnostics(program("val g = Holder<float>(1f)\nbf[0] = g.Run<Whole>(Whole(k))", types: types), ["RVN2096"])
 }
+
+/// #672: functions that pass storage images on in another order each time are
+/// copied up to a limit, and the stage refused past it.
+@test
+fn theCopiesForImagesAreLimited() {
+    fn passing(_ count: Int) -> String {
+        let each = (0..<count)
+        let taken = each.map({ "[Format(\"rgba8\")] p\($0): RWTexture2D<float4>" }).joined(separator: ", ")
+        let functions = each.map({ step in
+            var given = each.map({ "p\($0)" })
+            let straight = given.joined(separator: ", ")
+            (given[step], given[(step + 1) % count]) = (given[(step + 1) % count], given[step])
+            return "    func F\(step)(\(taken)) {\n        F\(step + 1)(\(straight))\n        F\(step + 1)(\(given.joined(separator: ", ")))\n    }\n"
+        }).joined(separator: "\n")
+        let images = each.map({ "    [Format(\"rgba8\")] var g\($0): RWTexture2D<float4>\n" }).joined()
+        return "package A\n\nshader S {\n\(images)\n\(functions)\n    func F\(count)(\(taken)) {\n        p0.Store(int2(0, 0), float4(1f))\n    }\n\n    [ComputeShader(1)]\n    func Main() {\n        F0(\(each.map({ "g\($0)" }).joined(separator: ", ")))\n    }\n}\n"
+    }
+
+    let found = generateWithLowering(passing(20)).lowering
+    assertEqual(ids(found), ["RVN3027"])
+    expectContains("'Main'", found[0].message)
+    assertEqual(ids(generateWithLowering(passing(4)).lowering), [])
+}
