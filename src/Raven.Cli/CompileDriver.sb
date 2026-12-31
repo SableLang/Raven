@@ -13,6 +13,7 @@ import Raven.Json
 import Raven.Lowering
 import Raven.Parsing
 import Raven.Reflection
+import Raven.Transpile
 import Sable.Collections
 import Sable.IO
 import Sable.Syntax
@@ -29,7 +30,7 @@ import Sable.Syntax
 /// let request = CompileRequest(inputs: ["lambert.rvn"], output: "out", target: "hlsl")
 /// let code = CompileDriver.run(request, &output, &errors)
 /// assert(code == .UsageError && output.isEmpty)
-/// assert(errors == "error: unknown target 'hlsl'. Available: glsl, spirv, wgsl\n")
+/// assert(errors == "error: unknown target 'hlsl'. Available: essl, essl310, essl320, glsl, metal, spirv, wgsl\n")
 /// ```
 public enum CompileDriver {
     /// Compiles what the request names and writes what it asks for:
@@ -38,6 +39,7 @@ public enum CompileDriver {
     public static fn run<Output: TextWriter, Failure: TextWriter>(_ request: CompileRequest, _ output: inout Output, _ errors: inout Failure) -> ExitCode {
         let formatting = Reporting(DiagnosticFormatterOptions(useColor: request.useColor), denyWarnings: request.denyWarnings)
 
+        CompileDriver.registerBackends()
         guard let backend = TargetBackends.create(request.target) else {
             errors.writeLine("error: unknown target '\(request.target)'. Available: \(TargetBackends.names.joined(separator: ", "))")
             return .UsageError
@@ -245,6 +247,18 @@ public enum CompileDriver {
         }
 
         return CompileDriver.write(request, backend, chosen, generated, compilation, permutations, &output, &errors)
+    }
+
+    // The ESSL and Metal backends (Raven.Transpile) are reachable only from
+    // here: no module before it names them. A host's own of these names stays.
+    static fn registerBackends() {
+        if TargetBackends.create(EsslBackend.targetName) == none {
+            EsslBackend.register()
+        }
+
+        if TargetBackends.create(MetalBackend.targetName) == none {
+            MetalBackend.register()
+        }
     }
 
     // What to say of an output that is called as something else is, or none.
