@@ -854,3 +854,15 @@ fn aLibrarysArrayOfAHugeRankIsRefused() {
         expectContains("an array of rank \(rank)", error?.message ?? "")
     }
 }
+
+/// #598: a package's name is put together without a call for each part.
+@test
+fn aPackageOfVeryManyPartsDoesNotStopTheCompiler() {
+    let parts = 200000
+    let library = CompiledLibrary(name: "Deep", types: [LibraryType(namespace: "A.".repeated(parts) + "B", name: "T", kind: .Struct)])
+    let source = "package K\n\nprotocol Q {\n    func F(): float\n}\n\nshader Impl: Q {\n    func F(): float => 1f\n}\n\nshader S {\n    compose var c: Q = Impl\n    var data: RWBuffer<float>\n\n    [ComputeShader(1)]\n    func Main() {\n        data[0] = c.F()\n    }\n}\n"
+    let compilation = Compilation.create("K", PermutationValues.empty, bindings(["S.c=Nope"]), references: [throughTheContainer(library)], [RavenSyntaxTree.parse(source, path: "k.rvn")])
+    assertEqual(ids(compilation.getDiagnostics()), ["RVN2074"])
+    assertEqual(compilation.metadata!.topLevelTypes[0].toDisplayString().utf8.count, parts * 2 + 3)
+    compilation.release()
+}
