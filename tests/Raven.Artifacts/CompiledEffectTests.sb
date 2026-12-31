@@ -496,3 +496,56 @@ fn anEffectSaysWhatItFits() {
     older.compiler = "0.0.1"
     expect(!older.isValid(for: given(["Taps=4"]), bound(["light=PointLight"]), sourceHash: hash))
 }
+
+// What reading a reflection of that text says, or "" when it is accepted.
+fn toldOf(_ reflection: String) -> String {
+    do {
+        _ = try CompiledEffectReader.read(effectBytes("{\"Name\":\"A\",\"Target\":\"glsl\",\"Modules\":[],\"Reflection\":\(reflection)}", 0))
+        return ""
+    } catch {
+        return error.message
+    }
+}
+
+/// #712: a number that no reflection has is refused by its name.
+@test
+fn aNumberOutOfItsRangeIsRefused() {
+    let small = ["2147483648", "-1"]
+    let large = ["9007199254740993", "-1"]
+    let type = "\"Name\":\"x\",\"Type\":{\"Scalar\":\"Float\"}"
+    let bound = "\"Set\":0,\"Bindings\":[{\"Name\":\"b\",\"Type\":\"UniformBuffer\",\"Binding\":0,\"Count\":1"
+    for (before, name, after, bad) in [
+        ("{\"Sets\":[{\"Bindings\":[],", "Set", "}]}", small),
+        ("{\"Sets\":[{\"Set\":0,\"Bindings\":[{\"Name\":\"b\",\"Type\":\"UniformBuffer\",\"Count\":1,", "Binding", "}]}]}", small),
+        ("{\"Sets\":[{\"Set\":0,\"Bindings\":[{\"Name\":\"b\",\"Type\":\"UniformBuffer\",\"Binding\":1,", "Count", "}]}]}", small),
+        ("{\"Sets\":[{\(bound),", "Size", "}]}]}", large),
+        ("{\"Sets\":[{\(bound),\"Members\":[{\(type),", "Offset", "}]}]}]}", large),
+        ("{\"Sets\":[{\(bound),\"Members\":[{\(type),", "Size", "}]}]}]}", large),
+        ("{\"Sets\":[{\(bound),\"Members\":[{\(type),", "ArrayStride", "}]}]}]}", large),
+        ("{\"Sets\":[{\(bound),\"Members\":[{\(type),", "MatrixStride", "}]}]}]}", large),
+        ("{\"Sets\":[{\(bound),\"Members\":[{\(type),\"Dimensions\":[{", "Length", "}]}]}]}]}", large),
+        ("{\"Sets\":[{\(bound),\"Members\":[{\(type),\"Dimensions\":[{", "Stride", "}]}]}]}]}", large),
+        ("{\"VertexInputs\":[{\(type),", "Location", "}]}", small),
+        ("{\"VertexInputs\":[{\"Name\":\"x\",\"Type\":{\"Scalar\":\"Float\",", "Rows", "}}]}", ["0", "5", "-4"]),
+        ("{\"VertexInputs\":[{\"Name\":\"x\",\"Type\":{\"Scalar\":\"Float\",", "Columns", "}}]}", ["0", "99"]),
+        ("{\"VertexInputs\":[{\"Name\":\"x\",\"Type\":{\"Scalar\":\"Float\",", "ArrayLength", "}}]}", large),
+        ("{\"Outputs\":[{\(type),", "Location", "}]}", small),
+        ("{\"PushConstants\":[{\"Name\":\"p\",", "Offset", "}]}", large),
+        ("{\"PushConstants\":[{\"Name\":\"p\",", "Size", "}]}", large),
+        ("{\"SpecConstants\":[{\(type),", "Id", "}]}", small),
+        ("{\"Parameters\":[{\(type),", "Set", "}]}", small),
+        ("{\"Parameters\":[{\(type),", "Binding", "}]}", small),
+        ("{\"Parameters\":[{\(type),", "Offset", "}]}", large),
+        ("{\"Parameters\":[{\(type),", "Size", "}]}", large),
+        ("{\"Parameters\":[{\(type),", "ArrayStride", "}]}", large),
+        ("{\"Parameters\":[{\(type),", "MatrixStride", "}]}", large),
+        ("{\"Names\":[{\"Name\":\"n\",", "Slot", "}]}", small)
+    ] {
+        assertEqual(toldOf("\(before)\"\(name)\":1\(after)"), "", "\(before)\(name)")
+        for value in bad {
+            expectContains("'\(name)'", toldOf("\(before)\"\(name)\":\(value)\(after)"))
+        }
+    }
+
+    assertEqual(toldOf("{\"Parameters\":[{\(type),\"Size\":3200000000}]}"), "")
+}
