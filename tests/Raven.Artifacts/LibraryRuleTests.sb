@@ -930,3 +930,33 @@ fn aMadeTreeIsAsOneThatWasParsed() {
 
     expect(hashes[0] != hashes[1])
 }
+
+/// #631: a statement without a part that is always written is refused, and is
+/// not another program.
+@test
+fn aStatementWithoutAPartIsRefused() {
+    let source = "package Lib\n\nstruct P {\n    var a: float3\n}\n\nstruct H {\n    static func Id(x: float): float => x\n\n    static func F(x: float, n: int): float {\n        var p = P()\n        p.a = float3(x, x, 2f)\n        var y = -x - p.a.y\n        if (n > 1) {\n            y = y > 1f ? y : sin(x) + float(n)\n        }\n        for (i in 0 ..< n) {\n            y = Id(y)\n        }\n        switch (n) {\n            case 1:\n                y = 3f\n                break\n        }\n        return float3(y, y, y).zyx.y\n    }\n}\n"
+    let bytes = CompiledLibraryWriter.write(buildLibrary("Lib", source))
+    try! CompiledLibraryReader.read(bytes).check()
+    let payload = String.fromUtf8Lossy(bytes)
+    for key in ["Statements", "Result", "Place", "Root", "Chain", "Index", "Value", "Op", "Operand", "Left", "Right", "ConversionKind", "Intrinsic", "Arguments", "Function", "Source", "Condition", "WhenTrue", "WhenFalse", "Then", "Subject", "Sections", "Labels", "ConditionValue", "TestBeforeBody", "ValueCount", "Id"] {
+        require(payload.contains("\"\(key)\":"), "nothing has a '\(key)'")
+        let error = expectThrows(ArtifactError.self) { try CompiledLibraryReader.read(changed(bytes, "\"\(key)\":", "\"\(key)x\":")).check() }
+        expect(error != none, key)
+    }
+
+    // One of each kind at a time, so that no other statement is what is refused.
+    for (op, keys) in [("binary", ["Op", "Left", "Right", "Result"]), ("unary", ["Op", "Operand", "Result"]), ("convert", ["ConversionKind", "Operand", "Result"]), ("if", ["Condition", "Then"]), ("load", ["Result", "Place"]), ("store", ["Place", "Value"]), ("construct", ["Result", "Arguments"]), ("extract", ["Result", "Source", "Chain"]), ("switch", ["Subject", "Sections", "Labels", "Body"]), ("loop", ["Condition", "ConditionValue", "Body", "TestBeforeBody"])] {
+        let start = require(payload.split("\"op\":\"\(op)\"", maxSplits: 1).dropFirst(1).first, op).toString()
+        for key in keys {
+            let parts = start.split("\"\(key)\":", maxSplits: 1)
+            require(parts.count == 2, "\(op) has no '\(key)'")
+            let old = "\"op\":\"\(op)\"\(parts[0])\"\(key)\":"
+            let error = expectThrows(ArtifactError.self) { try CompiledLibraryReader.read(changed(bytes, old, "\"op\":\"\(op)\"\(parts[0])\"\(key)x\":")).check() }
+            expect((error?.message ?? "").contains("'\(key)'"), "\(op) without '\(key)': \(error?.message ?? "")")
+        }
+    }
+
+    let error = expectThrows(ArtifactError.self) { try CompiledLibraryReader.read(changed(bytes, "\"Text\":\"3\"", "\"Text\":\"abc\"")).check() }
+    expect((error?.message ?? "").contains("the constant 'abc', which is no 'float'"), error?.message ?? "")
+}

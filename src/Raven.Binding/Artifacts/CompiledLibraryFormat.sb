@@ -945,6 +945,28 @@ enum LibraryJson {
         throw unreadable("'\(key)' is not a string")
     }
 
+    static fn required(_ members: Member[:], _ key: String) throws(ArtifactError) -> JsonValue {
+        guard let value = lookup(members, key) else {
+            throw unreadable("the required property '\(key)' is missing")
+        }
+
+        return value
+    }
+
+    static fn requiredItems(_ members: Member[:], _ key: String) throws(ArtifactError) -> JsonValue[] {
+        _ = try required(members, key)
+        return try items(members, key)
+    }
+
+    static fn requiredInt(_ members: Member[:], _ key: String) throws(ArtifactError) -> Int {
+        return try int(required(members, key), key)
+    }
+
+    static fn requiredBool(_ members: Member[:], _ key: String) throws(ArtifactError) -> Bool {
+        _ = try required(members, key)
+        return try bool(members, key)
+    }
+
     static fn requiredText(_ members: Member[:], _ key: String) throws(ArtifactError) -> String {
         guard let value = lookup(members, key) else {
             throw unreadable("the required property '\(key)' is missing")
@@ -1360,7 +1382,7 @@ enum LibraryJson {
         var values: LibraryIrValue[] = []
         for item in try items(object, "Values") {
             let entry = try members(item, "a value")
-            values.append(LibraryIrValue(try intOr(entry, "Id", 0), try irTypeOf(entry, "Type")))
+            values.append(LibraryIrValue(try requiredInt(entry, "Id"), try irTypeOf(entry, "Type")))
         }
 
         var body = LibraryIrBlock()
@@ -1368,13 +1390,13 @@ enum LibraryJson {
             body = try block(bodyValue)
         }
 
-        return LibraryIrFunction(key: try requiredText(object, "Key"), name: try requiredText(object, "Name"), returnType: try irTypeOf(object, "ReturnType"), parameters: try variables(object, "Parameters"), locals: try variables(object, "Locals"), values: values, valueCount: try intOr(object, "ValueCount", 0), noContraction: try bool(object, "NoContraction"), body: body)
+        return LibraryIrFunction(key: try requiredText(object, "Key"), name: try requiredText(object, "Name"), returnType: try irTypeOf(object, "ReturnType"), parameters: try variables(object, "Parameters"), locals: try variables(object, "Locals"), values: values, valueCount: try requiredInt(object, "ValueCount"), noContraction: try bool(object, "NoContraction"), body: body)
     }
 
     static fn block(_ value: JsonValue) throws(ArtifactError) -> LibraryIrBlock {
         let object = try members(value, "a block")
         var statements: LibraryIrStatement[] = []
-        for item in try items(object, "Statements") {
+        for item in try requiredItems(object, "Statements") {
             statements.append(try statement(item))
         }
 
@@ -1390,7 +1412,7 @@ enum LibraryJson {
     }
 
     static fn requiredBlock(_ object: Member[:], _ key: String) throws(ArtifactError) -> LibraryIrBlock {
-        return try optionalBlock(object, key) ?? LibraryIrBlock()
+        return try block(required(object, key))
     }
 
     static fn place(_ object: Member[:]) throws(ArtifactError) -> LibraryIrPlace {
@@ -1399,18 +1421,18 @@ enum LibraryJson {
         }
 
         let placeObject = try members(value, "a place")
-        return LibraryIrPlace(try intOr(placeObject, "Root", 0), try chain(placeObject))
+        return LibraryIrPlace(try requiredInt(placeObject, "Root"), try chain(placeObject))
     }
 
     static fn chain(_ object: Member[:]) throws(ArtifactError) -> LibraryIrAccess[] {
         var result: LibraryIrAccess[] = []
-        for item in try items(object, "Chain") {
+        for item in try requiredItems(object, "Chain") {
             let access = try members(item, "an access")
             let at = try requiredText(access, "at")
             if at == "field" {
-                result.append(.Field(index: try intOr(access, "Index", 0)))
+                result.append(.Field(index: try requiredInt(access, "Index")))
             } else if at == "index" {
-                result.append(.Index(index: try intOr(access, "Index", 0)))
+                result.append(.Index(index: try requiredInt(access, "Index")))
             } else if at == "swizzle" {
                 result.append(.Swizzle(components: try ints(access, "Components")))
             } else {
@@ -1423,7 +1445,7 @@ enum LibraryJson {
 
     static fn ints(_ object: Member[:], _ key: String) throws(ArtifactError) -> Int[] {
         var result: Int[] = []
-        for item in try items(object, key) {
+        for item in try requiredItems(object, key) {
             result.append(try int(item, key))
         }
 
@@ -1438,36 +1460,36 @@ enum LibraryJson {
         }
 
         if op == "const" {
-            return .Constant(result: try intOr(object, "Result", 0), value: try optionalValue(object, "Value"))
+            return .Constant(result: try requiredInt(object, "Result"), value: try optionalValue(object, "Value"))
         }
 
         if op == "load" {
-            return .Load(result: try intOr(object, "Result", 0), place: try place(object))
+            return .Load(result: try requiredInt(object, "Result"), place: try place(object))
         }
 
         if op == "store" {
-            return .Store(place: try place(object), value: try intOr(object, "Value", 0))
+            return .Store(place: try place(object), value: try requiredInt(object, "Value"))
         }
 
         if op == "unary" {
-            return .Unary(result: try intOr(object, "Result", 0), op: try textOr(object, "Op", "Negate"), operand: try intOr(object, "Operand", 0))
+            return .Unary(result: try requiredInt(object, "Result"), op: try requiredText(object, "Op"), operand: try requiredInt(object, "Operand"))
         }
 
         if op == "binary" {
-            return .Binary(result: try intOr(object, "Result", 0), op: try textOr(object, "Op", "Add"), left: try intOr(object, "Left", 0), right: try intOr(object, "Right", 0))
+            return .Binary(result: try requiredInt(object, "Result"), op: try requiredText(object, "Op"), left: try requiredInt(object, "Left"), right: try requiredInt(object, "Right"))
         }
 
         if op == "convert" {
-            return .Convert(result: try intOr(object, "Result", 0), conversionKind: try textOr(object, "ConversionKind", "Numeric"), operand: try intOr(object, "Operand", 0))
+            return .Convert(result: try requiredInt(object, "Result"), conversionKind: try requiredText(object, "ConversionKind"), operand: try requiredInt(object, "Operand"))
         }
 
         if op == "intrinsic" {
-            return .Intrinsic(result: try optionalInt(object, "Result"), intrinsic: try textOr(object, "Intrinsic", "Abs"), arguments: try ints(object, "Arguments"))
+            return .Intrinsic(result: try optionalInt(object, "Result"), intrinsic: try requiredText(object, "Intrinsic"), arguments: try ints(object, "Arguments"))
         }
 
         if op == "call" {
             var arguments: LibraryIrArgument[] = []
-            for item in try items(object, "Arguments") {
+            for item in try requiredItems(object, "Arguments") {
                 let argument = try members(item, "an argument")
                 arguments.append(LibraryIrArgument(value: try optionalInt(argument, "Value"), reference: try optionalInt(argument, "Reference")))
             }
@@ -1476,38 +1498,38 @@ enum LibraryJson {
         }
 
         if op == "construct" {
-            return .Construct(result: try intOr(object, "Result", 0), arguments: try ints(object, "Arguments"))
+            return .Construct(result: try requiredInt(object, "Result"), arguments: try ints(object, "Arguments"))
         }
 
         if op == "extract" {
-            return .Extract(result: try intOr(object, "Result", 0), source: try intOr(object, "Source", 0), chain: try chain(object))
+            return .Extract(result: try requiredInt(object, "Result"), source: try requiredInt(object, "Source"), chain: try chain(object))
         }
 
         if op == "select" {
-            return .Select(result: try intOr(object, "Result", 0), condition: try intOr(object, "Condition", 0), whenTrue: try intOr(object, "WhenTrue", 0), whenFalse: try intOr(object, "WhenFalse", 0))
+            return .Select(result: try requiredInt(object, "Result"), condition: try requiredInt(object, "Condition"), whenTrue: try requiredInt(object, "WhenTrue"), whenFalse: try requiredInt(object, "WhenFalse"))
         }
 
         if op == "if" {
-            return .If(condition: try intOr(object, "Condition", 0), then: try requiredBlock(object, "Then"), otherwise: try optionalBlock(object, "Else"), hint: try oneOf(object, "Hint", ControlHint.None))
+            return .If(condition: try requiredInt(object, "Condition"), then: try requiredBlock(object, "Then"), otherwise: try optionalBlock(object, "Else"), hint: try oneOf(object, "Hint", ControlHint.None))
         }
 
         if op == "switch" {
             var sections: LibraryIrSwitchSection[] = []
-            for item in try items(object, "Sections") {
+            for item in try requiredItems(object, "Sections") {
                 let section = try members(item, "a section")
                 var labels: LibraryValue[] = []
-                for label in try items(section, "Labels") {
+                for label in try requiredItems(section, "Labels") {
                     labels.append(try LibraryJson.value(label))
                 }
 
                 sections.append(LibraryIrSwitchSection(labels, try requiredBlock(section, "Body")))
             }
 
-            return .Switch(subject: try intOr(object, "Subject", 0), sections: sections, otherwise: try optionalBlock(object, "Default"), hint: try oneOf(object, "Hint", ControlHint.None))
+            return .Switch(subject: try requiredInt(object, "Subject"), sections: sections, otherwise: try optionalBlock(object, "Default"), hint: try oneOf(object, "Hint", ControlHint.None))
         }
 
         if op == "loop" {
-            return .Loop(condition: try requiredBlock(object, "Condition"), conditionValue: try intOr(object, "ConditionValue", 0), body: try requiredBlock(object, "Body"), step: try optionalBlock(object, "Continue"), testBeforeBody: try bool(object, "TestBeforeBody"), hint: try oneOf(object, "Hint", ControlHint.None))
+            return .Loop(condition: try requiredBlock(object, "Condition"), conditionValue: try requiredInt(object, "ConditionValue"), body: try requiredBlock(object, "Body"), step: try optionalBlock(object, "Continue"), testBeforeBody: try requiredBool(object, "TestBeforeBody"), hint: try oneOf(object, "Hint", ControlHint.None))
         }
 
         if op == "return" {
