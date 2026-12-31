@@ -474,7 +474,7 @@ fn everyOptionReachesTheRequest() throws {
     let parsed = try RavenCommand.create().parse([
         "compile", "lit.rvn", "out", "-t", "spirv", "-D", "A", "--define", "B=2", "-C", "diffuse=Lambert", "--compose", "Lit.specular=Phong",
         "-r", "a.rvnlib", "--reference", "b.rvnlib", "-s", "math.rvn", "--source", "color.rvn", "--shader", "Lit", "--shader", "Sky",
-        "--emit-library", "--emit-ir", "--emit-listing", "--emit-reflection", "--emit-effect", "--capabilities", "-v", "--no-color",
+        "--emit-ir", "--emit-listing", "--emit-reflection", "--emit-effect", "--capabilities", "-v", "--no-color",
     ])
     let request = RavenCommand.request(parsed, useColor: true)
 
@@ -485,9 +485,10 @@ fn everyOptionReachesTheRequest() throws {
     assertEqual(request.composes, ["diffuse=Lambert", "Lit.specular=Phong"])
     assertEqual(request.references, ["a.rvnlib", "b.rvnlib"])
     assertEqual(request.shaders, ["Lit", "Sky"])
-    expect(request.emitLibrary && request.emitIr && request.emitListing && request.emitReflection && request.emitEffect)
+    expect(!request.emitLibrary && request.emitIr && request.emitListing && request.emitReflection && request.emitEffect)
     expect(request.showCapabilities && request.verbose && !request.useColor)
 
+    expect(RavenCommand.request(try RavenCommand.create().parse(["compile", "lit.rvn", "out", "--emit-library"]), useColor: true).emitLibrary)
     let bare = RavenCommand.request(try RavenCommand.create().parse(["compile", "lit.rvn", "out"]), useColor: true)
     expect(bare.target == "glsl" && bare.useColor && !bare.emitLibrary && !bare.verbose && bare.defines.isEmpty)
 }
@@ -1134,4 +1135,24 @@ fn theUsageIsOfTheCommandThatWasGiven() {
     assertEqual(scratch.invoke(["bogus", "compile"]), 2)
     expectContains(scratch.errors, "Usage: raven [options] <command>")
     scratch.remove()
+}
+
+/// #938: an option that would do nothing is refused.
+@test
+fn anOptionThatWouldDoNothingIsRefused() {
+    let scratch = Scratch()
+    assertEqual(scratch.invoke(["compile", lambert, scratch.at("out"), "--emit-listing"]), 2)
+    expectContains(scratch.errors, "error: --emit-listing is for a binary target, and glsl writes text\n")
+    expect(!Directory.exists(scratch.at("out")))
+    let library = Scratch()
+    assertEqual(library.invoke(["compile", lambert, library.at("out"), "--emit-library", "-t", "spirv"]), 2)
+    expectContains(library.errors, "--target")
+    expect(!Directory.exists(library.at("out")))
+    // The default target is not one that was given.
+    let math = library.write("math.rvn", "package M\n\nstruct M {\n    static func Twice(x: float): float => x * 2f\n}\n")
+    let written = Scratch()
+    assertEqual(written.invoke(["compile", math, written.at("out"), "--emit-library"]), 0)
+    scratch.remove()
+    library.remove()
+    written.remove()
 }
