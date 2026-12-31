@@ -37,6 +37,13 @@ public final class Uniformity {
     var steady: Set<IrVariable> = Set()
     var changed: Bool = true
 
+    // The functions whose result may differ.
+    var returning: Set<IrFunction> = Set()
+
+    // Whether only some of those that called the function are where the walk
+    // is.
+    var isPartOfCall: Bool = false
+
     // The function that is walked, how often each local of it is read, and
     // the loops round where the walk is: whether some of the invocations
     // leave each by a `break`.
@@ -74,6 +81,12 @@ public final class Uniformity {
                 function = reached
                 let body = facts[reached]!
                 reads = body.reads
+                // The caller reads what it passes by reference.
+                for parameter in reached.parameters where parameter.isByReference {
+                    reads[parameter, default: 0] += 1
+                }
+
+                isPartOfCall = false
                 _ = walk(reached.body, body, false)
             }
         }
@@ -129,6 +142,11 @@ public final class Uniformity {
     // its end, by a `continue` or by the `break` of a `switch`.
     fn walk(_ block: IrBlock, _ sequence: SequenceFacts, _ apart: Bool) -> Bool {
         var leaving: Int[] = []
+        let outside = isPartOfCall
+        defer {
+            isPartOfCall = outside
+        }
+
         for (i, statement) in block.statements.enumerated() {
             looked += 1
             let known = sequence.statements[i]
@@ -144,15 +162,21 @@ public final class Uniformity {
                         }
                     }
 
+                    let whole = isPartOfCall
+                    isPartOfCall = whole || differs
                     for (at, branch) in statement.blocks.enumerated() {
                         if walk(branch, known.blocks[at], apart || differs) {
                             leaves = true
                         }
                     }
+
+                    isPartOfCall = whole
                 }
                 case .Switch(let choice) => {
                     let differs = varies(choice.subject)
                     let outside = isInSwitch
+                    let whole = isPartOfCall
+                    isPartOfCall = whole || differs
                     isInSwitch = true
                     for (at, section) in statement.blocks.enumerated() {
                         if differs {
@@ -166,17 +190,28 @@ public final class Uniformity {
                     }
 
                     isInSwitch = outside
+                    isPartOfCall = whole
                 }
                 case .Loop(let loop) => {
                     let outside = isInSwitch
                     isInSwitch = false
+                    let whole = isPartOfCall
+                    isPartOfCall = whole || known.isLeftEarly
                     loops.append(false)
                     for (at, part) in statement.blocks.enumerated() {
                         _ = walk(part, known.blocks[at], false)
                     }
 
                     isInSwitch = outside
+                    isPartOfCall = whole
                     if loops.popLast()! || varies(loop.conditionValue) {
+                        // What is in it is run by some alone: known from the
+                        // next round on.
+                        if !known.isLeftEarly {
+                            known.isLeftEarly = true
+                            changed = true
+                        }
+
                         // Those that are still in it agree; after it, those
                         // that left at different times do not. A loop round
                         // it starts it again with what they have.
@@ -197,10 +232,25 @@ public final class Uniformity {
                     }
                 }
                 case .Continue => leaves = apart
+                case .Return(let value) => {
+                    if isPartOfCall || (value.map({ varies($0) }) ?? false) {
+                        if returning.insert(function) {
+                            changed = true
+                        }
+                    }
+
+                    // The others go on, and may store to what the caller gave.
+                    if isPartOfCall {
+                        for parameter in function.parameters where parameter.isByReference {
+                            mark(parameter)
+                        }
+                    }
+                }
                 default        => { }
             }
 
             if leaves {
+                isPartOfCall = true
                 leaving.append(i)
             }
         }
@@ -280,14 +330,23 @@ public final class Uniformity {
             case .Call(let call) => {
                 for (i, argument) in call.arguments.enumerated() {
                     if let reference = argument.reference {
-                        mark(reference)
-                        mark(call.function.parameters[i])
+                        // The two are one storage.
+                        let parameter = call.function.parameters[i]
+                        if reference.kind == .Global ? !steady.contains(reference) : variables.contains(reference) {
+                            mark(parameter)
+                        }
+
+                        if variables.contains(parameter) {
+                            mark(reference)
+                        }
                     } else if varies(argument.value!) {
                         mark(call.function.parameters[i])
                     }
                 }
 
-                mark(call.result)
+                if returning.contains(call.function) {
+                    mark(call.result)
+                }
             }
             default => {
                 var differs = instruction.operands.contains(where: { varies($0) })
@@ -318,6 +377,9 @@ final class StatementFacts {
 
     // Those it does something with: whether that starts with setting it.
     var first: [IrVariable: Bool] = [:]
+
+    // Whether it is a loop that some leave before the others.
+    var isLeftEarly: Bool = false
 
     // Its blocks, as `IrStatement.blocks` has them.
     var blocks: SequenceFacts[] = []
@@ -352,6 +414,7 @@ final class StatementFacts {
             for argument in call.arguments {
                 if let reference = argument.reference {
                     reads[reference, default: 0] += 1
+                    stored.insert(reference)
                     first[reference] = false
                 }
             }

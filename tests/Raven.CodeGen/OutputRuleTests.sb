@@ -1945,8 +1945,19 @@ fn anIndexThatVariesIsMarked() async {
         ("var n = 0\nvar sum = float4(0f)\nfor (i in 0 .. 3) {\nif (uv.x > float(i)) {\ncontinue\n}\nn += 1\nsum += maps[n - 1]\(sample)\n}\nreturn sum", true),
         ("var sum = float4(0f)\nif (uv.x > 0.5f) {\nfor (i in 0 .. 3) {\nsum += maps[i]\(sample)\n}\n}\nreturn sum", false),
         ("return Read(2, uv)", false),
+        // #676: what a function gives differs where what it returns does.
+        ("return maps[Next(u)]\(sample)", false),
+        ("return maps[Next(which)]\(sample)", true),
+        ("return maps[Pick(uv.x)]\(sample)", true),
+        ("return maps[Pick(float(u))]\(sample)", false),
+        ("return maps[Leave(uv.x)]\(sample)", true),
+        ("var i = 0\nPut(i)\nreturn maps[i]\(sample)", false),
+        ("var i = which\nPut(i)\nreturn maps[i]\(sample)", true),
+        ("var i = 0\nPutSome(i, uv.x)\nreturn maps[i]\(sample)", true),
+        ("var i = 0\nPutAfter(i, uv.x)\nreturn maps[i]\(sample)", true),
+        ("var i = 0\nif (uv.x > 0.5f) {\nPut(i)\n}\nreturn maps[i]\(sample)", true),
     ] {
-        let source = "package A\n\nshader S {\n    var maps: Texture2D[4]\n    var s: Sampler\n    var u: int\n    var steady: Buffer<int>\n    var written: RWBuffer<int>\n\n    func Read(i: int, uv: float2): float4 => maps[i]\(sample)\n\n    [FragmentShader]\n    [Semantic(\"SV_Target\")]\n    func F(uv: float2, [Interpolation(\"flat\")] which: int): float4 {\n        \(body)\n    }\n}\n"
+        let source = "package A\n\nshader S {\n    var maps: Texture2D[4]\n    var s: Sampler\n    var u: int\n    var steady: Buffer<int>\n    var written: RWBuffer<int>\n\n    func Read(i: int, uv: float2): float4 => maps[i]\(sample)\n    func Next(i: int): int => i + 1\n    func Pick(x: float): int {\n        if (x > 0.5f) {\n            return 1\n        }\n        return 2\n    }\n    func Leave(x: float): int {\n        for (i in 0 .. 3) {\n            if (x > float(i)) {\n                break\n            }\n            if (i == 2) {\n                return 1\n            }\n        }\n        return 2\n    }\n    func Put(inout i: int) {\n        i = 2\n    }\n    func PutSome(inout i: int, x: float) {\n        if (x > 0.5f) {\n            i = 2\n        }\n    }\n    func PutAfter(inout i: int, x: float) {\n        if (x > 0.5f) {\n            return\n        }\n        i = 2\n    }\n\n    [FragmentShader]\n    [Semantic(\"SV_Target\")]\n    func F(uv: float2, [Interpolation(\"flat\")] which: int): float4 {\n        \(body)\n    }\n}\n"
         let made = await both(source)
         assertEqual(made.glsl.contains("nonuniformEXT("), varies, body)
         assertEqual(made.spirv.contains(" NonUniform"), varies, body)
