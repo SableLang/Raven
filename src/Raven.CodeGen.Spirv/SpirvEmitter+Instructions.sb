@@ -1326,7 +1326,7 @@ extension SpirvEmitter {
         let pointer = resolve(place)
         let plain = types.of(pointer.type)
         let pointee = types.of(pointer.type, pointer.layout)
-        if pointee != plain && !canCopy(pointer.type) {
+        if pointee != plain && !canCopy(pointer.type, place) {
             return types.constantNull(pointer.type)
         }
 
@@ -1397,13 +1397,17 @@ extension SpirvEmitter {
     }
 
     // Whether an aggregate is small enough to be copied value by value, and
-    // what to say when it is not.
-    fn canCopy(_ type: IrType) -> Bool {
+    // what to say when it is not: once for each buffer in a function, as an
+    // instruction has no place of its own.
+    fn canCopy(_ type: IrType, _ place: IrPlace) -> Bool {
         if type.valueCount(upTo: SpirvLimits.copied) <= SpirvLimits.copied {
             return true
         }
 
-        report(BackendDiagnostics.notExpressible, "A copy of a '\(type.sourceName)' in or out of a buffer, which is more than \(SpirvLimits.copied) values,")
+        if refusedCopies.insert(place.root) {
+            report(BackendDiagnostics.notExpressible, "A copy of a '\(type.sourceName)' in or out of '\(place.root.name)', which is more than \(SpirvLimits.copied) values,")
+        }
+
         return false
     }
 
@@ -1488,7 +1492,7 @@ extension SpirvEmitter {
             // member, its laid-out form being another type.
             if let rule = pointer.layout {
                 if types.of(pointer.type, rule) != types.of(pointer.type) {
-                    if canCopy(pointer.type) {
+                    if canCopy(pointer.type, place) {
                         storeAcrossLayout(pointer.id, pointer.storage, pointer.type, rule, stored)
                     }
 

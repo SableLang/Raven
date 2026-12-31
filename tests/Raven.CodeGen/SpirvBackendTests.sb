@@ -630,3 +630,15 @@ fn theValidatorIsInstalledSoTheseTestsMeanSomething() throws {
     try skip(if: !validatorAvailable, validatorMissing)
     expect(validatorAvailable)
 }
+
+/// #904: a function is told once of each buffer that it copies too much of.
+@test
+fn aCopyTooLargeIsRefusedWhereItIsWritten() {
+    let source = "package P\n\nstruct Big {\n    var values: float4[5000]\n}\n\nshader Copies {\n    var data: Buffer<Big>\n    var result: RWBuffer<Big>\n\n    func Move(i: int) {\n        val first = data[i]\n        val second = data[i + 1]\n        result[0] = first\n        result[1] = second\n    }\n\n    [ComputeShader(1)]\n    func Main() {\n        Move(0)\n    }\n}\n"
+    let found = generate(source, "spirv").diagnostics.filter({ $0.isError })
+    assertEqual(found.count, 2)
+    for (diagnostic, name) in zip(found, ["data", "result"]) {
+        expect("\(diagnostic)".hasPrefix("Test.rvn(11,"), "\(diagnostic)")
+        expectContains("in or out of '\(name)'", diagnostic.message)
+    }
+}
