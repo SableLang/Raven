@@ -11,7 +11,8 @@ import Sable.Syntax
 /// Checks that a module is consistent before a backend sees it: every value
 /// defined before it is used and in scope, every operation's types agreeing,
 /// every value-returning function returning, the shaders' bindings and entry
-/// points well formed. What it finds is `RVN3010`, but for two `[Shared]`
+/// points well formed. What it finds is told at the function or the
+/// declaration that it is in, where the IR knows its place, and is `RVN3010`, but for two `[Shared]`
 /// declarations that disagree (`RVN3011`).
 ///
 /// ```sable
@@ -130,7 +131,7 @@ public enum IrVerifier {
                 path[path.count - 1] = (function, callees, next + 1)
                 let callee = callees[next]
                 if open.contains(callee) {
-                    report(diagnostics, "function '\(callee.name)' calls itself, by way of '\(function.name)'")
+                    report(diagnostics, "function '\(callee.name)' calls itself, by way of '\(function.name)'", at: callee.location)
                 } else if !settled.contains(callee) {
                     open.insert(callee)
                     path.append((callee, CallGraph.calls(callee.body), 0))
@@ -140,31 +141,31 @@ public enum IrVerifier {
     }
 
     static fn verifyTypes(_ shader: IrShader, _ diagnostics: DiagnosticBag) {
-        fn check(_ what: String, _ name: String, _ type: IrType) {
+        fn check(_ what: String, _ name: String, _ type: IrType, _ place: SourceLocation) {
             if let wrong = malformed(type) {
-                report(diagnostics, "\(what) '\(name)' of shader '\(shader.name)' is \(wrong)")
+                report(diagnostics, "\(what) '\(name)' of shader '\(shader.name)' is \(wrong)", at: place, shader.location)
             }
         }
 
         for binding in shader.bindings {
-            check("binding", binding.name, binding.type)
+            check("binding", binding.name, binding.type, binding.variable.location)
         }
 
         for stream in shader.streams {
-            check("stream", stream.name, stream.type)
+            check("stream", stream.name, stream.type, stream.variable.location)
         }
 
         for shared in shader.sharedVariables {
-            check("workgroup variable", shared.name, shared.type)
+            check("workgroup variable", shared.name, shared.type, shared.variable.location)
         }
 
         for entryPoint in shader.entryPoints {
             for input in entryPoint.inputs {
-                check("input", input.name, input.type)
+                check("input", input.name, input.type, input.location)
             }
 
             for output in entryPoint.outputs {
-                check("output", output.name, output.type)
+                check("output", output.name, output.type, output.location)
             }
         }
     }
@@ -174,7 +175,7 @@ public enum IrVerifier {
         var slots = Set<String>()
         for binding in shader.bindings {
             if !slots.insert("\(binding.kind) \(binding.slot)") {
-                report(diagnostics, "shader '\(shader.name)' reuses \(binding.kind) slot \(binding.slot) for '\(binding.name)'")
+                report(diagnostics, "shader '\(shader.name)' reuses \(binding.kind) slot \(binding.slot) for '\(binding.name)'", at: binding.variable.location, shader.location)
             }
         }
 
@@ -220,15 +221,15 @@ public enum IrVerifier {
         var stages = Set<ShaderStage>()
         for entryPoint in shader.entryPoints {
             if !stages.insert(entryPoint.stage) {
-                report(diagnostics, "shader '\(shader.name)' has two \(entryPoint.stage) entry points")
+                report(diagnostics, "shader '\(shader.name)' has two \(entryPoint.stage) entry points", at: entryPoint.function.location, shader.location)
             }
 
             if !shader.functions.contains(entryPoint.function) {
-                report(diagnostics, "entry point '\(entryPoint.function.name)' is not a function of shader '\(shader.name)'")
+                report(diagnostics, "entry point '\(entryPoint.function.name)' is not a function of shader '\(shader.name)'", at: entryPoint.function.location, shader.location)
             }
 
             if entryPoint.inputs.count != entryPoint.function.parameters.count {
-                report(diagnostics, "entry point '\(entryPoint.function.name)' declares \(entryPoint.inputs.count) inputs but takes \(entryPoint.function.parameters.count) parameters")
+                report(diagnostics, "entry point '\(entryPoint.function.name)' declares \(entryPoint.inputs.count) inputs but takes \(entryPoint.function.parameters.count) parameters", at: entryPoint.function.location, shader.location)
             }
 
             verifyWorkgroupSize(entryPoint, diagnostics)
@@ -241,24 +242,25 @@ public enum IrVerifier {
         let name = entryPoint.function.name
         if entryPoint.stage != .Compute {
             if entryPoint.workgroupSize != none {
-                report(diagnostics, "\(entryPoint.stage) entry point '\(name)' carries a workgroup size")
+                report(diagnostics, "\(entryPoint.stage) entry point '\(name)' carries a workgroup size", at: entryPoint.function.location)
             }
 
             return
         }
 
         guard let size = entryPoint.workgroupSize else {
-            report(diagnostics, "compute entry point '\(name)' has no workgroup size")
+            report(diagnostics, "compute entry point '\(name)' has no workgroup size", at: entryPoint.function.location)
             return
         }
 
         if size.isInvalid {
-            report(diagnostics, "compute entry point '\(name)' has workgroup size \(size)")
+            report(diagnostics, "compute entry point '\(name)' has workgroup size \(size)", at: entryPoint.function.location)
         }
     }
 
-    static fn report(_ diagnostics: DiagnosticBag, _ message: String) {
-        diagnostics.add(LoweringDiagnostics.malformedIr, .nowhere, [message])
+    // At the first of the places that is one: a library's function has none.
+    static fn report(_ diagnostics: DiagnosticBag, _ message: String, at places: SourceLocation...) {
+        diagnostics.add(LoweringDiagnostics.malformedIr, places.first(where: { !$0.isNone }) ?? .nowhere, [message])
     }
 }
 
@@ -438,7 +440,7 @@ final class FunctionVerifier {
     fn verify() {
         for parameter in function.parameters {
             if let wrong = IrVerifier.malformed(parameter.type) {
-                report("parameter '\(parameter.name)' of '\(function.name)' is \(wrong)")
+                IrVerifier.report(diagnostics, "parameter '\(parameter.name)' of '\(function.name)' is \(wrong)", at: parameter.location, function.location)
             }
         }
 
@@ -1078,7 +1080,7 @@ final class FunctionVerifier {
     }
 
     fn report(_ message: String) {
-        IrVerifier.report(diagnostics, message)
+        IrVerifier.report(diagnostics, message, at: function.location)
     }
 }
 
