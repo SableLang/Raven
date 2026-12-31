@@ -1090,3 +1090,30 @@ fn aSettingNamesItsShaderWithThePackage() {
     assertEqual(ids(refused), ["RVN5018"])
     expectContains("'P.L.N' was '1'", refused[0].message)
 }
+
+/// #718: a library nests its types in its own.
+@test
+fn aTypeInAnotherLibrarysTypeIsRefused() {
+    let first = CompiledLibrary(name: "First", types: [LibraryType(namespace: "L", name: "Outer", kind: .Struct)])
+    let second = CompiledLibrary(name: "Second", types: [LibraryType(namespace: "L", name: "Added", containingType: "L.Outer", kind: .Struct)])
+    for given in [[first, second], [second, first], [second]] {
+        let compilation = Compilation.create("T", references: given.map({ throughTheContainer($0) }), [])
+        _ = compilation.metadata
+        let said = compilation.getDiagnostics()
+        assertEqual(ids(said), ["RVN5011"])
+        expectContains("'Added' is in 'L.Outer'", said[0].message)
+    }
+
+    // So the limit on nesting is one of each library.
+    var types: LibraryType[] = []
+    var outer = ""
+    for i in 0..<512 {
+        types.append(LibraryType(namespace: "L", name: "T", containingType: outer.isEmpty ? none : outer, kind: .Struct))
+        outer = i == 0 ? "L.T" : "\(outer).T"
+    }
+
+    let halves = [CompiledLibrary(name: "One", types: types[0..<256].toArray()), CompiledLibrary(name: "Two", types: types[256..<512].toArray())]
+    let compilation = Compilation.create("T", references: halves.map({ throughTheContainer($0) }), [])
+    _ = compilation.metadata
+    assertEqual(ids(compilation.getDiagnostics()), ["RVN5011"])
+}

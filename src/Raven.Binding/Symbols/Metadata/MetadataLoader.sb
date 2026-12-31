@@ -156,6 +156,20 @@ public final class MetadataLoader {
             declared = declared.filter({ !MetadataLoader.isTooLong($0.containingType) })
         }
 
+        // A type is in one that its own library declares: no source adds to
+        // another's, and which library comes first must not decide.
+        var own = Set<String>()
+        for model in library.types {
+            own.insert(MetadataLoader.identity(model.qualifiedName, model.typeParameters.count))
+        }
+
+        let isApart = { (outer: String?) in !(outer ?? "").isEmpty && !own.contains(outer!) }
+        for model in declared where isApart(model.containingType) {
+            diagnostics.add(LibraryDiagnostics.libraryDamaged, .nowhere, [library.name, "the type '\(model.name)' is in '\(model.containingType!)', which it does not declare"])
+        }
+
+        declared = declared.filter({ !isApart($0.containingType) })
+
         var identities = Set<String>()
         let models = skipped.isEmpty ? declared : declared.filter({ !skipped.contains(MetadataLoader.identity($0.qualifiedName, $0.typeParameters.count)) && !MetadataLoader.isIn($0.containingType, skipped) })
         var winners: [String: Int] = [:]
