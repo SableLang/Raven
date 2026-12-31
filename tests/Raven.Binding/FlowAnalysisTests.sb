@@ -145,3 +145,18 @@ fn aConstructorNeedNotReturn() {
         """)
     expect(found.isEmpty, listing(found))
 }
+
+/// #649: a setter is called on a value, so what a property belongs to is read
+/// by a write to it.
+@test
+fn aPropertyTargetReadsWhatItIsIn() {
+    let source = "package A\n\nstruct Box {\n    var v: float3\n    var Area: float {\n        get => v.x\n        set {\n            v.x = value\n        }\n    }\n}\n\nshader S {\n    var o: RWBuffer<float>\n    [ComputeShader(1)]\n    func Main() {\nBODY\n        o[0] = arr[0].v.x\n    }\n}\n"
+    let array = "        var arr: Box[4]\n        arr[0] = Box(float3(0f))\n"
+    for (body, name) in [("        var i: int\n        arr[i].Area = 2f", "'i'"), ("        var b: Box\n        b.Area = 3f", "'b'"), ("        var b: Box\n        b.Area += 3f", "'b'")] {
+        let found = diagnose(source.replacing("BODY", with: array + body))
+        assertEqual(found.map({ $0.code }), ["RVN2127"], body)
+        expect(found[0].message.contains(name), found[0].message)
+    }
+
+    expect(diagnose(source.replacing("BODY", with: array + "        var b = Box(float3(1f))\n        b.Area = 3f\n        arr[1].Area = 2f")).isEmpty)
+}
