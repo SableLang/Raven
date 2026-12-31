@@ -81,7 +81,7 @@ fn declarationsThatDisagreeAreRefused(_ first: String, _ second: String) {
     let tree = RavenSyntaxTree.parse(source, path: "Test.rvn")
     expectEmpty(tree.diagnostics)
 
-    let bindings = ComposeBindings.create([("Pass.surface", "Composite"), ("Composite.a", "First"), ("Composite.b", "Second")])
+    let bindings = try! ComposeBindings.create([("Pass.surface", "Composite"), ("Composite.a", "First"), ("Composite.b", "Second")])
     let compilation = Compilation.create("Test", PermutationValues.empty, bindings, [tree])
     expectEmpty(compilation.getDiagnostics())
 
@@ -110,7 +110,7 @@ fn inheritedAndComposedPushConstantsAreCounted() {
 fn sharedDeclarationsAreOfOneType(_ one: String, _ other: String) {
     let part = { (name: String, type: String) in "shader \(name) : P {\n    [Shared] var k: \(type)\n\n    func G(): float4 => float4(1f)\n}\n" }
     let source = { (first: String, second: String) in "package A\n\nprotocol P {\n    func G(): float4\n}\n\n\(part("PA", first))\n\(part("PB", second))\nshader Top {\n    compose var x: P\n    compose var y: P\n\n    [FragmentShader]\n    func F(): float4 => x.G() + y.G()\n}\n" }
-    let compose = ComposeBindings.parse(["x=PA", "y=PB"])
+    let compose = try! ComposeBindings.parse(["x=PA", "y=PB"])
     let verified = { (text: String) in
         let bag = DiagnosticBag()
         _ = IrVerifier.verify(Lowerer.lower(compileCleanly(text, .empty, compose), bag), bag)
@@ -131,7 +131,7 @@ fn whatAnySharedDeclarationSaysCounts(_ mark: String) {
     let source = { (first: String, second: String) in "package A\n\nprotocol P {\n    func G(): float4\n}\n\nshader PA : P {\n    [Shared] \(mark) \(first)\n\n    func G(): float4 => float4(k)\n}\n\nshader PB : P {\n    [Shared] \(mark) \(second)\n\n    func G(): float4 => float4(k)\n}\n\nshader Top {\n    compose val x: P\n    compose val y: P\n\n    [FragmentShader]\n    func F(): float4 => x.G() + y.G()\n}\n" }
     for slots in [["x=PA", "y=PB"], ["x=PB", "y=PA"]] {
         let bag = DiagnosticBag()
-        let irModule = Lowerer.lower(compileCleanly(source("var k: float", "\(offset)var k: float = 2f"), .empty, ComposeBindings.parse(slots)), bag)
+        let irModule = Lowerer.lower(compileCleanly(source("var k: float", "\(offset)var k: float = 2f"), .empty, try! ComposeBindings.parse(slots)), bag)
         _ = IrVerifier.verify(irModule, bag)
         expectEmpty(bag.toArray())
         let reflection = ReflectionBuilder.describe(findShader(irModule, "Top"))
@@ -140,7 +140,7 @@ fn whatAnySharedDeclarationSaysCounts(_ mark: String) {
         assertEqual(reflection.sets.contains(where: { $0.bindings[0].isDynamicOffset }), !offset.isEmpty)
 
         let refused = DiagnosticBag()
-        _ = IrVerifier.verify(Lowerer.lower(compileCleanly(source("var k: float = 3f", "var k: float = 2f"), .empty, ComposeBindings.parse(slots)), refused), refused)
+        _ = IrVerifier.verify(Lowerer.lower(compileCleanly(source("var k: float = 3f", "var k: float = 2f"), .empty, try! ComposeBindings.parse(slots)), refused), refused)
         assertEqual(ids(refused.toArray()), ["RVN3011"])
     }
 }
@@ -150,7 +150,7 @@ fn whatAnySharedDeclarationSaysCounts(_ mark: String) {
 fn aSharedPushConstantIsPushedOnce() {
     let source = "package A\n\nprotocol P {\n    func G(): float4\n}\n\nshader PA : P {\n    [Shared] [PushConstant] var m: mat4\n    [PushConstant] var a: float4\n    func G(): float4 => float4(m[0].x)\n}\n\nshader PB : P {\n    [Shared] [PushConstant] var m: mat4\n    func G(): float4 => float4(m[0].x)\n}\n\nshader Top {\n    compose val x: P\n    compose val y: P\n\n    [FragmentShader]\n    func F(): float4 => x.G() + y.G()\n}\n"
     let bag = DiagnosticBag()
-    let irModule = Lowerer.lower(compileCleanly(source, .empty, ComposeBindings.parse(["x=PA", "y=PB"])), bag)
+    let irModule = Lowerer.lower(compileCleanly(source, .empty, try! ComposeBindings.parse(["x=PA", "y=PB"])), bag)
     expectEmpty(bag.toArray())
     assertEqual(single(ReflectionBuilder.describe(findShader(irModule, "Top")).pushConstants).size, 80)
 }

@@ -89,7 +89,8 @@ exits with the status.
   a caller may keep a symbol alone and reach the rest from it. A host that compiles again and again
   calls `Compilation.release()`, after which nothing is left (`CompilationReleaseTests`). The
   compiler still warns of them (S3460).
-- `PermutationValues.parse` traps on a malformed define; `tryParse` and `create` say why instead.
+- `PermutationValues` and `ComposeBindings` are made by `parse` and `create`, which throw a `SettingError` for what is
+  malformed or has no name.
 
 ### IR and lowering
 

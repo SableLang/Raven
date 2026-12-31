@@ -87,7 +87,7 @@ fn aSlotResolvesToTheBoundShader() {
 fn aQualifiedBindingWinsOverABareOne() {
     let compilation = bindWith(
         material,
-        ComposeBindings.create([("diffuse", "Lambert"), ("Lit.diffuse", "OrenNayar")])
+        try! ComposeBindings.create([("diffuse", "Lambert"), ("Lit.diffuse", "OrenNayar")])
     )
 
     assertExpected("OrenNayar", slot(compilation, "Lit", "diffuse").composedType?.name)
@@ -279,7 +279,7 @@ fn emptyBindsNothing() {
 
 @test
 fn aBareSlotAppliesToEveryShader() {
-    let bindings = ComposeBindings.parse(["diffuse=Lambert"])
+    let bindings = try! ComposeBindings.parse(["diffuse=Lambert"])
 
     assertExpected("Lambert", bindings.resolve("Lit", "diffuse"))
     assertExpected("Lambert", bindings.resolve("Unlit", "diffuse"))
@@ -287,7 +287,7 @@ fn aBareSlotAppliesToEveryShader() {
 
 @test
 fn aQualifiedSlotOnlyAppliesToItsShader() {
-    let bindings = ComposeBindings.parse(["Lit.diffuse=Lambert"])
+    let bindings = try! ComposeBindings.parse(["Lit.diffuse=Lambert"])
 
     assertExpected("Lambert", bindings.resolve("Lit", "diffuse"))
     expectNone(bindings.resolve("Unlit", "diffuse"))
@@ -295,7 +295,7 @@ fn aQualifiedSlotOnlyAppliesToItsShader() {
 
 @test
 fn aQualifiedSlotOverridesABareOne() {
-    let bindings = ComposeBindings.parse(["diffuse=Lambert", "Lit.diffuse=OrenNayar"])
+    let bindings = try! ComposeBindings.parse(["diffuse=Lambert", "Lit.diffuse=OrenNayar"])
 
     assertExpected("OrenNayar", bindings.resolve("Lit", "diffuse"))
     assertExpected("Lambert", bindings.resolve("Unlit", "diffuse"))
@@ -303,7 +303,7 @@ fn aQualifiedSlotOverridesABareOne() {
 
 @test
 fn whitespaceIsTrimmedAndBlankEntriesSkipped() {
-    let bindings = ComposeBindings.parse([" diffuse = Lambert ", "", "   "])
+    let bindings = try! ComposeBindings.parse([" diffuse = Lambert ", "", "   "])
 
     assertExpected(1, bindings.count)
     assertExpected("Lambert", bindings.resolve("Lit", "diffuse"))
@@ -311,16 +311,19 @@ fn whitespaceIsTrimmedAndBlankEntriesSkipped() {
 
 @test
 fn aMalformedEntryIsRejected() {
-    expect(ComposeBindings.tryParse(["diffuse"]).1 != none)
-    expect(ComposeBindings.tryParse(["=Lambert"]).1 != none)
-    expect(ComposeBindings.tryParse(["diffuse="]).1 != none)
+    for entry in ["diffuse", "=Lambert", "diffuse="] {
+        expect((try? ComposeBindings.parse([entry])) == none, entry)
+    }
+
+    // #797: by `create` too.
+    expect((try? ComposeBindings.create([("", "Lambert")])) == none)
+    expect((try? ComposeBindings.create([("diffuse", "")])) == none)
 }
 
 @test
-fn tryParseReportsInsteadOfThrowing() {
-    let error = ComposeBindings.tryParse(["diffuse"]).1
-    expect(error != none)
-    expectContains("slot=Shader", error!)
+fn aMalformedEntryIsSaidToBeSo() {
+    let error = expectThrows(SettingError.self) { try ComposeBindings.parse(["diffuse"]) }
+    expectContains("slot=Shader", error?.message ?? "")
 }
 
 // The compilation of the source with those bindings, which must bind clean.
@@ -342,7 +345,7 @@ fn diagnosticsWith(_ source: String, _ bindings: ComposeBindings) -> Diagnostic[
 }
 
 fn bind(_ slot: String, _ shader: String) -> ComposeBindings {
-    return ComposeBindings.create([(slot, shader)])
+    return try! ComposeBindings.create([(slot, shader)])
 }
 
 fn slot(_ compilation: Compilation, _ shader: String, _ name: String) -> FieldSymbol {

@@ -12,12 +12,11 @@ import Sable.Collections
 /// supply takes its declared default.
 ///
 /// ```sable
-/// let values = PermutationValues.parse(["UseShadows", "TapCount=4", " Big = 3000000000 "])
+/// let values = try! PermutationValues.parse(["UseShadows", "TapCount=4", " Big = 3000000000 "])
 /// assert(values.value(of: "UseShadows") == .Bool(true))
 /// assert(values.value(of: "TapCount") == .Int(4) && values.value(of: "Big") == .UInt(3000000000))
 /// assert(values.count == 3 && !values.contains("Other"))
-/// let (_, error) = PermutationValues.tryParse(["=1"])
-/// assert(error == "Malformed permutation define '=1': the name is empty.")
+/// assert((try? PermutationValues.parse(["=1"])) == none)
 /// ```
 @immutable
 public final class PermutationValues: Sequence {
@@ -47,35 +46,28 @@ public final class PermutationValues: Sequence {
         return values.makeIterator()
     }
 
-    /// The values given, each a bool, an int or a uint; none for another
-    /// kind of value, with the reason.
-    public static fn create(_ values: (String, ConstantValue)[:]) -> Outcome<PermutationValues, String> {
+    /// The values given, each a bool, an int or a uint. Another kind of value
+    /// is refused, and an empty name.
+    public static fn create(_ values: (String, ConstantValue)[:]) throws(SettingError) -> PermutationValues {
         var map: [String: ConstantValue] = [:]
         for (key, value) in values {
+            if key.trimmed().isEmpty {
+                throw SettingError("A permutation key was given a value without its name.")
+            }
+
             if value.asBool == none && value.asInt == none && value.asUInt == none {
-                return .Err("Permutation key '\(key)' was given a \(value.typeName); permutation values must be bool, int or uint.")
+                throw SettingError("Permutation key '\(key)' was given a \(value.typeName); permutation values must be bool, int or uint.")
             }
 
             map[key] = value
         }
 
-        return .Ok(map.isEmpty ? .empty : PermutationValues(map))
+        return map.isEmpty ? .empty : PermutationValues(map)
     }
 
     /// The values of `-D` defines: `Name` is true, `Name=value` a bool, an
-    /// int or a uint. A blank define is skipped. A malformed one traps; use
-    /// `tryParse` for its message.
-    public static fn parse(_ defines: String[:]) -> PermutationValues {
-        let (values, error) = PermutationValues.tryParse(defines)
-        if let message = error {
-            fatalError(message)
-        }
-
-        return values
-    }
-
-    /// The values of the defines, or `empty` and why one is malformed.
-    public static fn tryParse(_ defines: String[:]) -> (PermutationValues, String?) {
+    /// int or a uint. A blank define is skipped, and a malformed one refused.
+    public static fn parse(_ defines: String[:]) throws(SettingError) -> PermutationValues {
         var map: [String: ConstantValue] = [:]
         var bits = Set<String>()
         for define in defines {
@@ -91,11 +83,11 @@ public final class PermutationValues: Sequence {
             let name = parts.0.trimmed()
             let text = parts.1.trimmed()
             if name.isEmpty {
-                return (.empty, "Malformed permutation define '\(define)': the name is empty.")
+                throw SettingError("Malformed permutation define '\(define)': the name is empty.")
             }
 
             guard let value = PermutationValues.parseValue(text) else {
-                return (.empty, "Malformed permutation define '\(define)': '\(text)' is not a bool, int or uint.")
+                throw SettingError("Malformed permutation define '\(define)': '\(text)' is not a bool, int or uint.")
             }
 
             map[name] = value
@@ -105,7 +97,7 @@ public final class PermutationValues: Sequence {
             }
         }
 
-        return (map.isEmpty ? .empty : PermutationValues(map, bits: bits), none)
+        return map.isEmpty ? .empty : PermutationValues(map, bits: bits)
     }
 
     /// The value of that name, or none.
@@ -191,11 +183,10 @@ public final class PermutationValues: Sequence {
 /// `Scene.Lit.light=PointLight` for the `Lit` of one package.
 ///
 /// ```sable
-/// let bindings = ComposeBindings.parse(["light=PointLight", "Lit.light = SpotLight"])
+/// let bindings = try! ComposeBindings.parse(["light=PointLight", "Lit.light = SpotLight"])
 /// assert(bindings.resolve("Lit", "light") == "SpotLight")
 /// assert(bindings.resolve("Unlit", "light") == "PointLight")
-/// let (_, error) = ComposeBindings.tryParse(["light"])
-/// assert(error == "Malformed compose binding 'light': expected slot=Shader.")
+/// assert((try? ComposeBindings.parse(["light"])) == none)
 /// ```
 @immutable
 public final class ComposeBindings: Sequence {
@@ -215,29 +206,23 @@ public final class ComposeBindings: Sequence {
         return bindings.makeIterator()
     }
 
-    /// The bindings given, slot to shader.
-    public static fn create(_ bindings: (String, String)[:]) -> ComposeBindings {
+    /// The bindings given, slot to shader. One without a name is refused.
+    public static fn create(_ bindings: (String, String)[:]) throws(SettingError) -> ComposeBindings {
         var map: [String: String] = [:]
         for (slot, shader) in bindings {
+            if slot.trimmed().isEmpty || shader.trimmed().isEmpty {
+                throw SettingError("Compose binding '\(slot)=\(shader)': both the slot and the shader must be named.")
+            }
+
             map[slot] = shader
         }
 
         return map.isEmpty ? .empty : ComposeBindings(map)
     }
 
-    /// The bindings of `slot=Shader` entries. A blank entry is skipped; a
-    /// malformed one traps; use `tryParse` for its message.
-    public static fn parse(_ entries: String[:]) -> ComposeBindings {
-        let (bindings, error) = ComposeBindings.tryParse(entries)
-        if let message = error {
-            fatalError(message)
-        }
-
-        return bindings
-    }
-
-    /// The bindings of the entries, or `empty` and why one is malformed.
-    public static fn tryParse(_ entries: String[:]) -> (ComposeBindings, String?) {
+    /// The bindings of `slot=Shader` entries. A blank entry is skipped, and a
+    /// malformed one refused.
+    public static fn parse(_ entries: String[:]) throws(SettingError) -> ComposeBindings {
         var map: [String: String] = [:]
         for entry in entries {
             if entry.trimmed().isEmpty {
@@ -245,19 +230,19 @@ public final class ComposeBindings: Sequence {
             }
 
             guard let parts = entry.splitOnce("=") else {
-                return (.empty, "Malformed compose binding '\(entry)': expected slot=Shader.")
+                throw SettingError("Malformed compose binding '\(entry)': expected slot=Shader.")
             }
 
             let slot = parts.0.trimmed()
             let shader = parts.1.trimmed()
             if slot.isEmpty || shader.isEmpty {
-                return (.empty, "Malformed compose binding '\(entry)': both the slot and the shader must be named.")
+                throw SettingError("Malformed compose binding '\(entry)': both the slot and the shader must be named.")
             }
 
             map[slot] = shader
         }
 
-        return (map.isEmpty ? .empty : ComposeBindings(map), none)
+        return map.isEmpty ? .empty : ComposeBindings(map)
     }
 
     /// The shader bound to the slot of that shader, which may be named with its

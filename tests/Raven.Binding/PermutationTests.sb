@@ -45,7 +45,7 @@ fn aKeyTakesItsDeclaredDefaultWhenNoValueIsSupplied() {
 
 @test
 fn aSuppliedValueReplacesTheDefault() {
-    let values = PermutationValues.create([("UseSkinning", ConstantValue.Bool(true)), ("TapCount", ConstantValue.Int(9))]).ok!
+    let values = try! PermutationValues.create([("UseSkinning", ConstantValue.Bool(true)), ("TapCount", ConstantValue.Int(9))])
     let compilation = bindWith(skinned, values)
 
     assertExpected(ConstantValue.Bool(true), permutationKey(compilation, "Lit", "UseSkinning").constantValue)
@@ -187,7 +187,7 @@ fn aSuppliedValueOfTheWrongTypeIsRejected() {
         }
 
         """,
-        PermutationValues.create([("Flag", ConstantValue.Int(3))]).ok!
+        try! PermutationValues.create([("Flag", ConstantValue.Int(3))])
     )
 
     let diagnostic = single(diagnostics)
@@ -226,7 +226,7 @@ fn aUintKeyTakesTheValueADefineSupplies(_ define: String, _ expected: U32) {
         }
 
         """,
-        PermutationValues.parse([define])
+        try! PermutationValues.parse([define])
     )
 
     assertExpected(ConstantValue.UInt(expected), permutationKey(compilation, "S", "Slots").constantValue)
@@ -247,7 +247,7 @@ fn anIntKeyTakesWhatFitsInIt(_ define: String, _ accepted: Bool) {
         }
 
         """,
-        PermutationValues.parse([define])
+        try! PermutationValues.parse([define])
     )
 
     assertExpected(accepted, !diagnostics.contains(where: { $0.code == "RVN2064" }))
@@ -269,7 +269,7 @@ fn aNegativeDefineDoesNotFitAUintKey() {
         }
 
         """,
-            PermutationValues.parse(["Slots=-1"])
+            try! PermutationValues.parse(["Slots=-1"])
         )
     )
 
@@ -338,41 +338,42 @@ fn emptySuppliesNothing() {
 
 @test(arguments: [("Flag", true), ("Flag=true", true), ("Flag=false", false)])
 fn aBareNameMeansTrue(_ define: String, _ expected: Bool) {
-    assertExpected(ConstantValue.Bool(expected), PermutationValues.parse([define]).value(of: "Flag"))
+    assertExpected(ConstantValue.Bool(expected), try! PermutationValues.parse([define]).value(of: "Flag"))
 }
 
 @test
 fn numbersParseAsInt() {
-    assertExpected(ConstantValue.Int(8), PermutationValues.parse(["TapCount=8"]).value(of: "TapCount"))
+    assertExpected(ConstantValue.Int(8), try! PermutationValues.parse(["TapCount=8"]).value(of: "TapCount"))
 }
 
 @test
 fn whitespaceAroundADefineIsTrimmed() {
-    assertExpected(ConstantValue.Int(2), PermutationValues.parse([" TapCount = 2 "]).value(of: "TapCount"))
+    assertExpected(ConstantValue.Int(2), try! PermutationValues.parse([" TapCount = 2 "]).value(of: "TapCount"))
 }
 
 @test
 fn blankEntriesAreSkipped() {
-    assertExpected(0, PermutationValues.parse(["", "   "]).count)
+    assertExpected(0, try! PermutationValues.parse(["", "   "]).count)
 }
 
 @test
 fn aMalformedDefineIsRejected() {
-    // tryParse says why, and parse traps.
-    expect(PermutationValues.tryParse(["Key=not-a-number"]).1 != none)
-    expect(PermutationValues.tryParse(["=4"]).1 != none)
+    for define in ["Key=not-a-number", "=4", "=true"] {
+        expect((try? PermutationValues.parse([define])) == none, define)
+    }
+
+    // #797: by `create` too.
+    expect((try? PermutationValues.create([("", ConstantValue.Bool(true))])) == none)
 }
 
 @test
 fn anUnsupportedValueTypeIsRejectedAtTheBoundary() {
-    // create says why.
-    let made = PermutationValues.create([("Key", ConstantValue.Double(1.5))])
-    expect(made.isFailure)
+    expect((try? PermutationValues.create([("Key", ConstantValue.Double(1.5))])) == none)
 }
 
 @test
 fn aLaterEntryWins() {
-    assertExpected(ConstantValue.Int(2), PermutationValues.parse(["K=1", "K=2"]).value(of: "K"))
+    assertExpected(ConstantValue.Int(2), try! PermutationValues.parse(["K=1", "K=2"]).value(of: "K"))
 }
 
 // The compilation of the source with those values, which must bind clean.
@@ -400,11 +401,11 @@ fn permutationKey(_ compilation: Compilation, _ shader: String, _ name: String) 
 @test
 fn aDefineIsReadAndRefusedInTheKeysTerms() {
     for (text, expected) in [("0x10", ConstantValue.Int(16)), ("0b11", .Int(3)), ("4u", .UInt(4)), ("0xFFFFFFFF", .UInt(4294967295)), ("1_000", .Int(1000))] {
-        assertEqual(PermutationValues.tryParse(["N=\(text)"]).0.value(of: "N"), expected)
+        assertEqual((try? PermutationValues.parse(["N=\(text)"]))?.value(of: "N"), expected)
     }
 
     for text in ["0x", "0b2", "u", "4f", "0x1g", "5000000000", "1.5"] {
-        expect(PermutationValues.tryParse(["N=\(text)"]).1 != none, text)
+        expect((try? PermutationValues.parse(["N=\(text)"])) == none, text)
     }
 
     for (type, text, message) in [("uint", "-1", "'-1', and takes a 'uint', from 0 to 4294967295"), ("int", "3000000000", "'3000000000', and takes an 'int', from -2147483648 to 2147483647"), ("bool", "3", "'3', and takes a 'bool', true or false")] {
@@ -421,7 +422,7 @@ fn aDefineTakesWhatADefaultDoes() {
         for text in ["-0x10", "-0b1", "0xFFFFFFFF", "0x80000000", "0x10", "12"] {
             fn value(_ written: String, _ defines: String[]) -> ConstantValue? {
                 let source = "package A\n\nshader S {\n    [Permutation]\n    val N: \(type) = \(written)\n}\n"
-                let compilation = Compilation.create("Test", PermutationValues.tryParse(defines).0, [RavenSyntaxTree.parse(source, path: "S.rvn")])
+                let compilation = Compilation.create("Test", try! PermutationValues.parse(defines), [RavenSyntaxTree.parse(source, path: "S.rvn")])
                 return compilation.getDiagnostics().isEmpty ? permutationKey(compilation, "S", "N").constantValue : none
             }
 
