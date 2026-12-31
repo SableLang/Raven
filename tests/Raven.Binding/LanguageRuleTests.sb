@@ -1462,3 +1462,17 @@ fn aMethodsConstraintNamesItsParameters() {
     accepts("bf[0] = Use.Take<One, One>(one, one) + Use.Of<float, One>(one)", members: "    var one: One\n", types: types)
     reports(["RVN2096"], "val x = Use.Of<int, One>(one)", members: "    var one: One\n", types: types)
 }
+
+/// #641: a constant that two static imports have is not the first one's.
+@test
+fn aNameOfTwoStaticImportsIsAmbiguous() {
+    let types = "package M\n\nstruct Low {\n    const val Pi: float = 3f\n    const val E: float = 2f\n}\n\nstruct High {\n    const val Pi: float = 3.14159f\n}\n"
+    let shader = "package A\n\nimport static M.Low\nimport static M.High\n\nshader S {\n    var b: RWBuffer<float>\n    [ComputeShader(1)]\n    func Main() {\n        b[0] = E\n        b[1] = Pi\n        b[2] = M.Low.Pi\n    }\n}\n"
+    let said = Compilation.create("T", [.parse(types), .parse(shader)]).getDiagnostics()
+    assertEqual(said.map({ $0.code }), ["RVN2204"])
+    assertEqual(said[0].message, "'Pi' is in more than one statically imported type: M.Low, M.High. Write the one that is meant with its type")
+
+    // What both inherit is one.
+    let shared = "package M\n\nshader Base {\n    const val E: float = 2f\n}\n\nshader Low : Base {\n}\n\nshader High : Base {\n}\n"
+    assertEqual(Compilation.create("T", [.parse(shared), .parse(shader.replacing("        b[1] = Pi\n        b[2] = M.Low.Pi\n", with: ""))]).getDiagnostics().map({ $0.code }), [])
+}
