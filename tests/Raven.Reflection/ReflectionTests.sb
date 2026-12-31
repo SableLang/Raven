@@ -13,6 +13,7 @@ import Raven.CodeGen.Spirv
 import Raven.Diagnostics
 import Raven.IR
 import Raven.Lowering
+import Raven.Parsing
 import Raven.Reflection
 import ReflectionTestSupport
 import SemanticTestSupport
@@ -929,4 +930,22 @@ fn theAccessOfAnImageIsWhatTheModuleSays() {
         assertEqual(isUnread, binding.access == .WriteOnly, binding.name)
         assertEqual(isUnwritten, binding.access == .ReadOnly, binding.name)
     }
+}
+
+/// #595: two composed shaders of one short name are told apart by their
+/// packages, and the key of each is there.
+@test
+fn keysOfTwoShadersOfOneNameAreBothDeclared() {
+    let sources = [
+        "package One\n\nprotocol IFog {\n    func Amount(x: float): float\n}\n\nshader Fog : IFog {\n    [Permutation] val Dense: bool = false\n\n    func Amount(x: float): float => Dense ? x : x * 0.5f\n}\n",
+        "package Two\n\nprotocol IHaze {\n    func Haze(x: float): float\n}\n\nshader Fog : IHaze {\n    [Permutation] val Dense: int = 3\n\n    func Haze(x: float): float => Dense > 2 ? x : x * 0.25f\n}\n",
+        "package Main\n\nimport One\nimport Two\n\nshader Lit {\n    compose val fog: IFog\n    compose val haze: IHaze\n\n    [FragmentShader]\n    func Fragment(uv: float2): float4 => float4(fog.Amount(uv.x), haze.Haze(uv.y), 0f, 1f)\n}\n",
+    ]
+    let compilation = Compilation.create("Test", PermutationValues.empty, .create([("fog", "One.Fog"), ("haze", "Two.Fog")]), sources.map({ RavenSyntaxTree.parse($0) }))
+    expectEmpty(compilation.getDiagnostics())
+    let bag = DiagnosticBag()
+    let lit = single(Lowerer.lower(compilation, bag).shaders.filter({ $0.name == "Lit" }))
+    expectEmpty(bag.toArray())
+    let keys = ReflectionBuilder.describe(lit).composedPermutations
+    assertEqual(keys.map({ "\($0.package).\($0.shader).\($0.name) = \($0.defaultValue)" }).sorted(), ["One.Fog.Dense = false", "Two.Fog.Dense = 3"])
 }
