@@ -7,6 +7,7 @@ module TypeSystemTests
 // conversions and identity, and an enum's and a const's values.
 
 import Raven.Binding
+import Raven.Parsing
 import SemanticTestSupport
 import Sable.Concurrency
 import Sable.Testing
@@ -242,4 +243,21 @@ fn everyConstantCanBeAskedForItsValue() {
     }
 
     expect(all[3].asInt64 == 3 && all[4].asUInt64 == 4 && all[5].asFloat == 5 && all[6].asDouble == 6 && all[8].asVector?.count == 1)
+}
+
+/// #840: what a vector and a constrained type parameter list is found by name.
+@test
+fn theMembersThatAreListedAreFoundByName() {
+    let tree = RavenSyntaxTree.parse("package A\n\nprotocol P {\n    func F(): float\n    func G(): float\n}\n\nprotocol Q {\n    func G(): float\n    func H(): float\n}\n\nstruct Box<T> where T : P, Q {\n    var item: T\n}\n")
+    let box = require(Compilation.create("Test", [tree]).getAllTypes().first(where: { $0.name == "Box" }))
+    let parameter = box.typeParameters[0]
+    assertEqual(parameter.getMembers().map({ $0.name }), ["F", "G", "H"])
+    assertEqual(BuiltInTypes.float3.getMembers().map({ $0.name }), ["x", "y", "z", "r", "g", "b"])
+    expect(BuiltInTypes.float.getMembers().isEmpty && BuiltInTypes.mat4.getMembers().isEmpty)
+    let types: TypeSymbol[] = [parameter, BuiltInTypes.float3]
+    for type in types {
+        for member in type.getMembers() {
+            expect(type.getMembers(member.name).contains(where: { $0 === member }), member.name)
+        }
+    }
 }
