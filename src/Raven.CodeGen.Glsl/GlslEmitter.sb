@@ -871,11 +871,11 @@ public final class GlslEmitter {
     // The `return` glslang insists on for a path only a `discard` ends.
     // SPIR-V's OpKill is a terminator; GLSL's `discard` is a statement, and
     // glslang rejects a value-returning function whose end its own analysis
-    // can reach. An uninitialized local is right for every type and as
-    // unreadable as the line is unreachable; only where the function can
-    // discard, so the rest stay quiet.
+    // can reach, and one without any `return`. An uninitialized local is right
+    // for every type and as unreadable as the line is unreachable; only for
+    // those, so the rest stay quiet.
     fn emitUnreachableReturn(_ function: IrFunction) {
-        if function.returnType.isVoid || !function.discards {
+        if function.returnType.isVoid || (!function.discards && GlslEmitter.returns(function.body)) {
             return
         }
 
@@ -883,6 +883,16 @@ public final class GlslEmitter {
         discardCounter += 1
         writer.line(declare(function.returnType, name, name) + ";")
         writer.line("return \(name);")
+    }
+
+    static fn returns(_ block: IrBlock) -> Bool {
+        return block.statements.contains(where: { statement in
+            if case .Return(_) = statement {
+                return true
+            }
+
+            return statement.blocks.contains(where: { GlslEmitter.returns($0) })
+        })
     }
 
     // A structured loop as `while (true)` with an explicit exit. A step, or a
