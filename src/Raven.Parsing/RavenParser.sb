@@ -62,6 +62,10 @@ public final class RavenParser {
     // type argument list (scanBalancedAngles).
     var pendingCloseAngles: Int = 0
 
+    // Whether a scan has taken a '>=' for its '>': the '=' of a declaration is
+    // what comes next, and nothing of a type.
+    var pendingEquals: Bool = false
+
     // The type argument lists the parser is inside of, now.
     var typeArgumentDepth: Int = 0
 
@@ -621,6 +625,12 @@ public final class RavenParser {
             stream.split(first: .GreaterThan, width: 1, second: .GreaterThan)
         } else if kind == .UnsignedShiftRight {
             stream.split(first: .GreaterThan, width: 1, second: .GreaterThanGreaterThan)
+        } else if kind == .GreaterThanEquals {
+            stream.split(first: .GreaterThan, width: 1, second: .Equals)
+        } else if kind == .GreaterThanGreaterThanEquals {
+            stream.split(first: .GreaterThan, width: 1, second: .GreaterThanEquals)
+        } else if kind == .UnsignedShiftRightEquals {
+            stream.split(first: .GreaterThan, width: 1, second: .GreaterThanGreaterThanEquals)
         }
 
         return expect(.GreaterThan, .GreaterThanToken)
@@ -800,12 +810,18 @@ public final class RavenParser {
         let mark = stream.mark()
         let saved = pendingCloseAngles
         pendingCloseAngles = 0
-        let closed = scanTypeArgumentListCore() && (pendingCloseAngles == 0 || typeArgumentDepth > 0)
+        pendingEquals = false
+        let closed = scanTypeArgumentListCore() && (pendingCloseAngles == 0 || typeArgumentDepth > 0) && !(inExpression && pendingEquals)
+        pendingEquals = false
         let ok = closed && (!inExpression || stream.at(.OpenParen) || stream.at(.OpenBracket) || !RavenParser.startsExpression(kind))
         pendingCloseAngles = saved
         stream.reset(to: mark)
         return ok
     }
+
+    // Whether the type being scanned can go on: it cannot after a '>' that is
+    // owed to a list around it, nor after the '=' of a declaration.
+    var canGoOn: Bool => pendingCloseAngles == 0 && !pendingEquals
 
     // Whether the scan stands on a '>', one owed by a split counted.
     var atCloseAngle: Bool => pendingCloseAngles > 0 || stream.at(.GreaterThan)
@@ -826,18 +842,23 @@ public final class RavenParser {
             return true
         }
 
-        // '>>' and '>>>' are the only tokens that can be shared, as every
-        // character of them is a '>'. A '>=' is not: its tail is nothing an
-        // enclosing list could take.
-        if stream.at(.GreaterThanGreaterThan) {
-            _ = stream.advance()
-            pendingCloseAngles += 1
-            return true
+        if pendingEquals {
+            return false
         }
 
-        if stream.at(.UnsignedShiftRight) {
+        // '>>' and '>>>' are shared by the lists around, and the '=' of a '>='
+        // is the initializer's of a declaration: `val b: Box<float>= a`.
+        let owed = match kind {
+            case .GreaterThanEquals                                 => 0
+            case .GreaterThanGreaterThan, .GreaterThanGreaterThanEquals => 1
+            case .UnsignedShiftRight, .UnsignedShiftRightEquals      => 2
+            default                                                 => -1
+        }
+
+        if owed >= 0 {
+            pendingEquals = kind == .GreaterThanEquals || kind == .GreaterThanGreaterThanEquals || kind == .UnsignedShiftRightEquals
+            pendingCloseAngles += owed
             _ = stream.advance()
-            pendingCloseAngles += 2
             return true
         }
 
@@ -860,7 +881,7 @@ public final class RavenParser {
 
         // A '>' owed is this list's end: a ',' after it is one of a list
         // further out, as a '.' or a '[' would be of a type that is.
-        while pendingCloseAngles == 0 && stream.at(.Comma) {
+        while canGoOn && stream.at(.Comma) {
             _ = stream.advance()
             if !scanTypeCore(true) {
                 return false
@@ -877,7 +898,9 @@ public final class RavenParser {
     fn tryScanType(_ allowSizes: Bool) -> Bool {
         let saved = pendingCloseAngles
         pendingCloseAngles = 0
+        pendingEquals = false
         let ok = scanTypeCore(allowSizes) && (pendingCloseAngles == 0 || typeArgumentDepth > 0)
+        pendingEquals = false
         pendingCloseAngles = saved
         return ok
     }
@@ -902,7 +925,7 @@ public final class RavenParser {
                 return false
             }
 
-            while pendingCloseAngles == 0 && stream.at(.Dot) {
+            while canGoOn && stream.at(.Dot) {
                 _ = stream.advance()
                 if !stream.at(.Identifier) {
                     return false
@@ -920,7 +943,7 @@ public final class RavenParser {
             }
 
             var elements = 1
-            while pendingCloseAngles == 0 && stream.at(.Comma) {
+            while canGoOn && stream.at(.Comma) {
                 _ = stream.advance()
                 if !tryScanTupleElement() {
                     return false
@@ -929,7 +952,7 @@ public final class RavenParser {
                 elements += 1
             }
 
-            if elements < 2 || pendingCloseAngles > 0 || !stream.at(.CloseParen) {
+            if elements < 2 || !canGoOn || !stream.at(.CloseParen) {
                 return false
             }
 
@@ -939,7 +962,7 @@ public final class RavenParser {
         }
 
         // Balanced rather than token by token, as a size is an expression.
-        while pendingCloseAngles == 0 && stream.at(.OpenBracket) && scanArrayRank(allowSizes) {
+        while canGoOn && stream.at(.OpenBracket) && scanArrayRank(allowSizes) {
             if !tryScanBalanced(.OpenBracket, .CloseBracket) {
                 return false
             }
