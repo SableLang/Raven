@@ -590,6 +590,7 @@ final class FunctionVerifier {
                 requireSame(select.result.type, select.whenFalse.type, "'select' branches")
             }
             case .Call(let call)           => verifyCall(call)
+            case .Intrinsic(let call)      => verifyIntrinsic(call)
             case .Construct(let construct) => verifyConstruct(construct)
             case .Extract(let extract) => {
                 var type = extract.source.type
@@ -770,6 +771,15 @@ final class FunctionVerifier {
         }
 
         return none
+    }
+
+    fn verifyIntrinsic(_ call: IrIntrinsicInstruction) {
+        let given = call.arguments.map({ $0.type })
+        if !IntrinsicTypes.fit(call.intrinsic, given, call.result?.type) {
+            let made = call.result.map({ "\($0) is" }) ?? "there is"
+            let result = call.result.map({ " that gives a \($0.type.name)" }) ?? ""
+            report("\(made) '\(call.intrinsic.name)' of (\(given.map({ $0.name }).joined(separator: ", ")))\(result)")
+        }
     }
 
     // Lane by lane, or one scalar into every lane.
@@ -957,5 +967,156 @@ final class FunctionVerifier {
 
     fn report(_ message: String) {
         IrVerifier.report(diagnostics, message)
+    }
+}
+
+// What each intrinsic takes and gives.
+enum IntrinsicTypes {
+    static fn fit(_ intrinsic: IrIntrinsic, _ given: IrType[], _ result: IrType?) -> Bool {
+        if IrIntrinsic.barriers.contains(intrinsic) {
+            return given.isEmpty && result == none
+        }
+
+        guard let first = given.first else {
+            return false
+        }
+
+        if case .Texture(let dimension, let sampled) = first {
+            return result != none && fitTexture(intrinsic, given, dimension, sampled, false, result!)
+        }
+
+        if case .DepthTexture(let dimension) = first {
+            return result != none && fitTexture(intrinsic, given, dimension, .float, true, result!)
+        }
+
+        if case .StorageImage(let dimension, let texel, _) = first {
+            let at = IrType.Vector(.Int, dimension == .Texture3D ? 3 : 2)
+            return match intrinsic {
+                case .LoadImage  => given.count == 2 && isPlace(given[1], at) && result == texel
+                case .StoreImage => given.count == 3 && isPlace(given[1], at) && given[2] == texel && result == none
+                case .ImageSize  => given.count == 1 && result == at
+                default          => false
+            }
+        }
+
+        guard let gives = result else {
+            return false
+        }
+
+        if first == .AccelerationStructure {
+            return intrinsic == .TraceRayQuery && given.dropFirst(1).allSatisfy({ isNumber($0) || isStruct($0) })
+        }
+
+        // The numbers: a scalar, a vector or a matrix.
+        let component = first.componentType
+        let isReal = component == .Float || component == .Double
+        let rest = given.dropFirst(1).toArray()
+        let allSame = rest.allSatisfy({ $0 == first })
+        return match intrinsic {
+            case .Abs, .Sign => rest.isEmpty && isLanes(first) && component != .Bool && gives == first
+            case .Min, .Max => rest.count == 1 && allSame && isLanes(first) && component != .Bool && gives == first
+            case .Clamp => rest.count == 2 && allSame && isLanes(first) && component != .Bool && gives == first
+            case .Floor, .Ceil, .Round, .Truncate, .Fract, .Saturate, .Sqrt, .InverseSqrt, .Exp, .Exp2, .Log, .Log2, .Sin, .Cos, .Tan, .Asin, .Acos, .Atan, .Radians, .Degrees, .Normalize, .Sinh, .Cosh, .Tanh, .DdX, .DdY, .DdXFine, .DdXCoarse, .DdYFine, .DdYCoarse, .FWidth => rest.isEmpty && isLanes(first) && isReal && gives == first
+            case .Atan2, .Pow, .Mod, .Step, .Reflect => rest.count == 1 && allSame && isLanes(first) && isReal && gives == first
+            case .Lerp, .SmoothStep, .Fma, .FaceForward => rest.count == 2 && allSame && isLanes(first) && isReal && gives == first
+            case .Refract => rest.count == 2 && isLanes(first) && isReal && rest[0] == first && rest[1].isScalar && isRealOrSame(rest[1], component) && gives == first
+            case .Ldexp => rest.count == 1 && isLanes(first) && isReal && rest[0] == lanes(of: first, .Int) && gives == first
+            case .Length => rest.isEmpty && isLanes(first) && isReal && gives == .Scalar(component)
+            case .Distance, .Dot => rest.count == 1 && allSame && isLanes(first) && isReal && gives == .Scalar(component)
+            case .Cross => rest.count == 1 && allSame && isReal && first == .Vector(component, 3) && gives == first
+            case .All, .Any => rest.isEmpty && isLanes(first) && component == .Bool && gives == .bool
+            case .IsNan, .IsInf => rest.isEmpty && isLanes(first) && isReal && gives == lanes(of: first, .Bool)
+            case .FirstBitLow, .FirstBitHigh, .CountBits => rest.isEmpty && isWord(first) && (gives == lanes(of: first, .Int) || gives == lanes(of: first, .UInt))
+            case .ReverseBits => rest.isEmpty && isWord(first) && gives == first
+            case .BitFieldExtract => rest.count == 2 && isWord(first) && rest.allSatisfy({ isWord($0) && $0.isScalar }) && gives == first
+            case .BitFieldInsert => rest.count == 3 && isWord(first) && rest[0] == first && rest.dropFirst(1).allSatisfy({ isWord($0) && $0.isScalar }) && gives == first
+            case .PackHalf2x16, .PackUnorm2x16, .PackSnorm2x16 => given == [.Vector(.Float, 2)] && gives == .uint
+            case .PackUnorm4x8, .PackSnorm4x8 => given == [.Vector(.Float, 4)] && gives == .uint
+            case .UnpackHalf2x16, .UnpackUnorm2x16, .UnpackSnorm2x16 => given == [.uint] && gives == .Vector(.Float, 2)
+            case .UnpackUnorm4x8, .UnpackSnorm4x8 => given == [.uint] && gives == .Vector(.Float, 4)
+            case .BitCast => rest.isEmpty && isLanes(first) && isLanes(gives) && count(first) == count(gives) && isWide(component) == isWide(gives.componentType) && component != .Bool && gives.componentType != .Bool
+            case .Transpose, .Determinant, .Inverse => rest.isEmpty && fitMatrix(intrinsic, first, gives)
+            case .OuterProduct => rest.count == 1 && isReal && !first.isScalar && isLanes(first) && isLanes(rest[0]) && rest[0].componentType == component && gives == .Matrix(component, count(first), count(rest[0]))
+            default => false
+        }
+    }
+
+    static fn fitMatrix(_ intrinsic: IrIntrinsic, _ type: IrType, _ result: IrType) -> Bool {
+        guard case .Matrix(let component, let rows, let columns) = type else {
+            return false
+        }
+
+        return match intrinsic {
+            case .Transpose   => result == .Matrix(component, columns, rows)
+            case .Determinant => rows == columns && result == .Scalar(component)
+            default           => rows == columns && result == type
+        }
+    }
+
+    // A texture's arguments are a sampler, where it is sampled, and what the
+    // intrinsic has besides.
+    static fn fitTexture(_ intrinsic: IrIntrinsic, _ given: IrType[], _ dimension: IrTextureDimension, _ sampled: IrType, _ isDepth: Bool, _ result: IrType) -> Bool {
+        let (at, size) = match dimension {
+            case .Texture2D      => (2, 2)
+            case .Texture3D      => (3, 3)
+            case .Cube           => (3, 2)
+            case .Texture2DArray => (3, 3)
+            case .CubeArray      => (4, 3)
+        }
+
+        fn samples(_ more: IrType[]) -> Bool {
+            return given.count == 3 + more.count && given[1] == (isDepth ? .ComparisonSampler : .Sampler) && given[2] == .Vector(.Float, at) && given.dropFirst(3).toArray() == more && result == sampled
+        }
+
+        let across = IrType.Vector(.Float, dimension == .Texture2D || dimension == .Texture2DArray ? 2 : 3)
+        return match intrinsic {
+            case .SampleTexture                                       => !isDepth && samples([])
+            case .SampleTextureLevel, .SampleTextureBias              => !isDepth && samples([.float])
+            case .SampleTextureGrad                                   => !isDepth && samples([across, across])
+            case .GatherTexture                                       => !isDepth && samples([])
+            case .SampleTextureCompare, .SampleTextureCompareLevelZero => isDepth && samples([.float])
+            case .GatherTextureCompare                                => isDepth && given.count == 4 && given[1] == .ComparisonSampler && given[2] == .Vector(.Float, at) && given[3] == .float && result == .Vector(.Float, 4)
+            case .LoadTexture                                         => given.dropFirst(1).allSatisfy({ isLanes($0) && $0.componentType.isInteger }) && given.count > 1 && result == sampled
+            case .TextureSize                                         => given.dropFirst(1).allSatisfy({ $0 == .int }) && isLanes(result) && result.componentType == .Int && count(result) == size
+            case .TextureLevels                                       => given.count == 1 && result == .int
+            default                                                   => false
+        }
+    }
+
+    static fn isLanes(_ type: IrType) -> Bool {
+        if type.isScalar {
+            return type.componentType != .Void
+        }
+
+        if case .Vector(_, _) = type {
+            return true
+        }
+
+        return false
+    }
+
+    static fn isNumber(_ type: IrType) -> Bool => isLanes(type) && type.componentType != .Bool
+
+    static fn isStruct(_ type: IrType) -> Bool => type.structType != none
+
+    static fn isWord(_ type: IrType) -> Bool => isLanes(type) && (type.componentType == .Int || type.componentType == .UInt)
+
+    static fn isWide(_ type: IrScalarType) -> Bool => type == .Double || type == .Int64 || type == .UInt64
+
+    static fn isRealOrSame(_ type: IrType, _ component: IrScalarType) -> Bool => type.componentType == component || type.componentType == .Float
+
+    // A place in an image, signed or not.
+    static fn isPlace(_ type: IrType, _ signed: IrType) -> Bool => type == signed || type == lanes(of: signed, .UInt)
+
+    static fn count(_ type: IrType) -> Int {
+        if case .Vector(_, let size) = type {
+            return size
+        }
+
+        return 1
+    }
+
+    static fn lanes(of type: IrType, _ component: IrScalarType) -> IrType {
+        return type.isScalar ? .Scalar(component) : .Vector(component, count(type))
     }
 }

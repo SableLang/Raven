@@ -520,3 +520,37 @@ fn aBodyBeforeItsTestHasNoneOfItsValues() {
         expect(found.allSatisfy({ $0.message.contains("is used in 'F' before it is defined") }), "\(found)")
     }
 }
+
+/// #678: what an intrinsic takes and gives, one wrong example of each group.
+@test
+fn anIntrinsicOfWrongTypesIsRejected() {
+    let texture = IrType.Texture(.Texture2D, .Vector(.Float, 4))
+    let image = IrType.StorageImage(.Texture2D, .Vector(.Float, 4), "rgba8")
+    let cases: (IrIntrinsic, IrType[], IrType)[] = [
+        (.Floor, [.Vector(.Float, 3)], .float),
+        (.Sin, [.bool], .bool),
+        (.Dot, [.Vector(.Float, 3), .Vector(.Float, 2)], .float),
+        (.Any, [.Vector(.Float, 3)], .bool),
+        (.CountBits, [.float], .int),
+        (.BitCast, [.Vector(.Float, 2)], .uint),
+        (.PackHalf2x16, [.Vector(.Float, 4)], .uint),
+        (.Transpose, [.Matrix(.Float, 2, 3)], .Matrix(.Float, 2, 3)),
+        (.SampleTexture, [texture, .Sampler, .Vector(.Float, 3)], .Vector(.Float, 4)),
+        (.LoadImage, [image, .Vector(.Float, 2)], .Vector(.Float, 4)),
+    ]
+    for (intrinsic, types, result) in cases {
+        let function = IrFunction("F", .void)
+        var given: IrValue[] = []
+        for (i, type) in types.enumerated() {
+            let parameter = function.addParameter("p\(i)", type)
+            let value = function.newValue(type)
+            function.body.add(IrInstruction.Load(IrLoadInstruction(value, IrPlace(parameter))))
+            given.append(value)
+        }
+
+        function.body.add(IrInstruction.Intrinsic(IrIntrinsicInstruction(function.newValue(result), intrinsic, given)))
+        let found = verify(moduleWith(function))
+        assertEqual(found.count, 1, "\(intrinsic)")
+        expectContains("'\(intrinsic.name)' of (", found[0].message)
+    }
+}
