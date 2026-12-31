@@ -60,7 +60,7 @@ struct RecordMember {
 public final class GlslEmitter {
     let diagnostics: DiagnosticBag
     let entryPoint: IrEntryPoint
-    let irModule: IrModule
+    let order: ModuleOrder
     let options: GlslOptions
     let shader: IrShader
 
@@ -141,7 +141,11 @@ public final class GlslEmitter {
     var rayQueryTraced: Bool = false
 
     public init(_ irModule: IrModule, _ shader: IrShader, _ entryPoint: IrEntryPoint, _ options: GlslOptions, _ diagnostics: DiagnosticBag) {
-        self.irModule = irModule
+        self.init(ModuleOrder(irModule), shader, entryPoint, options, diagnostics)
+    }
+
+    init(_ order: ModuleOrder, _ shader: IrShader, _ entryPoint: IrEntryPoint, _ options: GlslOptions, _ diagnostics: DiagnosticBag) {
+        self.order = order
         self.shader = shader
         let resolved = BoundParameters.resolved(entryPoint, shader)
         self.entryPoint = resolved
@@ -151,7 +155,7 @@ public final class GlslEmitter {
         self.imageAccess = ImageAccess.of(resolved)
         self.used = BindingPlan.used(shader, by: resolved)
         self.written = BufferAccess.written(resolved)
-        self.functions = GlslEmitter.reachable(irModule, resolved)
+        self.functions = order.reachable(resolved)
         if shader.bindings.contains(where: { $0.type.isArrayOfResources }) {
             self.uniformity = Uniformity(resolved, shader)
         }
@@ -177,8 +181,7 @@ public final class GlslEmitter {
     // --- Declarations ---
 
     fn emitStructs() {
-        let used = usedStructs()
-        let structs = irModule.structs.filter({ used.contains($0) })
+        let structs = order.structs(usedStructs())
         for structType in structs {
             if !structType.fields.isEmpty {
                 structNames[structType] = reserve(structType.name)
@@ -651,22 +654,6 @@ public final class GlslEmitter {
         for function in functions {
             emitFunction(function)
         }
-    }
-
-    static fn reachable(_ irModule: IrModule, _ entryPoint: IrEntryPoint) -> IrFunction[] {
-        var reached = Set<IrFunction>()
-        for function in CallGraph.reachable(entryPoint.function) {
-            reached.insert(function)
-        }
-
-        var ordered = irModule.allFunctions.filter({ reached.contains($0) })
-        // The copies made for an image are not the module's.
-        if ordered.count < reached.count {
-            let known = Set(ordered)
-            ordered.append(contentsOf: CallGraph.inCallOrder(entryPoint.function).filter({ !known.contains($0) }))
-        }
-
-        return ordered
     }
 
     // The one function that owns a `rayQueryEXT`, before anything calls it:

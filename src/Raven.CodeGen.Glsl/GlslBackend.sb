@@ -7,6 +7,7 @@ import Raven.Binding
 import Raven.CodeGen
 import Raven.Diagnostics
 import Raven.IR
+import Sable.Collections
 import Sable.Syntax
 
 /// Generates Vulkan GLSL from the IR: one unit per entry point, as a GLSL
@@ -26,6 +27,9 @@ import Sable.Syntax
 public final class GlslBackend: TargetBackend {
     let options: GlslOptions
 
+    /// How many functions and structs the last module took, for the tests.
+    package var looked: Int = 0
+
     public init(_ options: GlslOptions = GlslOptions()) {
         self.options = options
     }
@@ -36,6 +40,7 @@ public final class GlslBackend: TargetBackend {
 
     public fn generate(_ irModule: IrModule, _ diagnostics: DiagnosticBag) -> GeneratedSource[] {
         var generated: GeneratedSource[] = []
+        let order = ModuleOrder(irModule)
         for shader in irModule.shaders {
             if !shader.initializer.statements.isEmpty {
                 // Once per shader, as every target says it.
@@ -50,16 +55,56 @@ public final class GlslBackend: TargetBackend {
                     continue
                 }
 
-                let emitter = GlslEmitter(irModule, shader, entryPoint, options, diagnostics)
+                let emitter = GlslEmitter(order, shader, entryPoint, options, diagnostics)
                 generated.append(GeneratedSource(entryPoint, of: shader, emitter.emit()))
             }
         }
 
+        looked = order.looked
         return generated
     }
 
     /// The conventional file-name suffix of a stage.
     public static fn stageSuffix(_ stage: ShaderStage) -> String {
         return ShaderStageNames.suffix(stage)
+    }
+}
+
+// The places of a module's functions and structs, worked out once for all its
+// stages: each writes what it uses in the module's order.
+final class ModuleOrder {
+    var functions: [IrFunction: Int] = [:]
+    var structs: [IrStructType: Int] = [:]
+
+    // How many functions and structs were gone over, for the tests.
+    var looked: Int = 0
+
+    init(_ irModule: IrModule) {
+        for function in irModule.allFunctions {
+            functions[function] = functions.count
+        }
+
+        for structType in irModule.structs {
+            structs[structType] = structs.count
+        }
+
+        looked = functions.count + structs.count
+    }
+
+    fn reachable(_ entryPoint: IrEntryPoint) -> IrFunction[] {
+        let called = CallGraph.inCallOrder(entryPoint.function)
+        looked += called.count
+        var ordered = called.filter({ functions[$0] != none })
+        ordered.sort(by: { functions[$0]! < functions[$1]! })
+        // The copies made for an image are not the module's.
+        ordered.append(contentsOf: called.filter({ functions[$0] == none }))
+        return ordered
+    }
+
+    fn structs(_ used: Set<IrStructType>) -> IrStructType[] {
+        looked += used.count
+        var ordered = used.filter({ structs[$0] != none }).toArray()
+        ordered.sort(by: { structs[$0]! < structs[$1]! })
+        return ordered
     }
 }
