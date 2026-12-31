@@ -5,7 +5,8 @@ raven compile <input> <output> [options]
 ```
 
 The input is a `.rvn` file. The output is a file when it has an extension, and then the shader must make exactly
-one file. Otherwise it is a directory, which is created if it is missing.
+one file. Otherwise it is a directory, which is created if it is missing, and so is a path that ends in a
+separator or is a directory already, whatever its name.
 A file that is called as another target's are, `a.spv` for GLSL, is refused.
 The output `-` prints the text of the one stage there is.
 
@@ -70,7 +71,11 @@ A key and a slot are named alone (`Count`), with their shader (`Lit.Count`), or 
 | `<Shader>.<stage>.wgsl`, `<Shader>.<stage>.metal` | a stage's source for those targets |
 | `<Shader>.reflect.json` | the reflection: bindings, offsets, vertex inputs, formats (`--emit-reflection`) |
 | `<Shader>.rvnfx` | the compiled effect: every stage and the reflection in one file, for a runtime to load (`--emit-effect`) |
+| `<name>.ir` | the IR dump, one for the compilation, named after the first input (`--emit-ir`) |
 | `<name>.rvnlib` | a [library](libraries.md) (`--emit-library`) |
+
+Beside an output that is a file, these take its name and not the shader's: `one.spv` has `one.spvasm`,
+`one.reflect.json`, `one.rvnfx` and `one.ir`.
 
 The names do not say the target: `glsl` and `essl` both write `<Shader>.<stage>.glsl`, and an effect is
 `<Shader>.rvnfx` for every one. Give each target an output directory of its own.
@@ -79,8 +84,8 @@ The names do not say the target: `glsl` and `essl` both write `<Shader>.<stage>.
 
 | Code | Meaning |
 |---|---|
-| 0 | everything was written |
-| 1 | the shader has errors, or warnings with `--deny-warnings` |
+| 0 | everything was written, or with `--check` nothing is wrong |
+| 1 | the shader has errors, or warnings with `--deny-warnings`, or no input declares an entry point |
 | 2 | the command line, an input, a reference or the output path is wrong, the standard output cannot be written, or SPIRV-Cross is missing where a target needs it |
 
 What an `RVN` code means is in [Diagnostics](diagnostics.md).
