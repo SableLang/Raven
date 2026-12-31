@@ -6,6 +6,7 @@ raven compile <input> <output> [options]
 
 The input is a `.rvn` file. The output is a file when it has an extension, and then the shader must make exactly
 one file. Otherwise it is a directory, which is created if it is missing.
+A file that is called as another target's are, `a.spv` for GLSL, is refused.
 
 ```sh
 # GLSL: out/Lambert.vert.glsl and out/Lambert.frag.glsl

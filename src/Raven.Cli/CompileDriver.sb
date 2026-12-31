@@ -62,6 +62,11 @@ public enum CompileDriver {
             return .UsageError
         }
 
+        if let told = CompileDriver.misnamed(request, backend) {
+            errors.writeLine("error: \(told)")
+            return .UsageError
+        }
+
         // A library has no entry points and no target.
         if request.emitLibrary {
             for (given, option) in [(!request.shaders.isEmpty, "--shader"), (request.emitListing, "--emit-listing"), (request.emitReflection, "--emit-reflection"), (request.emitEffect, "--emit-effect"), (request.showCapabilities, "--capabilities")] {
@@ -219,6 +224,28 @@ public enum CompileDriver {
         }
 
         return CompileDriver.write(request, backend, chosen, generated, compilation, permutations, &output, &errors)
+    }
+
+    // What to say of an output that is called as something else is, or none.
+    // An extension that nothing writes is the user's own.
+    static fn misnamed(_ request: CompileRequest, _ backend: any TargetBackend) -> String? {
+        let output = request.output
+        let own = request.emitLibrary ? CompiledLibraryFormat.fileExtension : backend.fileExtension
+        if !CompileDriver.namesFile(output) || output.lowercased().hasSuffix(own) {
+            return none
+        }
+
+        var owners = [(CompiledLibraryFormat.fileExtension, "a library", "--emit-library"), (CompiledEffectFormat.fileExtension, "a compiled effect", "--emit-effect beside another output")]
+        for name in TargetBackends.names {
+            owners.append((TargetBackends.create(name)!.fileExtension, "the output of \(name)", "--target \(name)"))
+        }
+
+        guard let (_, what, option) = owners.first(where: { output.lowercased().hasSuffix($0.0) }) else {
+            return none
+        }
+
+        let given = request.emitLibrary ? "a library is written" : "the target is \(backend.name)"
+        return "'\(output)' is called as \(what) is, and \(given). Give \(option), or another name."
     }
 
     // What to say of each define and binding that no shader takes. Of the
