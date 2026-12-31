@@ -982,3 +982,15 @@ fn aValueOutsideTheCountIsRefused() {
     bag.add(contentsOf: compilation.getDiagnostics())
     expect(bag.toArray().contains(where: { $0.code == "RVN5011" }))
 }
+
+/// #656: what is in `Cell<T>` is not in `Cell`.
+@test
+fn aTypeInAGenericOneIsFoundThere() {
+    let library = buildLibrary("Lib", "package Lib\n\nstruct Cell {\n    static func A(): float => 1f\n    struct Inner {\n        var y: int\n    }\n}\n\nstruct Cell<T> {\n    var item: T\n    struct Inner {\n        var x: float\n    }\n}\n\nstruct Use {\n    static func Get(b: Cell<int>.Inner): float => b.x\n    static func Two(b: Cell.Inner): int => b.y\n}\n")
+    let user = RavenSyntaxTree.parse("package App\n\nimport Lib\n\nshader S {\n    var b: Cell<int>.Inner\n    var c: Cell.Inner\n    [FragmentShader]\n    func Fragment(): float4 => float4(b.x + Use.Get(b) + Cell.A() + float(c.y + Use.Two(c)))\n}\n", path: "App.rvn")
+    let compilation = Compilation.create("App", references: [throughTheContainer(library)], [user])
+    assertEqual(compilation.getDiagnostics().map({ "\($0)" }), [])
+    let bag = DiagnosticBag()
+    _ = Lowerer.lower(compilation, bag)
+    assertEqual(bag.toArray().map({ "\($0)" }), [])
+}

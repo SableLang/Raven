@@ -106,20 +106,20 @@ public final class MetadataLoader {
         for model in library.types {
             let identity = MetadataLoader.identity(model.qualifiedName, model.typeParameters.count)
             if let first = byIdentity[identity] {
-                skipped.insert(model.qualifiedName)
+                skipped.insert(identity)
                 duplicates.append(DuplicateType(identity: identity, name: model.qualifiedName, first: first.libraryName, second: library.name, differs: !comparison.same(first.declaration, model)))
-            } else if let outer = model.containingType, MetadataLoader.isIn(outer, skipped), let first = byQualifiedName[outer] {
+            } else if let outer = model.containingType, MetadataLoader.isIn(outer, skipped), let first = byIdentity[outer] {
                 // In a type the first library has, and it has not this one.
                 duplicates.append(DuplicateType(identity: outer, name: outer, first: first.libraryName, second: library.name, differs: true))
             }
         }
 
         var identities = Set<String>()
-        let models = skipped.isEmpty ? library.types : library.types.filter({ !skipped.contains($0.qualifiedName) && !MetadataLoader.isIn($0.containingType, skipped) })
+        let models = skipped.isEmpty ? library.types : library.types.filter({ !skipped.contains(MetadataLoader.identity($0.qualifiedName, $0.typeParameters.count)) && !MetadataLoader.isIn($0.containingType, skipped) })
         var winners: [String: Int] = [:]
         for (i, model) in models.enumerated() {
-            let name = model.qualifiedName
-            if byQualifiedName[name] == none && winners[name] == none {
+            let name = MetadataLoader.identity(model.qualifiedName, model.typeParameters.count)
+            if byIdentity[name] == none && winners[name] == none {
                 winners[name] = i
             }
         }
@@ -143,7 +143,7 @@ public final class MetadataLoader {
                 path.append(one)
                 at = one
                 let outer = models[one].containingType ?? ""
-                next = outer.isEmpty || byQualifiedName[outer] != none ? none : winners[outer]
+                next = outer.isEmpty || byIdentity[outer] != none ? none : winners[outer]
             }
 
             // It came back to one on the way: a type in itself.
@@ -155,7 +155,7 @@ public final class MetadataLoader {
                 let model = models[one]
                 var container: Symbol? = none
                 if let outer = model.containingType, !outer.isEmpty {
-                    if let declaring = byQualifiedName[outer] {
+                    if let declaring = byIdentity[outer] {
                         container = declaring
                     } else if let j = winners[outer], let declaring = made[j] {
                         container = declaring
@@ -179,11 +179,12 @@ public final class MetadataLoader {
             }
         }
 
-        for (name, i) in winners {
-            byQualifiedName[name] = made[i]!
-        }
-
         for (i, model) in models.enumerated() {
+            // Of a name alone, the first.
+            if byQualifiedName[model.qualifiedName] == none {
+                byQualifiedName[model.qualifiedName] = made[i]!
+            }
+
             let identity = MetadataLoader.identity(model.qualifiedName, model.typeParameters.count)
             if identities.insert(identity) {
                 byIdentity[identity] = made[i]!
@@ -195,7 +196,7 @@ public final class MetadataLoader {
         for (i, model) in models.enumerated() {
             let symbol = made[i]!
             if let outer = model.containingType, !outer.isEmpty {
-                if let declaring = byQualifiedName[outer], symbol.containingSymbol === declaring {
+                if let declaring = byIdentity[outer], symbol.containingSymbol === declaring {
                     declaring.addNestedType(symbol)
                 }
 
@@ -304,7 +305,9 @@ public final class MetadataLoader {
         return MetadataLoader.identity(declaration.qualifiedName, declaration.typeParameters.count)
     }
 
-    static fn identity(_ name: String, _ arity: Int) -> String {
+    // A type's name with how many type parameters it has: `Core.Box`1`. What
+    // is in it has that before its own name.
+    package static fn identity(_ name: String, _ arity: Int) -> String {
         return arity == 0 ? name : "\(name)`\(arity)"
     }
 
