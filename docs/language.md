@@ -680,7 +680,7 @@ differ.
 | `mul(a, b)`, `transpose(m)` | a matrix with a matrix, a vector or a `float`, as `*` |
 | `determinant(m)`, `inverse(m)`, `outerProduct(column, row)` | the first two of a square matrix; `inverse` of one whose determinant is 0 is undefined |
 | `all(b)`, `any(b)` | of a vector of `bool` or of numbers, where what is not 0 is true |
-| `select(c, a, b)` | `a` where the `bool` lane of `c` is true and `b` where it is not; both are worked out |
+| `select(c, a, b)` | `a` where the `bool` lane of `c` is true and `b` where it is not, of numbers or of `bool`s; both are worked out |
 | `reversebits(x)`, `bitfieldExtract(x, offset, count)`, `bitfieldInsert(x, insert, offset, count)` | of an `int`, a `uint` or a vector of them; a field that ends past bit 32 is undefined |
 | `f32tof16`, `f16tof32` | a 16-bit float in the low half of a `uint`, lane by lane |
 | `packHalf2x16`, `packUnorm2x16`, `packSnorm2x16`, `packUnorm4x8`, `packSnorm4x8`, `unpackHalf2x16`, `unpackUnorm2x16`, `unpackSnorm2x16`, `unpackUnorm4x8`, `unpackSnorm4x8` | a `float2` or `float4` in a `uint`, its first lane lowest, and back |
