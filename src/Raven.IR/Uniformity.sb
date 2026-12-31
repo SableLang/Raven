@@ -41,8 +41,12 @@ public final class Uniformity {
     // the loops round where the walk is: whether some of the invocations
     // leave each by a `break`.
     var function: IrFunction
+    var facts: [IrFunction: SequenceFacts] = [:]
     var reads: [IrVariable: Int] = [:]
     var loops: Bool[] = []
+
+    // How many statements and uses of locals were gone over, for the tests.
+    package var looked: Int = 0
 
     // Whether a `break` leaves a `switch` and not the last of them.
     var isInSwitch: Bool = false
@@ -60,6 +64,7 @@ public final class Uniformity {
         let functions = CallGraph.reachable(entryPoint.function)
         for reached in functions {
             values[reached] = VaryingValues()
+            facts[reached] = SequenceFacts(reached.body, &looked)
         }
 
         // Each round only adds, so it ends.
@@ -67,9 +72,9 @@ public final class Uniformity {
             changed = false
             for reached in functions {
                 function = reached
-                reads = [:]
-                Uniformity.countReads(reached.body.statements, &reads)
-                _ = walk(reached.body.statements, false)
+                let body = facts[reached]!
+                reads = body.reads
+                _ = walk(reached.body, body, false)
             }
         }
     }
@@ -122,23 +127,25 @@ public final class Uniformity {
     // Walks a sequence that `apart` says only some of a loop's invocations
     // run. Whether some of those that began it leave it before
     // its end, by a `continue` or by the `break` of a `switch`.
-    fn walk(_ statements: IrStatement[], _ apart: Bool) -> Bool {
-        var skipped = false
-        for (i, statement) in statements.enumerated() {
+    fn walk(_ block: IrBlock, _ sequence: SequenceFacts, _ apart: Bool) -> Bool {
+        var leaving: Int[] = []
+        for (i, statement) in block.statements.enumerated() {
+            looked += 1
+            let known = sequence.statements[i]
             var leaves = false
             match statement {
                 case .Instruction(let instruction) => visit(instruction)
-                case .Block(let block)             => leaves = walk(block.statements, apart)
+                case .Block(let block)             => leaves = walk(block, known.blocks[0], apart)
                 case .If(let conditional) => {
                     let differs = varies(conditional.condition)
                     if differs {
-                        for branch in statement.blocks {
-                            split(branch.statements, again: !loops.isEmpty)
+                        for branch in known.blocks {
+                            split(branch, again: !loops.isEmpty)
                         }
                     }
 
-                    for branch in statement.blocks {
-                        if walk(branch.statements, apart || differs) {
+                    for (at, branch) in statement.blocks.enumerated() {
+                        if walk(branch, known.blocks[at], apart || differs) {
                             leaves = true
                         }
                     }
@@ -147,13 +154,13 @@ public final class Uniformity {
                     let differs = varies(choice.subject)
                     let outside = isInSwitch
                     isInSwitch = true
-                    for section in statement.blocks {
+                    for (at, section) in statement.blocks.enumerated() {
                         if differs {
-                            split(section.statements, again: !loops.isEmpty)
+                            split(known.blocks[at], again: !loops.isEmpty)
                         }
 
                         // Those that left it by a `break` are back after it.
-                        if walk(section.statements, apart || differs) && IrBlock.continues(section) {
+                        if walk(section, known.blocks[at], apart || differs) && IrBlock.continues(section) {
                             leaves = true
                         }
                     }
@@ -164,20 +171,19 @@ public final class Uniformity {
                     let outside = isInSwitch
                     isInSwitch = false
                     loops.append(false)
-                    _ = walk(loop.condition.statements, false)
-                    _ = walk(loop.body.statements, false)
-                    _ = walk(loop.step?.statements ?? [], false)
+                    for (at, part) in statement.blocks.enumerated() {
+                        _ = walk(part, known.blocks[at], false)
+                    }
+
                     isInSwitch = outside
                     if loops.popLast()! || varies(loop.conditionValue) {
                         // Those that are still in it agree; after it, those
                         // that left at different times do not. A loop round
                         // it starts it again with what they have.
-                        let before = statements.prefix(i).toArray()
-                        for (local, count) in Uniformity.stored([statement]) {
-                            var inside: [IrVariable: Int] = [:]
-                            Uniformity.countReads([statement], &inside)
-                            let isSet = loops.isEmpty || before.contains(where: { Uniformity.sets($0, local) })
-                            if count > 0 && (!isSet || reads[local, default: 0] > inside[local, default: 0]) {
+                        looked += known.stored.count
+                        for local in known.stored {
+                            let isSet = loops.isEmpty || (sequence.firstSet[local] ?? i) < i
+                            if !isSet || reads[local, default: 0] > known.reads[local, default: 0] {
                                 mark(local)
                             }
                         }
@@ -195,26 +201,62 @@ public final class Uniformity {
             }
 
             if leaves {
-                skipped = true
-                split(statements.dropFirst(i + 1).toArray(), again: true)
+                leaving.append(i)
             }
         }
 
-        return skipped
+        if !leaving.isEmpty {
+            splitAfter(leaving, sequence)
+        }
+
+        return !leaving.isEmpty
+    }
+
+    // Some leave after each of those statements: what is stored in the ones
+    // that follow differs as it does in a branch. Each local is asked once,
+    // for all the places together.
+    fn splitAfter(_ leaving: Int[], _ sequence: SequenceFacts) {
+        // The last place to leave by up to each statement.
+        var last: Int[] = []
+        var next = 0
+        for i in 0..<sequence.statements.count {
+            if next < leaving.count && leaving[next] == i {
+                next += 1
+            }
+
+            last.append(next == 0 ? -1 : leaving[next - 1])
+        }
+
+        looked += sequence.statements.count
+        for (local, end) in sequence.lastStored where end > leaving[0] {
+            let uses = sequence.uses[local] ?? []
+            looked += uses.count
+            let isReadBefore = (sequence.firstRead[local] ?? end) <= last[end - 1]
+            if reads[local, default: 0] > sequence.reads[local, default: 0] || isReadBefore {
+                mark(local)
+                continue
+            }
+
+            // What comes first after some place does not set it.
+            var before = 0
+            for use in uses {
+                let latest = use.at.min(other: end)
+                if !use.isSet && latest > 0 && last[latest - 1] >= before {
+                    mark(local)
+                    break
+                }
+
+                before = use.at
+            }
+        }
     }
 
     // What is stored in statements that only some run differs after them, and
     // in them the next time, unless they start with setting it.
-    fn split(_ statements: IrStatement[], again: Bool) {
-        let stored = Uniformity.stored(statements)
-        if stored.isEmpty {
-            return
-        }
-
-        var inside: [IrVariable: Int] = [:]
-        Uniformity.countReads(statements, &inside)
-        for (local, _) in stored {
-            if reads[local, default: 0] > inside[local, default: 0] || (again && !(Uniformity.setsFirst(statements, local) ?? false)) {
+    fn split(_ sequence: SequenceFacts, again: Bool) {
+        looked += sequence.stored.count
+        for local in sequence.stored {
+            if reads[local, default: 0] > sequence.reads[local, default: 0] || (again && !(sequence.first[local] ?? false)) {
                 mark(local)
             }
         }
@@ -259,84 +301,108 @@ public final class Uniformity {
             }
         }
     }
+}
 
-    // How often statements read each local or parameter.
-    static fn countReads(_ statements: IrStatement[], _ counts: inout [IrVariable: Int]) {
-        for statement in statements {
-            guard case .Instruction(let instruction) = statement else {
-                for block in statement.blocks {
-                    countReads(block.statements, &counts)
+// A statement or a sequence that uses a local, and whether all of the local is
+// set there before anything else is done with it.
+struct LocalUse {
+    let at: Int
+    let isSet: Bool
+}
+
+// What one statement does with the locals and parameters, all in it counted.
+final class StatementFacts {
+    // How often it reads each.
+    var reads: [IrVariable: Int] = [:]
+    var stored: Set<IrVariable> = Set()
+
+    // Those it does something with: whether that starts with setting it.
+    var first: [IrVariable: Bool] = [:]
+
+    // Its blocks, as `IrStatement.blocks` has them.
+    var blocks: SequenceFacts[] = []
+
+    init(_ statement: IrStatement, _ looked: inout Int) {
+        looked += 1
+        guard case .Instruction(let instruction) = statement else {
+            blocks = statement.blocks.map({ SequenceFacts($0, &looked) })
+            var isBlock = false
+            if case .Block(_) = statement {
+                isBlock = true
+            }
+
+            for block in blocks {
+                for (local, count) in block.reads {
+                    reads[local, default: 0] += count
                 }
 
-                continue
-            }
-
-            if case .Call(let call) = instruction {
-                for argument in call.arguments {
-                    if let reference = argument.reference {
-                        counts[reference, default: 0] += 1
-                    }
+                for local in block.stored {
+                    stored.insert(local)
                 }
-            } else if case .Store(_) = instruction {
-                continue
-            } else if let place = instruction.place, place.root.kind != .Global {
-                counts[place.root, default: 0] += 1
-            }
-        }
-    }
 
-    // How often statements store to each local or parameter.
-    static fn stored(_ statements: IrStatement[]) -> [IrVariable: Int] {
-        var counts: [IrVariable: Int] = [:]
-        collectStored(statements, &counts)
-        return counts
-    }
-
-    static fn collectStored(_ statements: IrStatement[], _ counts: inout [IrVariable: Int]) {
-        for statement in statements {
-            if case .Instruction(.Store(let store)) = statement {
-                if store.place.root.kind != .Global {
-                    counts[store.place.root, default: 0] += 1
+                for (local, isSet) in block.first {
+                    first[local] = isBlock && isSet
                 }
             }
 
-            for block in statement.blocks {
-                collectStored(block.statements, &counts)
-            }
-        }
-    }
-
-    static fn sets(_ statement: IrStatement, _ local: IrVariable) -> Bool {
-        if case .Instruction(.Store(let store)) = statement {
-            return store.place.root == local && store.place.chain.isEmpty
+            return
         }
 
-        return false
-    }
-
-    // Whether the first thing statements do with a local is to set all of
-    // it, whatever way they go; none when they do nothing with it.
-    static fn setsFirst(_ statements: IrStatement[], _ local: IrVariable) -> Bool? {
-        for statement in statements {
-            if sets(statement, local) {
-                return true
-            }
-
-            if case .Block(let block) = statement {
-                if let found = setsFirst(block.statements, local) {
-                    return found
+        if case .Call(let call) = instruction {
+            for argument in call.arguments {
+                if let reference = argument.reference {
+                    reads[reference, default: 0] += 1
+                    first[reference] = false
                 }
+            }
+        } else if case .Store(let store) = instruction {
+            if store.place.root.kind != .Global {
+                stored.insert(store.place.root)
+                first[store.place.root] = store.place.chain.isEmpty
+            }
+        } else if let place = instruction.place, place.root.kind != .Global {
+            reads[place.root, default: 0] += 1
+            first[place.root] = false
+        }
+    }
+}
 
-                continue
+// What a sequence does with them. It is worked out once, from the inside out.
+final class SequenceFacts {
+    var statements: StatementFacts[] = []
+    var reads: [IrVariable: Int] = [:]
+    var stored: Set<IrVariable> = Set()
+    var first: [IrVariable: Bool] = [:]
+
+    // The statements that use each, that first read it, that first are a store
+    // to all of it, and that last store to it.
+    var uses: [IrVariable: LocalUse[]] = [:]
+    var firstRead: [IrVariable: Int] = [:]
+    var firstSet: [IrVariable: Int] = [:]
+    var lastStored: [IrVariable: Int] = [:]
+
+    init(_ block: IrBlock, _ looked: inout Int) {
+        for (i, statement) in block.statements.enumerated() {
+            let made = StatementFacts(statement, &looked)
+            statements.append(made)
+            for (local, count) in made.reads {
+                reads[local, default: 0] += count
+                firstRead[local] = firstRead[local] ?? i
             }
 
-            var counts: [IrVariable: Int] = [:]
-            countReads([statement], &counts)
-            if counts[local, default: 0] > 0 || stored([statement])[local, default: 0] > 0 {
-                return false
+            for local in made.stored {
+                stored.insert(local)
+                lastStored[local] = i
+            }
+
+            for (local, isSet) in made.first {
+                first[local] = first[local] ?? isSet
+                uses[local, default: []].append(LocalUse(at: i, isSet: isSet))
+            }
+
+            if case .Instruction(.Store(let store)) = statement, store.place.chain.isEmpty, store.place.root.kind != .Global {
+                firstSet[store.place.root] = firstSet[store.place.root] ?? i
             }
         }
-
-        return none
     }
 }

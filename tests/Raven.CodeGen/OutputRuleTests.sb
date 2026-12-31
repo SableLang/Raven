@@ -2411,3 +2411,19 @@ fn aMatrixIsMadeOfAnyParts() async {
     let whole = await both(program("val c = float2(f)\nbf[0] = mat2(1f, 2f, c)[1].x"))
     expectContains("mat2(", whole.glsl)
 }
+
+/// #675: twice the loop is twice the work.
+@test
+fn uniformityIsWorkedOutInSteps() {
+    for leave in ["continue", "break"] {
+        let counts = [100, 200].map({ count in
+            let steps = (0..<count).map({ "if (uv.x > float(i) * \($0)f) {\n\($0 == 0 || leave == "continue" ? leave : "sum += 1f")\n}\nvar v\($0) = i + \($0)\nsum += float(v\($0))" }).joined(separator: "\n")
+            let source = "package A\n\nshader S {\n    var maps: Texture2D[4]\n    var s: Sampler\n\n    [FragmentShader]\n    func F(uv: float2): float4 {\n        var sum = 0f\n        for (i in 0 .. 3) {\n\(steps)\n        }\n        return maps[1].SampleLevel(s, uv, 0f) * sum\n    }\n}\n"
+            let bag = DiagnosticBag()
+            let lowered = Lowerer.lower(.create("T", [.parse(source)]), bag)
+            assertEqual(bag.toArray().map({ "\($0)" }), [])
+            return Uniformity(lowered.shaders[0].entryPoints[0], lowered.shaders[0]).looked
+        })
+        expect(counts[1] <= counts[0] * 5 / 2, "\(leave) \(counts)")
+    }
+}
