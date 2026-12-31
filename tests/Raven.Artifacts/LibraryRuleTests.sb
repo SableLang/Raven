@@ -540,15 +540,15 @@ let slotted = "package Lib\n\nprotocol ILight {\n    func Get(x: float): float\n
 fn aLibrarysHashHasWhatItWasBuiltWith() {
     let slow = builtWith(keyed, .empty).library
     let fast = builtWith(keyed, values(["Fast=true"])).library
-    assertEqual(slow.permutations, [LibrarySetting("L.Fast", "false")])
-    assertEqual(fast.permutations, [LibrarySetting("L.Fast", "true")])
+    assertEqual(slow.permutations, [LibrarySetting("Lib.L.Fast", "false")])
+    assertEqual(fast.permutations, [LibrarySetting("Lib.L.Fast", "true")])
     expect(slow.sourceHash != fast.sourceHash)
     // A key that nothing read, and the same again, change nothing.
     assertEqual(builtWith(keyed, values(["Fast=true", "Unread=true"])).library.sourceHash, fast.sourceHash)
 
     let one = builtWith(slotted, .empty, bindings(["Lit.inner=One"])).library
     let two = builtWith(slotted, .empty, bindings(["Lit.inner=Two"])).library
-    assertEqual(one.compositions, [LibrarySetting("Lit.inner", "Lib.One")])
+    assertEqual(one.compositions, [LibrarySetting("Lib.Lit.inner", "Lib.One")])
     expect(one.sourceHash != two.sourceHash)
 
     let plain = "package Lib\n\nstruct H {\n    static func F(x: float): float => x\n}\n"
@@ -590,7 +590,7 @@ fn aSlotFilledInALibraryIsNotFilledAgain() {
     let compilation = Compilation.create("Consumer", .empty, bindings(["S.lit=Lit", "Lit.inner=Two"]), references: [throughTheContainer(built.library)], [.parse(source, path: "Consumer.rvn")])
     let said = compilation.getDiagnostics()
     assertEqual(ids(said), ["RVN5018"])
-    expectContains("'Lit.inner' was 'Lib.One' when the library 'Lib' was built, and 'Two' cannot", said[0].message)
+    expectContains("'Lib.Lit.inner' was 'Lib.One' when the library 'Lib' was built, and 'Two' cannot", said[0].message)
 }
 
 /// #424: a key inherited from a library has the value that is given.
@@ -1073,4 +1073,20 @@ fn aKeyThatNoExportedFunctionReadsStaysOpen() {
     for reading in ["    const val Twice: bool = !Fast\n    func G(): bool => Twice\n}\n", "}\n\nshader More : Base {\n    func G(): bool => Fast\n}\n"] {
         assertEqual(builtWith("package Lib\n\nshader Base {\n\(base)\(reading)", .empty).library.permutations.count, 1, reading)
     }
+}
+
+/// #711: two shaders of one name in a library have settings of two names.
+@test
+fn aSettingNamesItsShaderWithThePackage() {
+    let one = { (name: String, value: Int) in RavenSyntaxTree.parse("package \(name)\n\nshader L {\n    [Permutation]\n    val N: int = \(value)\n    func Get(x: float): float => x * float(N)\n}\n", path: "\(name).rvn") }
+    let compilation = Compilation.create("PQ", [one("P", 1), one("Q", 2)])
+    let bag = DiagnosticBag()
+    let library = LibraryBuilder.build(compilation, Lowerer.lowerWithLinks(compilation, bag), bag)
+    assertEqual(library.permutations, [LibrarySetting("P.L.N", "1"), LibrarySetting("Q.L.N", "2")])
+    let source = "package A\n\nimport P\n\nshader S : P.L {\n    var bf: RWBuffer<float>\n\n    [ComputeShader(1)]\n    func Main() {\n        bf[0] = Get(1f)\n    }\n}\n"
+    let said = { (given: String) in Compilation.create("Consumer", values([given]), .empty, references: [throughTheContainer(library)], [.parse(source, path: "Consumer.rvn")]).getDiagnostics() }
+    assertEqual(ids(said("N=1")), [])
+    let refused = said("N=2")
+    assertEqual(ids(refused), ["RVN5018"])
+    expectContains("'P.L.N' was '1'", refused[0].message)
 }
