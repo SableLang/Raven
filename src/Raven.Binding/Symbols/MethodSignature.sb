@@ -3,6 +3,8 @@
 
 module Raven.Binding
 
+import Sable.Collections
+
 // Whether a method can stand for another: an override for what it replaces, an
 // implementation for what a protocol declares.
 extension MethodSymbol {
@@ -36,5 +38,48 @@ extension MethodSymbol {
         }
 
         return TypeMap(other.typeParameters, typeParameters.map({ $0 as TypeSymbol }))
+    }
+}
+
+extension NamedTypeSymbol {
+    /// The stages a shader is run with: its own, and those of its bases,
+    /// nearest first, that it has none for. What draws and what computes are
+    /// two pipelines, so a shader with a stage of one takes none of the other.
+    ///
+    /// ```sable
+    /// let tree = RavenSyntaxTree.parse("package A\n\nshader B {\n    [FragmentShader]\n    func Fragment(): float4 => float4(1f)\n}\n\nshader D : B {\n}\n")
+    /// let types = Compilation.create("Test", [tree]).getAllTypes()
+    /// assert(types[1].name == "D" && types[1].entryPoints[0].name == "Fragment")
+    /// ```
+    public var entryPoints: MethodSymbol[] {
+        get {
+            var found: MethodSymbol[] = []
+            var types: NamedTypeSymbol[] = []
+            var seen = Set<NamedTypeSymbol>()
+            var current: NamedTypeSymbol? = self
+            while let declaring = current, seen.insert(declaring) {
+                types.append(declaring)
+                let nearer = found
+                for member in declaring.getMembers() {
+                    guard let method = member as? MethodSymbol, method.stage != .None else {
+                        continue
+                    }
+
+                    if nearer.contains(where: { $0.stage == method.stage || ($0.stage == .Compute) != (method.stage == .Compute) }) {
+                        continue
+                    }
+
+                    // One that is overridden as another stage is that stage.
+                    let own = types.lazy.flatMap({ $0.getMembers(method.name) }).compactMap({ $0 as? MethodSymbol }).first(where: { $0.takesTheSame(as: method) })
+                    if own == none || own!.stage == .None || own!.stage == method.stage {
+                        found.append(method)
+                    }
+                }
+
+                current = declaring.baseType
+            }
+
+            return found
+        }
     }
 }
