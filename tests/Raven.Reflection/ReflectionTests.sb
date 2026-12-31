@@ -759,7 +759,7 @@ let composed = """
 @test(arguments: ["Taps=8,Strong=true", "Tinted.Taps=8,Doubled.Taps=4", ""])
 fn aPermutationReadThroughASlotIsDeclared(_ defines: String) {
     let compose = try! ComposeBindings.create([("tint", "Tinted"), ("scale", "Doubled")])
-    let reflection = describe(composed, .parse(defines.split(separator: ',')), compose: compose)
+    let reflection = describe(composed, try! PermutationValues.parse(defines.split(separator: ',')), compose: compose)
 
     assertEqual(reflection.permutations.map({ $0.name }), ["Own"])
     assertEqual(
@@ -942,7 +942,7 @@ fn keysOfTwoShadersOfOneNameAreBothDeclared() {
         "package Two\n\nprotocol IHaze {\n    func Haze(x: float): float\n}\n\nshader Fog : IHaze {\n    [Permutation] val Dense: int = 3\n\n    func Haze(x: float): float => Dense > 2 ? x : x * 0.25f\n}\n",
         "package Main\n\nimport One\nimport Two\n\nshader Lit {\n    compose val fog: IFog\n    compose val haze: IHaze\n\n    [FragmentShader]\n    func Fragment(uv: float2): float4 => float4(fog.Amount(uv.x), haze.Haze(uv.y), 0f, 1f)\n}\n",
     ]
-    let compilation = Compilation.create("Test", PermutationValues.empty, .create([("fog", "One.Fog"), ("haze", "Two.Fog")]), sources.map({ RavenSyntaxTree.parse($0) }))
+    let compilation = Compilation.create("Test", sources.map({ RavenSyntaxTree.parse($0) }), composeBindings: try! ComposeBindings.create([("fog", "One.Fog"), ("haze", "Two.Fog")]))
     expectEmpty(compilation.getDiagnostics())
     let bag = DiagnosticBag()
     let lit = single(Lowerer.lower(compilation, bag).shaders.filter({ $0.name == "Lit" }))
@@ -966,7 +966,7 @@ fn shadersOfOneNameAreDescribedApart() {
 fn composedShadersOfOneNameKeepTheirParametersApart() {
     let filler = { (name: String) in "package \(name)\n\nimport Base\n\nshader Fog : P {\n    var density: float\n    func G(): float4 => float4(density)\n}\n" }
     let trees = ["package Base\n\nprotocol P {\n    func G(): float4\n}\n", filler("One"), filler("Two"), "package Top\n\nimport Base\n\nshader S {\n    compose val x: P\n    compose val y: P\n\n    [FragmentShader]\n    func F(): float4 => x.G() + y.G()\n}\n"].map({ RavenSyntaxTree.parse($0) })
-    let compilation = Compilation.create("T", PermutationValues.empty, try! ComposeBindings.parse(["x=One.Fog", "y=Two.Fog"]), trees)
+    let compilation = Compilation.create("T", trees, composeBindings: try! ComposeBindings.parse(["x=One.Fog", "y=Two.Fog"]))
     assertEqual(compilation.getDiagnostics().map({ "\($0)" }), [])
     let all = ReflectionBuilder.describe(Lowerer.lower(compilation, DiagnosticBag()))
     assertEqual(all["Top.S"]!.parameters.map({ $0.name }), ["Fog.density", "Two.Fog.density"])
