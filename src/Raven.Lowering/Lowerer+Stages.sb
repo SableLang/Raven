@@ -580,10 +580,10 @@ final class StreamUses {
     // none before the first.
     var returned: StreamLanes? = none
 
-    // What was assigned at each way out of the `switch` being walked, or none
-    // before the first, and whether a `break` is one.
+    // What was assigned at each way out of the `switch` or the loop being
+    // walked, and at each `continue` of the loop, or none before the first.
     var left: StreamLanes? = none
-    var isInSwitch: Bool = false
+    var continued: StreamLanes? = none
 
     // The streams read so far, and those read after they were written, of
     // which a turn of a loop is after the one before.
@@ -688,13 +688,20 @@ final class StreamUses {
                 isReached = false
             }
             case .Break => {
-                if isReached && isInSwitch {
+                if isReached {
                     left = left?.shared(assigned) ?? assigned
                 }
 
                 isReached = false
             }
-            case .Discard, .Continue => isReached = false
+            case .Continue => {
+                if isReached {
+                    continued = continued?.shared(assigned) ?? assigned
+                }
+
+                isReached = false
+            }
+            case .Discard => isReached = false
             default                  => { }
         }
     }
@@ -705,9 +712,8 @@ final class StreamUses {
     fn walkSwitch(_ choice: IrSwitchStatement) {
         let before = assigned
         let reachedBefore = isReached
-        let outside = (left, isInSwitch)
+        let outside = left
         left = none
-        isInSwitch = true
         var blocks = choice.blocks
         if choice.otherwise == none {
             blocks.append(IrBlock())
@@ -724,12 +730,12 @@ final class StreamUses {
 
         isReached = left != none
         assigned = left ?? before
-        (left, isInSwitch) = outside
+        left = outside
     }
 
-    // A loop tested first may not run its body, so only its condition's
-    // writes last. One tested after runs it once, whole when nothing in it
-    // jumps.
+    // What is assigned after a loop is what every way out of it has assigned:
+    // each `break`, and the test where it can fail. The first time round has
+    // assigned the least, and the later ones only read what it did.
     fn walkLoop(_ loop: IrLoopStatement) {
         let before = reads
         reads = Set()
@@ -739,38 +745,36 @@ final class StreamUses {
     }
 
     fn walkTurn(_ loop: IrLoopStatement) {
-        let reachedBefore = isReached
-        let outside = isInSwitch
-        isInSwitch = false
-        defer {
-            isInSwitch = outside
-        }
-
+        let outside = (left, continued)
+        left = none
+        continued = none
         if loop.testBeforeBody {
-            walk(loop.condition)
+            walkTest(loop)
         }
 
-        let before = assigned
         walk(loop.body)
-        let runsWhole = !loop.testBeforeBody && !IrBlock.jumps(loop.body)
-        if !runsWhole {
-            assigned = before
-            isReached = reachedBefore
+        if let atContinue = continued {
+            join(atContinue, true)
         }
 
-        let after = assigned
-        let reachedAfter = isReached
         if let step = loop.step {
             walk(step)
         }
 
         if !loop.testBeforeBody {
-            walk(loop.condition)
-        } else {
-            assigned = after
+            walkTest(loop)
         }
 
-        isReached = reachedAfter
+        isReached = left != none
+        assigned = left ?? assigned
+        (left, continued) = outside
+    }
+
+    fn walkTest(_ loop: IrLoopStatement) {
+        walk(loop.condition)
+        if isReached && !loop.alwaysGoesOn {
+            left = left?.shared(assigned) ?? assigned
+        }
     }
 
     fn walk(_ instruction: IrInstruction) {

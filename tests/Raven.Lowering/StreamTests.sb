@@ -494,3 +494,19 @@ fn aLibraryCannotExportABodyThatUsesAStream() {
     expect(single(surface.fields.filter({ $0.name == "normalWS" })).isStream)
     expect(single(surface.methods).irFunction == none)
 }
+
+/// #687: what every way out of a loop has written is no input.
+@test
+fn aStreamWrittenInALoopThatRuns() {
+    for (body, isRead) in [
+        ("while (true) {\nuv = position.xy\nbreak\n}", false),
+        ("var i = 0\nrepeat {\nuv = position.xy\nif (position.x > 0f) {\nbreak\n}\ni++\n} while (i < 3)", false),
+        ("while (true) {\nif (position.x > 0f) {\nbreak\n}\nuv = position.xy\n}", true),
+        ("while (true) {\nif (position.x > 0f) {\nuv = position.xy\nbreak\n}\nif (position.x > 1f) {\nuv = position.yx\nbreak\n}\n}", false),
+        ("var i = 0\nrepeat {\ni++\nif (position.x > 0f) {\ncontinue\n}\nuv = position.xy\n} while (i < 3)", true),
+        ("var i = 0\nwhile (i < 3) {\nuv = position.xy\ni++\n}", true),
+    ] {
+        let irModule = lower("package A\n\nshader Lit {\n    stream var uv: float2\n\n    [VertexShader]\n    func Vertex(position: float4): float4 {\n\(body)\nuv = uv * 2f\nreturn position\n    }\n\n    [FragmentShader]\n    func Fragment(): float4 => float4(uv, 0f, 1f)\n}\n")
+        assertEqual(names(stage(irModule, .Vertex).streamInputs), isRead ? ["uv"] : [], body)
+    }
+}
