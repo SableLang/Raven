@@ -450,10 +450,10 @@ public enum CompileDriver {
         // target; the file in it is named after the library.
         let path = CompileDriver.namesFile(request.output) ? request.output : Path.join(request.output, library.name + CompiledLibraryFormat.fileExtension)
 
-        var files = [PlannedFile(path, { try CompileDriver.attempt({ try CompiledLibraryWriter.writeFile(path, library) }) })]
+        var files = [PlannedFile(path, { CompiledLibraryWriter.write(library) })]
         if request.emitIr {
             let dump = CompileDriver.changeExtension(path, ".ir")
-            files.append(PlannedFile(dump, { try CompileDriver.writeText(dump, IrPrinter.print(lowered.irModule)) }))
+            files.append(PlannedFile(dump, { IrPrinter.print(lowered.irModule).utf8.toArray() }))
         }
 
         return CompileDriver.write(files, request, &output, &errors)
@@ -497,16 +497,16 @@ public enum CompileDriver {
             let path = single ? request.output : Path.join(request.output, unit.name + backend.fileExtension)
 
             if let binary = unit.binary {
-                files.append(PlannedFile(path, { try CompileDriver.writeBytes(path, binary) }))
+                files.append(PlannedFile(path, { binary }))
 
                 // A binary target's readable form is worth keeping around;
                 // there is nothing to look at in the .spv itself.
                 if request.emitListing {
                     let listing = CompileDriver.changeExtension(path, ".spvasm")
-                    files.append(PlannedFile(listing, { try CompileDriver.writeText(listing, unit.code) }))
+                    files.append(PlannedFile(listing, { unit.code.utf8.toArray() }))
                 }
             } else {
-                files.append(PlannedFile(path, { try CompileDriver.writeText(path, unit.code) }))
+                files.append(PlannedFile(path, { unit.code.utf8.toArray() }))
             }
         }
 
@@ -519,7 +519,7 @@ public enum CompileDriver {
 
                 files.append(PlannedFile(path, {
                     let compiled = CompiledEffect.create(shader.name, backend.name, units, ReflectionBuilder.describe(shader, compilation.usedPermutationKeys), permutations, compositions: shader.compositions, sourceHash: sourceHash)
-                    try CompileDriver.attempt({ try CompiledEffectWriter.writeFile(path, compiled) })
+                    return CompiledEffectWriter.write(compiled)
                 }))
             }
         }
@@ -538,14 +538,14 @@ public enum CompileDriver {
                         reflection.add(names: unit.names)
                     }
 
-                    try CompileDriver.writeText(path, ReflectionJson.text(reflection, indented: true))
+                    return ReflectionJson.text(reflection, indented: true).utf8.toArray()
                 }))
             }
         }
 
         if request.emitIr {
             let path = single ? CompileDriver.changeExtension(request.output, ".ir") : Path.join(request.output, CompileDriver.assemblyName(request) + ".ir")
-            files.append(PlannedFile(path, { try CompileDriver.writeText(path, IrPrinter.print(irModule)) }))
+            files.append(PlannedFile(path, { IrPrinter.print(irModule).utf8.toArray() }))
         }
 
         return CompileDriver.write(files, request, &output, &errors)
@@ -570,18 +570,37 @@ public enum CompileDriver {
             return .UsageError
         }
 
+        // Each is written beside its place, and put there when all are
+        // written, so that a failure leaves what was there. A link is
+        // followed, as writing to it does.
+        let mark = ".\(Runtime.processId()).tmp"
+        let places = files.map({ File.exists($0.path) ? CompileDriver.identity($0.path) : $0.path })
         do {
-            for file in files {
-                try CompileDriver.createDirectory(CompileDriver.directoryOf(file.path))
-                try file.write()
-
-                if request.verbose {
-                    output.writeLine(file.path)
+            for (file, place) in zip(files, places) {
+                if Directory.exists(place) {
+                    throw WriteFailure("'\(file.path)' is a directory")
                 }
+
+                try CompileDriver.createDirectory(CompileDriver.directoryOf(place))
+                try CompileDriver.attempt({ try File.writeBytes(place + mark, file.make()) })
+            }
+
+            for place in places {
+                try CompileDriver.attempt({ try File.rename(from: place + mark, to: place) })
             }
         } catch {
-            errors.writeLine("error: could not write output: \(error.message)")
+            for place in places {
+                try? File.remove(place + mark)
+            }
+
+            errors.writeLine("error: could not write output: \(error.message.replacing(mark, with: ""))")
             return .UsageError
+        }
+
+        if request.verbose {
+            for file in files {
+                output.writeLine(file.path)
+            }
         }
 
         return .Success
@@ -675,6 +694,14 @@ public enum CompileDriver {
         return Path.withoutExtension(path) + newExtension
     }
 
+    static fn attempt(_ body: () throws(IoError) -> Void) throws(WriteFailure) {
+        do {
+            try body()
+        } catch {
+            throw WriteFailure(error.description())
+        }
+    }
+
     static fn createDirectory(_ directory: String) throws(WriteFailure) {
         if directory.isEmpty || Directory.exists(directory) {
             return
@@ -684,30 +711,6 @@ public enum CompileDriver {
             try Directory.create(directory, recursive: true)
         } catch {
             throw WriteFailure(error.description())
-        }
-    }
-
-    static fn writeText(_ path: String, _ text: String) throws(WriteFailure) {
-        do {
-            try File.write(path, text)
-        } catch {
-            throw WriteFailure(error.description())
-        }
-    }
-
-    static fn writeBytes(_ path: String, _ bytes: U8[:]) throws(WriteFailure) {
-        do {
-            try File.writeBytes(path, bytes)
-        } catch {
-            throw WriteFailure(error.description())
-        }
-    }
-
-    static fn attempt(_ body: () throws(ArtifactError) -> Void) throws(WriteFailure) {
-        do {
-            try body()
-        } catch {
-            throw WriteFailure(error.message)
         }
     }
 }
@@ -726,14 +729,14 @@ struct Reporting {
     }
 }
 
-// A file to write, and what writes it.
+// A file to write, and what makes its bytes.
 struct PlannedFile {
     let path: String
-    let write: () throws(WriteFailure) -> Void
+    let make: () -> U8[]
 
-    init(_ path: String, _ write: @escaping () throws(WriteFailure) -> Void) {
+    init(_ path: String, _ make: @escaping () -> U8[]) {
         self.path = path
-        self.write = write
+        self.make = make
     }
 }
 
