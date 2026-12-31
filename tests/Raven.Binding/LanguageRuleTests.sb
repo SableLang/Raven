@@ -1683,3 +1683,23 @@ fn aSemanticOnAStageThatGivesAStructIsTold() {
     expectContains("it goes on the fields of 'Out'", found[0].message)
     assertNoDiagnostics("package A\n\nstruct Out {\n    [Semantic(\"SV_Depth\")] var a: float\n}\n\nshader S {\n    [FragmentShader]\n    func Fragment(): Out => Out(1f)\n}\n")
 }
+
+/// #685: the entry point of a stage is what the base says of it.
+@test
+fn anOverrideOfAStageKeepsItsSemantics() {
+    fn made(_ base: String, _ own: String) -> String[] {
+        return ids(diagnose("package A\n\nshader B {\n    \(base)\n}\n\nshader D : B {\n    \(own)\n}\n"))
+    }
+
+    let compute = { (semantic: String) in "func Main(\(semantic)id: uint3) {\n    }" }
+    let base = "[ComputeShader(1)]\n    " + compute("[Semantic(\"SV_GroupID\")] ")
+    assertEqual(made(base, "override " + compute("[Semantic(\"SV_DispatchThreadID\")] ")), ["RVN2211"])
+    assertEqual(made(base, "override " + compute("[Semantic(\"SV_GroupID\")] ")), [])
+    assertEqual(made(base, "override " + compute("")), [])
+    assertEqual(made(base, "[ComputeShader(1)]\n    override " + compute("[Semantic(\"SV_DispatchThreadID\")] ")), [])
+    let fragment = "func F(p: float4): float4 => p"
+    assertEqual(made("[FragmentShader]\n    \(fragment)", "[Semantic(\"SV_Target1\")]\n    override func F([Semantic(\"SV_Position\")] p: float4): float4 => p"), ["RVN2211", "RVN2211"])
+    let vertex = "func V(position: float4): float4 => position"
+    assertEqual(made("[VertexShader]\n    \(vertex)", "[Invariant]\n    override \(vertex)"), ["RVN2211"])
+    assertEqual(made("[VertexShader]\n    [Invariant]\n    \(vertex)", "[Invariant]\n    override \(vertex)"), [])
+}

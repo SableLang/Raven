@@ -553,7 +553,9 @@ warning `RVN2188`. A field cannot be declared again, nor a name of the base be a
 written, and a `val` asks only for the value. A protocol has no code of its own: a body, an `init` or an operator in one is `RVN2208`. A struct can derive from an instantiation, `struct D : Box<float2>`; a shader cannot derive from a generic one.
 
 A shader also has its base's stages. One it declares itself takes the place of the base's, and a shader with a compute
-stage takes no vertex or fragment stage, nor the other way round.
+stage takes no vertex or fragment stage, nor the other way round. An `override` of a stage without the stage's attribute
+is run with the semantics, the `[Interpolation]` and the `[Invariant]` of the base's: what it says that the base does not
+is `RVN2211`.
 
 ```typescript
 package A
