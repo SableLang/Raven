@@ -103,6 +103,9 @@ public struct RavenLexer {
     let filePath: String
     var position: Int = 0
 
+    // Whether a `;` was reported.
+    var hasSemicolon: Bool = false
+
     init(_ source: String, _ diagnostics: DiagnosticBag, _ text: SourceText, _ filePath: String) {
         self.source = source
         self.bytes = source.utf8Bytes()
@@ -387,10 +390,30 @@ public struct RavenLexer {
 
         // Characters no token has: a run of them is reported once, and carried
         // as trivia so that the tree still gives back the file byte for byte.
+        if peek() == 0x3B {
+            while peek() == 0x3B {
+                advance()
+            }
+
+            // The rest are the same mistake.
+            if !hasSemicolon {
+                hasSemicolon = true
+                report(SyntaxDiagnostics.syntaxError, start, position, "there are no semicolons: a line break ends a statement")
+            }
+
+            return make(.Invalid, start, isTrivia: true)
+        }
+
+        if peek() == 0x23 {
+            advance()
+            report(SyntaxDiagnostics.syntaxError, start, position, "there is no preprocessor: use a [Permutation] key")
+            return make(.Invalid, start, isTrivia: true)
+        }
+
         var shown = ""
         var count = 0
         while let next = current() {
-            if !RavenLexer.isInvalid(next) {
+            if !RavenLexer.isInvalid(next) || next == ';' || next == '#' {
                 break
             }
 
