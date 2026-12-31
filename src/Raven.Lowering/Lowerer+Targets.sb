@@ -21,7 +21,12 @@ final class CallReceiver {
     // whether it may.
     var unchecked: BoundExpression?
 
-    init(_ place: IrPlace?, _ value: IrValue?, _ unchecked: BoundExpression?) {
+    // For a property's value, or a part of one: what is set again when a
+    // member has changed it.
+    let property: AssignTarget?
+
+    init(_ place: IrPlace?, _ value: IrValue?, _ unchecked: BoundExpression?, property: AssignTarget? = none) {
+        self.property = property
         self.place = place
         self.value = value
         self.unchecked = unchecked
@@ -139,7 +144,23 @@ extension Lowerer {
             return CallReceiver(place, none, given)
         }
 
+        // A property is read here, and set again by a member that changes it.
+        // A part of its value is in a temporary only for such a member.
+        if let property = given as? BoundPropertyExpression, property.property.hasSetter, let target = assignTarget(property) {
+            return CallReceiver(target.place, target.place == none ? read(target, lowerType(given.type, given.syntax)) : none, given, property: target)
+        }
+
+        if let property = Lowerer.propertyUnder(given), property.property.hasSetter, mayChange(member), let target = assignTarget(given) {
+            return CallReceiver(target.place, none, given, property: target)
+        }
+
         return CallReceiver(none, lowerExpression(given), given)
+    }
+
+    // Whether any part of the member changes what it is called on.
+    fn mayChange(_ member: Symbol) -> Bool {
+        let definition = Lowerer.definition(of: member)
+        return [BoundBodyKind.Method, .PropertyGetter, .PropertySetter].contains(where: { self.changesReceiver.contains(FunctionKey(definition, $0)) })
     }
 
     // The arguments with the receiver before them. A member that changes it
@@ -153,6 +174,7 @@ extension Lowerer {
 
         var arguments: IrArgument[] = []
         var copyOut: CopyOut[] = []
+        var settle: SetAgain? = none
         // A library's method takes the type it is declared in, which is the
         // first fields of one derived from it.
         var base: IrStructType? = none
@@ -166,7 +188,7 @@ extension Lowerer {
             if let written = receiver.unchecked, let name = Lowerer.readOnlyRoot(written) {
                 diagnostics.add(LoweringDiagnostics.receiverNotWritable, compilation.location(of: written.syntax), [name])
                 receiver.unchecked = none
-            } else if let written = receiver.unchecked, receiver.place == none {
+            } else if let written = receiver.unchecked, receiver.place == none && receiver.property == none {
                 let isUsed = !target.returnType.isVoid && !(discardedReceiver.map({ $0 === written }) ?? false)
                 diagnostics.add(isUsed ? LoweringDiagnostics.changeIsLost : LoweringDiagnostics.receiverNotWritable, compilation.location(of: written.syntax), [Lowerer.short(written.syntax.text)])
                 receiver.unchecked = none
@@ -176,6 +198,10 @@ extension Lowerer {
             let temp = function.addLocal("self#inout", value.type)
             emit(.Store(IrStoreInstruction(IrPlace(temp), value)))
             arguments.append(.byReference(temp))
+            if let changed = receiver.property {
+                settle = SetAgain(target: changed, temp: temp)
+            }
+
             if let place = receiver.place {
                 if let part = base {
                     for i in 0..<part.fields.count {
@@ -191,7 +217,7 @@ extension Lowerer {
         // the receiver.
         copyOut.append(contentsOf: given.copyOut)
         arguments.append(contentsOf: given.arguments)
-        return LoweredArguments(arguments: arguments, copyOut: copyOut)
+        return LoweredArguments(arguments: arguments, copyOut: copyOut, settle: settle)
     }
 
     // The receiver's value, or the base of it that is asked for.

@@ -2318,3 +2318,25 @@ fn aTruthIsCastToAVector() async {
     expectContains("bvec3(", made.glsl)
     _ = assertDiagnostics(program("val a: float3 = f > 0f"), ["RVN2020"])
 }
+
+/// #648: what changes a property's value sets the property again, whichever way
+/// it is written.
+@test
+fn aPropertysValueCanBeChangedInPlace() async {
+    let types = "struct Inner {\n    var v: float\n    var Q: float {\n        get => v\n        set {\n            v = value\n        }\n    }\n    func Set() {\n        v = 3f\n    }\n    func Get(): float => v\n}\n\nstruct Pair {\n    var one: Inner\n}\n\nstruct Outer {\n    var held: Inner\n    var pair: Pair\n    var P: Inner {\n        get => held\n        set {\n            held = value\n        }\n    }\n    var R: Pair {\n        get => pair\n        set {\n            pair = value\n        }\n    }\n    var Only: Inner => held\n}\n"
+    let start = "var a = Outer(Inner(0f), Pair(Inner(0f)))\n"
+    for (body, sets) in [("a.P.v = 1f", 1), ("a.P.Q = 2f", 1), ("a.P.Q += 2f", 1), ("a.P.Set()", 1), ("bf[1] = a.P.Get()", 0)] {
+        let made = await both(program("\(start)\(body)\nbf[0] = a.held.v", types: types))
+        assertEqual(times("set_P(", made.glsl), sets == 0 ? 0 : sets + 2, "\(body)\n\(made.glsl)")
+    }
+
+    for (body, sets) in [("a.R.one.Set()", 1), ("a.R.one.Q = 2f", 1), ("bf[1] = a.R.one.Get()", 0)] {
+        let made = await both(program("\(start)\(body)\nbf[0] = a.pair.one.v", types: types))
+        assertEqual(times("set_R(", made.glsl), sets == 0 ? 0 : sets + 2, "\(body)\n\(made.glsl)")
+    }
+
+    for body in ["a.Only.Set()", "a.Only.Q = 2f"] {
+        let generation = generateWithLowering(program("\(start)\(body)", types: types))
+        assertEqual(generation.lowering.map({ $0.code }), ["RVN3015"], body)
+    }
+}
