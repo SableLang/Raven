@@ -94,6 +94,9 @@ public final class EsslBackend: TargetBackend {
         // ESSL has `findLSB`, `findMSB` and `bitCount` only from 3.10: before,
         // they are spelled out.
         let options = SpirvOptions(expandsBitIntrinsics: dialect.version < 310)
+        // Of the shader whose units are translated now, worked out once.
+        var paired: IrShader? = none
+        var beside: CombinedSampler[] = []
         return TranspiledUnits.generate(irModule, name, dialect.describe(), options, told, refuses: { self.refuses($0) }) { unit, stages, diagnostics throws(SpirvCrossError) in
             if self.dialect.version < 320 {
                 for function in CallGraph.reachable(unit.entryPoint.function) where function.noContraction {
@@ -105,13 +108,16 @@ public final class EsslBackend: TargetBackend {
             let naming = ProgramNames.of(plan)
 
             // A program's uniforms are of all its stages.
-            var beside: CombinedSampler[] = []
-            for other in stages where other.stage != .Compute && unit.stage != .Compute {
-                beside.append(contentsOf: (try? SpirvCrossTranspiler.pairs(other.binary, naming: naming)) ?? [])
+            if paired !== unit.shader {
+                paired = unit.shader
+                beside = []
+                for other in stages where other.stage != .Compute {
+                    beside.append(contentsOf: (try? SpirvCrossTranspiler.pairs(other.binary, naming: naming)) ?? [])
+                }
             }
 
             let slots = BindingSlot.of(plan)
-            let transpiled = try SpirvCrossTranspiler.transpile(unit.binary, self.dialect, unit.stage, beside: beside, slots: slots, naming: naming)
+            let transpiled = try SpirvCrossTranspiler.transpile(unit.binary, self.dialect, unit.stage, beside: unit.stage == .Compute ? [] : beside, slots: slots, naming: naming)
             // The one extension that SPIRV-Cross turns on for a shader of
             // Raven's.
             if transpiled.source.contains("GL_NV_shader_noperspective_interpolation") {
