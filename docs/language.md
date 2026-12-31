@@ -227,7 +227,7 @@ pipeline supplies or takes instead, and one that the stage has not is an error (
 |---|---|---|---|
 | vertex, parameter | `SV_VertexID`, `SV_InstanceID` | `int` | |
 | vertex, result | `SV_Position` | `float4` | what a `float4` without a semantic is too |
-| fragment, parameter | `SV_Position` | `float4` | the pixel, its depth and 1/w |
+| fragment, parameter | `SV_Position` | `float4` | the pixel, counted from the upper left corner, its depth and 1/w; in GLSL ES [from the lower left](targets.md#gles) |
 | fragment, parameter | `SV_IsFrontFace` | `bool` | |
 | fragment, parameter | `SV_PrimitiveID`, `SV_SampleIndex`, `SV_Coverage` | `int` | in GLSL ES from 3.20 |
 | fragment, result | `SV_Target0` to `SV_Target7` | a scalar or vector | `SV_Target` is the first |
