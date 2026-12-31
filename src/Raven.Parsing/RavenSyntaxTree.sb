@@ -41,8 +41,8 @@ public struct ParseOptions: Sendable {
 /// ```
 @immutable
 public final class RavenSyntaxTree: Sendable {
-    /// The text it was parsed from, or none for a tree made from a node.
-    public let text: SourceText?
+    /// The text it was parsed from, or that of the node it was made from.
+    public let text: SourceText
 
     /// The file it is of, or "".
     public let filePath: String
@@ -71,7 +71,7 @@ public final class RavenSyntaxTree: Sendable {
     // How deep each member was, by where it starts.
     let depths: [Int: Int]
 
-    init(text: SourceText?, filePath: String, options: ParseOptions, root: GreenNode, diagnostics: Diagnostic[], reused: GreenNode[], tokens: LexedToken<RavenTokenKind>[], reach: [Int: Int], depths: [Int: Int]) {
+    init(text: SourceText, filePath: String, options: ParseOptions, root: GreenNode, diagnostics: Diagnostic[], reused: GreenNode[], tokens: LexedToken<RavenTokenKind>[], reach: [Int: Int], depths: [Int: Int]) {
         self.text = text
         self.filePath = filePath
         self.options = options
@@ -104,9 +104,10 @@ public final class RavenSyntaxTree: Sendable {
         return RavenSyntaxTree(text: text, filePath: path, options: options, root: root, diagnostics: bag.toArray(), reused: parser.reused, tokens: lexed, reach: parser.reach, depths: parser.depths)
     }
 
-    /// A tree of a node made without source. Its reparse is a whole parse.
+    /// A tree of a node that was made and not parsed: its text is the node's,
+    /// and its reparse a whole parse.
     public static fn create(_ root: GreenNode, path: String = "", options: ParseOptions = ParseOptions()) -> RavenSyntaxTree {
-        return RavenSyntaxTree(text: none, filePath: path, options: options, root: root, diagnostics: [], reused: [], tokens: [], reach: [:], depths: [:])
+        return RavenSyntaxTree(text: SourceText(SyntaxNode(root).fullText), filePath: path, options: options, root: root, diagnostics: [], reused: [], tokens: [], reach: [:], depths: [:])
     }
 
     /// The tree of an edited text, its path and options kept: what a hot
@@ -120,13 +121,14 @@ public final class RavenSyntaxTree: Sendable {
     /// text with no such history, as one read from a file again, they are
     /// what lies between the two texts' common start and end.
     public fn withChangedText(_ newText: SourceText) -> RavenSyntaxTree {
-        guard let oldText = text else {
-            return .parse(newText, path: filePath, options: options, .nothing)
-        }
-
-        let changes = newText.changes(since: oldText)
+        let changes = newText.changes(since: text)
         if changes.isEmpty {
             return self
+        }
+
+        // One that was made has no tokens to compare with.
+        if tokens.isEmpty {
+            return .parse(newText, path: filePath, options: options, .nothing)
         }
 
         let reuse = MemberReuse(old: root.green, changes, tokens: tokens, diagnostics: diagnostics, reach: reach, depths: depths)

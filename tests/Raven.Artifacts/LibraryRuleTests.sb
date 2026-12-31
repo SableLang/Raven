@@ -909,3 +909,23 @@ fn aNameWithAQuoteOrANulIsCleaned() {
         expect(!named[0].contains("\0") && !named[0].contains("\\"), name)
     }
 }
+
+/// #628: a tree that was made has a text and places as one that was parsed.
+@test
+fn aMadeTreeIsAsOneThatWasParsed() {
+    let source = "package A\n\nstruct S {\n    var x: Missing\n}\n"
+    let parsed = RavenSyntaxTree.parse(source, path: "S.rvn")
+    let made = RavenSyntaxTree.create(parsed.root.green, path: "S.rvn")
+    let said = [parsed, made].map({ Compilation.create("E", [$0]).getDiagnostics().map({ "\($0)" }) })
+    assertEqual(said[1], said[0])
+    expectContains("S.rvn(4,", said[1][0])
+    assertEqual(made.withChangedText(SourceText(source.replacing("Missing", with: "float"))).root.fullText, source.replacing("Missing", with: "float"))
+
+    let hashes = ["float", "float2"].map({ type in
+        let two = RavenSyntaxTree.create(RavenSyntaxTree.parse("package A\n\nstruct Two {\n    var x: \(type)\n}\n").root.green, path: "Two.rvn")
+        let compilation = Compilation.create("E", [.parse("package A\n\nstruct One {\n    var x: float\n}\n", path: "One.rvn"), two])
+        let bag = DiagnosticBag()
+        return LibraryBuilder.build(compilation, Lowerer.lowerWithLinks(compilation, bag), bag).sourceHash
+    })
+    expect(hashes[0] != hashes[1])
+}
