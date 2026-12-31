@@ -508,6 +508,27 @@ They ask, as every index but a constant does, for `shaderSampledImageArrayDynami
 
 A cube array is the capability `TextureCubeArray`, and GLSL ES has it only from 3.20: before, it is `RVN4001`.
 
+## Ray queries
+
+An `AccelerationStructure` is what the host built of the scene, bound as a texture is. A stage of any kind asks it
+what a ray hits first:
+
+```typescript
+val hit = scene.Trace(origin, nearest, direction, farthest)   // float3, float, float3, float
+```
+
+The result is a `float4`:
+
+| | a hit | a miss |
+|---|---|---|
+| `x` | the distance, in lengths of `direction` | `farthest` |
+| `y` | the index of the primitive | -1 |
+| `z` | the instance's own number, which the host gives it | -1 |
+| `w` | 1 | 0 |
+
+All geometry is taken as opaque, and none is masked out. The targets `glsl`, `spirv` and `metal` have it, where a SPIR-V
+module of version 1.4 comes of it, and the others refuse it with `RVN4001`.
+
 ## Storage images
 
 An `RWTexture2D` or `RWTexture3D` is an image that a shader reads with `Load(at)` and writes with `Store(at, value)`.
