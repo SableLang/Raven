@@ -467,3 +467,32 @@ fn aValueOfTheWrongShapeIsRefused() {
         expectContains("'\(name)'", error?.message ?? "")
     }
 }
+
+/// #710: a host asks whether an effect fits what it has.
+@test
+fn anEffectSaysWhatItFits() {
+    let text = "package A\n\nprotocol ILight {\n    func Get(): float4\n}\n\nshader Dim : ILight {\n    func Get(): float4 => float4(0.1f)\n}\n\nshader PointLight : ILight {\n    func Get(): float4 => float4(1f)\n}\n\nshader Base {\n    [Permutation]\n    val Steps: int = 1\n}\n\nshader Lit : Base {\n    [Permutation]\n    val Taps: int = 2\n\n    [Permutation]\n    val Unread: int = 2\n    compose val light: ILight\n    compose val second: ILight = Dim\n\n    [FragmentShader]\n    func F(): float4 => light.Get() * second.Get() * float(Taps * Steps)\n}\n"
+    let given = { (all: String[]) in try! PermutationValues.parse(all) }
+    let bound = { (all: String[]) in try! ComposeBindings.parse(all) }
+    let effect = roundTrip(build(text, target: "glsl", values: given(["Taps=4"]), compose: bound(["light=PointLight"])))
+    let hash = effect.sourceHash
+    for (values, bindings, fits) in [
+        (["Taps=4"], ["light=PointLight"], true),
+        (["Taps=4", "Unread=7"], ["Lit.light=A.PointLight"], true),
+        (["Taps=9", "Lit.Taps=4"], ["light=PointLight"], true),
+        (["Taps=5"], ["light=PointLight"], false),
+        ([""], ["light=PointLight"], false),
+        (["Taps=4", "Lit.Taps=5"], ["light=PointLight"], false),
+        (["Taps=4", "Base.Steps=5"], ["light=PointLight"], false),
+        (["Taps=4"], ["light=Dim"], false),
+        (["Taps=4"], [""], false),
+        (["Taps=4"], ["light=PointLight", "second=PointLight"], false)
+    ] {
+        assertEqual(effect.isValid(for: given(values), bound(bindings), sourceHash: hash), fits, "\(values) \(bindings)")
+    }
+
+    expect(!effect.isValid(for: given(["Taps=4"]), bound(["light=PointLight"]), sourceHash: "00"))
+    var older = effect
+    older.compiler = "0.0.1"
+    expect(!older.isValid(for: given(["Taps=4"]), bound(["light=PointLight"]), sourceHash: hash))
+}

@@ -76,7 +76,10 @@ public struct CompiledEffect {
     public var reflection: RavenReflection
 
     /// The permutation values that made it, by name (only the keys that were
-    /// read), and the compose bindings, by `Shader.slot`. The cache key.
+    /// read), and the compose slots, by `Shader.slot`. The cache key. A key is
+    /// `Taps`, or `Lit.Taps` where a value was given for that shader alone.
+    /// `default` is a key without a value, or a slot without a binding, that
+    /// has what the source declares. `isValid` compares it.
     public var permutationKey: SortedDictionary<String, String> = SortedDictionary()
 
     /// The SHA-256 of the source it was compiled from (lower-case hex), and
@@ -130,6 +133,68 @@ public struct CompiledEffect {
         }
 
         return CompiledEffect(name: name, target: target, reflection: complete, modules: modules, permutationKey: key, sourceHash: sourceHash ?? CompiledEffect.hash(sources, references), compiler: RavenCompiler.version)
+    }
+
+    /// Whether the effect is what compiling with these values and bindings
+    /// would make: this compiler made it, from the source of that hash, and
+    /// each key it read and each slot it has is as it was. A key that it did
+    /// not read may have any value. One that it answers no to may still be the
+    /// same, such as one with a slot bound to what is its default.
+    ///
+    /// ```sable
+    /// var reflection = RavenReflection()
+    /// reflection.permutations = [PermutationInfo("Taps", ShaderDataType(.Int), "2", shader: "Lit")]
+    /// reflection.usedPermutationKeys = ["Taps"]
+    /// let four = try! PermutationValues.parse(["Taps=4"])
+    /// let effect = CompiledEffect.create("Lit", "glsl", [], reflection, four, ["source"])
+    /// assert(effect.isValid(for: four, .empty, sourceHash: effect.sourceHash))
+    /// let five = try! PermutationValues.parse(["Taps=4", "Lit.Taps=5"])
+    /// assert(!effect.isValid(for: five, .empty, sourceHash: effect.sourceHash))
+    /// ```
+    public fn isValid(for values: PermutationValues, _ bindings: ComposeBindings, sourceHash: String) -> Bool {
+        if compiler != RavenCompiler.version || sourceHash != self.sourceHash {
+            return false
+        }
+
+        for (key, made) in permutationKey {
+            let parts = key.split(".")
+            let owner = parts.count == 2 ? parts[0] : ""
+            if !reflection.usedPermutationKeys.contains(key) {
+                // A slot, by the shader in it with its package.
+                let given = bindings.resolve(owner, parts.last!)
+                if given.map({ made == $0 || made.hasSuffix(".\($0)") }) ?? (made == "default") {
+                    continue
+                }
+
+                return false
+            }
+
+            // The shaders whose key it is: each may be given a value.
+            var owners = owner.isEmpty ? [] : [owner]
+            if owner.isEmpty {
+                owners.append(contentsOf: reflection.permutations.filter({ $0.name == key }).map({ $0.shader }))
+                owners.append(contentsOf: reflection.valueParameters.filter({ $0.name == key }).map({ $0.shader }))
+                owners.append(contentsOf: reflection.composedPermutations.filter({ $0.name == key }).map({ $0.shader }))
+            }
+
+            let name = parts.last!
+            if owners.isEmpty || owners.contains("") {
+                // Whose it is is not known: a value for any one may be for it.
+                for (given, _) in values.values where given.hasSuffix(".\(name)") {
+                    return false
+                }
+
+                owners.append("")
+            }
+
+            for shader in owners {
+                if CompiledEffect.format(values.value(of: "\(shader).\(name)") ?? values.value(of: name)) != made {
+                    return false
+                }
+            }
+        }
+
+        return true
     }
 
     // The cache key: only the keys the compilation read, with the values it
