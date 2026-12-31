@@ -5,8 +5,8 @@ module NoContractionCodeGenTests
 
 // The backend tests of NoContractionTests (what lowers is
 // tests/Raven.Lowering/NoContractionTests.sb): SPIR-V decorates the marked
-// body's arithmetic `NoContraction`, and nothing else; GLSL, whose `precise`
-// is another rule, reports that it dropped the request.
+// body's arithmetic `NoContraction`, and nothing else; GLSL declares it
+// `precise`.
 //
 // The negative half is the load-bearing one: an emitter that decorated every
 // instruction would satisfy "the marked body is decorated" and make a module
@@ -213,49 +213,20 @@ fn itDoesNotReachACallee() async throws {
     expectDoesNotContain(helperOnly, marked)
 }
 
-// --- GLSL: the target that cannot say it -------------------------------------
+// --- GLSL: `precise` ---------------------------------------------------------
 
-/// The GLSL backend reports what it is dropping rather than dropping it
-/// quietly: info, not an error, since `precise` is a different rule and
-/// writing it would be a different request under the same name.
+/// #902: the results of the marked body's arithmetic are `precise`, and those
+/// of a function that it calls are not.
 @test
-fn theGlslBackendSaysItDroppedIt() {
-    let bag = DiagnosticBag()
-    _ = GlslBackend().generate(lower(source), bag)
-
-    let reported = single(bag.toArray(), { $0.code == "RVN4003" })
-
-    expect(!reported.isError)
-    expectContains("Fused", reported.message)
-    expectContains("precise", reported.message)
-}
-
-/// And says nothing about a shader that asked for nothing.
-@test
-fn theGlslBackendIsSilentWithoutTheAttribute() {
-    let bag = DiagnosticBag()
-    _ = GlslBackend().generate(
-        lower(
-            """
-            package A
-
-            shader Edge {
-                func Free(a: float, b: float, c: float): float {
-                    return a * b + c
-                }
-
-                [FragmentShader]
-                func Shade(): float4 {
-                    return float4(Free(1f, 2f, 3f), 0f, 0f, 1f)
-                }
-            }
-
-            """
-        ),
-        bag
-    )
-
-    expectDoesNotContain(bag.toArray(), { $0.code == "RVN4003" })
+fn glslMarksTheMarkedBodysArithmetic() {
+    let text = "package A\n\nshader Edge {\n    var m: mat3\n\n    func Helper(a: float, b: float): float => a * b + 1f\n\n    [NoContraction]\n    func Fused(a: float3, b: float3, i: int): float3 => m * a + b * Helper(a.x, b.x) - dot(a, b) + float3(float(i * 2))\n\n    [FragmentShader]\n    func Shade(a: float3, b: float3): float4 => float4(Fused(a, b, 3), 1f)\n}\n"
+    let made = generate(text, "glsl")
+    let marked = lines(made.units[0].code).filter({ $0.contains("precise ") }).map({ $0.trimmed() })
+    // The two products, the dot product, and the three sums.
+    assertEqual(marked.count, 6, made.units[0].code)
+    expect(marked.allSatisfy({ $0.hasPrefix("precise vec3 _") || $0.hasPrefix("precise float _") }), "\(marked)")
+    expect(!lines(made.units[0].code).contains(where: { $0.contains("precise int") }))
+    assertEqual(made.diagnostics.map({ $0.code }), [])
 }
 
 /// #735: a built-in function is out of the attribute's reach, as the documents
