@@ -724,7 +724,7 @@ float Read(int level, vec3 world) {
 }
 
 DistanceFieldHit TraceField(vec3 origin, vec3 direction, float maxDistance1, int maxSteps1, float threshold, float stepScale1) {
-    vec3 ray;
+    vec3 ray_;
     float travelled;
     DistanceFieldHit result;
     int step_;
@@ -735,7 +735,7 @@ DistanceFieldHit TraceField(vec3 origin, vec3 direction, float maxDistance1, int
 
     vec3 _0 = direction;
     vec3 _1 = SafeNormalize(_0);
-    ray = _1;
+    ray_ = _1;
     travelled = 0.0;
     vec3 _5 = origin;
     DistanceFieldHit _7 = DistanceFieldHit(false, 0.0, _5, 0);
@@ -766,7 +766,7 @@ DistanceFieldHit TraceField(vec3 origin, vec3 direction, float maxDistance1, int
             break;
         }
         vec3 _16 = origin;
-        vec3 _17 = ray;
+        vec3 _17 = ray_;
         float _18 = travelled;
         vec3 _19 = vec3(_18);
         vec3 _20 = (_17 * _19);
@@ -804,7 +804,7 @@ DistanceFieldHit TraceField(vec3 origin, vec3 direction, float maxDistance1, int
     float _48 = travelled;
     result.distance = _48;
     vec3 _49 = origin;
-    vec3 _50 = ray;
+    vec3 _50 = ray_;
     float _51 = travelled;
     vec3 _52 = vec3(_51);
     vec3 _53 = (_50 * _52);
@@ -815,7 +815,7 @@ DistanceFieldHit TraceField(vec3 origin, vec3 direction, float maxDistance1, int
 }
 
 float ShadowField(vec3 origin, vec3 toLight, float lightDistance, float softness, float bias, int maxSteps1, float threshold, float stepScale1) {
-    vec3 ray;
+    vec3 ray_;
     float travelled;
     float light;
     int step_;
@@ -826,7 +826,7 @@ float ShadowField(vec3 origin, vec3 toLight, float lightDistance, float softness
 
     vec3 _0 = toLight;
     vec3 _1 = SafeNormalize(_0);
-    ray = _1;
+    ray_ = _1;
     float _2 = bias;
     float _4 = max(_2, 0.0001);
     travelled = _4;
@@ -863,7 +863,7 @@ float ShadowField(vec3 origin, vec3 toLight, float lightDistance, float softness
             break;
         }
         vec3 _17 = origin;
-        vec3 _18 = ray;
+        vec3 _18 = ray_;
         float _19 = travelled;
         vec3 _20 = vec3(_19);
         vec3 _21 = (_18 * _20);
@@ -6866,9 +6866,9 @@ vec2 NdcToUv(vec3 ndc);
 void Reset(inout MaterialData d);
 void Begin(inout MaterialData d, vec3 normalWS, vec4 tangentWS, vec2 uv, vec3 viewWS);
 float DepthOf(vec3 positionVS);
-vec3 ClosestOnSegment(vec3 start, vec3 finish, vec3 ray);
-vec3 ClosestOnSphere(vec3 center, float radius, vec3 ray);
-vec3 ClosestOnRect(RectLight rect, vec3 position, vec3 ray);
+vec3 ClosestOnSegment(vec3 start, vec3 finish, vec3 ray_);
+vec3 ClosestOnSphere(vec3 center, float radius, vec3 ray_);
+vec3 ClosestOnRect(RectLight rect, vec3 position, vec3 ray_);
 float Widen(float alpha, float radius, float distance_);
 float FrontFacing(vec3 normal, vec3 toSurface);
 ShadingAngles Of(vec3 n, vec3 v, vec3 l);
@@ -7130,7 +7130,7 @@ float DepthOf(vec3 positionVS) {
     return _1;
 }
 
-vec3 ClosestOnSegment(vec3 start, vec3 finish, vec3 ray) {
+vec3 ClosestOnSegment(vec3 start, vec3 finish, vec3 ray_) {
     vec3 span;
     float rayDotSpan;
     float numerator;
@@ -7140,11 +7140,11 @@ vec3 ClosestOnSegment(vec3 start, vec3 finish, vec3 ray) {
     vec3 _1 = start;
     vec3 _2 = (_0 - _1);
     span = _2;
-    vec3 _3 = ray;
+    vec3 _3 = ray_;
     vec3 _4 = span;
     float _5 = dot(_3, _4);
     rayDotSpan = _5;
-    vec3 _6 = ray;
+    vec3 _6 = ray_;
     vec3 _7 = start;
     float _8 = dot(_6, _7);
     float _9 = rayDotSpan;
@@ -7175,12 +7175,12 @@ vec3 ClosestOnSegment(vec3 start, vec3 finish, vec3 ray) {
     return _32;
 }
 
-vec3 ClosestOnSphere(vec3 center, float radius, vec3 ray) {
+vec3 ClosestOnSphere(vec3 center, float radius, vec3 ray_) {
     vec3 toRay;
 
-    vec3 _0 = ray;
+    vec3 _0 = ray_;
     vec3 _1 = center;
-    vec3 _2 = ray;
+    vec3 _2 = ray_;
     float _3 = dot(_1, _2);
     vec3 _4 = vec3(_3);
     vec3 _5 = (_0 * _4);
@@ -7201,7 +7201,7 @@ vec3 ClosestOnSphere(vec3 center, float radius, vec3 ray) {
     return _19;
 }
 
-vec3 ClosestOnRect(RectLight rect, vec3 position, vec3 ray) {
+vec3 ClosestOnRect(RectLight rect, vec3 position, vec3 ray_) {
     vec3 center;
     float facing;
     float travel;
@@ -7213,7 +7213,7 @@ vec3 ClosestOnRect(RectLight rect, vec3 position, vec3 ray) {
     vec3 _1 = position;
     vec3 _2 = (_0 - _1);
     center = _2;
-    vec3 _3 = ray;
+    vec3 _3 = ray_;
     vec3 _4 = rect.normal;
     float _5 = dot(_3, _4);
     facing = _5;
@@ -7236,7 +7236,7 @@ vec3 ClosestOnRect(RectLight rect, vec3 position, vec3 ray) {
         vec3 _19 = center;
         return _19;
     }
-    vec3 _20 = ray;
+    vec3 _20 = ray_;
     float _21 = travel;
     vec3 _22 = vec3(_21);
     vec3 _23 = (_20 * _22);
@@ -11172,9 +11172,9 @@ uint VisibleInstance(uint packed);
 uint VisibleCluster(uint packed);
 SurfaceGradients Gradients(Barycentrics b, ResolvedVertex v0, ResolvedVertex v1, ResolvedVertex v2);
 ivec2 Unindex(int index, ivec2 count);
-vec3 ClosestOnSegment(vec3 start, vec3 finish, vec3 ray);
-vec3 ClosestOnSphere(vec3 center, float radius, vec3 ray);
-vec3 ClosestOnRect(RectLight rect, vec3 position, vec3 ray);
+vec3 ClosestOnSegment(vec3 start, vec3 finish, vec3 ray_);
+vec3 ClosestOnSphere(vec3 center, float radius, vec3 ray_);
+vec3 ClosestOnRect(RectLight rect, vec3 position, vec3 ray_);
 float Widen(float alpha, float radius, float distance_);
 float FrontFacing(vec3 normal, vec3 toSurface);
 ShadingAngles Of(vec3 n, vec3 v, vec3 l);
@@ -12166,7 +12166,7 @@ ivec2 Unindex(int index, ivec2 count) {
     return _6;
 }
 
-vec3 ClosestOnSegment(vec3 start, vec3 finish, vec3 ray) {
+vec3 ClosestOnSegment(vec3 start, vec3 finish, vec3 ray_) {
     vec3 span;
     float rayDotSpan;
     float numerator;
@@ -12176,11 +12176,11 @@ vec3 ClosestOnSegment(vec3 start, vec3 finish, vec3 ray) {
     vec3 _1 = start;
     vec3 _2 = (_0 - _1);
     span = _2;
-    vec3 _3 = ray;
+    vec3 _3 = ray_;
     vec3 _4 = span;
     float _5 = dot(_3, _4);
     rayDotSpan = _5;
-    vec3 _6 = ray;
+    vec3 _6 = ray_;
     vec3 _7 = start;
     float _8 = dot(_6, _7);
     float _9 = rayDotSpan;
@@ -12211,12 +12211,12 @@ vec3 ClosestOnSegment(vec3 start, vec3 finish, vec3 ray) {
     return _32;
 }
 
-vec3 ClosestOnSphere(vec3 center, float radius, vec3 ray) {
+vec3 ClosestOnSphere(vec3 center, float radius, vec3 ray_) {
     vec3 toRay;
 
-    vec3 _0 = ray;
+    vec3 _0 = ray_;
     vec3 _1 = center;
-    vec3 _2 = ray;
+    vec3 _2 = ray_;
     float _3 = dot(_1, _2);
     vec3 _4 = vec3(_3);
     vec3 _5 = (_0 * _4);
@@ -12237,7 +12237,7 @@ vec3 ClosestOnSphere(vec3 center, float radius, vec3 ray) {
     return _19;
 }
 
-vec3 ClosestOnRect(RectLight rect, vec3 position, vec3 ray) {
+vec3 ClosestOnRect(RectLight rect, vec3 position, vec3 ray_) {
     vec3 center;
     float facing;
     float travel;
@@ -12249,7 +12249,7 @@ vec3 ClosestOnRect(RectLight rect, vec3 position, vec3 ray) {
     vec3 _1 = position;
     vec3 _2 = (_0 - _1);
     center = _2;
-    vec3 _3 = ray;
+    vec3 _3 = ray_;
     vec3 _4 = rect.normal;
     float _5 = dot(_3, _4);
     facing = _5;
@@ -12272,7 +12272,7 @@ vec3 ClosestOnRect(RectLight rect, vec3 position, vec3 ray) {
         vec3 _19 = center;
         return _19;
     }
-    vec3 _20 = ray;
+    vec3 _20 = ray_;
     float _21 = travel;
     vec3 _22 = vec3(_21);
     vec3 _23 = (_20 * _22);
@@ -17138,7 +17138,7 @@ float SampleField(vec3 world) {
 }
 
 float ShadowField(vec3 origin, vec3 toLight, float lightDistance, float softness, float bias, int maxSteps, float threshold, float stepScale1) {
-    vec3 ray;
+    vec3 ray_;
     float travelled;
     float light;
     int step_;
@@ -17149,7 +17149,7 @@ float ShadowField(vec3 origin, vec3 toLight, float lightDistance, float softness
 
     vec3 _0 = toLight;
     vec3 _1 = SafeNormalize(_0);
-    ray = _1;
+    ray_ = _1;
     float _2 = bias;
     float _4 = max(_2, 0.0001);
     travelled = _4;
@@ -17186,7 +17186,7 @@ float ShadowField(vec3 origin, vec3 toLight, float lightDistance, float softness
             break;
         }
         vec3 _17 = origin;
-        vec3 _18 = ray;
+        vec3 _18 = ray_;
         float _19 = travelled;
         vec3 _20 = vec3(_19);
         vec3 _21 = (_18 * _20);
@@ -26779,7 +26779,7 @@ float Read1(int level, vec3 world) {
 }
 
 DistanceFieldHit TraceField(vec3 origin, vec3 direction, float maxDistance1, int maxSteps1, float threshold, float stepScale1) {
-    vec3 ray;
+    vec3 ray_;
     float travelled;
     DistanceFieldHit result;
     int step_;
@@ -26790,7 +26790,7 @@ DistanceFieldHit TraceField(vec3 origin, vec3 direction, float maxDistance1, int
 
     vec3 _0 = direction;
     vec3 _1 = SafeNormalize(_0);
-    ray = _1;
+    ray_ = _1;
     travelled = 0.0;
     vec3 _5 = origin;
     DistanceFieldHit _7 = DistanceFieldHit(false, 0.0, _5, 0);
@@ -26821,7 +26821,7 @@ DistanceFieldHit TraceField(vec3 origin, vec3 direction, float maxDistance1, int
             break;
         }
         vec3 _16 = origin;
-        vec3 _17 = ray;
+        vec3 _17 = ray_;
         float _18 = travelled;
         vec3 _19 = vec3(_18);
         vec3 _20 = (_17 * _19);
@@ -26859,7 +26859,7 @@ DistanceFieldHit TraceField(vec3 origin, vec3 direction, float maxDistance1, int
     float _48 = travelled;
     result.distance = _48;
     vec3 _49 = origin;
-    vec3 _50 = ray;
+    vec3 _50 = ray_;
     float _51 = travelled;
     vec3 _52 = vec3(_51);
     vec3 _53 = (_50 * _52);
@@ -30539,7 +30539,7 @@ float Read1(int level, vec3 world) {
 }
 
 DistanceFieldHit TraceField(vec3 origin, vec3 direction, float maxDistance1, int maxSteps1, float threshold, float stepScale1) {
-    vec3 ray;
+    vec3 ray_;
     float travelled;
     DistanceFieldHit result;
     int step_;
@@ -30550,7 +30550,7 @@ DistanceFieldHit TraceField(vec3 origin, vec3 direction, float maxDistance1, int
 
     vec3 _0 = direction;
     vec3 _1 = SafeNormalize(_0);
-    ray = _1;
+    ray_ = _1;
     travelled = 0.0;
     vec3 _5 = origin;
     DistanceFieldHit _7 = DistanceFieldHit(false, 0.0, _5, 0);
@@ -30581,7 +30581,7 @@ DistanceFieldHit TraceField(vec3 origin, vec3 direction, float maxDistance1, int
             break;
         }
         vec3 _16 = origin;
-        vec3 _17 = ray;
+        vec3 _17 = ray_;
         float _18 = travelled;
         vec3 _19 = vec3(_18);
         vec3 _20 = (_17 * _19);
@@ -30619,7 +30619,7 @@ DistanceFieldHit TraceField(vec3 origin, vec3 direction, float maxDistance1, int
     float _48 = travelled;
     result.distance = _48;
     vec3 _49 = origin;
-    vec3 _50 = ray;
+    vec3 _50 = ray_;
     float _51 = travelled;
     vec3 _52 = vec3(_51);
     vec3 _53 = (_50 * _52);
@@ -31903,7 +31903,7 @@ float Read(int level, vec3 world) {
 }
 
 DistanceFieldHit TraceField(vec3 origin, vec3 direction, float maxDistance1, int maxSteps1, float threshold, float stepScale1) {
-    vec3 ray;
+    vec3 ray_;
     float travelled;
     DistanceFieldHit result;
     int step_;
@@ -31914,7 +31914,7 @@ DistanceFieldHit TraceField(vec3 origin, vec3 direction, float maxDistance1, int
 
     vec3 _0 = direction;
     vec3 _1 = SafeNormalize(_0);
-    ray = _1;
+    ray_ = _1;
     travelled = 0.0;
     vec3 _5 = origin;
     DistanceFieldHit _7 = DistanceFieldHit(false, 0.0, _5, 0);
@@ -31945,7 +31945,7 @@ DistanceFieldHit TraceField(vec3 origin, vec3 direction, float maxDistance1, int
             break;
         }
         vec3 _16 = origin;
-        vec3 _17 = ray;
+        vec3 _17 = ray_;
         float _18 = travelled;
         vec3 _19 = vec3(_18);
         vec3 _20 = (_17 * _19);
@@ -31983,7 +31983,7 @@ DistanceFieldHit TraceField(vec3 origin, vec3 direction, float maxDistance1, int
     float _48 = travelled;
     result.distance = _48;
     vec3 _49 = origin;
-    vec3 _50 = ray;
+    vec3 _50 = ray_;
     float _51 = travelled;
     vec3 _52 = vec3(_51);
     vec3 _53 = (_50 * _52);
@@ -32217,7 +32217,7 @@ void Main(uvec3 group, uvec3 thread_) {
     vec3 tangent;
     vec3 bitangent;
     vec3 sum;
-    int ray;
+    int ray_;
     int ray_limit;
     bool ray_more;
     float u;
@@ -32319,11 +32319,11 @@ void Main(uvec3 group, uvec3 thread_) {
     bitangent = _82;
     vec3 _86 = vec3(0.0, 0.0, 0.0);
     sum = _86;
-    ray = 0;
+    ray_ = 0;
     int _88 = rays;
     int _90 = (_88 - 1);
     ray_limit = _90;
-    int _91 = ray;
+    int _91 = ray_;
     int _92 = ray_limit;
     bool _93 = (_91 <= _92);
     ray_more = _93;
@@ -32332,26 +32332,26 @@ void Main(uvec3 group, uvec3 thread_) {
         if (_loop5_first) {
             _loop5_first = false;
         } else {
-            int _153 = ray;
+            int _153 = ray_;
             int _154 = ray_limit;
             bool _155 = (_153 < _154);
             ray_more = _155;
-            int _156 = ray;
+            int _156 = ray_;
             int _158 = (_156 + 1);
-            ray = _158;
+            ray_ = _158;
         }
         bool _94 = ray_more;
         if (!(_94)) {
             break;
         }
-        int _95 = ray;
+        int _95 = ray_;
         float _96 = float(_95);
         float _98 = (_96 + 0.5);
         int _99 = rays;
         float _100 = float(_99);
         float _101 = (_98 / _100);
         u = _101;
-        int _102 = ray;
+        int _102 = ray_;
         float _103 = RadicalInverse(_102);
         v = _103;
         float _104 = u;
@@ -32855,7 +32855,7 @@ float SampleField(vec3 world) {
 }
 
 DistanceFieldHit TraceField(vec3 origin, vec3 direction, float maxDistance1, int maxSteps1, float threshold, float stepScale1) {
-    vec3 ray;
+    vec3 ray_;
     float travelled;
     DistanceFieldHit result;
     int step_;
@@ -32866,7 +32866,7 @@ DistanceFieldHit TraceField(vec3 origin, vec3 direction, float maxDistance1, int
 
     vec3 _0 = direction;
     vec3 _1 = SafeNormalize(_0);
-    ray = _1;
+    ray_ = _1;
     travelled = 0.0;
     vec3 _5 = origin;
     DistanceFieldHit _7 = DistanceFieldHit(false, 0.0, _5, 0);
@@ -32897,7 +32897,7 @@ DistanceFieldHit TraceField(vec3 origin, vec3 direction, float maxDistance1, int
             break;
         }
         vec3 _16 = origin;
-        vec3 _17 = ray;
+        vec3 _17 = ray_;
         float _18 = travelled;
         vec3 _19 = vec3(_18);
         vec3 _20 = (_17 * _19);
@@ -32935,7 +32935,7 @@ DistanceFieldHit TraceField(vec3 origin, vec3 direction, float maxDistance1, int
     float _48 = travelled;
     result.distance = _48;
     vec3 _49 = origin;
-    vec3 _50 = ray;
+    vec3 _50 = ray_;
     float _51 = travelled;
     vec3 _52 = vec3(_51);
     vec3 _53 = (_50 * _52);
@@ -46498,7 +46498,7 @@ float FarPath(WaterMedium medium);
 vec4 Fragment();
 float Waterline(vec2 at);
 float PathThroughWater(vec2 at, WaterMedium medium);
-float PlaneExit(vec3 ray);
+float PlaneExit(vec3 ray_);
 vec2 Refract(vec2 at, float weight);
 vec2 Square(vec2 at);
 vec3 Caustic(vec2 at);
@@ -46828,14 +46828,14 @@ float PathThroughWater(vec2 at, WaterMedium medium) {
     return _72;
 }
 
-float PlaneExit(vec3 ray) {
+float PlaneExit(vec3 ray_) {
     vec3 normal;
     float climb;
 
     vec3 _0 = surfaceNormal;
     vec3 _1 = SafeNormalize(_0);
     normal = _1;
-    vec3 _2 = ray;
+    vec3 _2 = ray_;
     vec3 _3 = SafeNormalize(_2);
     vec3 _4 = normal;
     float _5 = dot(_3, _4);
