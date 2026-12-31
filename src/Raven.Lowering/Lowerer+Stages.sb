@@ -150,28 +150,25 @@ extension Lowerer {
                 streams.insert(stream.variable)
             }
 
-            // Every stage's answer first: whether anything reads a stream is
-            // the shader's question, not one stage's.
+            // Every stage's answer first: what a stage passes on is what one
+            // after it reads.
             var resolved: ResolvedStreams[] = []
-            var readSomewhere = Set<IrVariable>()
             for entryPoint in shader.entryPoints {
                 let uses = StreamUses(streams)
                 uses.walk(entryPoint.function.body)
                 // Declaration order, so a plan's locations ascend.
                 resolved.append(ResolvedStreams(entryPoint: entryPoint, inputs: shader.streams.filter({ uses.readFirst.contains($0.variable) }), outputs: shader.streams.filter({ uses.written.contains($0.variable) }), uses: uses))
-                for (variable, _) in uses.readFirst.masks {
-                    readSomewhere.insert(variable)
-                }
             }
 
             for entry in resolved {
+                let later = Lowerer.readLater(than: entry.entryPoint.stage, resolved)
                 // A stream nothing reads is still written, so it becomes a
                 // private global rather than disappearing.
                 var privates: IrStream[] = []
                 if entry.entryPoint.stage == .Fragment {
                     privates = entry.outputs
                 } else if Lowerer.hasDownstreamStage(shader, entry.entryPoint.stage) {
-                    privates = entry.outputs.filter({ !readSomewhere.contains($0.variable) })
+                    privates = entry.outputs.filter({ !later.contains($0.variable) })
                 }
 
                 entry.entryPoint.setStreams(entry.inputs, entry.outputs.filter({ !privates.contains($0) }), privates)
@@ -184,6 +181,17 @@ extension Lowerer {
                 reportUnfedStreams(shader, entry.entryPoint)
             }
         }
+    }
+
+    // The lanes of each stream that some stage after this one reads before it
+    // writes them.
+    static fn readLater(than stage: ShaderStage, _ resolved: ResolvedStreams[]) -> StreamLanes {
+        var lanes = StreamLanes()
+        for other in resolved where downstream(other.entryPoint.stage) > downstream(stage) {
+            lanes.add(other.uses.readFirst)
+        }
+
+        return lanes
     }
 
     // For every fragment stage that returns a struct of render targets,
