@@ -1023,6 +1023,9 @@ fn aTypeHasWhatItsProtocolAsksFor() {
     let tint = "    var tint: float3 {\n        get => float3(1f)\n    }\n"
     let m = "    func M(x: float): float => x\n"
     for kind in ["shader", "struct"] {
+        // #664: a struct's can be written, as the protocol's can.
+        assertEqual(ids(told("\(m)\(n)\(tint)", kind)), kind == "struct" ? ["RVN2185"] : [])
+        let tint = "    var tint: float3 {\n        get => float3(1f)\n        set {\n        }\n    }\n"
         assertEqual(ids(told("\(m)\(n)\(tint)", kind)), [])
         for body in ["\(n)\(tint)", "\(m)\(tint)", "\(m)\(n)", "\(n)\(tint)    func M(x: float2): float => 1f\n", "\(n)\(tint)    func M(x: float): int => 3\n", "\(n)\(tint)    func M(inout x: float): float => 3f\n"] {
             let found = told(body, kind)
@@ -1612,4 +1615,14 @@ fn aProtocolsMemberHasNoBody() {
     assertNoDiagnostics("package A\n\nprotocol P {\n    func F(x: float): float\n    var A: float\n    val B: float\n}\n")
     let missing = ids(diagnose("package A\n\nprotocol P<T> {\n    func F(x: T): T\n}\n\nstruct S: P<float> {\n    var v: float\n}\n"))
     assertEqual(missing, ["RVN2185"])
+}
+
+/// #664: what a protocol lets one write can be written in a struct that has it.
+@test
+fn aProtocolsVarIsNoVal() {
+    for (own, code) in [("var A: float", ""), ("val A: float", "RVN2185"), ("const val A: float = 1f", "RVN2185"), ("var A: float => 1f", "RVN2185"), ("var A: float {\n        get => 1f\n        set {\n        }\n    }", "")] {
+        assertEqual(ids(diagnose("package A\n\nprotocol P {\n    var A: float\n}\n\nstruct U: P {\n    var v: float\n    \(own)\n}\n")), [code].filter({ !$0.isEmpty }), own)
+        // A constant is of the type, and not of a value of it.
+        assertEqual(ids(diagnose("package A\n\nprotocol P {\n    val A: float\n}\n\nstruct U: P {\n    var v: float\n    \(own)\n}\n")), own.hasPrefix("const") ? ["RVN2185"] : [], own)
+    }
 }
