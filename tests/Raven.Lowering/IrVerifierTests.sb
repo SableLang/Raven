@@ -712,3 +712,31 @@ fn aStoreToALaneTwiceIsRefused() {
         function.body.add(.Load(IrLoadInstruction(function.newValue(.Vector(.Float, 2)), twice(function))))
     }))
 }
+
+/// #876: a uniform and a buffer that is only read are not written to, and an
+/// atomic is on what the invocations share.
+@test
+fn aWriteToWhatIsReadIsRefused() {
+    for (isWritable, isUniform) in [(false, true), (false, false), (true, false)] {
+        for isAtomic in [false, true] {
+            let data = IrVariable("data", isUniform ? .int : .Array(.int, none), .Global)
+            let irModule = moduleOf({ $0.add(IrBinding(data, isUniform ? .Uniform : .StorageBuffer, 0, none, writable: isWritable)) })
+            let function = IrFunction("F", .void)
+            let one = function.newValue(.int)
+            function.body.add(.Constant(IrConstantInstruction(one, .Int(1))))
+            let place = IrPlace(data, isUniform ? [] : [.Index(one)])
+            if isAtomic {
+                function.body.add(.Atomic(IrAtomicInstruction(function.newValue(.int), .Add, place, one, none)))
+            } else {
+                function.body.add(.Store(IrStoreInstruction(place, one)))
+            }
+
+            irModule.add(function)
+            assertEqual(messages(irModule), isWritable ? [] : ["'F' writes to 'data', which is only read"])
+        }
+    }
+
+    refuses("is an atomic on 'n', which is not in a buffer or of a workgroup", [(.int, .Int(1))], { function, v in
+        function.body.add(.Atomic(IrAtomicInstruction(function.newValue(.int), .Add, IrPlace(function.addLocal("n", .int)), v[0], none)))
+    })
+}

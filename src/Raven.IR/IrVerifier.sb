@@ -359,11 +359,17 @@ final class ModuleNames {
     let functions: Set<IrFunction>
     var globals: Set<IrVariable> = Set()
 
+    // The bindings that nothing may write to.
+    var readOnly: Set<IrVariable> = Set()
+
     init(_ irModule: IrModule) {
         self.functions = Set(irModule.allFunctions)
         for shader in irModule.shaders {
             for binding in shader.bindings {
                 globals.insert(binding.variable)
+                if !binding.isWritable {
+                    readOnly.insert(binding.variable)
+                }
             }
 
             for stream in shader.streams {
@@ -714,7 +720,11 @@ final class FunctionVerifier {
     // Scalar integers only, of either width: no target has an atomic on a
     // float without an extension, nor on a vector at all.
     fn verifyAtomic(_ atomic: IrAtomicInstruction) {
-        verifyPlace(atomic.place)
+        verifyWritten(atomic.place)
+        if atomic.place.root.kind != .Global {
+            report("\(atomic.result) is an atomic on '\(atomic.place.root.name)', which is not in a buffer or of a workgroup")
+        }
+
         let placeType = atomic.place.type
         if !(placeType.isScalar && placeType.isInteger) {
             report("\(atomic.result) is an atomic on \(placeType.name), which is not a scalar integer")
@@ -934,9 +944,14 @@ final class FunctionVerifier {
         }
     }
 
-    // What is written has each of its lanes once.
+    // What is written has each of its lanes once, and is no binding that is
+    // only read. An initializer gives the uniforms their defaults.
     fn verifyWritten(_ place: IrPlace) {
         verifyPlace(place)
+        if names.readOnly.contains(place.root) && !isInitializer {
+            report("'\(function.name)' writes to '\(place.root.name)', which is only read")
+        }
+
         for access in place.chain {
             if case .Swizzle(let lanes) = access, Set(lanes).count != lanes.count {
                 report("'\(function.name)' writes to '\(place)', which has a lane twice")
