@@ -551,7 +551,7 @@ public final class RavenParser {
 
     fn parsePackageDirective() -> GreenNode {
         let keyword = expect(.PackageKeyword, .PackageKeyword)
-        let name = parseName()
+        let name = parseName(whose: "a package")
         expectNewLines()
         return PackageDirectiveSyntax.make(keyword: keyword, packageName: name)
     }
@@ -559,7 +559,7 @@ public final class RavenParser {
     fn parseImportDirective() -> GreenNode {
         let keyword = take(.ImportKeyword)
         let staticKeyword = stream.at(.StaticKeyword) ? take(.StaticKeyword) : none
-        let name = parseName()
+        let name = parseName(whose: "an import")
         expectNewLines()
         return ImportDirectiveSyntax.make(importKeyword: keyword, staticKeyword: staticKeyword, name: name)
     }
@@ -570,17 +570,20 @@ public final class RavenParser {
     // qualified name, as the left-recursive rule of the grammar folds it. Each
     // part is one node deeper than the ones before it, and than what is in
     // their type arguments.
-    fn parseName(inExpression: Bool = false) -> GreenNode {
+    //
+    // 'whose' says of what it is the name where no type arguments may stand in
+    // it, as they mean nothing there.
+    fn parseName(inExpression: Bool = false, whose: String? = none) -> GreenNode {
         let before = expressionDepth
         expressionDepth = 0
         defer {
             expressionDepth = expressionDepth.max(other: before)
         }
 
-        var name = parseSimpleName(inExpression: inExpression)
+        var name = parseSimpleName(inExpression: inExpression, whose: whose)
         while stream.at(.Dot) && deepen(0) {
             let dot = take(.DotToken)
-            let right = parseSimpleName(inExpression: inExpression)
+            let right = parseSimpleName(inExpression: inExpression, whose: whose)
             name = QualifiedNameSyntax.make(left: name, dotToken: dot, right: right)
         }
 
@@ -589,8 +592,21 @@ public final class RavenParser {
 
     // Inside a type argument list, the scan of that list has been over every one
     // in it.
-    fn parseSimpleName(inExpression: Bool = false) -> GreenNode {
+    fn parseSimpleName(inExpression: Bool = false, whose: String? = none) -> GreenNode {
         let identifier = expectIdentifier()
+        if let owner = whose, stream.at(.LessThan) {
+            report("\(owner) has no type arguments")
+            let start = stream.index
+            let mark = stream.mark()
+            if tryScanTypeArguments() {
+                stream.markSkipped(start..<stream.index)
+            } else {
+                stream.reset(to: mark)
+            }
+
+            return IdentifierNameSyntax.make(identifier: identifier)
+        }
+
         if stream.at(.LessThan) && (typeArgumentDepth > 0 || scanTypeArgumentList(inExpression)) {
             let before = expressionDepth
             expressionDepth = 0
@@ -837,6 +853,17 @@ public final class RavenParser {
         let ok = closed && (!inExpression || stream.at(.OpenParen) || stream.at(.OpenBracket) || !RavenParser.startsExpression(kind))
         pendingCloseAngles = saved
         stream.reset(to: mark)
+        return ok
+    }
+
+    // Goes over a list of type arguments that is closed on its own.
+    fn tryScanTypeArguments() -> Bool {
+        let saved = pendingCloseAngles
+        pendingCloseAngles = 0
+        pendingEquals = false
+        let ok = scanTypeArgumentListCore() && canGoOn
+        pendingEquals = false
+        pendingCloseAngles = saved
         return ok
     }
 
