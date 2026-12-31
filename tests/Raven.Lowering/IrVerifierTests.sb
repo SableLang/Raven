@@ -554,3 +554,30 @@ fn anIntrinsicOfWrongTypesIsRejected() {
         expectContains("'\(intrinsic.name)' of (", found[0].message)
     }
 }
+
+/// #730: a texture comes out of a load, and an array without a length out of
+/// nothing.
+@test
+fn aValueThatNothingCanGiveIsRejected() {
+    let function = IrFunction("Bad", IrType.void)
+    let texture = IrType.Texture(.Texture2D, IrType.float)
+    let a = function.addParameter("a", texture)
+    let first = function.newValue(texture)
+    let which = function.newValue(IrType.bool)
+    let chosen = function.newValue(texture)
+    let zero = function.newValue(texture)
+    function.body.add(IrInstruction.Load(IrLoadInstruction(first, IrPlace(a))))
+    function.body.add(IrInstruction.Constant(IrConstantInstruction(which, .Bool(true))))
+    expectEmpty(verify(moduleWith(function)))
+    function.body.add(IrInstruction.Select(IrSelectInstruction(chosen, which, first, first)))
+    assertEqual(verify(moduleWith(function)).filter({ $0.message.contains("which only a load gives") }).count, 1)
+    function.body.add(IrInstruction.Constant(IrConstantInstruction(zero, none)))
+    assertEqual(verify(moduleWith(function)).filter({ $0.message.contains("which only a load gives") }).count, 2)
+
+    let whole = IrFunction("Whole", IrType.void)
+    let unsized = IrType.Array(IrType.float, none)
+    let all = whole.addParameter("all", unsized)
+    let read = whole.newValue(unsized)
+    whole.body.add(IrInstruction.Load(IrLoadInstruction(read, IrPlace(all))))
+    expect(verify(moduleWith(whole)).contains(where: { $0.message.contains("without a length is no value") }))
+}
