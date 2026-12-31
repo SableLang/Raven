@@ -747,3 +747,58 @@ fn aWriteToWhatIsReadIsRefused() {
         function.body.add(.Atomic(IrAtomicInstruction(function.newValue(.int), .Add, IrPlace(function.addLocal("n", .int)), v[0], none)))
     })
 }
+
+/// #874: the labels of a `switch`.
+@test
+fn aSwitchOfWrongLabelsIsRefused() {
+    fn choice(_ labels: ConstantValue[][]) -> (IrFunction, IrValue[]) -> () {
+        return { function, v in
+            function.body.add(.Switch(IrSwitchStatement(v[0], labels.map({ IrSwitchSection($0, IrBlock()) }), none)))
+        }
+    }
+
+    refuses("'switch' of 'F' is on a f32", [(.float, none)], choice([]))
+    refuses("a section of a 'switch' of 'F' has no label", [(.int, none)], choice([[]]))
+    refuses("a label of a 'switch' of 'F' is no i32", [(.int, none)], choice([[.UInt(1)]]))
+    refuses("a 'switch' of 'F' has the label 1 twice", [(.int, none)], choice([[.Int(1)], [.Int(2), .Int(1)]]))
+    expectEmpty(body([(.int, none)], choice([[.Int(1)], [.Int(2), .Int(3)]])))
+}
+
+/// #874: atomics, lengths and calls.
+@test
+fn aWrongUseOfStorageOrACallIsRefused() {
+    refuses("is an atomic on f32, which is not a scalar integer", [(.float, none)], { function, v in
+        function.body.add(.Atomic(IrAtomicInstruction(function.newValue(.float), .Add, IrPlace(function.addLocal("x", .float)), v[0])))
+    })
+    refuses("is a compare-exchange with nothing to compare against", [(.int, none)], { function, v in
+        function.body.add(.Atomic(IrAtomicInstruction(function.newValue(.int), .CompareExchange, IrPlace(function.addLocal("x", .int)), v[0])))
+    })
+    refuses("takes the length of array<i32,4>, which is not a buffer", [], { function, _ in
+        function.body.add(.ArrayLength(IrArrayLengthInstruction(function.newValue(.int), IrPlace(function.addLocal("x", .Array(.int, 4))))))
+    })
+    refuses("call to 'Identity' discards its f32 result", [(.float, none)], { function, v in
+        function.body.add(.Call(IrCallInstruction(none, identity(), [.of(v[0])])))
+    })
+    refuses("argument 0 of 'Set' passes Parameter 'mine' by reference; only a local can be", [], { function, _ in
+        let callee = IrFunction("Set", .void)
+        _ = callee.addParameter("x", .float, byReference: true)
+        function.body.add(.Call(IrCallInstruction(none, callee, [.byReference(function.addParameter("mine", .float))])))
+    })
+}
+
+/// #874: an entry point fits its function and its stage.
+@test
+fn anEntryPointThatDoesNotFitIsRefused() {
+    let made = { (entries: (ShaderStage, IrStageIo[], WorkgroupSize?)[]) in
+        messages(moduleOf({ shader in
+            for (stage, inputs, size) in entries {
+                let function = IrFunction("Main", .void)
+                shader.add(function)
+                shader.add(IrEntryPoint(stage, function, inputs, [], size))
+            }
+        }))
+    }
+    assertEqual(made([(.Vertex, [], none), (.Vertex, [], none)]), ["shader 'S' has two Vertex entry points"])
+    assertEqual(made([(.Vertex, [IrStageIo("x", .float, none)], none)]), ["entry point 'Main' declares 1 inputs but takes 0 parameters"])
+    assertEqual(made([(.Vertex, [], WorkgroupSize(x: 1, y: 1, z: 1))]), ["Vertex entry point 'Main' carries a workgroup size"])
+}
