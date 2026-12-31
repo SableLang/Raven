@@ -135,11 +135,12 @@ public enum CompiledLibraryReader {
             throw ArtifactError("Compiled library is truncated: the payload runs past the end.")
         }
 
-        let payload = bytes[start..<(start + length)].toArray()
-        let library = try LibraryJson.library(payload)
+        // One array for the file, which the functions point into.
+        let whole = bytes.toArray()
+        let library = try LibraryJson.library(whole, start..<(start + length))
         try LibraryIrCheck.check(library.ir)
         library.isChecked = true
-        library.written = bytes.toArray()
+        library.written = whole
         return library
     }
 
@@ -1080,10 +1081,10 @@ enum LibraryJson {
 
     // A document whose parts cannot be found is parsed whole, for what is
     // wrong with it.
-    static fn library(_ payload: U8[]) throws(ArtifactError) -> CompiledLibrary {
-        let spans = JsonSpans(payload)
-        guard let members = spans.members(0), let last = members.last, spans.space(spans.space(last.value.upperBound) + 1) == payload.count else {
-            let document = try parsed(payload)
+    static fn library(_ bytes: U8[], _ payload: Range<Int>) throws(ArtifactError) -> CompiledLibrary {
+        let spans = JsonSpans(bytes, upTo: payload.upperBound)
+        guard let members = spans.members(payload.lowerBound), let last = members.last, spans.space(spans.space(last.value.upperBound) + 1) == payload.upperBound else {
+            let document = try parsed(bytes[payload])
             if case .Null = document {
                 throw ArtifactError("Compiled library has an unreadable payload.")
             }
