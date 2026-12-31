@@ -104,3 +104,22 @@ fn loads(_ function: IrFunction) -> IrLoadInstruction[] {
 fn kernel(_ body: String, _ members: String = "") -> String {
     return "package A\n\nshader S {\n    var data: RWBuffer<uint>\n    var signed: RWBuffer<int>\n    var readOnly: Buffer<uint>\n    var scale: uint\n\(members)\n    [ComputeShader(64)]\n    func Main([Semantic(\"SV_DispatchThreadID\")] id: uint3) {\n        val i = int(id.x)\n\(body)\n    }\n}\n"
 }
+
+/// #680: the values of an atomic are worked out as they are written.
+@test
+fn namedArgumentsOfAnAtomicKeepTheirOrder() {
+    let next = "    func Next(x: uint): uint {\n        data[1] = x\n        return x\n    }\n"
+    for (given, order) in [("value: Next(3u), comparand: Next(4u)", [3, 4]), ("comparand: Next(4u), value: Next(3u)", [4, 3]), ("Next(4u), Next(3u)", [4, 3])] {
+        let irModule = lower(kernel("        data[2] = atomicCompareExchange(data[0], \(given))", next))
+        let main = findFunction(irModule, "Main")
+        var numbers: Int[] = []
+        for instruction in instructions(main) {
+            if case .Constant(let constant) = instruction, case .UInt(let value)? = constant.value, value > 2 {
+                numbers.append(value as Int)
+            }
+        }
+
+        assertEqual(numbers, order, given)
+        assertEqual(atomics(main).count, 1)
+    }
+}
