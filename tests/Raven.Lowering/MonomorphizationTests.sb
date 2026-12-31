@@ -14,9 +14,14 @@ module MonomorphizationTests
 // sources.
 
 import CodeGenTestSupport
+import Raven.Binding
+import Raven.Diagnostics
 import Raven.IR
+import Raven.Lowering
+import Raven.Parsing
 import LoweringTestSupport
 import SemanticTestSupport
+import Sable.Syntax
 import Sable.Testing
 
 /// Two instantiations of one generic struct.
@@ -274,4 +279,17 @@ fn anInstantiationReachedOnlyThroughAnOpenArgumentFollowsItsOuterOne() {
         """)
 
     assertEqual(irModule.structs.map({ $0.name }).sorted(), ["Inner_float4", "Outer_float4"])
+}
+
+/// #894: a member of an instantiation is found by any symbol of it.
+@test
+fn aMemberOfATypeMadeAgainIsFound() {
+    let tree = RavenSyntaxTree.parse("package A\n\nstruct Box<T> {\n    var v: T\n\n    var Twice: T {\n        get => v\n    }\n\n    func Get(): T => v\n}\n\nstruct Use {\n    static func Run(): float {\n        val b = Box<float>(1f)\n        return b.Get() + b.Twice\n    }\n}\n", path: "Test.rvn")
+    let compilation = Compilation.create("Test", [tree])
+    expectEmpty(compilation.getDiagnostics())
+    let lowered = Lowerer.lowerWithLinks(compilation, DiagnosticBag())
+    let box = compilation.getAllTypes().first(where: { $0.name == "Box" })!
+    let made = ConstructedNamedTypeSymbol(box, [BuiltInTypes.float])
+    assertEqual(lowered.function(made.getMembers("Get")[0], .Method)?.name, "Box_float_Get")
+    expect(lowered.function(made.getMembers("Twice")[0], .PropertyGetter) != none)
 }
