@@ -517,6 +517,22 @@ fn named(_ source: String, _ dialect: GlslDialect = .Essl300) async -> (units: G
     return (units: units, reflection: reflection)
 }
 
+/// #606: the name of a block and of the push constants is the one that is in
+/// the text.
+@test
+fn aBlockIsFoundByTheNameItGot() async throws {
+    try requireSpirvCross()
+    let made = await named("package A\n\nshader Blocks {\n    var spvLights: RWBuffer<float>\n    var a__b: RWBuffer<float>\n    var a_b: RWBuffer<float>\n\n    [ComputeShader(1)]\n    func C() {\n        spvLights[0] = a__b[0] + a_b[0]\n    }\n}\n", .Essl310)
+    assertEqual(made.reflection.names.map({ $0.source }), ["spvLights", "a__b", "a_b"])
+    for name in made.reflection.names {
+        expect(made.units[0].code.contains("buffer \(name.name)\n"), "\(name.name)\n\(made.units[0].code)")
+    }
+
+    let pushed = await named("package A\n\nshader SpvFog {\n    [PushConstant] var off: float2\n    [PerFrame] var time: float\n\n    [VertexShader]\n    func V(at: float3): float4 => float4(at.xy + off, time, 1f)\n}\n")
+    assertEqual(pushed.reflection.names.map({ $0.source }), ["SpvFogPerFrameUniforms", "SpvFogPushConstants"])
+    expect(pushed.units[0].code.contains(" \(pushed.reflection.names[1].name);"), "\(pushed.reflection.names[1].name)\n\(pushed.units[0].code)")
+}
+
 /// #607: `Source` and `Sampler` are the names of the bindings, also where they
 /// are words of C++ or MSL.
 @test

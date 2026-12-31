@@ -139,7 +139,7 @@ public enum SpirvCrossTranspiler {
     /// `naming` what the shader calls it.
     public static fn transpile(_ spirv: U8[:], _ dialect: GlslDialect, _ stage: ShaderStage, _ interpolations: [U32: InterpolationMode] = [:], beside: CombinedSampler[:] = [], slots: BindingSlot[:] = [], naming: ProgramNames = ProgramNames()) throws(SpirvCrossError) -> TranspiledShader {
         var words = try wordsOf(spirv)
-        let bound = descriptors(words)
+        let (bound, constants) = descriptors(words)
         for variable in bound {
             if let slot = slots.first(where: { $0.set == variable.set && $0.binding == variable.binding }) {
                 words[variable.word] = U32(slot.slot)
@@ -171,7 +171,11 @@ public enum SpirvCrossTranspiler {
             return (id: pair.id, sampler: CombinedSampler(name: nameOf(api, compiler, pair.id, "texture"), image: pair.sampler.image, sampler: pair.sampler.sampler))
         })
 
-        return TranspiledShader(source: text(compiled.value), combinedSamplers: combined.map({ $0.sampler }), descriptors: bound.map({ DescriptorName(set: $0.set, binding: $0.binding, name: nameOf(api, compiler, $0.id, "binding")) }))
+        let named = bound.map({ variable in
+            let name = variable.block == none ? nameOf(api, compiler, variable.id, "binding") : text(api.getBlockName(compiler, variable.id).cast(to: Opaque.self))
+            return DescriptorName(set: variable.set, binding: variable.binding, name: name)
+        })
+        return TranspiledShader(source: text(compiled.value), combinedSamplers: combined.map({ $0.sampler }), descriptors: named, pushConstants: constants.map({ nameOf(api, compiler, $0, "constants") }))
     }
 
     /// The texture/sampler pairs that a module reads, each with the name it
@@ -186,7 +190,7 @@ public enum SpirvCrossTranspiler {
         }
 
         let compiler = try createCompiler(api, context, words, SpirvCross.backendGlsl, "GLSL")
-        return names(try combine(api, context, compiler, sources(descriptors(words), naming)).map({ CombinedSampler(name: "", image: $0.image, sampler: $0.sampler) }))
+        return names(try combine(api, context, compiler, sources(descriptors(words).bound, naming)).map({ CombinedSampler(name: "", image: $0.image, sampler: $0.sampler) }))
     }
 
     // What the shader calls each variable of a module.
@@ -237,14 +241,24 @@ public enum SpirvCrossTranspiler {
         return words
     }
 
-    // The variables with a set and a binding, and which word is the binding:
-    // the operand of the OpDecorate that says it.
-    static fn descriptors(_ words: U32[]) -> ModuleBinding[] {
+    // The variables with a set and a binding, and the variable of the push
+    // constants.
+    static fn descriptors(_ words: U32[]) -> (bound: ModuleBinding[], pushConstants: U32?) {
+        let arrayType: U32 = 28
+        let runtimeArrayType: U32 = 29
+        let pointerType: U32 = 32
+        let variable: U32 = 59
         let decorate: U32 = 71
         let binding: U32 = 33
         let set: U32 = 34
         var sets: [U32: Int] = [:]
         var bindings: (U32, Int, Int)[] = []
+
+        // What a pointer or an array type is of, and the types of the
+        // variables that are blocks.
+        var inner: [U32: U32] = [:]
+        var blocks: [U32: U32] = [:]
+        var constants: U32? = none
         var at = 5
         while at < words.count {
             let length = Int(words[at] >> 16)
@@ -253,7 +267,19 @@ public enum SpirvCrossTranspiler {
                 break
             }
 
-            if (words[at] & 0xFFFF) == decorate && length == 4 {
+            let op = words[at] & 0xFFFF
+            if op == pointerType && length == 4 {
+                inner[words[at + 1]] = words[at + 3]
+            } else if (op == arrayType || op == runtimeArrayType) && length >= 3 {
+                inner[words[at + 1]] = words[at + 2]
+            } else if op == variable && length >= 4 {
+                // Uniform, StorageBuffer and PushConstant.
+                if words[at + 3] == 2 || words[at + 3] == 12 {
+                    blocks[words[at + 2]] = words[at + 1]
+                } else if words[at + 3] == 9 {
+                    constants = words[at + 2]
+                }
+            } else if op == decorate && length == 4 {
                 if words[at + 2] == set {
                     sets[words[at + 1]] = Int(words[at + 3])
                 } else if words[at + 2] == binding {
@@ -264,7 +290,17 @@ public enum SpirvCrossTranspiler {
             at += length
         }
 
-        return bindings.map({ ModuleBinding(id: $0.0, set: sets[$0.0] ?? 0, binding: $0.1, word: $0.2) })
+        // Each type is of one before it, so this ends.
+        for (id, pointer) in blocks {
+            var type = pointer
+            while let next = inner[type], next < type {
+                type = next
+            }
+
+            blocks[id] = type
+        }
+
+        return (bound: bindings.map({ ModuleBinding(id: $0.0, set: sets[$0.0] ?? 0, binding: $0.1, word: $0.2, block: blocks[$0.0]) }), pushConstants: constants)
     }
 
     // A context, which owns everything made in it; the caller destroys it.
@@ -528,12 +564,13 @@ public enum SpirvCrossTranspiler {
 }
 
 // A variable of a module with a set and a binding: which word is the binding,
-// the operand of the OpDecorate that says it.
+// the operand of the OpDecorate that says it, and for a block its struct type.
 struct ModuleBinding {
     let id: U32
     let set: Int
     let binding: Int
     let word: Int
+    let block: U32?
 }
 
 // The C string at a pointer SPIRV-Cross gave, copied.
@@ -568,6 +605,7 @@ struct SpirvCross {
     let buildCombined: (RawPtr<Opaque>) -> CInt
     let getCombined: (RawPtr<Opaque>, RawPtr<RawPtr<Opaque>>, RawPtr<CSize>) -> CInt
     let getName: (RawPtr<Opaque>, U32) -> RawPtr<CChar>
+    let getBlockName: (RawPtr<Opaque>, U32) -> RawPtr<CChar>
     let setName: (RawPtr<Opaque>, U32, RawPtr<CChar>) -> ()
     let createResources: (RawPtr<Opaque>, RawPtr<RawPtr<Opaque>>) -> CInt
     let resourceList: (RawPtr<Opaque>, CInt, RawPtr<RawPtr<Opaque>>, RawPtr<CSize>) -> CInt
@@ -692,13 +730,14 @@ struct SpirvCross {
             let buildCombined: (RawPtr<Opaque>) -> CInt = try library.function("spvc_compiler_build_combined_image_samplers")
             let getCombined: (RawPtr<Opaque>, RawPtr<RawPtr<Opaque>>, RawPtr<CSize>) -> CInt = try library.function("spvc_compiler_get_combined_image_samplers")
             let getName: (RawPtr<Opaque>, U32) -> RawPtr<CChar> = try library.function("spvc_compiler_get_name")
+            let getBlockName: (RawPtr<Opaque>, U32) -> RawPtr<CChar> = try library.function("spvc_compiler_get_remapped_declared_block_name")
             let setName: (RawPtr<Opaque>, U32, RawPtr<CChar>) -> () = try library.function("spvc_compiler_set_name")
             let createResources: (RawPtr<Opaque>, RawPtr<RawPtr<Opaque>>) -> CInt = try library.function("spvc_compiler_create_shader_resources")
             let resourceList: (RawPtr<Opaque>, CInt, RawPtr<RawPtr<Opaque>>, RawPtr<CSize>) -> CInt = try library.function("spvc_resources_get_resource_list_for_type")
             let getDecoration: (RawPtr<Opaque>, U32, CInt) -> CUnsignedInt = try library.function("spvc_compiler_get_decoration")
             let setDecoration: (RawPtr<Opaque>, U32, CInt, CUnsignedInt) -> () = try library.function("spvc_compiler_set_decoration")
             let compile: (RawPtr<Opaque>, RawPtr<RawPtr<Opaque>>) -> CInt = try library.function("spvc_compiler_compile")
-            return SpirvCross(contextCreate: contextCreate, contextDestroy: contextDestroy, lastError: lastError, parseSpirv: parseSpirv, createCompiler: createCompiler, createOptions: createOptions, setUint: setUint, setBool: setBool, installOptions: installOptions, buildDummySampler: buildDummySampler, buildCombined: buildCombined, getCombined: getCombined, getName: getName, setName: setName, createResources: createResources, resourceList: resourceList, getDecoration: getDecoration, setDecoration: setDecoration, compile: compile, metal: try? SpirvCrossMetal.bind(library))
+            return SpirvCross(contextCreate: contextCreate, contextDestroy: contextDestroy, lastError: lastError, parseSpirv: parseSpirv, createCompiler: createCompiler, createOptions: createOptions, setUint: setUint, setBool: setBool, installOptions: installOptions, buildDummySampler: buildDummySampler, buildCombined: buildCombined, getCombined: getCombined, getName: getName, getBlockName: getBlockName, setName: setName, createResources: createResources, resourceList: resourceList, getDecoration: getDecoration, setDecoration: setDecoration, compile: compile, metal: try? SpirvCrossMetal.bind(library))
         }
     }
 }

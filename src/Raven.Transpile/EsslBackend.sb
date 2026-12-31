@@ -389,21 +389,24 @@ public final class EsslBackend: TargetBackend {
                 slot = slots.first(where: { $0.set == set && $0.binding == planned.binding })?.slot
             }
 
-            if planned.isRecord {
-                names.append(ProgramNameInfo(EsslBackend.written(planned.name + "Block"), .StorageBuffer, planned.name, slot: slot, stage))
-            } else if planned.kind == .StorageBuffer {
-                names.append(ProgramNameInfo(EsslBackend.written(planned.name + "Block"), .StorageBuffer, planned.name, slot: slot, stage))
+            let kind: ProgramNameKind? = if planned.isRecord || planned.kind == .StorageBuffer {
+                .StorageBuffer
             } else if planned.kind == .StorageImage {
-                let name = transpiled.descriptors.first(where: { $0.set == set && $0.binding == planned.binding })?.name ?? planned.name
-                names.append(ProgramNameInfo(name, .StorageImage, planned.name, slot: slot, stage))
+                .StorageImage
             } else if planned.resource == none {
-                names.append(ProgramNameInfo(EsslBackend.written(planned.name), .UniformBlock, planned.name, slot: slot, stage))
+                .UniformBlock
+            } else {
+                none
+            }
+
+            // The name is the one it got, as SPIRV-Cross changes some.
+            if let bound = kind, let given = transpiled.descriptors.first(where: { $0.set == set && $0.binding == planned.binding }) {
+                names.append(ProgramNameInfo(given.name, bound, planned.name, slot: slot, stage))
             }
         }
 
-        if !BindingPlan.pushConstants(shader, usedBy: BindingPlan.used(shader, by: entryPoint)).isEmpty {
-            let block = BindingPlan.pushConstantBlockName(shader)
-            names.append(ProgramNameInfo(EsslBackend.written(lowerFirst(block)), .PushConstants, block, slot: none, stage))
+        if let constants = transpiled.pushConstants {
+            names.append(ProgramNameInfo(constants, .PushConstants, BindingPlan.pushConstantBlockName(shader), slot: none, stage))
         }
 
         let base = "SPIRV_Cross_BaseInstance"
@@ -414,20 +417,6 @@ public final class EsslBackend: TargetBackend {
         return names
     }
 
-
-    // A block's name as SPIRV-Cross writes it: ASCII letters, digits and
-    // single underscores. No keyword ends as a block's name does.
-    static fn written(_ name: String) -> String {
-        var written = ""
-        for c in name {
-            let kept = c.isAscii && (c.isLetter || (c.isDigit && !written.isEmpty))
-            if kept || !written.hasSuffix("_") {
-                written += kept ? "\(c)" : "_"
-            }
-        }
-
-        return written
-    }
 
     // The combined samplers written into the file as a comment after the
     // `#version` line, because the source does not say that `uniform highp
