@@ -72,7 +72,7 @@ exits with the status.
   text read again is one change, of what lies between the common start and the common end.
 - `(a) - b`, `(a) + b`, `(a)++` and `(a)[0]` with a plain name in the parentheses are not casts (#162).
 - The lexer makes no values: the binder reads a literal's text (`LiteralParser`). A `\u` escape that
-  names a lone surrogate stays as written.
+  names a lone surrogate, or has too few digits, stays as written.
 
 ### Binding
 
