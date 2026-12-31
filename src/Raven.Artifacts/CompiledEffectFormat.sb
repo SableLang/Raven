@@ -7,7 +7,6 @@ import Raven.Binding
 import Raven.Json
 import Raven.Reflection
 import Sable.Collections
-import Sable.IO
 import Sable.Serialize.Json
 import Sable.Text
 
@@ -26,7 +25,10 @@ import Sable.Text
 public enum CompiledEffectFormat {
     /// `RVNFX` and then 0x1A, the DOS end-of-file character, the guard PNG
     /// uses: a tool that treats the file as text stops there.
-    public static var magic: U8[] => [0x52, 0x56, 0x4E, 0x46, 0x58, 0x1A]
+    public static let magic: U8[] = [0x52, 0x56, 0x4E, 0x46, 0x58, 0x1A]
+
+    /// What a file's name ends in.
+    public static let fileExtension: String = ".rvnfx"
 
     /// The format's version. Bumped on any change a previous reader would
     /// misread; the reader refuses one it does not know. 2 added a binding's
@@ -36,19 +38,6 @@ public enum CompiledEffectFormat {
     /// and `Access` of a storage image and the `SampleType` of a texture. 6
     /// added the `Package` of a composed shader's key.
     public static let version: Int = 7
-
-    // A 32-bit little-endian integer at an offset.
-    static fn int32(_ bytes: U8[:], _ offset: Int) -> Int {
-        let unsigned = Int(bytes[offset]) | (Int(bytes[offset + 1]) << 8) | (Int(bytes[offset + 2]) << 16) | (Int(bytes[offset + 3]) << 24)
-        return unsigned >= 0x8000_0000 ? unsigned - 0x1_0000_0000 : unsigned
-    }
-
-    static fn appendInt32(_ bytes: inout U8[], _ value: Int) {
-        bytes.append(((value) & 0xFF) unchecked as U8)
-        bytes.append(((value >> 8) & 0xFF) unchecked as U8)
-        bytes.append(((value >> 16) & 0xFF) unchecked as U8)
-        bytes.append(((value >> 24) & 0xFF) unchecked as U8)
-    }
 }
 
 /// Writes a `CompiledEffect` as `.rvnfx`.
@@ -62,8 +51,26 @@ public enum CompiledEffectFormat {
 public enum CompiledEffectWriter {
     /// The effect's bytes.
     public static fn write(_ compiled: CompiledEffect) -> U8[] {
-        var payload: U8[] = []
         var json = ArtifactJson()
+        CompiledEffectWriter.header(&json, compiled)
+        var output = ArtifactContainer.wrap(CompiledEffectFormat.magic, CompiledEffectFormat.version, json.bytes())
+        for effectModule in compiled.modules {
+            output.append(contentsOf: effectModule.bytes)
+        }
+
+        return output
+    }
+
+    /// The header as indented JSON, with no container and no module's bytes:
+    /// for inspection. The reader does not take it.
+    public static fn writeJson(_ compiled: CompiledEffect) -> String {
+        var json = ArtifactJson(indented: true)
+        CompiledEffectWriter.header(&json, compiled)
+        return json.text()
+    }
+
+    static fn header(_ json: inout ArtifactJson, _ compiled: CompiledEffect) {
+        var offset = 0
         json.beginObject()
         json.key("Name")
         json.string(compiled.name)
@@ -94,37 +101,25 @@ public enum CompiledEffectWriter {
             json.key("IsBinary")
             json.bool(effectModule.isBinary)
             json.key("Offset")
-            json.int(payload.count)
+            json.int(offset)
             json.key("Length")
             json.int(effectModule.bytes.count)
             json.endObject()
-            payload.append(contentsOf: effectModule.bytes)
+            offset += effectModule.bytes.count
         }
 
         json.endArray()
         json.endObject()
-        let header = json.bytes()
-
-        var output = CompiledEffectFormat.magic
-        CompiledEffectFormat.appendInt32(&output, CompiledEffectFormat.version)
-        CompiledEffectFormat.appendInt32(&output, header.count)
-        output.append(contentsOf: header)
-        output.append(contentsOf: payload)
-        return output
     }
 
     /// Writes the effect's bytes to a file. One with two modules of a stage
     /// is refused, as the reader would refuse it.
     public static fn writeFile(_ path: String, _ compiled: CompiledEffect) throws(ArtifactError) {
         for (i, effectModule) in compiled.modules.enumerated() where compiled.modules[..<i].contains(where: { $0.stage == effectModule.stage }) {
-            throw ArtifactError("Could not write '\(path)': the effect '\(compiled.name)' has more than one module of the stage \(effectModule.stage).")
+            throw ArtifactError("The effect '\(compiled.name)' has more than one module of the stage \(effectModule.stage), which no reader takes.")
         }
 
-        do {
-            try File.writeBytes(path, CompiledEffectWriter.write(compiled))
-        } catch {
-            throw ArtifactError("Could not write '\(path)': \(error)")
-        }
+        try ArtifactContainer.writeFile(path, CompiledEffectWriter.write(compiled))
     }
 }
 
@@ -142,27 +137,8 @@ public enum CompiledEffectReader {
     /// rather than half read: a partly loaded effect would fail later
     /// somewhere far less obvious.
     public static fn read(_ bytes: U8[:]) throws(ArtifactError) -> CompiledEffect {
-        let magic = CompiledEffectFormat.magic
-        if bytes.count < magic.count || (0..<magic.count).contains(where: { bytes[$0] != magic[$0] }) {
-            throw ArtifactError("Not a Raven compiled effect: the magic number does not match.")
-        }
-
-        if bytes.count < magic.count + 8 {
-            throw ArtifactError("Compiled effect is truncated: it ends before its header.")
-        }
-
-        let version = CompiledEffectFormat.int32(bytes, magic.count)
-        if version != CompiledEffectFormat.version {
-            throw ArtifactError("Compiled effect is version \(version); this reader understands \(CompiledEffectFormat.version).")
-        }
-
-        let headerLength = CompiledEffectFormat.int32(bytes, magic.count + 4)
-        let headerStart = magic.count + 8
-        if headerLength < 0 || headerStart + headerLength > bytes.count {
-            throw ArtifactError("Compiled effect is truncated: the header runs past the end.")
-        }
-
-        let header = bytes[headerStart..<(headerStart + headerLength)]
+        let place = try ArtifactContainer.open(bytes, "effect", "header", CompiledEffectFormat.magic, CompiledEffectFormat.version)
+        let header = bytes[place]
         var value: JsonValue = .Null
         do {
             value = try .parse(bytes: header)
@@ -185,7 +161,7 @@ public enum CompiledEffectReader {
             }
         }
 
-        let payloadStart = headerStart + headerLength
+        let payloadStart = place.upperBound
         let payloadLength = bytes.count - payloadStart
         var modules: EffectModule[] = []
         var claimed: (Int, Int)[] = []
@@ -245,13 +221,6 @@ public enum CompiledEffectReader {
 
     /// The effect a file holds.
     public static fn readFile(_ path: String) throws(ArtifactError) -> CompiledEffect {
-        var bytes: U8[] = []
-        do {
-            bytes = try File.readBytes(path)
-        } catch {
-            throw ArtifactError("Could not read '\(path)': \(error)")
-        }
-
-        return try CompiledEffectReader.read(bytes)
+        return try CompiledEffectReader.read(ArtifactContainer.readFile(path))
     }
 }

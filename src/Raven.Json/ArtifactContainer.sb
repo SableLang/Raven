@@ -1,0 +1,73 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.Json
+
+import Sable.IO
+
+// What `.rvnfx` and `.rvnlib` have around their JSON: a magic number, a
+// version, and the length of the JSON, both 32 bits, little-endian.
+package enum ArtifactContainer {
+    package static fn wrap(_ magic: U8[], _ version: Int, _ json: U8[]) -> U8[] {
+        var output = magic
+        for value in [version, json.count] {
+            for shift in [0, 8, 16, 24] {
+                output.append(.truncating((value >> shift) & 0xFF))
+            }
+        }
+
+        output.append(contentsOf: json)
+        return output
+    }
+
+    // Where the JSON is in the bytes. `kind` is "effect" or "library", and
+    // `part` what its JSON is called.
+    package static fn open(_ bytes: U8[:], _ kind: String, _ part: String, _ magic: U8[], _ version: Int) throws(ArtifactError) -> Range<Int> {
+        if bytes.count < magic.count || (0..<magic.count).contains(where: { bytes[$0] != magic[$0] }) {
+            throw ArtifactError("Not a Raven compiled \(kind): the magic number does not match.")
+        }
+
+        let start = magic.count + 8
+        if bytes.count < start {
+            throw ArtifactError("Compiled \(kind) is truncated: it ends before its \(part).")
+        }
+
+        let found = int32(bytes, magic.count)
+        if found != version {
+            throw ArtifactError("Compiled \(kind) is version \(found); this reader understands \(version).")
+        }
+
+        let length = int32(bytes, magic.count + 4)
+        if length < 0 || start + length > bytes.count {
+            throw ArtifactError("Compiled \(kind) is truncated: the \(part) runs past the end.")
+        }
+
+        return start..<(start + length)
+    }
+
+    static fn int32(_ bytes: U8[:], _ at: Int) -> Int {
+        let bits = U32(bytes[at]) | (U32(bytes[at + 1]) << 8) | (U32(bytes[at + 2]) << 16) | (U32(bytes[at + 3]) << 24)
+        return Int(I32.truncating(bits))
+    }
+
+    package static fn readFile(_ path: String) throws(ArtifactError) -> U8[] {
+        do {
+            return try File.readBytes(path)
+        } catch {
+            // The file is named by its full path.
+            if case .NotFound(_) = error {
+                throw ArtifactError("Could not find file '\(((try? FilePath(path).absolute()) ?? FilePath(path)).lexicallyNormalized())'.")
+            }
+
+            throw ArtifactError(error.description())
+        }
+    }
+
+    package static fn writeFile(_ path: String, _ bytes: U8[]) throws(ArtifactError) {
+        do {
+            try File.writeBytes(path, bytes)
+        } catch {
+            throw ArtifactError("Could not write '\(path)': \(error.description())")
+        }
+    }
+}

@@ -5,7 +5,6 @@ module Raven.Binding
 
 import Raven.Json
 import Sable.Collections
-import Sable.IO
 import Sable.Serialize.Json
 
 /// The `.rvnlib` container: a magic number, a version, the payload's length,
@@ -56,22 +55,12 @@ public enum CompiledLibraryWriter {
     public static fn write(_ library: CompiledLibrary) -> U8[] {
         var json = ArtifactJson()
         LibraryJson.write(&json, library)
-        let payload = json.bytes()
-        var output: U8[] = []
-        output.append(contentsOf: CompiledLibraryFormat.magic)
-        LibraryJson.appendInt32(&output, CompiledLibraryFormat.version)
-        LibraryJson.appendInt32(&output, payload.count)
-        output.append(contentsOf: payload)
-        return output
+        return ArtifactContainer.wrap(CompiledLibraryFormat.magic, CompiledLibraryFormat.version, json.bytes())
     }
 
     /// The library written to a file.
     public static fn writeFile(_ path: String, _ library: CompiledLibrary) throws(ArtifactError) {
-        do {
-            try File.writeBytes(path, write(library))
-        } catch {
-            throw ArtifactError("Could not write '\(path)': \(error)")
-        }
+        try ArtifactContainer.writeFile(path, write(library))
     }
 
     /// The functions whose bodies nest deeper than a reader goes: a library
@@ -121,29 +110,10 @@ public enum CompiledLibraryWriter {
 public enum CompiledLibraryReader {
     /// The library the bytes hold.
     public static fn read(_ bytes: U8[:]) throws(ArtifactError) -> CompiledLibrary {
-        let magic = CompiledLibraryFormat.magic
-        if bytes.count < magic.count || (0..<magic.count).contains(where: { bytes[$0] != magic[$0] }) {
-            throw ArtifactError("Not a Raven compiled library: the magic number does not match.")
-        }
-
-        if bytes.count < magic.count + 8 {
-            throw ArtifactError("Compiled library is truncated: it ends before its payload.")
-        }
-
-        let version = LibraryJson.readInt32(bytes, magic.count)
-        if version != CompiledLibraryFormat.version {
-            throw ArtifactError("Compiled library is version \(version); this reader understands \(CompiledLibraryFormat.version).")
-        }
-
-        let length = LibraryJson.readInt32(bytes, magic.count + 4)
-        let start = magic.count + 8
-        if length < 0 || start + length > bytes.count {
-            throw ArtifactError("Compiled library is truncated: the payload runs past the end.")
-        }
-
+        let payload = try ArtifactContainer.open(bytes, "library", "payload", CompiledLibraryFormat.magic, CompiledLibraryFormat.version)
         // One array for the file, which the functions point into.
         let whole = bytes.toArray()
-        let library = try LibraryJson.library(whole, start..<(start + length))
+        let library = try LibraryJson.library(whole, payload)
         try LibraryIrCheck.check(library.ir)
         library.isChecked = true
         library.written = whole
@@ -152,42 +122,12 @@ public enum CompiledLibraryReader {
 
     /// The library a file holds.
     public static fn readFile(_ path: String) throws(ArtifactError) -> CompiledLibrary {
-        var bytes: U8[] = []
-        do {
-            bytes = try File.readBytes(path)
-        } catch {
-            throw LibraryJson.ioFailure(path, error)
-        }
-
-        return try read(bytes)
+        return try read(ArtifactContainer.readFile(path))
     }
 }
 
 // The JSON of a library, both ways.
 enum LibraryJson {
-    static fn appendInt32(_ output: inout U8[], _ value: Int) {
-        let bits = U32.truncating(value)
-        output.append(.truncating(bits & 0xFF))
-        output.append(.truncating((bits >> 8) & 0xFF))
-        output.append(.truncating((bits >> 16) & 0xFF))
-        output.append(.truncating((bits >> 24) & 0xFF))
-    }
-
-    static fn readInt32(_ bytes: U8[:], _ at: Int) -> Int {
-        let bits = U32(bytes[at]) | (U32(bytes[at + 1]) << 8) | (U32(bytes[at + 2]) << 16) | (U32(bytes[at + 3]) << 24)
-        return Int(I32.truncating(bits))
-    }
-
-    // What is said of a file that could not be read.
-    static fn ioFailure(_ path: String, _ error: IoError) -> ArtifactError {
-        // The file is named by its full path.
-        if case .NotFound(_) = error {
-            return ArtifactError("Could not find file '\(((try? FilePath(path).absolute()) ?? FilePath(path)).lexicallyNormalized())'.")
-        }
-
-        return ArtifactError("\(error)")
-    }
-
     // --- Writing, in declaration order; a null property is left out.
 
     static fn write(_ json: inout ArtifactJson, _ library: CompiledLibrary) {
