@@ -26,7 +26,7 @@ struct WgslPlace {
     var shape: HostShape
     var lanes: Int[]
 
-    var full: String => lanes.isEmpty ? text : "\(text).\(lanes.map({ WgslEmitter.lane($0) }).joined(separator: ""))"
+    var full: String => lanes.isEmpty ? text : "\(text).\(lanes.map({ IrAccess.lane($0) }).joined(separator: ""))"
 }
 
 /// Emits one WGSL module for one entry point.
@@ -75,15 +75,10 @@ public final class WgslEmitter {
     let types: SourceWriter = SourceWriter()
     let helpers: SourceWriter = SourceWriter()
 
-    let globalNames: UniqueNames = UniqueNames(separator: "")
+    let sourceNames: SourceNames = SourceNames(declared: { WgslTypes.identifier($0) }, member: { WgslTypes.identifier($0) })
     var functionNames: [IrFunction: String] = [:]
-    var localNames: [IrFunction: UniqueNames] = [:]
-
-    // The locals of every function so far.
-    let everyLocal: UniqueNames = UniqueNames()
     var roots: [IrVariable: WgslRoot] = [:]
     var structNames: [IrStructType: String] = [:]
-    var fieldNames: [IrStructType: String[]] = [:]
 
     // The declarations of a struct for a buffer, by the space and the atomics.
     var hostNames: [IrStructType: [String: String]] = [:]
@@ -132,7 +127,7 @@ public final class WgslEmitter {
     public fn emit() -> String {
         // The entry point's name, and the names its body has.
         for name in ["main", "input", "output", "result"] {
-            globalNames.reserve(name)
+            sourceNames.globals.reserve(name)
         }
 
         findAtomics()
@@ -285,7 +280,7 @@ public final class WgslEmitter {
             let name = reserve(planned.name)
             let variable = reserve(lowerFirst(planned.name))
             let shape = HostShape(space: planned.isRecord ? .Storage : .Uniform, atomics: [])
-            let fields = WgslTypes.members(planned.members.map({ $0.name }))
+            let fields = sourceNames.members(planned.members.map({ $0.name }))
             var lines: String[] = []
             for (i, uniform) in planned.members.enumerated() {
                 at(uniform.variable.location)
@@ -880,36 +875,16 @@ public final class WgslEmitter {
     // --- Names ---
 
     fn reserve(_ name: String) -> String {
-        return globalNames.unique(WgslTypes.identifier(name))
+        return sourceNames.global(name)
     }
 
     // A name inside the function being emitted, which is no global's.
     fn localName(_ name: String) -> String {
-        let function = currentFunction!
-        let names = localNames[function] ?? UniqueNames(separator: "")
-        localNames[function] = names
-        let made = names.unique(WgslTypes.identifier(name), besides: globalNames)
-        everyLocal.reserve(made)
-        return made
+        return sourceNames.local(currentFunction!, name)
     }
 
     fn fieldName(_ structType: IrStructType, _ index: Int) -> String {
-        if let known = fieldNames[structType] {
-            return known[index]
-        }
-
-        let names = WgslTypes.members(structType.fields.map({ $0.name }))
-        fieldNames[structType] = names
-        return names[index]
-    }
-
-    static fn lane(_ component: Int) -> String {
-        return match component {
-            case 0  => "x"
-            case 1  => "y"
-            case 2  => "z"
-            default => "w"
-        }
+        return sourceNames.field(structType, index)
     }
 
     // --- Types ---

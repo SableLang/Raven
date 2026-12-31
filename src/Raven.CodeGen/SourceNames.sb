@@ -1,0 +1,116 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.CodeGen
+
+import Raven.IR
+import Sable.Collections
+
+// The names of a text that is written for another compiler: what is safe is
+// the target's to say, and that no two things have one name is the same for
+// all.
+package final class SourceNames {
+    // The safe form of what a declaration is called, and of a field.
+    let declared: (String) -> String
+    let member: (String) -> String
+
+    package let globals: UniqueNames = UniqueNames(separator: "")
+
+    // Every name inside of a function, which a global that is made later must
+    // not have.
+    let everyLocal: UniqueNames = UniqueNames()
+    var locals: [IrFunction: UniqueNames] = [:]
+    var fields: [IrStructType: String[]] = [:]
+
+    package init(declared: @escaping (String) -> String, member: @escaping (String) -> String) {
+        self.declared = declared
+        self.member = member
+    }
+
+    // A global name that is free.
+    package fn global(_ name: String) -> String {
+        return unique(declared(name))
+    }
+
+    // The same of a name that is safe already.
+    package fn unique(_ safe: String) -> String {
+        return globals.unique(safe, besides: everyLocal)
+    }
+
+    // A name inside the function, which is no global's.
+    package fn local(_ function: IrFunction, _ name: String) -> String {
+        let names = locals[function] ?? UniqueNames(separator: "")
+        locals[function] = names
+        let made = names.unique(declared(name), besides: globals)
+        everyLocal.reserve(made)
+        return made
+    }
+
+    // A field's name in the struct's declaration.
+    package fn field(_ structType: IrStructType, _ index: Int) -> String {
+        if let known = fields[structType] {
+            return known[index]
+        }
+
+        let names = members(structType.fields.map({ $0.name }))
+        fields[structType] = names
+        return names[index]
+    }
+
+    // The members' names of one struct. Two that differ stay two: the one
+    // that is a name of its own keeps it, and the one made into it gets a
+    // number.
+    package fn members(_ names: String[]) -> String[] {
+        var taken = Set<String>()
+        for name in names {
+            if member(name) == name {
+                taken.insert(name)
+            }
+        }
+
+        return names.map({ name in
+            let base = self.member(name)
+            var candidate = base
+            var suffix = 1
+            while base != name && !taken.insert(candidate) {
+                candidate = "\(base)\(suffix)"
+                suffix += 1
+            }
+
+            return candidate
+        })
+    }
+
+    // The name in ASCII: another letter is written as its code point.
+    package static fn ascii(_ name: String) -> String {
+        var cleaned = ""
+        for c in name {
+            if !c.isAscii && (c.isLetter || c.isDigit) {
+                cleaned += "u\(Int(c.codePoint):x)"
+            } else {
+                cleaned += c.isLetter || c.isDigit || c == '_' ? "\(c)" : "_"
+            }
+        }
+
+        return cleaned
+    }
+
+    // `_1` is what the emitters call a value.
+    package static fn isValue(_ name: String) -> Bool {
+        return name.hasPrefix("_") && name.count > 1 && name.slice(from: 1, to: name.count).allSatisfy({ $0.isDigit })
+    }
+
+    // The function of an atomic, in GLSL and in WGSL alike. Compare-exchange
+    // is spelled whole by each.
+    package static fn atomic(_ op: IrAtomicOp) -> String {
+        return match op {
+            case .Add => "atomicAdd"
+            case .Min => "atomicMin"
+            case .Max => "atomicMax"
+            case .And => "atomicAnd"
+            case .Or  => "atomicOr"
+            case .Xor => "atomicXor"
+            default   => "atomicExchange"
+        }
+    }
+}

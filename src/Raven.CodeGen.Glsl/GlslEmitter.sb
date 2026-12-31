@@ -85,7 +85,7 @@ public final class GlslEmitter {
     let functions: IrFunction[]
 
     var functionNames: [IrFunction: String] = [:]
-    package let globalNames: UniqueNames = UniqueNames(separator: "")
+    let sourceNames: SourceNames = SourceNames(declared: { GlslTypes.declared($0) }, member: { GlslTypes.member($0) })
     var inputNames: String[] = []
 
     // The declared `out` variables, in the order of the entry point's
@@ -93,9 +93,6 @@ public final class GlslEmitter {
     var outputNames: String[] = []
     var variableNames: [IrVariable: String] = [:]
 
-    // The names each function's parameters and locals have taken.
-    var localNames: [IrFunction: UniqueNames] = [:]
-    var fieldNames: [IrStructType: String[]] = [:]
 
     // What each struct is called: two packages may each have one of a name.
     var structNames: [IrStructType: String] = [:]
@@ -114,9 +111,6 @@ public final class GlslEmitter {
     // there.
     var place: SourceLocation
 
-    // The names of all functions' locals: a global that is named after one
-    // must not be hidden by it.
-    var everyLocalName: Set<String> = Set()
 
     var loopCounter: Int = 0
     var discardCounter: Int = 0
@@ -310,7 +304,7 @@ public final class GlslEmitter {
         let instance = reserve(lowerFirst(planned.name))
         writer.line("struct \(structName) {")
         writer.indent()
-        let fields = GlslTypes.members(planned.members.map({ $0.name }))
+        let fields = sourceNames.members(planned.members.map({ $0.name }))
         for (i, uniform) in planned.members.enumerated() {
             at(uniform.variable.location)
             writer.line(declare(uniform.type, fields[i], uniform.name) + ";" + GlslEmitter.comment(uniform.semantic))
@@ -1045,7 +1039,7 @@ public final class GlslEmitter {
             return "atomicCompSwap(\(place(atomic.place)), \(value(comparand)), \(value(atomic.value)))"
         }
 
-        return "\(GlslEmitter.atomicName(atomic.op))(\(place(atomic.place)), \(value(atomic.value)))"
+        return "\(SourceNames.atomic(atomic.op))(\(place(atomic.place)), \(value(atomic.value)))"
     }
 
     // A GLSL constructor is both the numeric conversion and the splat, but
@@ -1141,21 +1135,6 @@ public final class GlslEmitter {
         return .Scalar(counterpart)
     }
 
-    // One name per operation whatever the signedness, where SPIR-V has
-    // OpAtomicSMin and OpAtomicUMin. Compare-exchange is spelled whole by
-    // its caller, as its argument order differs too.
-    static fn atomicName(_ op: IrAtomicOp) -> String {
-        return match op {
-            case .Add => "atomicAdd"
-            case .Min => "atomicMin"
-            case .Max => "atomicMax"
-            case .And => "atomicAnd"
-            case .Or  => "atomicOr"
-            case .Xor => "atomicXor"
-            default   => "atomicExchange"
-        }
-    }
-
     static fn comparisonFunction(_ op: IrBinaryOp) -> String? {
         return match op {
             case .Equal              => "equal"
@@ -1236,7 +1215,7 @@ public final class GlslEmitter {
                 case .Swizzle(let components) => {
                     builder.append(".")
                     for component in components {
-                        builder.append(GlslEmitter.lane(component))
+                        builder.append(IrAccess.lane(component))
                     }
                 }
                 default => { }
@@ -1246,15 +1225,6 @@ public final class GlslEmitter {
         }
 
         return builder.build()
-    }
-
-    static fn lane(_ component: Int) -> String {
-        return match component {
-            case 0  => "x"
-            case 1  => "y"
-            case 2  => "z"
-            default => "w"
-        }
     }
 
     fn value(_ v: IrValue) -> String {
@@ -1273,15 +1243,8 @@ public final class GlslEmitter {
         return variableNames[variable] ?? variable.name
     }
 
-    // A field's name in the struct's declaration.
     fn fieldName(_ structType: IrStructType, _ index: Int) -> String {
-        if let known = fieldNames[structType] {
-            return known[index]
-        }
-
-        let names = GlslTypes.members(structType.fields.map({ $0.name }))
-        fieldNames[structType] = names
-        return names[index]
+        return sourceNames.field(structType, index)
     }
 
     // The field of a returned struct that an output is.
@@ -1297,7 +1260,7 @@ public final class GlslEmitter {
     // function's: a front end may refuse an overload of one (`isnan`).
     fn reserve(_ name: String) -> String {
         let safe = GlslTypes.declared(name)
-        return globalNames.unique(GlslBuiltIns.isFunctionName(safe) ? safe + "_" : safe)
+        return sourceNames.unique(GlslBuiltIns.isFunctionName(safe) ? safe + "_" : safe)
     }
 
     fn reserveVariable(_ variable: IrVariable) -> String {
@@ -1320,11 +1283,7 @@ public final class GlslEmitter {
 
     // The same for a name the emitter makes up inside the function.
     fn localName(_ function: IrFunction, _ name: String) -> String {
-        let names = localNames[function] ?? UniqueNames(separator: "")
-        localNames[function] = names
-        let made = names.unique(GlslTypes.declared(name), besides: globalNames)
-        everyLocalName.insert(made)
-        return made
+        return sourceNames.local(function, name)
     }
 
     // --- Types and constants ---
@@ -1465,15 +1424,12 @@ public final class GlslEmitter {
             return "\(made)()"
         }
 
-        var function = reserve("vx_zero")
-        while everyLocalName.contains(function) {
-            function = reserve("vx_zero")
-        }
+        let function = reserve("vx_zero")
 
         // Its own two, beside the types that it names.
         let own = UniqueNames(separator: "")
-        let variable = own.unique("value", besides: globalNames)
-        let counter = own.unique("i", besides: globalNames)
+        let variable = own.unique("value", besides: sourceNames.globals)
+        let counter = own.unique("i", besides: sourceNames.globals)
         zeroNames[name] = function
         var body: String[] = []
         if let structType = type.structType {
