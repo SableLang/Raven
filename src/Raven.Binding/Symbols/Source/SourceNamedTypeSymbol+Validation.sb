@@ -58,13 +58,13 @@ extension SourceNamedTypeSymbol {
 
         let compilation = outerBinder.compilation
         for member in base.getMembers() {
-            guard let key = member as? FieldSymbol, key.isPermutation, let given = compilation.permutationValues.value(of: compilation.permutationDefine(key.name, of: base)) else {
+            guard let key = member as? FieldSymbol, key.isPermutation, let given = compilation.permutationValue(key.name, of: base) else {
                 continue
             }
 
             let location = outerBinder.location(declaration.identifier)
-            guard let value = SuppliedValue.coerce(key.type, given), let text = LibraryValue.from(value)?.text else {
-                add(SemanticDiagnostics.permutationValueTypeMismatch, location, [key.name, SourceNamedTypeSymbol.supplied(given), SourceNamedTypeSymbol.taken(key.type)])
+            guard let value = given.fitted(to: key.type), let text = LibraryValue.from(value)?.text else {
+                add(SemanticDiagnostics.permutationValueTypeMismatch, location, [key.name, SourceNamedTypeSymbol.supplied(given.value), SourceNamedTypeSymbol.taken(key.type)])
                 continue
             }
 
@@ -116,11 +116,8 @@ extension SourceNamedTypeSymbol {
                 add(SemanticDiagnostics.permutationNeedsDefault, location, [field.name])
             }
 
-            let define = outerBinder.compilation.permutationDefine(field.name, of: self)
-            if let supplied = outerBinder.compilation.permutationValues.value(of: define) {
-                if !field.matchesDeclaredType(supplied) {
-                    add(SemanticDiagnostics.permutationValueTypeMismatch, location, [field.name, SourceNamedTypeSymbol.supplied(supplied), SourceNamedTypeSymbol.taken(field.type)])
-                }
+            if let given = outerBinder.compilation.permutationValue(field.name, of: self), given.fitted(to: field.type) == none {
+                add(SemanticDiagnostics.permutationValueTypeMismatch, location, [field.name, SourceNamedTypeSymbol.supplied(given.value), SourceNamedTypeSymbol.taken(field.type)])
             }
         }
     }
@@ -272,16 +269,15 @@ extension SourceNamedTypeSymbol {
                 continue
             }
 
-            let values = outerBinder.compilation.permutationValues
-            guard let supplied = values.value(of: "\(name).\(parameter.name)") ?? values.value(of: parameter.name) else {
+            guard let given = outerBinder.compilation.permutationValue(parameter.name, of: self) else {
                 // No default to fall back on: a value parameter is part of the
                 // signature.
                 add(SemanticDiagnostics.valueParameterNotSupplied, location, [parameter.name, name])
                 continue
             }
 
-            if !parameter.matchesDeclaredType(supplied) {
-                add(SemanticDiagnostics.valueParameterTypeMismatch, location, [parameter.name, SourceNamedTypeSymbol.supplied(supplied), SourceNamedTypeSymbol.taken(parameter.type)])
+            if given.fitted(to: parameter.type) == none {
+                add(SemanticDiagnostics.valueParameterTypeMismatch, location, [parameter.name, SourceNamedTypeSymbol.supplied(given.value), SourceNamedTypeSymbol.taken(parameter.type)])
             }
         }
     }

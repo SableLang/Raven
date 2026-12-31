@@ -3,6 +3,8 @@
 
 module Raven.Binding
 
+import Sable.Collections
+
 /// The values a compilation gives its permutation keys and value parameters,
 /// by name (`UseShadows`, or `Blur.TapCount` for one shader's): a bool, an
 /// int or a uint each. A key a shader declares and the compilation does not
@@ -23,8 +25,18 @@ public final class PermutationValues: Sequence {
 
     package let values: [String: ConstantValue]
 
-    init(_ values: [String: ConstantValue]) {
+    // Those of them that were written as bits: `0xFFFFFFFF` is -1 for an `int`,
+    // as it is where a shader has it.
+    let bits: Set<String>
+
+    init(_ values: [String: ConstantValue], bits: Set<String> = Set()) {
         self.values = values
+        self.bits = bits
+    }
+
+    // The value of that name as a declaration is given it, or none.
+    fn supplied(_ key: String) -> SuppliedValue? {
+        return values[key].map({ SuppliedValue($0, isBits: bits.contains(key)) })
     }
 
     /// How many there are.
@@ -64,6 +76,7 @@ public final class PermutationValues: Sequence {
     /// The values of the defines, or `empty` and why one is malformed.
     public static fn tryParse(_ defines: String[:]) -> (PermutationValues, String?) {
         var map: [String: ConstantValue] = [:]
+        var bits = Set<String>()
         for define in defines {
             if define.trimmed().isEmpty {
                 continue
@@ -85,9 +98,13 @@ public final class PermutationValues: Sequence {
             }
 
             map[name] = value
+            bits.remove(name)
+            if ["0x", "0b"].contains(where: { text.lowercased().hasPrefix($0) }) {
+                bits.insert(name)
+            }
         }
 
-        return (map.isEmpty ? .empty : PermutationValues(map), none)
+        return (map.isEmpty ? .empty : PermutationValues(map, bits: bits), none)
     }
 
     /// The value of that name, or none.
@@ -101,7 +118,7 @@ public final class PermutationValues: Sequence {
     }
 
     // A bool, then an int, then a uint in decimal, and then an
-    // integer as a shader may write one: `0x10`, `0b11`, `4u`.
+    // integer as a shader may write one: `0x10`, `-0b11`, `4u`.
     static fn parseValue(_ text: String) -> ConstantValue? {
         let lower = text.lowercased()
         if lower == "true" {
@@ -118,6 +135,18 @@ public final class PermutationValues: Sequence {
 
         if let unsigned = text.toU32() {
             return .UInt(unsigned)
+        }
+
+        if lower.hasPrefix("-0x") || lower.hasPrefix("-0b") {
+            guard let bits = PermutationValues.parseValue("\(lower.dropFirst(1))") else {
+                return none
+            }
+
+            return match bits {
+                case .Int(let small)                            => .Int(0 - small)
+                case .UInt(let large) where large == 2147483648 => .Int(-2147483648)
+                default                                         => none
+            }
         }
 
         let digits = (lower.hasSuffix("u") ? "\(lower.dropLast(1))" : lower).replacing("_", with: "")
