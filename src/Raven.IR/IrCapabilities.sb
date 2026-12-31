@@ -141,21 +141,9 @@ public enum IrCapabilities {
             return
         }
 
-        let written = shader.bindings.filter({ $0.isWritable }).map({ $0.variable })
-        for function in CallGraph.reachable(entryPoint.function) {
-            for instruction in function.body.instructions() {
-                let writes = match instruction {
-                    case .Store(let store)    => written.contains(store.place.root)
-                    case .Atomic(let atomic)  => written.contains(atomic.place.root)
-                    case .Intrinsic(let call) => call.intrinsic == .StoreImage
-                    default                   => false
-                }
-
-                if writes {
-                    needed.add(entryPoint.stage == .Fragment ? IrCapability.fragmentStores : IrCapability.vertexStores)
-                    return
-                }
-            }
+        let written = BufferAccess.written(entryPoint)
+        if shader.bindings.contains(where: { $0.isWritable && written.contains($0.variable) }) || CallGraph.reachable(entryPoint.function).contains(where: { $0.body.contains([.StoreImage]) }) {
+            needed.add(entryPoint.stage == .Fragment ? IrCapability.fragmentStores : IrCapability.vertexStores)
         }
     }
 
