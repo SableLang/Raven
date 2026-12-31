@@ -147,6 +147,7 @@ Name the operand in a `val`, or use `+=`.
 - The body of an `if`, an `else`, a `for`, a `while` or a `repeat` is a `{ … }` or a single statement, and may stand
   on the next line. So may the `{` of a `switch`, but not that of a declaration. An `else` may start a line.
 - A `}` ends what is before it, so a body may be on one line: `{ return }`, `struct P { var x: float }`.
+- Each member of a type, and each type of a file, ends its line, one with a body too: two are never on one line.
 
 ## Numbers
 
