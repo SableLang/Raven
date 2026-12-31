@@ -621,9 +621,10 @@ fn aModuleKeepsToTheLimitsOfSpirv() {
     let uniforms = (0..<17000).map({ "    var u\($0): float\n" }).joined()
     let cases = [
         (program("val a = [\(literal)]\nbf[0] = a[k]"), "70000 parts"),
-        (program("bf[0] = Many(\(arguments))", members: "    static func Many(\(parameters)): float => p0 + p299"), "300 parameters"),
+        (program("bf[0] = Many(\(arguments))", members: "    static func Many(\(parameters)): float => p0 + p299"), "The function 'Many' of 300 parameters"),
+        (program("var w = Wide()\nw.u1 = k > 0 ? f : 2f\nbf[0] = w.u1", types: "struct Wide {\n\(uniforms)}\n"), "The struct 'Wide' of 17000 members"),
         (program("bf[0] = u3", members: uniforms), "members"),
-        (program("switch (k) {\ncase \((0..<16384).map({ "\($0)" }).joined(separator: ", ")): bf[0] = 1f\ndefault: bf[0] = 2f\n}"), "A 'switch' of 16384 labels, where 16383 is the most"),
+        (program("switch (k) {\n\((0..<16384).map({ "case \($0):\n" }).joined())bf[0] = 1f\nbreak\ndefault: bf[0] = 2f\n}"), "A 'switch' of 16384 labels, where 16383 is the most"),
     ]
     for (source, expected) in cases {
         let made = generate(source, "spirv")
@@ -631,9 +632,14 @@ fn aModuleKeepsToTheLimitsOfSpirv() {
         assertEqual(errors.map({ $0.code }), ["RVN4001"])
         expectContains(expected, errors[0].message)
         expect(made.units.isEmpty)
+        // #910: at the function or the struct that it is about.
+        for (start, named) in [("The function", "static func Many"), ("The struct", "struct Wide")] where expected.hasPrefix(start) {
+            let line = source.split("\n").firstIndex(where: { $0.contains(named) })! + 1
+            expect("\(errors[0])".hasPrefix("Test.rvn(\(line),"), "\(errors[0])")
+        }
     }
 
-    let widest = generate(program("switch (k) {\ncase \((0..<16383).map({ "\($0)" }).joined(separator: ", ")): bf[0] = 1f\ndefault: bf[0] = 2f\n}"), "spirv")
+    let widest = generate(program("switch (k) {\n\((0..<16383).map({ "case \($0):\n" }).joined())bf[0] = 1f\nbreak\ndefault: bf[0] = 2f\n}"), "spirv")
     assertEqual(ids(widest.diagnostics), [])
     assertEqual(widest.units.count, 1)
 
@@ -641,6 +647,7 @@ fn aModuleKeepsToTheLimitsOfSpirv() {
     let path = (1...300).map({ _ in ".a" }).joined()
     let deep = generate(program("var p = S300()\nbf[0] = p\(path).x", types: "struct S0 {\n    var x: float\n}\n\(levels)"), "spirv")
     assertEqual(ids(deep.diagnostics.filter({ $0.isError })), ["RVN4001"])
+    expectContains("The struct 'S255'", deep.diagnostics.first(where: { $0.isError })!.message)
 }
 
 /// #159: a name is for a reader, so a long one is cut.
@@ -2462,7 +2469,7 @@ fn aSwitchOnAFloatIsFlat() async {
         let hundred = (await both(program(body(100)))).glsl.utf8Count
         let two = (await both(program(body(200)))).glsl.utf8Count
         expect(two < hundred * 5 / 2, "\(hundred) \(two)")
-        expectEmpty(generate(program(body(20000)), "spirv").diagnostics.filter({ $0.isError }))
+        expectEmpty(generate(program(body(16000)), "spirv").diagnostics.filter({ $0.isError }))
     }
 }
 

@@ -36,6 +36,9 @@ struct StructKey {
 /// into the emitter would be a reference cycle).
 final class SpirvTypes {
     var structs: [StructKey: U32] = [:]
+
+    // How many structs are one in the other, down from each.
+    var depths: [IrStructType: Int] = [:]
     let spirvModule: SpirvModule
     let diagnostics: DiagnosticBag
 
@@ -170,6 +173,36 @@ final class SpirvTypes {
         return id
     }
 
+    // A struct past a limit is reported where it is declared, and one that is
+    // nowhere at what is being written. Its members were declared before it.
+    fn checkLimits(_ structType: IrStructType) {
+        var deepest = 0
+        for field in structType.fields {
+            var type = field.type
+            while case .Array(let element, _) = type {
+                type = element
+            }
+
+            if case .Struct(let inner) = type {
+                deepest = deepest.max(other: depths[inner] ?? 0)
+            }
+        }
+
+        depths[structType] = deepest + 1
+        let before = place
+        place = structType.location.isNone ? place : structType.location
+        if structType.fields.count > SpirvLimits.members {
+            refuse("The struct '\(structType.name)' of \(structType.fields.count) members, where \(SpirvLimits.members) is the most,")
+        }
+
+        // The ones around it are no other mistake.
+        if deepest == SpirvLimits.nesting {
+            refuse("The struct '\(structType.name)', which has more than \(SpirvLimits.nesting) in it, each in the one before,")
+        }
+
+        place = before
+    }
+
     fn structOf(_ structType: IrStructType, _ layout: LayoutRule?) -> U32 {
         let key = StructKey(structType, layout)
         if let existing = structs[key] {
@@ -182,6 +215,7 @@ final class SpirvTypes {
             operands.append(.id(of(member, layout)))
         }
 
+        checkLimits(structType)
         let id = spirvModule.addDeclaration(.TypeStruct, none, operands)
         structs[key] = id
         // The layout is part of the name, and has to be: one struct in a
