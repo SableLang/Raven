@@ -69,7 +69,7 @@ The names do not say the target: `glsl` and `essl` both write `<Shader>.<stage>.
 |---|---|
 | 0 | everything was written |
 | 1 | the shader has errors, or warnings with `--deny-warnings` |
-| 2 | the command line, an input, a reference or the output path is wrong, or SPIRV-Cross is missing where a target needs it |
+| 2 | the command line, an input, a reference or the output path is wrong, the standard output cannot be written, or SPIRV-Cross is missing where a target needs it |
 
 What an `RVN` code means is in [Diagnostics](diagnostics.md).
 
