@@ -144,7 +144,7 @@ fn aCubeArrayIsRefusedBefore320() async throws {
         let bag = DiagnosticBag()
         // The vertex stage samples nothing.
         assertEqual(EsslBackend(dialect).generate(irModule, bag).map({ $0.stage }), [.Vertex])
-        expect(bag.toArray().contains(where: { $0.code == "RVN4001" && $0.message.contains("TextureCubeArray") }), "\(bag.toArray())")
+        expect(bag.toArray().contains(where: { $0.code == "RVN4001" && $0.message.contains("which reads a 'TextureCubeArray'") }), "\(bag.toArray())")
     }
 
     try requireSpirvCross()
@@ -264,7 +264,7 @@ fn threeStages(_ type: String, _ store: String) -> String {
 fn aStageIsNotRefusedForAnothers() throws {
     try requireSpirvCross()
     let atomic = threeStages("uint64", "atomicMax(data[int(id.x)], uint64(3))")
-    for (source, backend, refusal) in [(threeStages("float", "data[int(id.x)] = 1f"), EsslBackend() as any TargetBackend, "The compute entry point 'G.comp' cannot be expressed in ESSL 3.00"), (atomic, EsslBackend(.Essl310) as any TargetBackend, "'G.comp', which needs Int64, cannot be expressed in ESSL 3.10"), (atomic, MetalBackend() as any TargetBackend, "'G.comp', which needs Int64Atomics, cannot be expressed in MSL 3.2")] {
+    for (source, backend, refusal) in [(threeStages("float", "data[int(id.x)] = 1f"), EsslBackend() as any TargetBackend, "The compute entry point 'G.comp' cannot be expressed in ESSL 3.00"), (atomic, EsslBackend(.Essl310) as any TargetBackend, "'G.comp', which uses a 64-bit integer, cannot be expressed in ESSL 3.10"), (atomic, MetalBackend() as any TargetBackend, "'G.comp', which has an atomic operation on a 64-bit integer, cannot be expressed in MSL 3.2")] {
         let bag = DiagnosticBag()
         let units = backend.generate(Lowerer.lower(.create("Test", [.parse(source, path: "Test.rvn")]), bag), bag)
         assertEqual(bag.toArray().filter({ $0.isError }).map({ $0.message }), [refusal])
@@ -574,4 +574,21 @@ fn anUnsignedIndexIsCrossCompiled() async throws {
 
     let metal = compute(source, MetalBackend())
     expect(metal.errors.isEmpty, "\(metal.errors)")
+}
+
+/// #916: a refusal says what the shader has, in its words.
+@test
+fn aRefusalNamesWhatTheShaderHas() {
+    let cases: (String, String, String, GlslDialect)[] = [
+        ("uv: float2", "float4(float(bitfieldExtract(7u, 1, 2)))", "uses 'bitfieldExtract'", .Essl300),
+        ("uv: float2", "t.Gather(s, uv)", "uses 'Gather'", .Essl300),
+        ("uv: float2", "d.GatherCompare(c, uv, 0.5f)", "uses 'GatherCompare'", .Essl300),
+        ("uv: float2", "float4(ddx_fine(uv), uv)", "uses 'ddx_fine'", .Essl320),
+        ("[Semantic(\"SV_SampleIndex\")] i: int", "float4(float(i))", "reads SV_SampleIndex", .Essl300),
+        ("[Semantic(\"SV_PrimitiveID\")] i: int", "float4(float(i))", "reads SV_PrimitiveID", .Essl300),
+    ]
+    for (parameter, value, reason, dialect) in cases {
+        let source = "package A\n\nshader S {\n    var t: Texture2D\n    var d: DepthTexture2D\n    var s: Sampler\n    var c: ComparisonSampler\n\n    [FragmentShader]\n    func F(\(parameter)): float4 => \(value)\n}\n"
+        assertEqual(compute(source, EsslBackend(dialect)).errors.map({ $0.message }), ["'S.frag', which \(reason), cannot be expressed in \(dialect.describe())"])
+    }
 }
