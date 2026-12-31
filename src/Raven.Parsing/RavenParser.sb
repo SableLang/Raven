@@ -88,6 +88,15 @@ public final class RavenParser {
     // is one, without a block between them.
     var isRepeatBody: Bool = false
 
+    // The '<'s, by place in the text, that a scan found to open no list of
+    // types, each with whether that was as the scan went too deep. The lists
+    // that were open where it stopped are all among them: what cannot close the
+    // outer one closes none of them, and is not gone over again.
+    var noLists: [Int: Bool] = [:]
+
+    // Whether the scan stopped as the types in it nest too deep.
+    var isScanTooDeep: Bool = false
+
     // The types a scan is inside of.
     var scanNesting: Int = 0
 
@@ -817,6 +826,7 @@ public final class RavenParser {
         let saved = pendingCloseAngles
         pendingCloseAngles = 0
         pendingEquals = false
+        isScanTooDeep = false
         let closed = scanTypeArgumentListCore() && (pendingCloseAngles == 0 || typeArgumentDepth > 0) && !(inExpression && pendingEquals)
         pendingEquals = false
         let ok = closed && (!inExpression || stream.at(.OpenParen) || stream.at(.OpenBracket) || !RavenParser.startsExpression(kind))
@@ -876,6 +886,21 @@ public final class RavenParser {
             return false
         }
 
+        let start = current.position
+        if let wasTooDeep = noLists[start] {
+            isScanTooDeep = isScanTooDeep || wasTooDeep
+            return false
+        }
+
+        if scanTypeArguments() {
+            return true
+        }
+
+        noLists[start] = isScanTooDeep
+        return false
+    }
+
+    fn scanTypeArguments() -> Bool {
         _ = stream.advance()
         if atCloseAngle {
             return scanCloseAngle()
@@ -905,6 +930,7 @@ public final class RavenParser {
         let saved = pendingCloseAngles
         pendingCloseAngles = 0
         pendingEquals = false
+        isScanTooDeep = false
         let ok = scanTypeCore(allowSizes) && (pendingCloseAngles == 0 || typeArgumentDepth > 0)
         pendingEquals = false
         pendingCloseAngles = saved
