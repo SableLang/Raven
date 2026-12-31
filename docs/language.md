@@ -721,7 +721,7 @@ Of a `double` and its vectors there are the first two rows, `sqrt`, `rsqrt`, `mo
 | `[Branch]` | an `if` or a `switch` | asks the driver to run only the side that is taken |
 | `[Flatten]` | an `if` or a `switch` | asks the driver to run both sides and keep one's values |
 
-The last four are hints: a driver may do otherwise, and no value depends on it. `metal` drops them.
+The last four are hints: a driver may do otherwise, and no value depends on it. `metal` and `wgsl` drop them.
 One on another statement, or beside its opposite, is `RVN2201`.
 
 An attribute that stands where nothing reads it, that is given more than it takes or that is written
