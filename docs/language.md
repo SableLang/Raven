@@ -334,7 +334,7 @@ shader Reduce {
 
     [ComputeShader(64)]
     func Main([Semantic("SV_DispatchThreadID")] id: uint3, [Semantic("SV_GroupIndex")] local: uint) {
-        tile[int(local)] = input[int(id.x)]
+        tile[local] = input[id.x]
 
         // Wait until every invocation of the group has written its part.
         barrier()
@@ -346,7 +346,7 @@ shader Reduce {
                 sum = sum + tile[i]
             }
 
-            output[int(id.x)] = sum
+            output[id.x] = sum
         }
     }
 }
@@ -370,11 +370,11 @@ shader Compact {
     var alive: Buffer<uint>
     var indices: RWBuffer<uint>
     var counter: RWBuffer<uint>
-    var count: int
+    var count: uint
 
     [ComputeShader(64)]
     func Main([Semantic("SV_DispatchThreadID")] id: uint3) {
-        val index = int(id.x)
+        val index = id.x
 
         if (index >= count || alive[index] == 0u) {
             return
@@ -477,7 +477,7 @@ val lit = shadows.SampleCompare(compare, float3(uv, cascade), depth)
 `GetDimensions(level)` of an array is an `int3` whose last lane is how many layers there are, or how many
 cubes.
 
-The index of an array of textures may be any integer. One that may differ between the pixels of a draw, such as a
+The index of an array of textures may be an `int` or a `uint`, as any index may. One that may differ between the pixels of a draw, such as a
 varying, is marked as non-uniform, which asks a device for `shaderSampledImageArrayNonUniformIndexing` (the
 capability `NonUniformIndexing`), and `essl` refuses it. A constant, a uniform and the counter of a loop are the
 same for all, so a loop that looks for the index asks for nothing.

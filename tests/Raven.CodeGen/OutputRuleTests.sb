@@ -2286,3 +2286,15 @@ fn theCopiesForArraysAreLimited() {
         }
     }
 }
+
+/// #636: a `uint` is an index as an `int` is, on every target.
+@test
+fn anUnsignedIndexIsOne() async {
+    let source = program("var local: float[4]\nlocal[u % 4u] = data[u]\nvar v = m[u]\nv[u] += 1f\nshared0[u] = local[u]\nbf[u] = local[u] + v[u] + list[u] + At(list, u) + textures[u].Load(int3(0, 0, 0)).x + float3(1f, 2f, 3f)[u]", members: "    groupshared var shared0: float[4]\n    var data: Buffer<float>\n    var textures: Texture2D[4]\n    var u: uint\n    var m: mat4\n    var list: float[6]\n    static func At(values: float[6], at: uint): float => values[at]\n")
+    let made = await both(source)
+    expectDoesNotContain("int(_", made.glsl)
+    expectContains("OpAccessChain", made.spirv)
+    // WGSL has no array of textures.
+    let plain = source.replacing("textures[u].Load(int3(0, 0, 0)).x + ", with: "").replacing("    var textures: Texture2D[4]\n", with: "")
+    expectDoesNotContain("i32(", generateClean(plain, "wgsl").map({ $0.code }).joined(separator: "\n"))
+}
