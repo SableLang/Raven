@@ -8,7 +8,9 @@ import Sable.Collections
 // What the checks of a compilation's structs have found, kept so that a chain
 // of them is walked once and not once for each of its links.
 package final class StructLayouts {
-    var storageByType: [NamedTypeSymbol: FieldSymbol[]] = [:]
+    // The fields each type declares itself: with its bases' too, a chain of
+    // structs would keep as many as the square of its length.
+    var ownStorage: [NamedTypeSymbol: FieldSymbol[]] = [:]
 
     // Whether the fields of a struct's declaration lead to no cycle, theirs
     // included.
@@ -22,39 +24,51 @@ package final class StructLayouts {
     // The storage of a type: its bases' fields, the furthest first, then its
     // own; not constants, slots or streams.
     fn storage(_ type: NamedTypeSymbol) -> FieldSymbol[] {
-        if let known = storageByType[type] {
-            return known
-        }
-
         var chain = [type]
-        var fields: FieldSymbol[] = []
         // A base list that loops is RVN2007's; bounded here so this terminates.
         var seen = Set([type])
-        var current = type.baseType
-        while let base = current, !base.isErrorType && base.typeKind != .Protocol && seen.insert(base) {
-            if let known = storageByType[base] {
-                fields = known
-                break
-            }
-
+        var current = StructLayouts.base(type)
+        while let base = current, seen.insert(base) {
             chain.append(base)
-            current = base.baseType
+            current = StructLayouts.base(base)
         }
 
-        chain.reverse()
-        for owner in chain {
-            for member in owner.getMembers() {
-                if let field = member as? FieldSymbol, !field.isConst && !field.isCompose && !field.isStream {
-                    fields.append(field)
-                }
-            }
-
-            visited += 1
-            storageByType[owner] = fields
+        var fields: FieldSymbol[] = []
+        for owner in chain.reversed() {
+            fields.append(contentsOf: own(owner))
         }
 
         return fields
     }
+
+    // The storage a type adds to that of its base.
+    fn own(_ type: NamedTypeSymbol) -> FieldSymbol[] {
+        if let known = ownStorage[type] {
+            return known
+        }
+
+        var fields: FieldSymbol[] = []
+        for member in type.getMembers() {
+            if let field = member as? FieldSymbol, !field.isConst && !field.isCompose && !field.isStream {
+                fields.append(field)
+            }
+        }
+
+        visited += 1
+        ownStorage[type] = fields
+        return fields
+    }
+
+    static fn base(_ type: NamedTypeSymbol) -> NamedTypeSymbol? {
+        guard let base = type.baseType, !base.isErrorType && base.typeKind != .Protocol else {
+            return none
+        }
+
+        return base
+    }
+
+    // How many fields are kept, for the tests.
+    package var kept: Int => ownStorage.values.map({ $0.count }).reduce(0, { $0 + $1 })
 
     // Whether a value of a type has a boolean in it.
     fn holdsBoolean(_ type: TypeSymbol) -> Bool {
@@ -79,8 +93,12 @@ package final class StructLayouts {
                 }
 
                 visited += 1
-                for field in storage(structure) where !field.isStatic && !field.type.isErrorType {
+                for field in own(structure) where !field.isStatic && !field.type.isErrorType {
                     pending.append(field.type)
+                }
+
+                if let base = StructLayouts.base(structure) {
+                    pending.append(base)
                 }
             }
         }
@@ -156,7 +174,11 @@ package final class StructLayouts {
     fn held(by type: NamedTypeSymbol) -> NamedTypeSymbol[] {
         visited += 1
         var found: NamedTypeSymbol[] = []
-        for field in storage(type) where !field.type.isErrorType {
+        if let base = StructLayouts.base(type) {
+            StructLayouts.structs(base, &found)
+        }
+
+        for field in own(type) where !field.type.isErrorType {
             StructLayouts.structs(field.type, &found)
         }
 
