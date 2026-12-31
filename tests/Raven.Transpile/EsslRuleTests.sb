@@ -283,9 +283,9 @@ fn aBufferThatAVariantDoesNotReadIsNotRefused() async throws {
 /// #469: the records that a `[MaterialIndex]` picks from are a storage buffer.
 @test
 fn aMaterialRecordIsRefusedBefore310() async throws {
-    try requireSpirvCross()
     let source = "package A\n\nshader T3 {\n    [PerMaterial] var tint: float4\n    [PushConstant] [MaterialIndex] var idx: uint\n\n    [FragmentShader]\n    func F(): float4 => tint\n}\n"
     assertEqual(compute(source, EsslBackend()).errors.map({ $0.message }), ["'T3.frag', which reads a storage buffer, cannot be expressed in ESSL 3.00"])
+    try requireSpirvCross()
     let later = compute(source, EsslBackend(.Essl310))
     expect(later.errors.isEmpty, "\(later.errors)")
     if validator() != none {
@@ -296,8 +296,7 @@ fn aMaterialRecordIsRefusedBefore310() async throws {
 
 /// #533: an array of samplers is refused with the reason.
 @test
-fn anArrayOfSamplersIsRefused() throws {
-    try requireSpirvCross()
+fn anArrayOfSamplersIsRefused() {
     let source = "package A\n\nshader P2 {\n    var samplers: Sampler[4]\n    var t: Texture2D\n\n    [FragmentShader]\n    func F(uv: float2): float4 => t.Sample(samplers[1], uv)\n}\n"
     for dialect in [GlslDialect.Essl300, .Essl320] {
         assertEqual(compute(source, EsslBackend(dialect)).errors.map({ "\($0.code) \($0.message)" }), ["RVN4001 'P2.frag', which reads an array of samplers, cannot be expressed in \(dialect.describe())"])
@@ -316,11 +315,16 @@ fn anArrayOfArraysIsFlattened() async throws {
 /// from 3.10.
 @test
 fn aRowOfAnArrayOfArraysIsRefusedBefore310() throws {
-    try requireSpirvCross()
     let cases = [("val row = grid[1]\n        return float4(row[int(uv.x)])", "copies 'grid', an array of arrays, or a row of it"), ("val held = [[uv, uv], [uv, uv]]\n        return float4(held[1][0], uv)", "makes an array of arrays")]
+    var sources: String[] = []
     for (body, reason) in cases {
         let source = "package A\n\nshader S {\n    var grid: float[2][3]\n\n    [FragmentShader]\n    func F(uv: float2): float4 {\n        \(body)\n    }\n}\n"
         assertEqual(compute(source, EsslBackend()).errors.map({ $0.message }), ["'S.frag', which \(reason), cannot be expressed in ESSL 3.00"])
+        sources.append(source)
+    }
+
+    try requireSpirvCross()
+    for source in sources {
         expect(compute(source, EsslBackend(.Essl310)).errors.isEmpty)
     }
 }
@@ -373,8 +377,7 @@ fn noperspectiveSaysItsExtension() throws {
 /// #179: a refusal of a transpiled target is at the entry point, and a name
 /// that GLSL ES has taken at the binding.
 @test
-fn aRefusalIsAtTheEntryPoint() throws {
-    try requireSpirvCross()
+fn aRefusalIsAtTheEntryPoint() {
     let buffer = "package A\n\nshader S {\n    var mix: RWBuffer<float>\n\n    [ComputeShader(1)]\n    func Main() {\n        mix[0] = 1f\n    }\n}\n"
     let double = "package A\n\nshader S {\n    var o: RWBuffer<double>\n\n    [ComputeShader(1)]\n    func Main() {\n        o[0] = 1d\n    }\n}\n"
     for (source, backend, places) in [(buffer, EsslBackend() as any TargetBackend, ["(4,", "(7,"]), (double, MetalBackend() as any TargetBackend, ["(7,"])] {
@@ -491,8 +494,7 @@ fn aMarkedPositionIsInvariantInEssl() async throws {
 
 /// #271: an index that differs between pixels is undefined in GLSL ES.
 @test
-fn anIndexThatVariesIsRefused() throws {
-    try requireSpirvCross()
+fn anIndexThatVariesIsRefused() {
     let made = compute("package A\n\nshader S {\n    var maps: Texture2D[4]\n    var o: RWBuffer<float>\n\n    [ComputeShader(1)]\n    func Main([Semantic(\"SV_DispatchThreadID\")] id: uint3) {\n        o[0] = maps[int(id.x)].Load(int3(0, 0, 0)).x\n    }\n}\n", EsslBackend(.Essl320))
     require(made.errors.count == 1, "\(made.errors)")
     expect("\(made.errors[0])".contains("RVN4001") && "\(made.errors[0])".contains("differs between invocations"), "\(made.errors[0])")
