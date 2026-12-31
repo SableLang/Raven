@@ -1008,3 +1008,17 @@ fn aFieldOfAGenericBaseIsRead() {
     assertEqual(bag.toArray().map({ "\($0)" }), [])
     assertEqual(lowered.structs.first(where: { $0.name == "Plain" })?.fields.map({ $0.name }) ?? [], ["first", "second", "item", "more"])
 }
+
+/// #658: a long name of the type that another is in is refused before it is
+/// taken apart.
+@test
+fn aLongContainerIsDamaged() {
+    let long = "a" + ".a".repeated(99999)
+    let twice = [LibraryType(namespace: "", name: "X", kind: .Struct), LibraryType(namespace: "", name: "T", containingType: long, kind: .Struct)]
+    for libraries in [[CompiledLibrary(name: "Lib", types: twice)], [CompiledLibrary(name: "First", types: [LibraryType(namespace: "", name: "X", kind: .Struct)]), CompiledLibrary(name: "Lib", types: twice)]] {
+        let compilation = Compilation.create("Consumer", references: libraries.map({ RavenReference.fromLibrary($0) }), [])
+        _ = compilation.metadata
+        let found = compilation.getDiagnostics()
+        expect(found.contains(where: { $0.message.contains("the type 'T' is in one whose name is too long") }), "\(found.count)")
+    }
+}

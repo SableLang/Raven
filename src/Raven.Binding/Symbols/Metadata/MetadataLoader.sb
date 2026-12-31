@@ -103,7 +103,13 @@ public final class MetadataLoader {
         // name alone is then the first of them.
         var skipped = Set<String>()
         var comparison = TypeComparison(library.ir, loadedLibraries)
+        var tooLong: String? = none
         for model in library.types {
+            if MetadataLoader.isTooLong(model.containingType) {
+                tooLong = model.name
+                continue
+            }
+
             let identity = MetadataLoader.identity(model.qualifiedName, model.typeParameters.count)
             if let first = byIdentity[identity] {
                 skipped.insert(identity)
@@ -114,8 +120,14 @@ public final class MetadataLoader {
             }
         }
 
+        var declared = library.types
+        if let name = tooLong {
+            diagnostics.add(LibraryDiagnostics.libraryDamaged, .nowhere, [library.name, "the type '\(name)' is in one whose name is too long"])
+            declared = declared.filter({ !MetadataLoader.isTooLong($0.containingType) })
+        }
+
         var identities = Set<String>()
-        let models = skipped.isEmpty ? library.types : library.types.filter({ !skipped.contains(MetadataLoader.identity($0.qualifiedName, $0.typeParameters.count)) && !MetadataLoader.isIn($0.containingType, skipped) })
+        let models = skipped.isEmpty ? declared : declared.filter({ !skipped.contains(MetadataLoader.identity($0.qualifiedName, $0.typeParameters.count)) && !MetadataLoader.isIn($0.containingType, skipped) })
         var winners: [String: Int] = [:]
         for (i, model) in models.enumerated() {
             let name = MetadataLoader.identity(model.qualifiedName, model.typeParameters.count)
@@ -311,9 +323,21 @@ public final class MetadataLoader {
         return arity == 0 ? name : "\(name)`\(arity)"
     }
 
+    // The most parts and bytes in the name of a type that another is in.
+    static let longestName: (Int, Int) = (1024, 16384)
+
+    static fn isTooLong(_ container: String?) -> Bool {
+        guard let name = container else {
+            return false
+        }
+
+        let bytes = name.utf8
+        return bytes.count > longestName.1 || bytes.filter({ $0 == 0x2E }).count >= longestName.0
+    }
+
     // Whether the name is one of those, or in one of them.
     static fn isIn(_ name: String?, _ names: Set<String>) -> Bool {
-        guard var outer = name, !outer.isEmpty else {
+        guard var outer = name, !outer.isEmpty && !names.isEmpty else {
             return false
         }
 
