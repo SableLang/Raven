@@ -186,6 +186,23 @@ extension RavenParser {
         return false
     }
 
+    // Whether an 'if' is next, past the attributes before it.
+    fn atElseIf() -> Bool {
+        if !stream.at(.OpenBracket) {
+            return stream.at(.IfKeyword)
+        }
+
+        let mark = stream.mark()
+        while stream.at(.OpenBracket) && tryScanAttributeList() {
+            _ = stream.advance()
+            skipNewLines()
+        }
+
+        let found = stream.at(.IfKeyword)
+        stream.reset(to: mark)
+        return found
+    }
+
     fn parseIfStatement(_ attributes: GreenNode) -> GreenNode {
         let ifKeyword = take(.IfKeyword)
         let opener = expect(.OpenParen, .OpenParenToken)
@@ -199,13 +216,13 @@ extension RavenParser {
             let elseKeyword = take(.ElseKeyword)
             skipNewLines()
             // 'else if' chains: the clause holds a statement, so the 'if' after
-            // it is the alternative itself rather than a block around one. It
-            // has no attributes: there is nowhere to write them.
+            // it is the alternative itself rather than a block around one. One
+            // with a hint before it, 'else [Branch] if (c)', is of the chain too.
             var alternative: GreenNode? = none
-            if stream.at(.IfKeyword) {
+            if atElseIf() {
                 elseIfs += 1
                 if enter() {
-                    alternative = parseIfStatement(.list([]))
+                    alternative = parseIfStatement(parseAttributeListsWithNewlines())
                     leave()
                 }
 
