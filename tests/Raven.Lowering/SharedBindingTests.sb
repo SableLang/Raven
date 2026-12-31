@@ -144,3 +144,13 @@ fn whatAnySharedDeclarationSaysCounts(_ mark: String) {
         assertEqual(ids(refused.toArray()), ["RVN3011"])
     }
 }
+
+/// #696: a shared push constant is in the block once, and is counted once.
+@test
+fn aSharedPushConstantIsPushedOnce() {
+    let source = "package A\n\nprotocol P {\n    func G(): float4\n}\n\nshader PA : P {\n    [Shared] [PushConstant] var m: mat4\n    [PushConstant] var a: float4\n    func G(): float4 => float4(m[0].x)\n}\n\nshader PB : P {\n    [Shared] [PushConstant] var m: mat4\n    func G(): float4 => float4(m[0].x)\n}\n\nshader Top {\n    compose val x: P\n    compose val y: P\n\n    [FragmentShader]\n    func F(): float4 => x.G() + y.G()\n}\n"
+    let bag = DiagnosticBag()
+    let irModule = Lowerer.lower(compileCleanly(source, .empty, ComposeBindings.parse(["x=PA", "y=PB"])), bag)
+    expectEmpty(bag.toArray())
+    assertEqual(single(ReflectionBuilder.describe(findShader(irModule, "Top")).pushConstants).size, 80)
+}
