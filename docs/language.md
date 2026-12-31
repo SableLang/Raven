@@ -210,6 +210,10 @@ what a count wants: `0u ..< count` has no turn for a `count` of 0, where `0u .. 
 subtraction wraps. A range whose end is below its start has no turn, and one that ends at the largest value of its type
 ends there.
 
+`for (x in a)` takes `x` through the elements of an array, the first to the last. Each is read when its turn comes, so a
+write to `a[2]` in the body is seen by the turn that has not been there yet. An array that is no variable, such as the
+result of a call, is worked out once, before the first turn.
+
 ## Comparisons and casts
 
 `<` after a name opens type arguments when a `>` closes a list of types and nothing that begins an
