@@ -1495,7 +1495,45 @@ extension Lowerer {
             return emit(type, { .Convert(IrConvertInstruction($0, .Splat, part)) })
         }
 
+        if case .Matrix(let component, let rows, let columns) = type, !parts.allSatisfy({ $0.type.isScalar }) && !parts.allSatisfy({ $0.type == .Vector(component, rows) }) {
+            return matrix(of: parts, component, rows, columns, type)
+        }
+
         return emit(type, { .Construct(IrConstructInstruction($0, parts)) })
+    }
+
+    // A matrix of parts that are not its columns: their lanes, taken in order,
+    // make those. A part that is a whole column where it is stays one.
+    fn matrix(of parts: IrValue[], _ component: IrScalarType, _ rows: Int, _ columns: Int, _ type: IrType) -> IrValue {
+        var made: IrValue[] = []
+        var lanes: IrValue[] = []
+        for part in parts {
+            var pieces = [part]
+            if case .Matrix(_, let height, let width) = part.type {
+                pieces = (0..<width).map({ at in
+                    let index = self.constant(.int, .Int(at as I32))
+                    return self.emit(.Vector(component, height), { .Extract(IrExtractInstruction($0, part, [IrAccess.Index(index)])) })
+                })
+            }
+
+            for piece in pieces {
+                if lanes.isEmpty && piece.type == .Vector(component, rows) {
+                    made.append(piece)
+                    continue
+                }
+
+                for lane in 0..<Lowerer.laneCount(piece.type) {
+                    lanes.append(piece.type.isScalar ? piece : emit(.Scalar(component), { .Extract(IrExtractInstruction($0, piece, [IrAccess.Swizzle([lane])])) }))
+                    if lanes.count == rows {
+                        let column = lanes
+                        made.append(emit(.Vector(component, rows), { .Construct(IrConstructInstruction($0, column)) }))
+                        lanes = []
+                    }
+                }
+            }
+        }
+
+        return emit(type, { .Construct(IrConstructInstruction($0, made)) })
     }
 
     // A struct whose every field is 0.
