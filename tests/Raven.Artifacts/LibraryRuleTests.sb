@@ -1322,3 +1322,54 @@ fn anIntegerModOfALibraryIsRefused() {
     let error = expectThrows(ArtifactError.self) { try CompiledLibraryReader.read(changed(bytes, "\"Intrinsic\":\"Min\"", "\"Intrinsic\":\"Mod\"")).check() }
     expectContains("the intrinsic 'Mod' of a 'Int'", error?.message ?? "")
 }
+
+/// #928, #934: the JSON of an effect and of a library is read by one rule.
+@test
+fn bothFormatsAreReadByOneRule() {
+    fn effect(_ reflection: String) -> String {
+        let json = "{\"Name\":\"A\",\"Target\":\"glsl\",\"Modules\":[],\"Reflection\":\(reflection)}"
+        return refusal({ _ = try CompiledEffectReader.read(ArtifactContainer.wrap(CompiledEffectFormat.magic, CompiledEffectFormat.version, json.utf8.toArray())) })
+    }
+
+    fn library(_ type: String) -> String {
+        let json = "{\"Name\":\"A\",\"Types\":[\(type)]}"
+        return refusal({ _ = try CompiledLibraryReader.read(ArtifactContainer.wrap(CompiledLibraryFormat.magic, CompiledLibraryFormat.version, json.utf8.toArray())) })
+    }
+
+    let binding = "\"Name\":\"b\",\"Type\":\"UniformBuffer\",\"Binding\":0,\"Count\":1"
+    let declared = "\"Name\":\"B\",\"Kind\":\"Struct\""
+    // An enum in lower case and as a number, null for a number, null for a
+    // truth, no name, a wrong item of a list, an unknown name.
+    let rows: (String, String, String)[] = [
+        ("{\"Stages\":[\"fragment\"],\"Sets\":[{\"Set\":0,\"Bindings\":[{\(binding),\"Stages\":\"vertex, FRAGMENT\"}]}]}", "{\"Name\":\"B\",\"Kind\":\"struct\"}", ""),
+        ("{\"Stages\":[1],\"Sets\":[{\"Set\":0,\"Bindings\":[{\(binding),\"Stages\":3}]}]}", "{\(declared),\"Fields\":[{\"Name\":\"f\",\"Type\":{\"Kind\":0},\"ResourceKind\":0}]}", ""),
+        ("{\"Sets\":[{\"Set\":0,\"Bindings\":[{\(binding),\"Size\":null}]}]}", "{\(declared),\"TypeParameters\":[{\"Name\":\"T\",\"Ordinal\":null}]}", ""),
+        ("{\"Sets\":[{\"Set\":0,\"Bindings\":[{\(binding),\"IsWritable\":null}]}]}", "{\(declared),\"Fields\":[{\"Name\":\"f\",\"Type\":{\"Kind\":0},\"IsStatic\":null}]}", ""),
+        ("{\"Sets\":[{\"Set\":0,\"Bindings\":[{}]}]}", "{\"Kind\":\"Struct\"}", "the required property 'Name' is missing"),
+        ("{\"RequiredCapabilities\":[1]}", "{\"Kind\":\"Struct\",\"Name\":1}", "is not a string"),
+        ("{\"Stages\":[\"Sideways\"]}", "{\"Name\":\"B\",\"Kind\":\"Sideways\"}", "'Sideways' is no case of"),
+    ]
+    for (reflection, type, expected) in rows {
+        for told in [effect(reflection), library(type)] {
+            expect(expected.isEmpty ? told.isEmpty : told.contains(expected), "\(told) for \(reflection) \(type)")
+        }
+    }
+
+    // #934: a wrong item is of the list, by its name.
+    for list in ["RequiredCapabilities", "UsedPermutationKeys"] {
+        expectContains("'\(list)'", effect("{\"\(list)\":[1]}"))
+    }
+
+    expectContains("'Stages'", effect("{\"Stages\":[true]}"))
+    expectContains("'Stages'", effect("{\"Stages\":[\"x\"]}"))
+}
+
+// What reading says, or "" when it is accepted.
+fn refusal(_ read: () throws(ArtifactError) -> Void) -> String {
+    do {
+        try read()
+        return ""
+    } catch {
+        return error.message
+    }
+}

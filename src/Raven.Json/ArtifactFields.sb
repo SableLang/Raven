@@ -1,0 +1,179 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.Json
+
+import Sable.Serialize.Json
+
+// How the JSON of every artifact is read: a missing property, or one that is
+// null, takes its default, and a required one is refused; an unknown one is
+// ignored; anything of the wrong shape is refused.
+package protocol ArtifactFields {
+    // The error of a format for what is wrong with its JSON.
+    static fn unreadable(_ what: String) -> ArtifactError
+}
+
+extension ArtifactFields {
+    package static fn members(_ value: JsonValue, _ what: String) throws(ArtifactError) -> Member[] {
+        if case .Object(let members) = value {
+            return members
+        }
+
+        throw unreadable("\(what) is not an object")
+    }
+
+    package static fn lookup(_ members: Member[:], _ key: String) -> JsonValue? {
+        for member in members {
+            if member.key == key {
+                if case .Null = member.value {
+                    return none
+                }
+
+                return member.value
+            }
+        }
+
+        return none
+    }
+
+    package static fn text(_ value: JsonValue, _ key: String) throws(ArtifactError) -> String {
+        if case .Text(let text) = value {
+            return text
+        }
+
+        throw unreadable("'\(key)' is not a string")
+    }
+
+    package static fn required(_ members: Member[:], _ key: String) throws(ArtifactError) -> JsonValue {
+        guard let value = lookup(members, key) else {
+            throw unreadable("the required property '\(key)' is missing")
+        }
+
+        return value
+    }
+
+    package static fn requiredItems(_ members: Member[:], _ key: String) throws(ArtifactError) -> JsonValue[] {
+        _ = try required(members, key)
+        return try items(members, key)
+    }
+
+    package static fn requiredInt(_ members: Member[:], _ key: String) throws(ArtifactError) -> Int {
+        return try int(required(members, key), key)
+    }
+
+    package static fn requiredBool(_ members: Member[:], _ key: String) throws(ArtifactError) -> Bool {
+        _ = try required(members, key)
+        return try bool(members, key)
+    }
+
+    package static fn requiredText(_ members: Member[:], _ key: String) throws(ArtifactError) -> String {
+        guard let value = lookup(members, key) else {
+            throw unreadable("the required property '\(key)' is missing")
+        }
+
+        return try text(value, key)
+    }
+
+    package static fn optionalText(_ members: Member[:], _ key: String) throws(ArtifactError) -> String? {
+        guard let value = lookup(members, key) else {
+            return none
+        }
+
+        return try text(value, key)
+    }
+
+    package static fn textOr(_ members: Member[:], _ key: String, _ fallback: String) throws(ArtifactError) -> String {
+        return try optionalText(members, key) ?? fallback
+    }
+
+    // Whole, and of the range, which is the caller's to say: a size in bytes
+    // can be past Int32.
+    package static fn int(_ value: JsonValue, _ key: String, _ range: ClosedRange<Int> = -2147483648...2147483647) throws(ArtifactError) -> Int {
+        if case .Number(let number) = value, let whole = Int.exactly(number), range.contains(whole) {
+            return whole
+        }
+
+        throw unreadable("'\(key)' is not a whole number from \(range.lowerBound) to \(range.upperBound)")
+    }
+
+    package static fn intOr(_ members: Member[:], _ key: String, _ fallback: Int, _ range: ClosedRange<Int> = -2147483648...2147483647) throws(ArtifactError) -> Int {
+        guard let value = lookup(members, key) else {
+            return fallback
+        }
+
+        return try int(value, key, range)
+    }
+
+    package static fn optionalInt(_ members: Member[:], _ key: String, _ range: ClosedRange<Int> = -2147483648...2147483647) throws(ArtifactError) -> Int? {
+        guard let value = lookup(members, key) else {
+            return none
+        }
+
+        return try int(value, key, range)
+    }
+
+    package static fn bool(_ members: Member[:], _ key: String) throws(ArtifactError) -> Bool {
+        guard let value = lookup(members, key) else {
+            return false
+        }
+
+        if case .Bool(let flag) = value {
+            return flag
+        }
+
+        throw unreadable("'\(key)' is not a Boolean")
+    }
+
+    package static fn items(_ members: Member[:], _ key: String) throws(ArtifactError) -> JsonValue[] {
+        guard let value = lookup(members, key) else {
+            return []
+        }
+
+        if case .Array(let items) = value {
+            return items
+        }
+
+        throw unreadable("'\(key)' is not an array")
+    }
+
+    // An enum by its case's name, ignoring case, or by its number.
+    package static fn oneOf<T: CaseIterable & Parsable & Debug>(_ value: JsonValue, _ key: String) throws(ArtifactError) -> T {
+        if case .Number(_) = value {
+            let cases = T.cases()
+            return cases[try int(value, key, 0...(cases.count - 1))]
+        }
+
+        let name = try text(value, key)
+        if let exact = try? T.parse(name) {
+            return exact
+        }
+
+        let lower = name.lowercased()
+        if let close = T.cases().first(where: { "\($0)".lowercased() == lower }) {
+            return close
+        }
+
+        throw unreadable("'\(name)' is no case of '\(key)'")
+    }
+
+    package static fn oneOf<T: CaseIterable & Parsable & Debug>(_ members: Member[:], _ key: String, _ fallback: T) throws(ArtifactError) -> T {
+        let found: T? = try optionalOneOf(members, key)
+        return found ?? fallback
+    }
+
+    package static fn optionalOneOf<T: CaseIterable & Parsable & Debug>(_ members: Member[:], _ key: String) throws(ArtifactError) -> T? {
+        guard let value = lookup(members, key) else {
+            return none
+        }
+
+        return try oneOf(value, key)
+    }
+
+    package static fn parsed(_ bytes: U8[:]) throws(ArtifactError) -> JsonValue {
+        do {
+            return try .parse(bytes: bytes)
+        } catch {
+            throw unreadable(error.description())
+        }
+    }
+}

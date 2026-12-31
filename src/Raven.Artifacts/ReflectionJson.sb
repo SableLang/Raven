@@ -42,13 +42,10 @@ public enum ReflectionJson {
     }
 
     /// The reflection a JSON value describes. A property missing is its
-    /// default; one of the wrong shape, or an
-    /// enum's name it does not know, is an error with that message.
-    public static fn read(_ value: JsonValue) throws(ArtifactError) -> RavenReflection {
-        guard case .Object(_) = value else {
-            throw JsonFields.wrong("Reflection", "an object")
-        }
-
+    /// default, but for the name and the type of a thing; one of the wrong
+    /// shape, or an enum's name it does not know, is an error that names it.
+    public static fn read(_ document: JsonValue) throws(ArtifactError) -> RavenReflection {
+        let value = try JsonFields.members(document, "'Reflection'")
         var reflection = RavenReflection()
         reflection.sets = try JsonFields.objects(value, "Sets", { try ReflectionJson.readSet($0) })
         reflection.vertexInputs = try JsonFields.objects(value, "VertexInputs", { try ReflectionJson.readVertexInput($0) })
@@ -59,166 +56,121 @@ public enum ReflectionJson {
         reflection.composedPermutations = try JsonFields.objects(value, "ComposedPermutations", { try ReflectionJson.readComposedPermutation($0) })
         reflection.valueParameters = try JsonFields.objects(value, "ValueParameters", { try ReflectionJson.readValueParameter($0) })
         reflection.parameters = try JsonFields.objects(value, "Parameters", { try ReflectionJson.readParameter($0) })
-        reflection.requiredCapabilities = try JsonFields.list(value, "RequiredCapabilities", { try JsonFields.string($0) })
-        reflection.usedPermutationKeys = try JsonFields.list(value, "UsedPermutationKeys", { try JsonFields.string($0) })
-        reflection.stages = try JsonFields.list(value, "Stages", { try JsonFields.stage($0) })
+        reflection.requiredCapabilities = try JsonFields.list(value, "RequiredCapabilities", { try JsonFields.text($0, "RequiredCapabilities") })
+        reflection.usedPermutationKeys = try JsonFields.list(value, "UsedPermutationKeys", { try JsonFields.text($0, "UsedPermutationKeys") })
+        reflection.stages = try JsonFields.list(value, "Stages", { try JsonFields.oneOf($0, "Stages") })
         reflection.workgroupSize = try ReflectionJson.readWorkgroupSize(value)
         reflection.names = try JsonFields.objects(value, "Names", { try ReflectionJson.readName($0) })
         return reflection
     }
 
-    static fn readName(_ value: JsonValue) throws(ArtifactError) -> ProgramNameInfo {
-        let kindName = try JsonFields.string(value, "Kind") ?? "Texture"
-        guard let kind = ProgramNameKind.named(kindName) else {
-            throw JsonFields.unknown(kindName, "ProgramNameKind")
-        }
+    static fn readName(_ value: Member[:]) throws(ArtifactError) -> ProgramNameInfo {
+        let kind: ProgramNameKind = try JsonFields.oneOf(value, "Kind", .Texture)
 
-        var slot: Int? = none
-        if let given = value["Slot"], !given.isNull {
-            slot = try JsonFields.index(value, "Slot")
-        }
+        let slot = try JsonFields.optionalInt(value, "Slot", 0...2147483647)
 
-        return ProgramNameInfo(try JsonFields.string(value, "Name") ?? "", kind, try JsonFields.string(value, "Source") ?? "", sampler: try JsonFields.string(value, "Sampler") ?? "", slot: slot, try JsonFields.stages(value, "Stages"))
+        return ProgramNameInfo(try JsonFields.requiredText(value, "Name"), kind, try JsonFields.textOr(value, "Source", ""), sampler: try JsonFields.textOr(value, "Sampler", ""), slot: slot, try JsonFields.stages(value, "Stages"))
     }
 
-    static fn readWorkgroupSize(_ owner: JsonValue) throws(ArtifactError) -> WorkgroupSize? {
-        guard let value = owner["WorkgroupSize"] else {
+    static fn readWorkgroupSize(_ owner: Member[:]) throws(ArtifactError) -> WorkgroupSize? {
+        guard let given = JsonFields.lookup(owner, "WorkgroupSize") else {
             return none
         }
 
-        if value.isNull {
-            return none
-        }
+        let value = try JsonFields.members(given, "'WorkgroupSize'")
 
-        guard case .Object(_) = value else {
-            throw JsonFields.wrong("WorkgroupSize", "an object")
-        }
-
-        let size = WorkgroupSize(x: try JsonFields.int(value, "X"), y: try JsonFields.int(value, "Y"), z: try JsonFields.int(value, "Z"))
+        let size = WorkgroupSize(x: try JsonFields.requiredInt(value, "X"), y: try JsonFields.requiredInt(value, "Y"), z: try JsonFields.requiredInt(value, "Z"))
         if size.isInvalid {
-            throw JsonFields.wrong("WorkgroupSize", "three positive sizes")
+            throw JsonFields.unreadable("'WorkgroupSize' is not three positive sizes")
         }
 
         return size
     }
 
-    static fn readSet(_ value: JsonValue) throws(ArtifactError) -> DescriptorSetInfo {
+    static fn readSet(_ value: Member[:]) throws(ArtifactError) -> DescriptorSetInfo {
         try JsonFields.require(value, ["Set"])
         return DescriptorSetInfo(try JsonFields.index(value, "Set"), try JsonFields.objects(value, "Bindings", { try ReflectionJson.readBinding($0) }))
     }
 
-    static fn readBinding(_ value: JsonValue) throws(ArtifactError) -> BindingInfo {
-        try JsonFields.require(value, ["Binding", "Name", "Type", "Count"])
-        let typeName = try JsonFields.string(value, "Type") ?? "UniformBuffer"
-        guard let type = DescriptorType.named(typeName) else {
-            throw JsonFields.unknown(typeName, "DescriptorType")
+    static fn readBinding(_ value: Member[:]) throws(ArtifactError) -> BindingInfo {
+        try JsonFields.require(value, ["Name", "Type", "Binding", "Count"])
+        let type: DescriptorType = try JsonFields.oneOf(JsonFields.required(value, "Type"), "Type")
+
+        let dimension: IrTextureDimension? = try JsonFields.optionalOneOf(value, "Dimension")
+        let access: StorageAccess? = try JsonFields.optionalOneOf(value, "Access")
+        let sampleType: IrTypeKind? = try JsonFields.optionalOneOf(value, "SampleType")
+        if let given = sampleType, given != .Float && given != .Int && given != .UInt {
+            throw JsonFields.unreadable("'SampleType' is not Float, Int or UInt")
         }
 
-        var dimension: IrTextureDimension? = none
-        if let dimensionName = try JsonFields.string(value, "Dimension") {
-            guard let known = (try? IrTextureDimension.parse(dimensionName)) else {
-                throw JsonFields.unknown(dimensionName, "IrTextureDimension")
-            }
-
-            dimension = known
-        }
-
-        var access: StorageAccess? = none
-        if let accessName = try JsonFields.string(value, "Access") {
-            guard let known = StorageAccess.named(accessName) else {
-                throw JsonFields.unknown(accessName, "StorageAccess")
-            }
-
-            access = known
-        }
-
-        var sampleType: IrTypeKind? = none
-        if let sampleName = try JsonFields.string(value, "SampleType") {
-            guard let known = (try? IrTypeKind.parse(sampleName)), known == .Float || known == .Int || known == .UInt else {
-                throw JsonFields.wrong("SampleType", "Float, Int or UInt")
-            }
-
-            sampleType = known
-        }
-
-        return BindingInfo(try JsonFields.index(value, "Binding"), try JsonFields.string(value, "Name") ?? "", type, try JsonFields.index(value, "Count"), try JsonFields.stages(value, "Stages"), try JsonFields.objects(value, "Members", { try ReflectionJson.readMember($0) }), size: try JsonFields.size(value, "Size"), isWritable: try JsonFields.bool(value, "IsWritable"), isDynamicOffset: try JsonFields.bool(value, "IsDynamicOffset"), dimension: dimension, format: try JsonFields.string(value, "Format"), access: access, sampleType: sampleType)
+        return BindingInfo(try JsonFields.index(value, "Binding"), try JsonFields.requiredText(value, "Name"), type, try JsonFields.index(value, "Count"), try JsonFields.stages(value, "Stages"), try JsonFields.objects(value, "Members", { try ReflectionJson.readMember($0) }), size: try JsonFields.size(value, "Size"), isWritable: try JsonFields.bool(value, "IsWritable"), isDynamicOffset: try JsonFields.bool(value, "IsDynamicOffset"), dimension: dimension, format: try JsonFields.optionalText(value, "Format"), access: access, sampleType: sampleType)
     }
 
-    static fn readMember(_ value: JsonValue) throws(ArtifactError) -> MemberInfo {
+    static fn readMember(_ value: Member[:]) throws(ArtifactError) -> MemberInfo {
         try JsonFields.require(value, ["Name", "Type"])
-        return MemberInfo(try JsonFields.string(value, "Name") ?? "", try ReflectionJson.readType(value, "Type"), try JsonFields.size(value, "Offset"), try JsonFields.size(value, "Size"), try JsonFields.size(value, "ArrayStride"), try JsonFields.size(value, "MatrixStride"), defaultValue: try JsonFields.string(value, "DefaultValue") ?? "", dimensions: try ReflectionJson.readDimensions(value))
+        return MemberInfo(try JsonFields.requiredText(value, "Name"), try ReflectionJson.readType(value, "Type"), try JsonFields.size(value, "Offset"), try JsonFields.size(value, "Size"), try JsonFields.size(value, "ArrayStride"), try JsonFields.size(value, "MatrixStride"), defaultValue: try JsonFields.textOr(value, "DefaultValue", ""), dimensions: try ReflectionJson.readDimensions(value))
     }
 
-    static fn readDimensions(_ value: JsonValue) throws(ArtifactError) -> ArrayDimension[] {
+    static fn readDimensions(_ value: Member[:]) throws(ArtifactError) -> ArrayDimension[] {
         return try JsonFields.objects(value, "Dimensions", { dimension throws(ArtifactError) in
             return ArrayDimension(try JsonFields.size(dimension, "Length"), try JsonFields.size(dimension, "Stride"))
         })
     }
 
-    static fn readVertexInput(_ value: JsonValue) throws(ArtifactError) -> VertexInputInfo {
+    static fn readVertexInput(_ value: Member[:]) throws(ArtifactError) -> VertexInputInfo {
         try JsonFields.require(value, ["Name", "Type"])
-        return VertexInputInfo(try JsonFields.index(value, "Location"), try JsonFields.string(value, "Name") ?? "", try ReflectionJson.readType(value, "Type"), try JsonFields.string(value, "Semantic"))
+        return VertexInputInfo(try JsonFields.index(value, "Location"), try JsonFields.requiredText(value, "Name"), try ReflectionJson.readType(value, "Type"), try JsonFields.optionalText(value, "Semantic"))
     }
 
-    static fn readOutput(_ value: JsonValue) throws(ArtifactError) -> FragmentOutputInfo {
+    static fn readOutput(_ value: Member[:]) throws(ArtifactError) -> FragmentOutputInfo {
         try JsonFields.require(value, ["Name", "Type"])
-        return FragmentOutputInfo(try JsonFields.index(value, "Location"), try JsonFields.string(value, "Name") ?? "", try ReflectionJson.readType(value, "Type"), try JsonFields.string(value, "Semantic"))
+        return FragmentOutputInfo(try JsonFields.index(value, "Location"), try JsonFields.requiredText(value, "Name"), try ReflectionJson.readType(value, "Type"), try JsonFields.optionalText(value, "Semantic"))
     }
 
-    static fn readPushConstant(_ value: JsonValue) throws(ArtifactError) -> PushConstantInfo {
-        return PushConstantInfo(try JsonFields.string(value, "Name") ?? "", try JsonFields.size(value, "Offset"), try JsonFields.size(value, "Size"), try JsonFields.stages(value, "Stages"), try JsonFields.objects(value, "Members", { try ReflectionJson.readMember($0) }))
+    static fn readPushConstant(_ value: Member[:]) throws(ArtifactError) -> PushConstantInfo {
+        return PushConstantInfo(try JsonFields.requiredText(value, "Name"), try JsonFields.size(value, "Offset"), try JsonFields.size(value, "Size"), try JsonFields.stages(value, "Stages"), try JsonFields.objects(value, "Members", { try ReflectionJson.readMember($0) }))
     }
 
-    static fn readSpecConstant(_ value: JsonValue) throws(ArtifactError) -> SpecConstantInfo {
-        return SpecConstantInfo(try JsonFields.index(value, "Id"), try JsonFields.string(value, "Name") ?? "", try ReflectionJson.readType(value, "Type"), try JsonFields.string(value, "DefaultValue"))
+    static fn readSpecConstant(_ value: Member[:]) throws(ArtifactError) -> SpecConstantInfo {
+        try JsonFields.require(value, ["Id", "Name", "Type"])
+        return SpecConstantInfo(try JsonFields.index(value, "Id"), try JsonFields.requiredText(value, "Name"), try ReflectionJson.readType(value, "Type"), try JsonFields.optionalText(value, "DefaultValue"))
     }
 
-    static fn readPermutation(_ value: JsonValue) throws(ArtifactError) -> PermutationInfo {
-        return PermutationInfo(try JsonFields.string(value, "Name") ?? "", try ReflectionJson.readType(value, "Type"), try JsonFields.string(value, "DefaultValue") ?? "", shader: try JsonFields.string(value, "Shader") ?? "")
+    static fn readPermutation(_ value: Member[:]) throws(ArtifactError) -> PermutationInfo {
+        try JsonFields.require(value, ["Type"])
+        return PermutationInfo(try JsonFields.requiredText(value, "Name"), try ReflectionJson.readType(value, "Type"), try JsonFields.textOr(value, "DefaultValue", ""), shader: try JsonFields.textOr(value, "Shader", ""))
     }
 
-    static fn readComposedPermutation(_ value: JsonValue) throws(ArtifactError) -> ComposedPermutationInfo {
-        return ComposedPermutationInfo(try JsonFields.string(value, "Shader") ?? "", try JsonFields.string(value, "Name") ?? "", try ReflectionJson.readType(value, "Type"), try JsonFields.string(value, "DefaultValue") ?? "", package: try JsonFields.string(value, "Package") ?? "")
+    static fn readComposedPermutation(_ value: Member[:]) throws(ArtifactError) -> ComposedPermutationInfo {
+        try JsonFields.require(value, ["Type"])
+        return ComposedPermutationInfo(try JsonFields.textOr(value, "Shader", ""), try JsonFields.requiredText(value, "Name"), try ReflectionJson.readType(value, "Type"), try JsonFields.textOr(value, "DefaultValue", ""), package: try JsonFields.textOr(value, "Package", ""))
     }
 
-    static fn readValueParameter(_ value: JsonValue) throws(ArtifactError) -> ValueParameterInfo {
-        return ValueParameterInfo(try JsonFields.string(value, "Name") ?? "", try ReflectionJson.readType(value, "Type"), shader: try JsonFields.string(value, "Shader") ?? "")
+    static fn readValueParameter(_ value: Member[:]) throws(ArtifactError) -> ValueParameterInfo {
+        try JsonFields.require(value, ["Type"])
+        return ValueParameterInfo(try JsonFields.requiredText(value, "Name"), try ReflectionJson.readType(value, "Type"), shader: try JsonFields.textOr(value, "Shader", ""))
     }
 
-    static fn readParameter(_ value: JsonValue) throws(ArtifactError) -> ParameterInfo {
+    static fn readParameter(_ value: Member[:]) throws(ArtifactError) -> ParameterInfo {
         try JsonFields.require(value, ["Name", "Type"])
-        return ParameterInfo(try JsonFields.string(value, "Name") ?? "", try ReflectionJson.readType(value, "Type"), try JsonFields.index(value, "Set"), try JsonFields.index(value, "Binding"), try JsonFields.size(value, "Offset"), try JsonFields.size(value, "Size"), try JsonFields.size(value, "ArrayStride"), try JsonFields.size(value, "MatrixStride"), defaultValue: try JsonFields.string(value, "DefaultValue") ?? "", dimensions: try ReflectionJson.readDimensions(value))
+        return ParameterInfo(try JsonFields.requiredText(value, "Name"), try ReflectionJson.readType(value, "Type"), try JsonFields.index(value, "Set"), try JsonFields.index(value, "Binding"), try JsonFields.size(value, "Offset"), try JsonFields.size(value, "Size"), try JsonFields.size(value, "ArrayStride"), try JsonFields.size(value, "MatrixStride"), defaultValue: try JsonFields.textOr(value, "DefaultValue", ""), dimensions: try ReflectionJson.readDimensions(value))
     }
 
     // A ShaderDataType; one missing is a null, which no reflection the
     // writer made holds, read as `Void`.
-    static fn readType(_ owner: JsonValue, _ key: String) throws(ArtifactError) -> ShaderDataType {
-        guard let value = owner[key] else {
+    static fn readType(_ owner: Member[:], _ key: String) throws(ArtifactError) -> ShaderDataType {
+        guard let given = JsonFields.lookup(owner, key) else {
             return ShaderDataType(.Void)
         }
 
-        if value.isNull {
-            return ShaderDataType(.Void)
-        }
+        let value = try JsonFields.members(given, "'\(key)'")
+        let scalar: IrTypeKind = try JsonFields.oneOf(JsonFields.required(value, "Scalar"), "Scalar")
 
-        guard case .Object(_) = value else {
-            throw JsonFields.wrong(key, "an object")
-        }
+        let rows = try JsonFields.intOr(value, "Rows", 1, 1...4)
+        let columns = try JsonFields.intOr(value, "Columns", 1, 1...4)
+        let length = try JsonFields.optionalInt(value, "ArrayLength", 0...9007199254740991)
 
-        try JsonFields.require(value, ["Scalar"])
-        let scalarName = try JsonFields.string(value, "Scalar") ?? ""
-        guard let scalar = (try? IrTypeKind.parse(scalarName)) else {
-            throw JsonFields.unknown(scalarName, "IrTypeKind")
-        }
-
-        let rows = try JsonFields.inRange(try JsonFields.int(value, "Rows", 1), "Rows", 1...4)
-        let columns = try JsonFields.inRange(try JsonFields.int(value, "Columns", 1), "Columns", 1...4)
-        var length = try JsonFields.optionalInt(value, "ArrayLength")
-        if let given = length {
-            length = try JsonFields.inRange(given, "ArrayLength", 0...9007199254740991)
-        }
-
-        return ShaderDataType(scalar, rows: rows, columns: columns, arrayLength: length, structName: try JsonFields.string(value, "StructName"))
+        return ShaderDataType(scalar, rows: rows, columns: columns, arrayLength: length, structName: try JsonFields.optionalText(value, "StructName"))
     }
 }
 
@@ -545,132 +497,33 @@ struct ReflectionWriter {
     }
 }
 
-// What reading an artifact's JSON needs of a value: its properties, of the
-// shapes the format allows, or an `ArtifactError`.
-enum JsonFields {
-    static fn wrong(_ key: String, _ expected: String) -> ArtifactError {
-        return ArtifactError("The JSON value of '\(key)' could not be read: expected \(expected).")
-    }
-
-    static fn unknown(_ name: String, _ type: String) -> ArtifactError {
-        return ArtifactError("The JSON value '\(name)' is not a \(type).")
-    }
-
-    // The property has to be there: what stands in for it would be wrong.
-    static fn require(_ owner: JsonValue, _ keys: String[:]) throws(ArtifactError) {
-        for key in keys {
-            if owner[key].map({ $0.isNull }) ?? true {
-                throw JsonFields.wrong(key, "a value, and there is none")
-            }
-        }
+// The reading of a reflection's JSON and of an effect's header.
+enum JsonFields: ArtifactFields {
+    static fn unreadable(_ what: String) -> ArtifactError {
+        return ArtifactError("The JSON could not be read: \(what)")
     }
 
     // One of a few: a set, a slot, a count. None is past `Int32`.
-    static fn index(_ owner: JsonValue, _ key: String) throws(ArtifactError) -> Int {
-        return try JsonFields.inRange(try JsonFields.int(owner, key), key, 0...2147483647)
+    static fn index(_ owner: Member[:], _ key: String) throws(ArtifactError) -> Int {
+        return try intOr(owner, key, 0, 0...2147483647)
     }
 
     // Bytes, or the length of an array, which may be past `Int32`, as far as
     // a number of JSON is exact.
-    static fn size(_ owner: JsonValue, _ key: String) throws(ArtifactError) -> Int {
-        return try JsonFields.inRange(try JsonFields.int(owner, key), key, 0...9007199254740991)
+    static fn size(_ owner: Member[:], _ key: String) throws(ArtifactError) -> Int {
+        return try intOr(owner, key, 0, 0...9007199254740991)
     }
 
-    static fn inRange(_ value: Int, _ key: String, _ range: ClosedRange<Int>) throws(ArtifactError) -> Int {
-        if !range.contains(value) {
-            throw JsonFields.wrong(key, "a number from \(range.lowerBound) to \(range.upperBound)")
+    static fn require(_ owner: Member[:], _ keys: String[:]) throws(ArtifactError) {
+        for key in keys {
+            _ = try required(owner, key)
         }
-
-        return value
-    }
-
-    // A number property that must be an integer; missing is the fallback.
-    static fn int(_ owner: JsonValue, _ key: String, _ fallback: Int = 0) throws(ArtifactError) -> Int {
-        guard let value = owner[key] else {
-            return fallback
-        }
-
-        return try JsonFields.int(value, named: key)
-    }
-
-    static fn int(_ value: JsonValue, named key: String) throws(ArtifactError) -> Int {
-        guard let number = value.float else {
-            throw JsonFields.wrong(key, "a number")
-        }
-
-        guard let whole = Int.exactly(number) else {
-            throw JsonFields.wrong(key, "an integer")
-        }
-
-        return whole
-    }
-
-    static fn optionalInt(_ owner: JsonValue, _ key: String) throws(ArtifactError) -> Int? {
-        guard let value = owner[key] else {
-            return none
-        }
-
-        if value.isNull {
-            return none
-        }
-
-        return try JsonFields.int(value, named: key)
-    }
-
-    static fn bool(_ owner: JsonValue, _ key: String) throws(ArtifactError) -> Bool {
-        guard let value = owner[key] else {
-            return false
-        }
-
-        guard let flag = value.bool else {
-            throw JsonFields.wrong(key, "true or false")
-        }
-
-        return flag
-    }
-
-    // A string property, or none when missing or null.
-    static fn string(_ owner: JsonValue, _ key: String) throws(ArtifactError) -> String? {
-        guard let value = owner[key] else {
-            return none
-        }
-
-        if value.isNull {
-            return none
-        }
-
-        guard let text = value.string else {
-            throw JsonFields.wrong(key, "a string")
-        }
-
-        return text
-    }
-
-    // An array's item that must be a string.
-    static fn string(_ value: JsonValue) throws(ArtifactError) -> String {
-        guard let text = value.string else {
-            throw JsonFields.wrong("item", "a string")
-        }
-
-        return text
     }
 
     // An array property, each item read; missing or null is empty.
-    static fn list<T>(_ owner: JsonValue, _ key: String, _ read: (JsonValue) throws(ArtifactError) -> T) throws(ArtifactError) -> T[] {
-        guard let value = owner[key] else {
-            return []
-        }
-
-        if value.isNull {
-            return []
-        }
-
-        guard case .Array(let items) = value else {
-            throw JsonFields.wrong(key, "an array")
-        }
-
+    static fn list<T>(_ owner: Member[:], _ key: String, _ read: (JsonValue) throws(ArtifactError) -> T) throws(ArtifactError) -> T[] {
         var result: T[] = []
-        for item in items {
+        for item in try items(owner, key) {
             result.append(try read(item))
         }
 
@@ -678,31 +531,40 @@ enum JsonFields {
     }
 
     // An array property whose items are objects.
-    static fn objects<T>(_ owner: JsonValue, _ key: String, _ read: (JsonValue) throws(ArtifactError) -> T) throws(ArtifactError) -> T[] {
-        return try JsonFields.list(owner, key, { item throws(ArtifactError) in
-            guard case .Object(_) = item else {
-                throw JsonFields.wrong(key, "an array of objects")
-            }
-
-            return try read(item)
-        })
+    static fn objects<T>(_ owner: Member[:], _ key: String, _ read: (Member[]) throws(ArtifactError) -> T) throws(ArtifactError) -> T[] {
+        return try JsonFields.list(owner, key, { try read(JsonFields.members($0, "an item of '\(key)'")) })
     }
 
-    static fn stages(_ owner: JsonValue, _ key: String) throws(ArtifactError) -> ShaderStages {
-        let name = try JsonFields.string(owner, key) ?? "None"
-        guard let stages = ShaderStages.named(name) else {
-            throw JsonFields.unknown(name, "ShaderStages")
+    // Flags, by their names joined by commas, ignoring case, or by number.
+    static fn stages(_ owner: Member[:], _ key: String) throws(ArtifactError) -> ShaderStages {
+        guard let value = lookup(owner, key) else {
+            return .None
+        }
+
+        if case .Number(_) = value {
+            let bits = try int(value, key, 0...15)
+            var stages = ShaderStages.None
+            for (i, (flag, _)) in ShaderStages.flags.enumerated() where ((bits >> i) & 1) == 1 {
+                stages = stages | flag
+            }
+
+            return stages
+        }
+
+        let name = try text(value, key)
+        guard let stages = ShaderStages.named(name) ?? ShaderStages.named(JsonFields.flagNames(name)) else {
+            throw unreadable("'\(name)' is no case of '\(key)'")
         }
 
         return stages
     }
 
-    static fn stage(_ value: JsonValue) throws(ArtifactError) -> ShaderStage {
-        let name = try JsonFields.string(value)
-        guard let stage = (try? ShaderStage.parse(name)) else {
-            throw JsonFields.unknown(name, "ShaderStage")
-        }
-
-        return stage
+    // The names as the flags are declared, where only their case differs.
+    static fn flagNames(_ name: String) -> String {
+        let parts = name.split(separator: ',').map({ part in
+            let lower = "\(part.trimmed())".lowercased()
+            return ShaderStages.flags.first(where: { $0.1.lowercased() == lower })?.1 ?? (lower == "none" ? "None" : lower)
+        })
+        return parts.joined(separator: ", ")
     }
 }
