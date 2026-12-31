@@ -78,86 +78,46 @@ public final class EsslBackend: TargetBackend {
     }
 
     public fn generate(_ irModule: IrModule, _ told: DiagnosticBag) -> GeneratedSource[] {
-        let diagnostics = DiagnosticBag()
-        defer {
-            told.addDistinct(diagnostics)
-        }
-
-        // The canonical module first: what the SPIR-V backend refuses is
-        // refused in its own words, and if it made nothing the diagnostics
-        // say why. Its own, not the table's, as ESSL has `findLSB`, `findMSB`
-        // and `bitCount` only from 3.10: before, they are spelled out.
-        let modules = SpirvBackend(SpirvOptions(expandsBitIntrinsics: dialect.version < 310)).generate(irModule, diagnostics)
-
         for shader in irModule.shaders {
             for binding in shader.bindings {
                 // A uniform is a member of a block, and a sampler goes into
                 // the texture it is used with: neither is a global.
                 let isGlobal = binding.kind != .Uniform && binding.kind != .PushConstant && binding.kind != .Sampler
                 if isGlobal && GlslBuiltIns.isFunctionName(binding.name) {
-                    diagnostics.add(SemanticDiagnostics.nameIsAGlslBuiltIn, binding.variable.location, [binding.name, shader.name])
+                    told.add(SemanticDiagnostics.nameIsAGlslBuiltIn, binding.variable.location, [binding.name, shader.name])
                 }
             }
         }
 
-        var generated: GeneratedSource[] = []
-        for unit in modules {
-            let plan = unit.shader.map({ BindingPlan.of($0) }) ?? []
+        // ESSL has `findLSB`, `findMSB` and `bitCount` only from 3.10: before,
+        // they are spelled out.
+        let options = SpirvOptions(expandsBitIntrinsics: dialect.version < 310)
+        return TranspiledUnits.generate(irModule, name, dialect.describe(), options, told, refuses: { self.refuses($0) }) { unit, stages, diagnostics throws(SpirvCrossError) in
+            if self.dialect.version < 320 {
+                for function in CallGraph.reachable(unit.entryPoint.function) where function.noContraction {
+                    diagnostics.add(BackendDiagnostics.dropped, function.location.isNone ? unit.location : function.location, ["'\(function.name)' is [NoContraction], which \(self.dialect.describe()) has no word for: '\(unit.name)' may fuse its arithmetic"])
+                }
+            }
+
+            let plan = BindingPlan.of(unit.shader)
             let naming = ProgramNames.of(plan)
 
             // A program's uniforms are of all its stages.
             var beside: CombinedSampler[] = []
-            for other in modules where other.shader === unit.shader && other.stage != .Compute && unit.stage != .Compute {
-                if let binary = other.binary {
-                    beside.append(contentsOf: (try? SpirvCrossTranspiler.pairs(binary, naming: naming)) ?? [])
-                }
-            }
-
-            if let reason = refuses(unit) {
-                // RVN4001, not a transpile failure: the module is valid, and
-                // the target version has no such thing.
-                diagnostics.add(BackendDiagnostics.notExpressible, unit.location, [reason, dialect.describe()])
-                continue
-            }
-
-            if dialect.version < 320, let entryPoint = unit.entryPoint {
-                for function in CallGraph.reachable(entryPoint.function) where function.noContraction {
-                    diagnostics.add(BackendDiagnostics.dropped, function.location.isNone ? unit.location : function.location, ["'\(function.name)' is [NoContraction], which \(dialect.describe()) has no word for: '\(unit.name)' may fuse its arithmetic"])
-                }
-            }
-
-            guard let binary = unit.binary else {
-                // Not through SpirvBackend, a binary target; but a listing
-                // here would be dropped silently, and a dropped stage links
-                // against a stale shader.
-                diagnostics.add(BackendDiagnostics.notImplemented, unit.location, ["A source-level module ('\(unit.name)')", name])
-                continue
+            for other in stages where other.stage != .Compute && unit.stage != .Compute {
+                beside.append(contentsOf: (try? SpirvCrossTranspiler.pairs(other.binary, naming: naming)) ?? [])
             }
 
             let slots = BindingSlot.of(plan)
-            do {
-                let transpiled = try SpirvCrossTranspiler.transpile(binary, dialect, unit.stage, beside: beside, slots: slots, naming: naming)
-                // The one extension that SPIRV-Cross turns on for a shader of
-                // Raven's.
-                if transpiled.source.contains("GL_NV_shader_noperspective_interpolation") {
-                    diagnostics.add(BackendDiagnostics.dropped, unit.location, ["'\(unit.name)' has a 'noperspective' value, for which GLSL ES needs GL_NV_shader_noperspective_interpolation: a device without it refuses the shader"])
-                }
-
-                if let shader = unit.shader, let entryPoint = unit.entryPoint {
-                    generated.append(GeneratedSource(entryPoint, of: shader, EsslBackend.annotate(transpiled, unit), names: names(transpiled, unit, slots)))
-                }
-            } catch {
-                if error.isMissing {
-                    // The same for each unit, so said once.
-                    diagnostics.add(BackendDiagnostics.toolMissing, unit.location, [name, error.message])
-                    return []
-                }
-
-                diagnostics.add(BackendDiagnostics.notImplemented, unit.location, ["'\(unit.name)' (\(error.message))", name])
+            let transpiled = try SpirvCrossTranspiler.transpile(unit.binary, self.dialect, unit.stage, beside: beside, slots: slots, naming: naming)
+            // The one extension that SPIRV-Cross turns on for a shader of
+            // Raven's.
+            if transpiled.source.contains("GL_NV_shader_noperspective_interpolation") {
+                diagnostics.add(BackendDiagnostics.dropped, unit.location, ["'\(unit.name)' has a 'noperspective' value, for which GLSL ES needs GL_NV_shader_noperspective_interpolation: a device without it refuses the shader"])
             }
-        }
 
-        return generated
+            return GeneratedSource(unit.entryPoint, of: unit.shader, EsslBackend.annotate(transpiled, unit), names: self.names(transpiled, unit, slots))
+        }
     }
 
     // What this dialect cannot express of a unit, as RVN4001's {0}, or none.
@@ -166,11 +126,8 @@ public final class EsslBackend: TargetBackend {
     // glCompileShader on a device rather than at build time. The version each
     // thing arrived in: compute, storage buffers and storage images are 3.1;
     // geometry, tessellation and cube arrays 3.2; a ray query, a double or a 64-bit
-    // integer are in no GLSL ES, so refused at every dialect. A unit that
-    // does not say its entry point is not refused beyond its stage: the worst
-    // case is a file the ES front end rejects, not a shader dropped from a
-    // build.
-    fn refuses(_ unit: GeneratedSource) -> String? {
+    // integer are in no GLSL ES, so refused at every dialect.
+    fn refuses(_ unit: SpirvUnit) -> String? {
         let version = dialect.version
         let minimum: U32 = match unit.stage {
             case .Compute  => 310
@@ -182,10 +139,8 @@ public final class EsslBackend: TargetBackend {
             return "The \(unit.stage.name) entry point '\(unit.name)'"
         }
 
-        guard let shader = unit.shader, let entryPoint = unit.entryPoint else {
-            return none
-        }
-
+        let shader = unit.shader
+        let entryPoint = unit.entryPoint
         let bindings = BindingPlan.of(shader, for: entryPoint)
         for capability in BindingPlan.capabilities(shader, for: entryPoint) {
             var needed: U32 = 0
@@ -353,11 +308,9 @@ public final class EsslBackend: TargetBackend {
     }
 
     // What a host finds each thing of the unit by.
-    fn names(_ transpiled: TranspiledShader, _ unit: GeneratedSource, _ slots: BindingSlot[]) -> ProgramNameInfo[] {
-        guard let shader = unit.shader, let entryPoint = unit.entryPoint else {
-            return []
-        }
-
+    fn names(_ transpiled: TranspiledShader, _ unit: SpirvUnit, _ slots: BindingSlot[]) -> ProgramNameInfo[] {
+        let shader = unit.shader
+        let entryPoint = unit.entryPoint
         let stage = ShaderStages.of(unit.stage)
         var names = transpiled.combinedSamplers.map({ ProgramNameInfo($0.name, .Texture, $0.image, sampler: $0.sampler, slot: none, stage) })
         for planned in BindingPlan.of(shader, for: entryPoint) {
@@ -400,7 +353,7 @@ public final class EsslBackend: TargetBackend {
     // `#version` line, because the source does not say that `uniform highp
     // sampler2D albedo;` stands for a pair, nor which sampler is in it. Lines
     // end with "\n" on every host.
-    static fn annotate(_ transpiled: TranspiledShader, _ unit: GeneratedSource) -> String {
+    static fn annotate(_ transpiled: TranspiledShader, _ unit: SpirvUnit) -> String {
         if transpiled.combinedSamplers.isEmpty {
             return transpiled.source
         }

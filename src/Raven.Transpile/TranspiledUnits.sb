@@ -1,0 +1,61 @@
+// SPDX-FileCopyrightText: Copyright (c) Rikarin
+// SPDX-License-Identifier: Apache-2.0
+
+module Raven.Transpile
+
+import Raven.Binding
+import Raven.CodeGen
+import Raven.CodeGen.Spirv
+import Raven.Diagnostics
+import Raven.IR
+import Sable.Syntax
+
+// One stage's SPIR-V, on its way to another language.
+struct SpirvUnit {
+    let name: String
+    let location: SourceLocation
+    let stage: ShaderStage
+    let binary: U8[]
+    let shader: IrShader
+    let entryPoint: IrEntryPoint
+}
+
+// What the targets that go through SPIRV-Cross have in common.
+enum TranspiledUnits {
+    // The SPIR-V of each stage, translated. What the SPIR-V backend refuses is
+    // refused in its own words. `refuses` says what the target has not, as
+    // RVN4001's {0}, before SPIRV-Cross is asked; `translate` gets the unit,
+    // all those of its shader, and where to say what is dropped.
+    static fn generate(_ irModule: IrModule, _ target: String, _ language: String, _ options: SpirvOptions, _ told: DiagnosticBag, refuses: (SpirvUnit) -> String?, translate: (SpirvUnit, SpirvUnit[], DiagnosticBag) throws(SpirvCrossError) -> GeneratedSource) -> GeneratedSource[] {
+        let diagnostics = DiagnosticBag()
+        defer {
+            told.addDistinct(diagnostics)
+        }
+
+        // Its own, not the table's, as the options are the target's.
+        let units = SpirvBackend(options).generate(irModule, diagnostics).map({ SpirvUnit(name: $0.name, location: $0.location, stage: $0.stage, binary: $0.binary!, shader: $0.shader!, entryPoint: $0.entryPoint!) })
+        var generated: GeneratedSource[] = []
+        for unit in units {
+            if let reason = refuses(unit) {
+                // Not a transpile failure: the module is valid, and the
+                // target has no such thing.
+                diagnostics.add(BackendDiagnostics.notExpressible, unit.location, [reason, language])
+                continue
+            }
+
+            do {
+                generated.append(try translate(unit, units.filter({ $0.shader === unit.shader }), diagnostics))
+            } catch {
+                if error.isMissing {
+                    // The same for each unit, so said once.
+                    diagnostics.add(BackendDiagnostics.toolMissing, unit.location, [target, error.message])
+                    return []
+                }
+
+                diagnostics.add(BackendDiagnostics.notImplemented, unit.location, ["'\(unit.name)' (\(error.message))", target])
+            }
+        }
+
+        return generated
+    }
+}

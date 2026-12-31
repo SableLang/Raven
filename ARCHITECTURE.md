@@ -35,7 +35,7 @@ Raven.Json  ←  Raven.Binding                               Raven.Lowering, Rav
 | `Raven.CodeGen.Wgsl` | `WgslBackend`, `WgslEmitter` (and `+Instructions`), `WgslTypes`, `WgslIntrinsics`, `HostShape` |
 | `Raven.CodeGen.Targets` | `TargetBackends`, the table of backends by name: a module of its own, as it names every backend and each imports `Raven.CodeGen` |
 | `Raven.Artifacts` | `CompiledEffect` (`EffectModule`), `CompiledEffectFormat` (`CompiledEffectWriter`, `CompiledEffectReader`), `ReflectionJson` (the reflection's JSON, both ways), `LibraryBuilder` |
-| `Raven.Transpile` | `EsslBackend` and `MetalBackend` (registered into `TargetBackends`) with `MetalLayout`, `SpirvCrossTranspiler` (SPIRV-Cross's C API bound at run time with Sable.Interop's `DynamicLibrary`), `SpirvCrossError`, `GlslDialect`, `CombinedSampler`, `TranspiledShader`. No module before it names it |
+| `Raven.Transpile` | `EsslBackend` and `MetalBackend` (registered into `TargetBackends`) with `MetalLayout`, `SpirvCrossTranspiler` (SPIRV-Cross's C API bound at run time with Sable.Interop's `DynamicLibrary`), `SpirvCrossError`, `GlslDialect`, `CombinedSampler`, `TranspiledShader`, `BindingSlot`, `DescriptorName`; `TranspiledUnits`, the loop of both backends, and `ShaderWords`, what a refusal calls a thing. No module before it names it |
 | `Raven.Cli` | `ExitCode`, `CompileRequest`, `CompileDriver` (console-free: it writes to two `TextWriter`s), `RavenCommand` (the `raven compile` command line on Sable.CommandLine's `ArgumentParser`) |
 
 Why some things are where they are:

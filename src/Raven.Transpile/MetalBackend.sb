@@ -49,50 +49,21 @@ public final class MetalBackend: TargetBackend {
     }
 
     public fn generate(_ irModule: IrModule, _ told: DiagnosticBag) -> GeneratedSource[] {
-        let diagnostics = DiagnosticBag()
-        defer {
-            told.addDistinct(diagnostics)
-        }
-
         // C++ leaves a signed overflow undefined, and Metal's compiler
         // counts on there being none.
-        let modules = SpirvBackend(SpirvOptions(wrapsOnUnsigned: true)).generate(irModule, diagnostics)
-
-        var generated: GeneratedSource[] = []
-        for unit in modules {
-            guard let binary = unit.binary, let shader = unit.shader, let entryPoint = unit.entryPoint else {
-                diagnostics.add(BackendDiagnostics.notImplemented, unit.location, ["A module that is not the SPIR-V of an entry point ('\(unit.name)')", MetalBackend.targetName])
-                continue
-            }
-
-            if let reason = MetalBackend.refuses(unit.name, entryPoint, shader) {
-                diagnostics.add(BackendDiagnostics.notExpressible, unit.location, [reason, MetalLayout.language])
-                continue
-            }
-
-            for (table, next) in MetalBackend.boundedTables(shader, entryPoint) {
+        let options = SpirvOptions(wrapsOnUnsigned: true)
+        return TranspiledUnits.generate(irModule, MetalBackend.targetName, MetalLayout.language, options, told, refuses: { MetalBackend.refuses($0.name, $0.entryPoint, $0.shader) }) { unit, _, diagnostics throws(SpirvCrossError) in
+            for (table, next) in MetalBackend.boundedTables(unit.shader, unit.entryPoint) {
                 diagnostics.add(BackendDiagnostics.dropped, unit.location, ["'\(unit.name)' reads '\(table)', an unbounded array that has room for \(MetalLayout.arrayStride) elements on Metal: the array '\(next)' of the same set starts after them"])
             }
 
-            if BindingPlan.capabilities(shader, for: entryPoint).contains(IrCapability.derivativeControl) {
+            if BindingPlan.capabilities(unit.shader, for: unit.entryPoint).contains(IrCapability.derivativeControl) {
                 diagnostics.add(BackendDiagnostics.dropped, unit.location, ["'\(unit.name)' says how a derivative is taken, by 'ddx_fine' or its like: Metal has one 'dfdx' and one 'dfdy', which stand for all"])
             }
 
-            do {
-                let source = try SpirvCrossTranspiler.transpileToMetal(binary, unit.stage, BindingPlan.of(shader), workgroupSize: entryPoint.workgroupSize)
-                generated.append(GeneratedSource(entryPoint, of: shader, MetalBackend.header(unit.name, entryPoint) + source))
-            } catch {
-                if error.isMissing {
-                    // The same for each unit, so said once.
-                    diagnostics.add(BackendDiagnostics.toolMissing, unit.location, [MetalBackend.targetName, error.message])
-                    return []
-                }
-
-                diagnostics.add(BackendDiagnostics.notImplemented, unit.location, ["'\(unit.name)' (\(error.message))", MetalBackend.targetName])
-            }
+            let source = try SpirvCrossTranspiler.transpileToMetal(unit.binary, unit.stage, BindingPlan.of(unit.shader), workgroupSize: unit.entryPoint.workgroupSize)
+            return GeneratedSource(unit.entryPoint, of: unit.shader, MetalBackend.header(unit.name, unit.entryPoint) + source)
         }
-
-        return generated
     }
 
     static fn header(_ name: String, _ entryPoint: IrEntryPoint) -> String {
