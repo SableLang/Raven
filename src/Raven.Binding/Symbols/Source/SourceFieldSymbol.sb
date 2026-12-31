@@ -458,7 +458,12 @@ public final class SourceEnumMemberSymbol: FieldSymbol {
             return ordinal == 0 ? .Int(0) : counted()
         }
 
-        let folded = binder.compilation.chained(binder, initializer.value.node, { [ConstantEvaluator.use(self.binder.bindValue(initializer.value))] })
+        var isBits = false
+        let folded = binder.compilation.chained(binder, initializer.value.node, {
+            let bound = self.binder.bindValue(initializer.value)
+            isBits = Binder.isBits(bound)
+            return [ConstantEvaluator.use(bound)]
+        })
         // None at all when the chain was too long, which is reported.
         guard let made = folded else {
             return .Int(0)
@@ -474,6 +479,12 @@ public final class SourceEnumMemberSymbol: FieldSymbol {
             if isInteger {
                 if let stored = ConstantEvaluator.convert(folded, BuiltInTypes.int) {
                     return stored
+                }
+
+                // A literal written as bits is a pattern of them, as for an
+                // `int`.
+                if isBits, let pattern = folded.asUInt {
+                    return .Int(pattern unchecked as I32)
                 }
 
                 reportOutOfRange()
