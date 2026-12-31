@@ -593,3 +593,15 @@ fn anEffectWithTwoModulesOfAStageIsNotWritten() {
     let twice = CompiledEffect(name: "T", target: "glsl", reflection: RavenReflection(), modules: [EffectModule(.Compute, "A", [65], false), EffectModule(.Compute, "B", [66], false)])
     expectThrows(ArtifactError("Could not write 'no/such/T.rvnfx': the effect 'T' has more than one module of the stage Compute.")) { try CompiledEffectWriter.writeFile("no/such/T.rvnfx", twice) }
 }
+
+/// #925: the header is ASCII, whatever a key is called.
+@test
+fn aKeyPastAsciiIsEscapedInTheHeader() {
+    let text = "package A\n\nshader Lit {\n    [Permutation] val Größe: int = 1\n\n    [FragmentShader]\n    func F(): float4 => float4(float(Größe))\n}\n"
+    let compiled = build(text, target: "glsl", values: try! PermutationValues.parse(["Größe=3"]))
+    assertEqual(compiled.permutationKey["Größe"], "3")
+    let bytes = CompiledEffectWriter.write(CompiledEffect(name: compiled.name, target: compiled.target, reflection: compiled.reflection, modules: [], permutationKey: compiled.permutationKey))
+    let start = CompiledEffectFormat.magic.count + 8
+    expect(bytes[start...].allSatisfy({ $0 < 0x80 }))
+    assertEqual(try! CompiledEffectReader.read(bytes).permutationKey["Größe"], "3")
+}
