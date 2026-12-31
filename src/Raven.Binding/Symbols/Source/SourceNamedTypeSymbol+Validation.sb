@@ -914,24 +914,21 @@ extension SourceNamedTypeSymbol {
         }
     }
 
+    // One diagnostic for each cycle, at the first of its structs that is asked
+    // about.
     fn reportRecursiveLayoutIssues() {
-        if typeKind != .Struct {
+        let layouts = outerBinder.compilation.layouts
+        if typeKind != .Struct || layouts.isFree(self) {
             return
         }
 
-        if outerBinder.compilation.layouts.isFree(self) {
-            return
-        }
-
-        for field in layoutStorage(self) {
-            if field.type.isErrorType {
+        for field in layoutStorage(self) where !field.type.isErrorType && !layouts.reported.contains(SourceNamedTypeSymbol.key(field)) {
+            guard let route = routeBack(from: field) else {
                 continue
             }
 
-            var route: String[] = [SourceNamedTypeSymbol.step(self, field)]
-            var visited = Set<NamedTypeSymbol>()
-            if !closesOn(field.type, &route, &visited) {
-                continue
+            for (_, step) in route {
+                layouts.reported.insert(SourceNamedTypeSymbol.key(step))
             }
 
             var location = outerBinder.location(declaration.identifier)
@@ -939,7 +936,15 @@ extension SourceNamedTypeSymbol {
                 location = outerBinder.location(syntax)
             }
 
-            add(SemanticDiagnostics.recursiveStructLayout, location, [toDisplayString(), route.joined(separator: " → ")])
+            var steps = route.map({ SourceNamedTypeSymbol.step($0.0, $0.1) })
+            if steps.count > 9 {
+                var cut = steps[..<5].toArray()
+                cut.append("… (\(steps.count - 8) more) …")
+                cut.append(contentsOf: steps[(steps.count - 3)...])
+                steps = cut
+            }
+
+            add(SemanticDiagnostics.recursiveStructLayout, location, [toDisplayString(), steps.joined(separator: " → ")])
         }
     }
 
@@ -947,54 +952,69 @@ extension SourceNamedTypeSymbol {
         return "\(owner.name).\(field.name): \(field.type.toDisplayString())"
     }
 
-    fn closesOn(_ type: TypeSymbol, _ route: inout String[], _ visited: inout Set<NamedTypeSymbol>) -> Bool {
+    // A field as it is declared, whatever type arguments its owner has.
+    static fn key(_ field: FieldSymbol) -> String {
+        return "\((field.containingType?.originalDefinition ?? field.containingType)?.toDisplayString() ?? "").\(field.name)"
+    }
+
+    // The fields that lead from this type through one of its own back to it,
+    // or none. Depth first, with a stack of its own, as a cycle may be of any
+    // length. A generic may grow without end: 256 made of such are enough.
+    fn routeBack(from field: FieldSymbol) -> (NamedTypeSymbol, FieldSymbol)[]? {
+        var route: (NamedTypeSymbol, FieldSymbol)[] = [(self, field)]
+        // Of each step, the structs that its field's type holds and that are
+        // left to look at, and of each of those its fields.
+        var left: (NamedTypeSymbol, FieldSymbol)[][] = []
+        var visited = Set<NamedTypeSymbol>()
+        var made = 0
+        while let (_, last) = route.last {
+            // At a step for the first time: what its field holds.
+            if left.count < route.count {
+                var steps: (NamedTypeSymbol, FieldSymbol)[] = []
+                for held in SourceNamedTypeSymbol.structs(in: last.type) {
+                    if held.originalDefinition === self {
+                        return route
+                    }
+
+                    if outerBinder.compilation.layouts.isFree(held) || made > 256 || !visited.insert(held) {
+                        continue
+                    }
+
+                    made += held is ConstructedNamedTypeSymbol ? 1 : 0
+                    for field in layoutStorage(held) where !field.type.isErrorType {
+                        steps.append((held, field))
+                    }
+                }
+
+                left.append(steps.reversed().toArray())
+            }
+
+            if let step = left[left.count - 1].popLast() {
+                route.append(step)
+            } else {
+                left.removeLast()
+                route.removeLast()
+            }
+        }
+
+        return none
+    }
+
+    // The structs that a value of the type has in it by itself.
+    static fn structs(in type: TypeSymbol) -> NamedTypeSymbol[] {
         if let array = type as? ArrayTypeSymbol {
-            return closesOn(array.elementType, &route, &visited)
+            return structs(in: array.elementType)
         }
 
         if let tuple = type as? TupleTypeSymbol {
-            for element in tuple.elementTypes {
-                if closesOn(element, &route, &visited) {
-                    return true
-                }
-            }
-
-            return false
+            return tuple.elementTypes.flatMap({ structs(in: $0) })
         }
 
-        if let named = type as? NamedTypeSymbol {
-            if named.typeKind == .Struct {
-                return closesOnStruct(named, &route, &visited)
-            }
+        guard let named = type as? NamedTypeSymbol, named.typeKind == .Struct else {
+            return []
         }
 
-        return false
-    }
-
-    fn closesOnStruct(_ named: NamedTypeSymbol, _ route: inout String[], _ visited: inout Set<NamedTypeSymbol>) -> Bool {
-        let definition = named.originalDefinition
-        if definition === self {
-            return true
-        }
-
-        if outerBinder.compilation.layouts.isFree(named) || visited.count > 256 || !visited.insert(named) {
-            return false
-        }
-
-        for field in layoutStorage(named) {
-            if field.type.isErrorType {
-                continue
-            }
-
-            route.append(SourceNamedTypeSymbol.step(named, field))
-            if closesOn(field.type, &route, &visited) {
-                return true
-            }
-
-            route.removeLast()
-        }
-
-        return false
+        return [named]
     }
 
     // The storage of a type: its bases' fields, the furthest first, then its

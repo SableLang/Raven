@@ -2051,3 +2051,17 @@ fn anEnumIsNotInterpolated() {
     assertEqual(ids(diagnose(write("smooth"))), ["RVN2144"])
     assertEqual(ids(diagnose(write("flat"))), [])
 }
+
+/// #851: a cycle is reported once, and a long route is cut in the middle. Two
+/// cycles through one struct are two mistakes.
+/// #850: a cycle is found whatever its length.
+@test
+fn aCycleOfStructsIsReportedOnce() {
+    let cycle = { (count: Int) in "package A\n\n\((0..<count).map({ "struct S\($0) {\n    var x: S\(($0 + 1) % count)\n}\n" }).joined(separator: "\n"))" }
+    let short = assertDiagnostics(cycle(3), ["RVN2008"])
+    expectContains("S0.x: A.S1 → S1.x: A.S2 → S2.x: A.S0", short[0].message)
+    let long = assertDiagnostics(cycle(300), ["RVN2008"])
+    expectContains("S4.x: A.S5 → … (292 more) → S297.x", long[0].message.replacing("more) … →", with: "more) →"))
+    expect(long[0].message.count < 400, long[0].message)
+    assertDiagnostics("package A\n\nstruct X {\n    var y: Y\n    var z: Z\n}\n\nstruct Y {\n    var x: X\n}\n\nstruct Z {\n    var x: X\n}\n", ["RVN2008", "RVN2008"])
+}
