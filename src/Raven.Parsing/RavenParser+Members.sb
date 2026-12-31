@@ -452,28 +452,25 @@ extension RavenParser {
         let opener = take(.OpenBraceToken)
         skipNewLines()
         var accessors: GreenNode[] = []
-        while RavenParser.isAccessorKeyword(kind) || stream.at(.OpenBracket) {
-            // The guard the member and statement loops keep: '[' is let in
-            // because an accessor may have attributes, but whether it is an
-            // attribute list is decided further in, by a scan that goes back
-            // when it says no, and everything under it then makes tokens up
-            // rather than taking them. Without it 'var t{[' made accessors
-            // until the memory ran out.
-            let before = stream.index
-            let accessor = parseAccessorDeclaration()
-            if stream.index == before {
+        while !stream.at(.CloseBrace) && !stream.isAtEnd {
+            // What is no accessor is one error and its line skipped, as in the
+            // loops of members and of statements.
+            if !RavenParser.isAccessorKeyword(kind) && !(stream.at(.OpenBracket) && scanAttributeList()) {
+                reportExpected(RavenParser.accessorKeywords)
                 skipToLineEnd()
                 skipNewLines()
                 continue
             }
 
-            accessors.append(accessor)
+            accessors.append(parseAccessorDeclaration())
             skipNewLines()
         }
 
         let close = expect(.CloseBrace, .CloseBraceToken)
         return AccessorListSyntax.make(openBraceToken: opener, accessors: .list(accessors), closeBraceToken: close)
     }
+
+    static var accessorKeywords: String => "'get', 'set', 'willSet' or 'didSet'"
 
     fn parseAccessorDeclaration() -> GreenNode {
         let attributes = parseAttributeListsWithNewlines()
@@ -488,6 +485,10 @@ extension RavenParser {
         } else if kind == .DidSetKeyword {
             declarationKind = .DidSetAccessorDeclaration
             tokenKind = .DidSetKeyword
+        }
+
+        if !RavenParser.isAccessorKeyword(kind) {
+            reportExpected(RavenParser.accessorKeywords)
         }
 
         let keyword = RavenParser.isAccessorKeyword(kind) ? take(tokenKind) : missing(tokenKind)
