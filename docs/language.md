@@ -161,7 +161,8 @@ Name the operand in a `val`, or use `+=`.
   cannot: `val x: int = 3000000000`.
 - A literal written as bits is a pattern of them, so `val x: int = 0xFFFFFFFF` is -1. A conversion that is written
   wraps: `int(3000000000)`.
-- Arithmetic on integers wraps, signed or not and on every target.
+- Arithmetic on integers wraps, signed or not and on every target. Two divisions have no value to count on, by `/`
+  or by `%`: one by 0, and one of the smallest `int` or `int64` by -1.
 - `int64` and `uint64` are for [64-bit atomics](#64-bit-atomics). Nothing but a constant becomes one unless you write
   `uint64(x)`.
 - `%` keeps the sign of the dividend, for integers and floats, on every target.
