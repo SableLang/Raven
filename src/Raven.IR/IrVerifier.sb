@@ -69,6 +69,17 @@ public enum IrVerifier {
         return found.isEmpty
     }
 
+    /// How many structs may be in one another.
+    public static let deepestStruct: Int = 400
+
+    /// The first struct of the module that has more than `deepestStruct` in it,
+    /// each in the one before, or none.
+    public static fn deepStruct(_ irModule: IrModule) -> IrStructType? {
+        let walk = StructLayoutWalk(DiagnosticBag())
+        walk.run(irModule)
+        return walk.tooDeep(irModule)
+    }
+
     // What is wrong with a type that no target has; none when nothing is.
     // Lanes are counted from two, as one is a scalar.
     static fn malformed(_ type: IrType) -> String? {
@@ -223,6 +234,9 @@ final class StructLayoutWalk {
     var owners: IrStructType[] = []
     var hops: String[] = []
 
+    // How many structs one has in it, each in the one before.
+    var depths: [IrStructType: Int] = [:]
+
     init(_ diagnostics: DiagnosticBag) {
         self.diagnostics = diagnostics
     }
@@ -233,36 +247,67 @@ final class StructLayoutWalk {
         }
     }
 
+    // The way down is kept here and not on the stack: a library can have a
+    // chain of any length.
     fn walk(_ structType: IrStructType) {
         if !settled.insert(structType) {
             return
         }
 
         opened.insert(structType)
-        for field in structType.fields {
-            descend(structType, field, field.type)
-        }
-
-        opened.remove(structType)
-    }
-
-    fn descend(_ owner: IrStructType, _ field: IrField, _ type: IrType) {
-        match type {
-            case .Array(let element, _) => descend(owner, field, element)
-            case .Struct(let held) => {
-                owners.append(owner)
-                hops.append("\(owner.name).\(field.name): \(held.name)")
-                if opened.contains(held) {
-                    reportCycle(held)
-                } else {
-                    walk(held)
+        var path = [(structType, 0)]
+        while let (owner, next) = path.last {
+            if next == owner.fields.count {
+                var depth = 1
+                for field in owner.fields {
+                    if let held = StructLayoutWalk.held(field.type) {
+                        depth = depth.max(other: (depths[held] ?? 0) + 1)
+                    }
                 }
 
+                depths[owner] = depth
+                opened.remove(owner)
+                path.removeLast()
+                _ = owners.popLast()
+                _ = hops.popLast()
+                continue
+            }
+
+            path[path.count - 1] = (owner, next + 1)
+            let field = owner.fields[next]
+            guard let held = StructLayoutWalk.held(field.type) else {
+                continue
+            }
+
+            if !opened.contains(held) && !settled.insert(held) {
+                continue
+            }
+
+            owners.append(owner)
+            hops.append("\(owner.name).\(field.name): \(held.name)")
+            if opened.insert(held) {
+                path.append((held, 0))
+            } else {
+                reportCycle(held)
                 owners.removeLast()
                 hops.removeLast()
             }
-            default => { }
         }
+    }
+
+    // The struct that a field has values of.
+    static fn held(_ type: IrType) -> IrStructType? {
+        var element = type
+        while case .Array(let inner, _) = element {
+            element = inner
+        }
+
+        return element.structType
+    }
+
+    // The first struct that nests deeper than the rest of the compiler walks.
+    fn tooDeep(_ irModule: IrModule) -> IrStructType? {
+        return irModule.structs.first(where: { (depths[$0] ?? 0) > IrVerifier.deepestStruct })
     }
 
     fn reportCycle(_ held: IrStructType) {

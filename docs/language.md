@@ -723,6 +723,7 @@ An attribute of another name is ignored, with the warning `RVN2138`.
 ## Limits
 
 - Calls that nest more than 400 deep are `RVN3025`.
+- A struct has at most 400 structs in it, each in the one before (`RVN3028`).
 - A type has at most 400 types above it, each the base of the one before (`RVN2206`).
 - `ddx` and `ddy` need a fragment stage, however they are reached (`RVN3014`).
 - Nesting deeper than the parser reads is `RVN1003`, and the rest of the file is skipped. Each `else if`
