@@ -17,9 +17,8 @@ import Sable.Syntax
 /// A backend rather than a command of its own, so everything the command
 /// line does per target (`--shader`, `--define`, `--compose`, the file
 /// names, the diagnostics) applies to it. It does not walk the IR: it runs
-/// the SPIR-V backend and translates what that wrote (ADR-012: the
-/// canonical module is the one thing emitted by hand, a dialect is a
-/// translation of it).
+/// the SPIR-V backend and translates what that wrote, so that a dialect
+/// has no emitter of its own to keep right.
 ///
 /// Registered from the command line (`EsslBackend.register()`), not in
 /// `TargetBackends`' own table: the compiler's modules do not depend on this
@@ -125,7 +124,7 @@ public final class EsslBackend: TargetBackend {
     // or a `layout(std430) buffer`, under `#version 300 es`, which fails at
     // glCompileShader on a device rather than at build time. The version each
     // thing arrived in: compute, storage buffers and storage images are 3.1;
-    // geometry, tessellation and cube arrays 3.2; a ray query, a double or a 64-bit
+    // geometry, arrays of textures and cube arrays 3.2; a ray query, a double or a 64-bit
     // integer are in no GLSL ES, so refused at every dialect.
     fn refuses(_ unit: SpirvUnit) -> String? {
         let version = dialect.version
@@ -209,13 +208,6 @@ public final class EsslBackend: TargetBackend {
             return "'\(unit.name)', which \(whole),"
         }
 
-        // Nor is an array of textures, found by the oracle at two versions.
-        // A sized one is legal from 3.2: before, a sampler array is indexed
-        // only by a constant expression, and every array the engine declares
-        // is indexed by a material or draw index. An unsized one (bindless)
-        // is legal at no version ("GL_EXT_nonuniform_qualifier is only
-        // supported in Vulkan GLSL"), which agrees with the GL backend's
-        // having no bindless at any profile.
         // The formats ES has, and of them only the three of one 32-bit
         // channel are both read and written.
         let access = ImageAccess.of(entryPoint)
@@ -234,6 +226,11 @@ public final class EsslBackend: TargetBackend {
             }
         }
 
+        // A sized array of textures is legal from 3.2: before, a sampler array is indexed
+        // only by a constant expression, and one is mostly there to be
+        // indexed by a material or a draw. An unsized one (bindless)
+        // is legal at no version ("GL_EXT_nonuniform_qualifier is only
+        // supported in Vulkan GLSL").
         var sized = 0
         for binding in bindings {
             // Each texture goes into one uniform with the sampler it is read
