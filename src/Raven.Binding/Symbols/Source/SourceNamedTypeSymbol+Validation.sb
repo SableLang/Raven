@@ -1417,37 +1417,44 @@ extension SourceNamedTypeSymbol {
     }
 
     // What a graphics stage gives: its result, or each field of a fragment
-    // stage's struct, at a target or as a built-in.
-    fn reportStageOutputs(_ method: MethodSymbol) {
+    // stage's struct and of its bases.
+    fn outputs(of method: MethodSymbol) -> (name: String, semantic: String?, type: TypeSymbol, location: SourceLocation)[] {
+        guard method.stage == .Fragment && method.returnType.typeKind == .Struct, let targets = method.returnType as? NamedTypeSymbol else {
+            return [(name: method.name, semantic: method.semanticName, type: method.returnType, location: locationOf(method))]
+        }
+
         var outputs: (name: String, semantic: String?, type: TypeSymbol, location: SourceLocation)[] = []
+        // The base's first, as they are laid out.
+        var chain: NamedTypeSymbol[] = []
+        var type: NamedTypeSymbol? = targets
+        while let current = type, chain.count < 400 {
+            chain.insert(current, at: 0)
+            type = current.baseType
+        }
+
+        for member in chain.flatMap({ $0.getMembers() }) {
+            if let field = member as? FieldSymbol, !field.isStatic && !field.isConst {
+                // A library's is said at the method.
+                let place = field.declaringSyntax == none ? locationOf(method) : locationOf(field)
+                outputs.append((name: field.name, semantic: field.semanticName, type: field.type, location: place))
+            }
+        }
+
+        return outputs
+    }
+
+    // Each of them is at a target or a built-in.
+    fn reportStageOutputs(_ method: MethodSymbol) {
         if method.stage == .Fragment && method.returnType.typeKind == .Struct, let targets = method.returnType as? NamedTypeSymbol {
             // The first target is where the fields begin.
             if method.semanticName != none && StageBuiltIns.target(method.semanticName) != 0 {
                 add(SemanticDiagnostics.attributeHasNoEffect, locationOf(method), ["Semantic", "a stage that gives a struct,", method.name, "the fields of '\(targets.name)'"])
             }
-
-            // The base's first, as they are laid out.
-            var chain: NamedTypeSymbol[] = []
-            var type: NamedTypeSymbol? = targets
-            while let current = type, chain.count < 400 {
-                chain.insert(current, at: 0)
-                type = current.baseType
-            }
-
-            for member in chain.flatMap({ $0.getMembers() }) {
-                if let field = member as? FieldSymbol, !field.isStatic && !field.isConst {
-                    // A library's is said at the method.
-                    let place = field.declaringSyntax == none ? locationOf(method) : locationOf(field)
-                    outputs.append((name: field.name, semantic: field.semanticName, type: field.type, location: place))
-                }
-            }
-        } else {
-            outputs.append((name: method.name, semantic: method.semanticName, type: method.returnType, location: locationOf(method)))
         }
 
         var taken: (String, String)[] = []
         var next = 0
-        for output in outputs {
+        for output in outputs(of: method) {
             if let builtIn = StageBuiltIns.output(output.semantic, method.stage) {
                 if !output.type.isErrorType && !(output.type === builtIn.type) {
                     add(SemanticDiagnostics.computeSemanticTypeMismatch, output.location, [builtIn.semantic, builtIn.type.toDisplayString(), output.name, output.type.toDisplayString()])
@@ -1533,11 +1540,9 @@ extension SourceNamedTypeSymbol {
             return
         }
 
-        if method.stage == .Fragment && result.typeKind == .Struct, let targets = result as? NamedTypeSymbol {
-            for member in targets.getMembers() {
-                if let field = member as? FieldSymbol, !field.isStatic, !field.isConst, !canCross(field.type) {
-                    add(SemanticDiagnostics.stageTypeNotSupported, locationOf(method), ["The field '\(field.name)' of the result", "fragment", method.name, field.type.toDisplayString()])
-                }
+        if method.stage == .Fragment && result.typeKind == .Struct {
+            for output in outputs(of: method) where !canCross(output.type) {
+                add(SemanticDiagnostics.stageTypeNotSupported, output.location, ["The field '\(output.name)' of the result", "fragment", method.name, output.type.toDisplayString()])
             }
 
             return
