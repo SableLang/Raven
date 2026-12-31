@@ -92,8 +92,8 @@ imported packages have is `RVN2174` where it is used: write it with its package.
 
 ## Line breaks
 
-A newline ends a statement, so there are no semicolons. Inside the parentheses of a signature or a call you can break
-the line after the `(`, after each `,`, and before the `)`:
+A newline ends a statement, so there are no semicolons. Inside the parentheses of a signature, a call or an
+attribute you can break the line after the `(`, after each `,`, and before the `)`:
 
 ```typescript
 shader Fade {
@@ -143,7 +143,7 @@ delta.position = delta.position
 
 Name the operand in a `val`, or use `+=`.
 
-- The last entry of a signature, a call, an `enum` or a collection `[a, b]` may have a comma after it.
+- The last entry of a signature, a call, an attribute, an `enum` or a collection `[a, b]` may have a comma after it.
 - The body of an `if`, an `else`, a `for`, a `while` or a `repeat` is a `{ … }` or a single statement, and may stand
   on the next line. So may the `{` of a `switch`, but not that of a declaration. An `else` may start a line.
 - A `}` ends what is before it, so a body may be on one line: `{ return }`, `struct P { var x: float }`.
