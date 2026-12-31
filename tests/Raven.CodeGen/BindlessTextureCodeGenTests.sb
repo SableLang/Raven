@@ -7,11 +7,13 @@ module BindlessTextureCodeGenTests
 // is tests/Raven.Binding/BindlessTextureTests.sb): `Texture2D[]`, an array of
 // descriptors rather than of memory. Three things must hold together, each
 // invisible alone: the type is a runtime array with no `ArrayStride`, the
-// module declares the capabilities that make it legal, and the index is
+// module declares the capabilities that make it legal, and an index that varies is
 // non-uniform, or a driver may read one descriptor for a whole subgroup. And
 // what the reflection says of it.
 
 import CodeGenTestSupport
+import LoweringTestSupport
+import Raven.IR
 import Raven.Reflection
 import ReflectionTestSupport
 import ReferenceTools
@@ -35,6 +37,9 @@ let source = """
     }
 
     """
+
+/// The same with an index that differs between the pixels of a draw.
+let varied: String = source.replacing("textures[albedoIndex]", with: "textures[albedoIndex + int(uv.x)]")
 
 /// A table nothing indexes.
 let unindexed = """
@@ -60,7 +65,7 @@ let unindexed = """
 @test
 fn theModuleDeclaresARuntimeArrayAndTheCapabilitiesForIt() async throws {
     try skip(if: !validatorAvailable, validatorMissing)
-    let listing = await one(source).code
+    let listing = await one(varied).code
 
     expectContains("OpCapability RuntimeDescriptorArray", listing)
     expectContains("OpCapability ShaderNonUniform", listing)
@@ -82,7 +87,7 @@ fn theModuleDeclaresARuntimeArrayAndTheCapabilitiesForIt() async throws {
 @test
 fn theIndexThePointerAndTheLoadedImageAreAllNonUniform() async throws {
     try skip(if: !validatorAvailable, validatorMissing)
-    let listing = await one(source).code
+    let listing = await one(varied).code
     let decorated = decoratedNonUniform(listing)
 
     // #274: and the image with its sampler, which the sample takes.
@@ -158,6 +163,28 @@ fn aSizedArrayIsIndexedUniformly() async throws {
 fn theModuleValidates() async throws {
     try skip(if: !validatorAvailable, validatorMissing)
     await validate(await one(source))
+    await validate(await one(varied))
+}
+
+/// #604: what the module asks for is what `IrCapabilities` says: an index that
+/// is the same for all, a constant or a uniform, is none that varies.
+@test(arguments: [("3", false), ("albedoIndex", false), ("albedoIndex + 1", false), ("int(uv.x)", true)])
+fn theModuleAsksForWhatIsReported(_ index: String, _ varies: Bool) async {
+    let text = source.replacing("[albedoIndex]", with: "[\(index)]")
+    let irModule = lower(text)
+    assertEqual(IrCapabilities.of(irModule).contains(IrCapability.nonUniformIndexing), varies)
+    let unit = single(generateClean(text, "spirv"))
+    await validate(unit)
+    for capability in ["ShaderNonUniform", "SampledImageArrayNonUniformIndexing"] {
+        assertEqual(unit.code.contains("OpCapability \(capability)"), varies, capability)
+    }
+
+    assertEqual(decoratedNonUniform(unit.code).isEmpty, !varies)
+    let glsl = single(generateClean(text))
+    assertEqual(glsl.code.contains("nonuniformEXT("), varies)
+    if glslCompiler() != none {
+        _ = await glslToSpirv(glsl.code, glsl.stage)
+    }
 }
 
 // --- GLSL -------------------------------------------------------------------
@@ -165,7 +192,7 @@ fn theModuleValidates() async throws {
 /// The declaration carries an empty extent, and the subscript the qualifier.
 @test
 fn theGlslDeclaresAnEmptyExtentAndQualifiesTheIndex() {
-    let glsl = single(generateClean(source)).code
+    let glsl = single(generateClean(varied)).code
 
     expectContains("#extension GL_EXT_nonuniform_qualifier : require", glsl)
     expectContains("uniform texture2D textures[];", glsl)
@@ -259,9 +286,11 @@ fn theGlslDeclaresTheTableAtSetFour() {
 fn aReferenceCompilerAcceptsTheGlsl() async throws {
     try skip(if: glslCompiler() == none, oracleMissing)
 
-    let unit = single(generateClean(source))
-    let spirv = await glslToSpirv(unit.code, unit.stage)
-    expect((spirv?.count ?? 0) > 0, "\(unit.name) compiled to no SPIR-V")
+    for text in [source, varied] {
+        let unit = single(generateClean(text))
+        let spirv = await glslToSpirv(unit.code, unit.stage)
+        expect((spirv?.count ?? 0) > 0, "\(unit.name) compiled to no SPIR-V")
+    }
 }
 
 /// #273: one constant slot read twice. A constant does not vary, and its id is
@@ -283,7 +312,7 @@ fn aConstantSlotIsUniform() async {
 /// the image alone.
 @test(arguments: [("Sample(smp, uv)", 4), ("SampleLevel(smp, uv, 0f)", 4), ("SampleGrad(smp, uv, uv, uv)", 4), ("Load(int3(0, 0, 0))", 3)])
 fn whatASampleTakesIsNonUniform(_ read: String, _ count: Int) async {
-    let source = "package A\n\nshader S {\n    var maps: Texture2D[]\n    var smp: Sampler\n    var m: int\n\n    [FragmentShader]\n    func F(uv: float2): float4 => maps[m].\(read)\n}\n"
+    let source = "package A\n\nshader S {\n    var maps: Texture2D[]\n    var smp: Sampler\n    var m: int\n\n    [FragmentShader]\n    func F(uv: float2): float4 => maps[m + int(uv.x)].\(read)\n}\n"
     let unit = single(generateClean(source, "spirv"))
     await validate(unit)
     assertEqual(decoratedNonUniform(unit.code).count, count)

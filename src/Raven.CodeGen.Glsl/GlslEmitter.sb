@@ -119,7 +119,7 @@ public final class GlslEmitter {
     var discardCounter: Int = 0
     var samplerlessFetch: Bool = false
     var hasHints: Bool = false
-    var nonUniformIndexing: Bool = false
+    var runtimeIndexing: Bool = false
 
     // What differs between invocations, for a shader with an array of textures.
     var uniformity: Uniformity? = none
@@ -148,7 +148,7 @@ public final class GlslEmitter {
         self.used = BindingPlan.used(shader, by: resolved)
         self.written = BufferAccess.written(resolved)
         self.functions = GlslEmitter.reachable(irModule, resolved)
-        if shader.bindings.contains(where: { $0.type.isArrayOfResources && !$0.type.isDescriptorArray }) {
+        if shader.bindings.contains(where: { $0.type.isArrayOfResources }) {
             self.uniformity = Uniformity(resolved, shader)
         }
     }
@@ -1208,17 +1208,20 @@ public final class GlslEmitter {
                         }
                     }
                 }
-                // Indexing a descriptor array says the number is not uniform,
-                // and so does a sized one's index that may not be,
-                // across the subgroup: without `nonuniformEXT` the driver may
-                // hoist the descriptor read.
+                // An index into an array of descriptors that may differ
+                // across the subgroup says so: without `nonuniformEXT` the
+                // driver may hoist the descriptor read.
                 case .Index(let index) => {
                     let written = value(index)
-                    // A constant is a number in the text, and varies nowhere.
-                    let isConstant = written.allSatisfy({ $0.isDigit || $0 == 'u' })
-                    let varies = type.isArrayOfResources && (uniformity?.varies(index, in: currentFunction!) ?? false)
-                    if (type.isDescriptorArray && !isConstant) || varies {
-                        nonUniformIndexing = true
+                    // An array without a length may have an index that is no
+                    // number in the text only with the extension, whether
+                    // that one differs or not.
+                    if type.isDescriptorArray && !written.allSatisfy({ $0.isDigit || $0 == 'u' }) {
+                        runtimeIndexing = true
+                    }
+
+                    if type.isArrayOfResources && (uniformity?.varies(index, in: currentFunction!) ?? false) {
+                        runtimeIndexing = true
                         builder.append("[nonuniformEXT(\(written))]")
                     } else {
                         builder.append("[\(written)]")
@@ -1530,7 +1533,7 @@ public final class GlslEmitter {
         }
 
         // Only where something indexed a descriptor array.
-        if nonUniformIndexing {
+        if runtimeIndexing {
             prologue.line("#extension GL_EXT_nonuniform_qualifier : require")
         }
 

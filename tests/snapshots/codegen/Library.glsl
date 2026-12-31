@@ -40036,7 +40036,7 @@ vec4 Terrain_LayerAlbedo(int layer, TerrainFootprint footprint) {
     float _14 = scale;
     vec2 _15 = vec2(_14);
     vec2 _16 = (_13 / _15);
-    vec4 _17 = textureGrad(nonuniformEXT(sampler2D(layerMaps[nonuniformEXT(_2)], layerSampler)), _8, _12, _16);
+    vec4 _17 = textureGrad(sampler2D(layerMaps[_2], layerSampler), _8, _12, _16);
     return _17;
 }
 
@@ -40059,7 +40059,7 @@ float Terrain_LayerHeight(int layer, TerrainFootprint footprint) {
     float _15 = scale;
     vec2 _16 = vec2(_15);
     vec2 _17 = (_14 / _16);
-    vec4 _18 = textureGrad(nonuniformEXT(sampler2D(surfaceMaps[nonuniformEXT(_3)], layerSampler)), _9, _13, _17);
+    vec4 _18 = textureGrad(sampler2D(surfaceMaps[_3], layerSampler), _9, _13, _17);
     float _2 = _18.w;
     return _2;
 }
@@ -40157,7 +40157,7 @@ float Terrain_Weight(int layer, TerrainFootprint footprint) {
     vec2 _19 = footprint.down;
     vec2 _20 = duv;
     vec2 _21 = (_19 * _20);
-    vec4 _22 = textureGrad(nonuniformEXT(sampler2D(weightMaps[nonuniformEXT(_10)], weightSampler)), _15, _18, _21);
+    vec4 _22 = textureGrad(sampler2D(weightMaps[_10], weightSampler), _15, _18, _21);
     texel = _22;
     vec4 _23 = texel;
     int _24 = layer;
@@ -42735,7 +42735,7 @@ vec4 TerrainLit_LayerAlbedo(int layer, TerrainFootprint footprint) {
     float _14 = scale;
     vec2 _15 = vec2(_14);
     vec2 _16 = (_13 / _15);
-    vec4 _17 = textureGrad(nonuniformEXT(sampler2D(layerMaps[nonuniformEXT(_2)], layerSampler)), _8, _12, _16);
+    vec4 _17 = textureGrad(sampler2D(layerMaps[_2], layerSampler), _8, _12, _16);
     return _17;
 }
 
@@ -42758,7 +42758,7 @@ float TerrainLit_LayerHeight(int layer, TerrainFootprint footprint) {
     float _15 = scale;
     vec2 _16 = vec2(_15);
     vec2 _17 = (_14 / _16);
-    vec4 _18 = textureGrad(nonuniformEXT(sampler2D(surfaceMaps[nonuniformEXT(_3)], layerSampler)), _9, _13, _17);
+    vec4 _18 = textureGrad(sampler2D(surfaceMaps[_3], layerSampler), _9, _13, _17);
     float _2 = _18.w;
     return _2;
 }
@@ -42856,7 +42856,7 @@ float TerrainLit_Weight(int layer, TerrainFootprint footprint) {
     vec2 _19 = footprint.down;
     vec2 _20 = duv;
     vec2 _21 = (_19 * _20);
-    vec4 _22 = textureGrad(nonuniformEXT(sampler2D(weightMaps[nonuniformEXT(_10)], weightSampler)), _15, _18, _21);
+    vec4 _22 = textureGrad(sampler2D(weightMaps[_10], weightSampler), _15, _18, _21);
     texel = _22;
     vec4 _23 = texel;
     int _24 = layer;
