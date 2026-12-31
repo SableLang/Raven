@@ -144,6 +144,7 @@ delta.position = delta.position
 Name the operand in a `val`, or use `+=`.
 
 - The last entry of a signature, a call, an attribute, an `enum` or a collection `[a, b]` may have a comma after it.
+- An attribute stands on the line of what it is for or on a line above it, before a statement too.
 - The body of an `if`, an `else`, a `for`, a `while` or a `repeat` is a `{ … }` or a single statement, and may stand
   on the next line. So may the `{` of a `switch`, but not that of a declaration. An `else` may start a line.
 - A `}` ends what is before it, so a body may be on one line: `{ return }`, `struct P { var x: float }`.
