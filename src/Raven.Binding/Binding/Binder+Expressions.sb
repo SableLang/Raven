@@ -449,7 +449,7 @@ extension Binder {
         let operatorText = syntax.operatorToken.text
         let left = bindValue(syntax.left)
         let right = bindValue(syntax.right)
-        guard let kind = Binder.mapBinaryOperator(operatorText) else {
+        guard let kind = syntax.node.ravenKind.flatMap({ Binder.mapBinaryOperator($0) }) else {
             report(SemanticDiagnostics.binaryOperatorNotDefined, node, [operatorText, left.type.toDisplayString(), right.type.toDisplayString()])
             return BoundErrorExpression(node, [left, right])
         }
@@ -625,12 +625,13 @@ extension Binder {
         let value = bindValue(syntax.right)
         let operatorText = syntax.operatorToken.text
         checkAssignable(target, syntax.left.node)
-        if operatorText == "=" {
+        if node.kind == RavenKind.SimpleAssignmentExpression.raw {
             return BoundAssignmentExpression(node, target, convert(value, target.type, syntax.right.node), none)
         }
 
+        let compound = node.ravenKind.flatMap({ Binder.mapCompoundAssignment($0) })
         var resolved: (BinaryOperatorKind, BinaryOperatorSignature)? = none
-        if let kind = Binder.mapCompoundAssignment(operatorText) {
+        if let kind = compound {
             if let signature = Binder.signature(kind, target, value) {
                 resolved = (kind, signature)
             }
@@ -638,7 +639,7 @@ extension Binder {
 
         guard let pair = resolved else {
             // `p += q` is `p = p + q`, with `p` read and worked out once.
-            if let kind = Binder.mapCompoundAssignment(operatorText), let call = bindUserDefinedOperator(node, String(operatorText.dropLast(1)), [target, value], [syntax.left.node, syntax.right.node]) {
+            if let kind = compound, let call = bindUserDefinedOperator(node, String(operatorText.dropLast(1)), [target, value], [syntax.left.node, syntax.right.node]) {
                 return BoundAssignmentExpression(node, target, value, kind, applied: convert(call, target.type, node))
             }
 
