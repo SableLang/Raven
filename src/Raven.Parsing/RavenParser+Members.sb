@@ -500,7 +500,7 @@ extension RavenParser {
     }
 
     fn parseOptionalBody() -> (GreenNode?, GreenNode?) {
-        if stream.at(.OpenBrace) {
+        if atDeclarationBody() {
             return (parseBlock(), none)
         }
 
@@ -533,7 +533,7 @@ extension RavenParser {
         var openBrace: GreenNode? = none
         var members = GreenNode.list([])
         var closeBrace: GreenNode? = none
-        if stream.at(.OpenBrace) {
+        if atDeclarationBody() {
             openBrace = take(.OpenBraceToken)
             skipNewLines()
             var parsed: GreenNode[] = []
@@ -596,6 +596,7 @@ extension RavenParser {
         let keyword = take(.EnumKeyword)
         let identifier = expectIdentifier()
         let baseList = stream.at(.Colon) ? parseBaseList() : none
+        _ = atDeclarationBody()
         let openBrace = expect(.OpenBrace, .OpenBraceToken)
         skipNewLines()
         var members: GreenNode[] = []
@@ -736,37 +737,50 @@ extension RavenParser {
     // broken at; a line break anywhere else still ends what is being parsed,
     // which keeps an unclosed list from eating the rest of the file.
     fn parseParameterList() -> GreenNode {
+        let hasOpener = stream.at(.OpenParen)
         let opener = expect(.OpenParen, .OpenParenToken)
-        skipNewLines()
-        // Recovery: what can neither start a parameter nor close the list is
-        // one error, and the ')' is then made up without another.
-        var recovered = false
-        while !stream.at(.CloseParen) && !atNewLine && !stream.isAtEnd && !stream.at(.OpenBrace) && !stream.at(.Arrow) && !atParameterStart {
-            reportExpected("a parameter")
-            while !stream.at(.CloseParen) && !atNewLine && !stream.isAtEnd && !stream.at(.OpenBrace) && !stream.at(.Arrow) {
-                stream.skip()
-            }
-
-            recovered = true
-        }
-
         var parameters: GreenNode[] = []
         var commas: GreenNode[] = []
-        if atParameterStart {
-            parameters.append(parseParameter())
-            while stream.at(.Comma) {
-                commas.append(take(.CommaToken))
-                skipNewLines()
-                if stream.at(.CloseParen) {
-                    break
+        if !hasOpener && !atParameterStart {
+            return ParameterListSyntax.make(openParenToken: opener, parameters: .list([]), closeParenToken: missing(.CloseParenToken))
+        }
+
+        skipNewLines()
+        // Recovery: what is no parameter, or stands after one, is one error,
+        // and skipped up to the next ',' or the ')'; that is then made up
+        // without another.
+        var recovered = false
+        while !atParametersEnd {
+            if !atParameterStart {
+                reportExpected("a parameter")
+                skipParameterRest()
+                recovered = true
+                // With its comma, as there is no parameter before that.
+                if parameters.count == commas.count && stream.at(.Comma) {
+                    stream.skip()
+                    skipNewLines()
+                    continue
                 }
 
-                parameters.append(parseParameter())
+                break
             }
 
+            parameters.append(parseParameter())
+            if !stream.at(.Comma) && !atParametersEnd {
+                reportExpected("')'")
+                skipParameterRest()
+                recovered = true
+            }
+
+            if !stream.at(.Comma) {
+                break
+            }
+
+            commas.append(take(.CommaToken))
             skipNewLines()
         }
 
+        skipNewLines()
         var close: GreenNode
         if stream.at(.CloseParen) {
             close = take(.CloseParenToken)
@@ -779,6 +793,27 @@ extension RavenParser {
         }
 
         return ParameterListSyntax.make(openParenToken: opener, parameters: RavenParser.separated(parameters, commas), closeParenToken: close)
+    }
+
+    // Whether nothing of a parameter list can come here.
+    var atParametersEnd: Bool => stream.at(.CloseParen) || atNewLine || stream.isAtEnd || stream.at(.OpenBrace) || stream.at(.CloseBrace) || stream.at(.Arrow)
+
+    // Skips to the ',' or the ')' of the list, or to where it has to end.
+    fn skipParameterRest() {
+        var depth = 0
+        while !atNewLine && !stream.isAtEnd && !stream.at(.OpenBrace) && !stream.at(.CloseBrace) && !stream.at(.Arrow) {
+            if depth == 0 && (stream.at(.Comma) || stream.at(.CloseParen)) {
+                return
+            }
+
+            if stream.at(.OpenParen) || stream.at(.OpenBracket) {
+                depth += 1
+            } else if depth > 0 && (stream.at(.CloseParen) || stream.at(.CloseBracket)) {
+                depth -= 1
+            }
+
+            stream.skip()
+        }
     }
 
     // The tree's kind of a parameter's modifier (after its attributes, before

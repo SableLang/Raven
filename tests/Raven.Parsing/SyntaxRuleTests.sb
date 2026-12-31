@@ -564,3 +564,34 @@ fn aWrongFirstParameterIsOneError() {
         assertEqual(messages("package A\n\nstruct P {\n    func F(\(parameters)): float {\n    }\n}\n"), ["Syntax error: expected a parameter, found '\(found)'"], parameters)
     }
 }
+
+/// #763: a mistake in the header of a declaration is one error, and its body
+/// is no part of what is around it.
+@test
+fn aBrokenHeaderTakesItsBodyWithIt() {
+    let headers = [
+        "func F(a: int, float b): float {", "float F(b: float) {", "fn F(b: float): float {", "func F(): float\n    {", "func F([Semantic(\"a\"] b: float) {",
+        "func F(a: int) float {", "func F(a: int b: int) {", "func F(set: int, b: int) {",
+    ]
+    for header in headers {
+        let text = "package A\n\nstruct P {\n    \(header)\n        val c = b\n        if (c) {\n            return c\n        }\n    }\n    func G(): int => 1\n}\n"
+        let tree = parse(text)
+        assertEqualText(tree.root.fullText, text)
+        assertEqual(tree.diagnostics.map({ $0.code }), ["RVN1001"], "\(header): \(tree.diagnostics.map({ $0.message }))")
+        expect(member(of: tree, "G") != none, header)
+    }
+
+    let type = parse("package A\n\nstruct P\n{\n    var x: int\n    func G(): int => 1\n}\n")
+    assertEqual(type.diagnostics.map({ $0.message }), ["Syntax error: the '{' of a declaration stands on its line"])
+    expect(member(of: type, "G") != none)
+
+    let loop = parse("package A\n\nstruct P {\n    func F() {\n        for (var i = 0, i < 4, i++) {\n            x = 1\n        }\n    }\n    func G(): int => 1\n}\n")
+    assertEqual(loop.diagnostics.map({ $0.message }), ["Syntax error: expected an identifier, found the keyword 'var'"])
+    expect(member(of: loop, "G") != none)
+}
+
+// The method or the field of that name of the first type, or none.
+fn member(of tree: RavenSyntaxTree, _ name: String) -> SyntaxNode? {
+    let type = tree.compilationUnit.members[0].asStructDeclaration!
+    return type.members.toArray().first(where: { $0.asMethodDeclaration?.identifier.text == name || $0.asFieldDeclaration?.declaration.identifier.text == name })?.node
+}
