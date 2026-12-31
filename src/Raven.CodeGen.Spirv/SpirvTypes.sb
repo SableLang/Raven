@@ -21,6 +21,19 @@ struct StructKey {
     }
 }
 
+@derive(Equatable, Hashable)
+struct VectorKey {
+    let component: IrScalarType
+    let rows: Int
+    let columns: Int
+}
+
+@derive(Equatable, Hashable)
+struct PointerKey {
+    let storage: SpirvStorageClass
+    let pointee: U32
+}
+
 /// Maps IR types and constants onto SPIR-V type and constant ids, interning
 /// as it goes: SPIR-V requires type uniqueness (two `OpTypeFloat 32` are
 /// invalid, not merely wasteful), so every lookup goes through here.
@@ -36,6 +49,10 @@ struct StructKey {
 /// into the emitter would be a reference cycle).
 final class SpirvTypes {
     var structs: [StructKey: U32] = [:]
+
+    // What nearly every instruction asks for, by keys that take no text.
+    var vectors: [VectorKey: U32] = [:]
+    var pointers: [PointerKey: U32] = [:]
 
     // How many structs are one in the other, down from each.
     var depths: [IrStructType: Int] = [:]
@@ -303,14 +320,10 @@ final class SpirvTypes {
                 return self.scalar(scalar)
             }
             case .Vector(let component, let size) => {
-                return spirvModule.intern("vec \(component.name) \(size)", { spirvModule.addDeclaration(.TypeVector, none, [SpirvOperand.id(scalar(component)), SpirvOperand.literal(size)]) })
+                return vector(component, size, 1)
             }
             case .Matrix(let component, let rows, let columns) => {
-                // A SPIR-V matrix repeats a column, so Raven's R rows by C
-                // columns is C columns of R: the flip GLSL's `matCxR` makes,
-                // which keeps `m * v` meaning the same.
-                spirvModule.addCapability(.Matrix)
-                return spirvModule.intern("mat \(component.name) \(rows) \(columns)", { spirvModule.addDeclaration(.TypeMatrix, none, [SpirvOperand.id(of(.Vector(component, rows))), SpirvOperand.literal(columns)]) })
+                return vector(component, rows, columns)
             }
             case .Array(let element, let length) => {
                 if let extent = length {
@@ -358,7 +371,35 @@ final class SpirvTypes {
     }
 
     fn pointer(_ storage: SpirvStorageClass, _ pointee: U32) -> U32 {
-        return spirvModule.intern("ptr \(storage) \(pointee)", { spirvModule.addDeclaration(.TypePointer, none, [storage.operand, SpirvOperand.id(pointee)]) })
+        let key = PointerKey(storage: storage, pointee: pointee)
+        if let known = pointers[key] {
+            return known
+        }
+
+        let id = spirvModule.addDeclaration(.TypePointer, none, [storage.operand, SpirvOperand.id(pointee)])
+        pointers[key] = id
+        return id
+    }
+
+    // A vector, or for more than one column a matrix. A SPIR-V matrix repeats
+    // a column, so Raven's R rows by C columns is C columns of R: the flip
+    // GLSL's `matCxR` makes, which keeps `m * v` meaning the same.
+    fn vector(_ component: IrScalarType, _ rows: Int, _ columns: Int) -> U32 {
+        let key = VectorKey(component: component, rows: rows, columns: columns)
+        if let known = vectors[key] {
+            return known
+        }
+
+        var id: U32 = 0
+        if columns == 1 {
+            id = spirvModule.addDeclaration(.TypeVector, none, [SpirvOperand.id(scalar(component)), SpirvOperand.literal(rows)])
+        } else {
+            spirvModule.addCapability(.Matrix)
+            id = spirvModule.addDeclaration(.TypeMatrix, none, [SpirvOperand.id(vector(component, rows, 1)), SpirvOperand.literal(columns)])
+        }
+
+        vectors[key] = id
+        return id
     }
 
     fn function(_ returnType: U32, _ parameters: U32[:]) -> U32 {
