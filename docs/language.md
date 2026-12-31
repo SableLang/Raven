@@ -798,7 +798,7 @@ matrices:
   A library holds about 160 (`RVN5021`).
 - No name is taken by a target, with one exception: for `essl`, a texture, a storage image or a storage
   buffer may not be called as a built-in function of GLSL is, `mix` or `average` for one (`RVN2142`), as a
-  host finds it by that name. A function or a type of such a name is written with a `_` after it.
+  host finds it by that name. One that no stage of the variant uses may. A function or a type of such a name is written with a `_` after it.
 
 ## What the language leaves out
 
