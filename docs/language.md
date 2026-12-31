@@ -670,8 +670,9 @@ differ.
 | `saturate(x)` | `clamp(x, 0, 1)` |
 | `sqrt`, `rsqrt`, `exp`, `exp2`, `log`, `log2`, `pow(a, b)` | `rsqrt(x)` is `1 / sqrt(x)`; `pow` of a negative number is undefined |
 | `log10`, `fma(a, b, c)`, `mad(a, b, c)`, `ldexp(x, n)` | `fma` is `a * b + c` rounded once, and GLSL ES has it from 3.20; `mad` is the plain sum; `ldexp` is `x * 2^n` for an `int` `n` |
+| `modf(x)`, `frexp(x)` | two values: `modf(x).whole` is `trunc(x)` and `.fraction` the rest; `frexp(x).fraction`, from 0.5 up to 1, times 2 to the power of `.exponent`, an `int`, is `x`. Both are 0 for a 0, and undefined for what is not finite |
 | `isnan`, `isinf`, `isfinite` | a `bool` for each lane |
-| `sinh`, `cosh`, `tanh`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2(y, x)`, `radians`, `degrees` | angles are in radians |
+| `sinh`, `cosh`, `tanh`, `asinh`, `acosh`, `atanh`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2(y, x)`, `radians`, `degrees` | angles are in radians |
 | `mod(a, b)` | of a `T` or an `I`: `a - b * floor(a / b)`, with the sign of `b`; `%` has the sign of `a`. Of integers it is an integer, worked out as one, and undefined for a `b` of 0 |
 | `lerp(a, b, t)` or `mix`, `step(edge, x)`, `smoothstep(edge0, edge1, x)` | `t` is a `T` as `a` and `b` are; `smoothstep` wants `edge0` below `edge1` |
 | `length`, `distance`, `dot`, `normalize`, `cross`, `reflect(incident, normal)`, `refract(incident, normal, eta)`, `faceforward(normal, incident, reference)` | `cross` takes `float3`s; `normalize` of a zero vector is undefined; `dot` takes integers too and gives one, which wraps |

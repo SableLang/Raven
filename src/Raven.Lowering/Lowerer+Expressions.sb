@@ -1070,6 +1070,12 @@ extension Lowerer {
                 let largest: ConstantValue = given.componentType == .Double ? .Double(.greatestFiniteMagnitude) : .Float(.greatestFiniteMagnitude)
                 return binary(.LessThanOrEqual, type, call(.Abs, given, arguments), constant(given, largest))
             }
+            case "modf" => {
+                let given = arguments[0]
+                let whole = call(.Truncate, given.type, [given])
+                return emit(type, { .Construct(IrConstructInstruction($0, [binary(.Subtract, given.type, given, whole), whole])) })
+            }
+            case "frexp" => return lowerFrexp(arguments[0], type)
             case "any", "all" => {
                 let given = arguments[0]
                 if given.type.componentType == .Bool {
@@ -1134,6 +1140,53 @@ extension Lowerer {
             })
             default => return none
         }
+    }
+
+    // The fraction, from 0.5 up to 1, and the power of two that a number is
+    // made of, taken out of its bits: the targets give the two in ways of
+    // their own. A number too small to have all its digits is made larger
+    // first, by 2^24.
+    fn lowerFrexp(_ given: IrValue, _ type: IrType) -> IrValue {
+        fn binary(_ op: IrBinaryOp, _ type: IrType, _ left: IrValue, _ right: IrValue) -> IrValue {
+            return emit(type, { .Binary(IrBinaryInstruction($0, op, left, right)) })
+        }
+
+        fn cast(_ value: IrValue, _ type: IrType) -> IrValue {
+            return emit(type, { .Intrinsic(IrIntrinsicInstruction($0, .BitCast, [value])) })
+        }
+
+        fn select(_ test: IrValue, _ whenTrue: IrValue, _ whenFalse: IrValue) -> IrValue {
+            return emit(whenTrue.type, { .Select(IrSelectInstruction($0, test, whenTrue, whenFalse)) })
+        }
+
+        // The exponent's bits as they are stored, from 0 to 255.
+        fn stored(_ value: IrValue) -> IrValue {
+            let shifted = binary(.ShiftRight, .int, cast(value, .int), constant(.int, .Int(23)))
+            return binary(.BitwiseAnd, .int, shifted, constant(.int, .Int(255)))
+        }
+
+        let zero = constant(.int, .Int(0))
+        // The two of a lane, each worked out where it is needed.
+        fn parts(_ x: IrValue) -> (value: IrValue, exponent: IrValue, isNone: IrValue, isSmall: IrValue) {
+            let isSmall = binary(.Equal, .bool, stored(x), zero)
+            let value = select(isSmall, binary(.Multiply, .float, x, constant(.float, .Float(16777216))), x)
+            let exponent = stored(value)
+            return (value: value, exponent: exponent, isNone: binary(.Equal, .bool, exponent, zero), isSmall: isSmall)
+        }
+
+        let fraction = laneByLane([given], given.type, { lanes in
+            let (value, _, isNone, _) = parts(lanes[0])
+            let kept = binary(.BitwiseAnd, .int, cast(value, .int), self.constant(.int, .Int(-2139095041)))
+            let made = cast(binary(.BitwiseOr, .int, kept, self.constant(.int, .Int(1056964608))), .float)
+            return select(isNone, lanes[0], made)
+        })
+        let integers: IrType = given.type.isScalar ? .int : .Vector(.Int, Lowerer.laneCount(given.type))
+        let exponent = laneByLane([given], integers, { lanes in
+            let (_, stored, isNone, isSmall) = parts(lanes[0])
+            let bias = select(isSmall, self.constant(.int, .Int(150)), self.constant(.int, .Int(126)))
+            return select(isNone, zero, binary(.Subtract, .int, stored, bias))
+        })
+        return emit(type, { .Construct(IrConstructInstruction($0, [fraction, exponent])) })
     }
 
     static fn laneCount(_ type: IrType) -> Int {
@@ -1300,6 +1353,9 @@ extension Lowerer {
             case "sinh"                       => .Sinh
             case "cosh"                       => .Cosh
             case "tanh"                       => .Tanh
+            case "asinh"                      => .Asinh
+            case "acosh"                      => .Acosh
+            case "atanh"                      => .Atanh
             case "faceforward"                => .FaceForward
             case "fwidth"                     => .FWidth
             case "ddx_fine"                   => .DdXFine
