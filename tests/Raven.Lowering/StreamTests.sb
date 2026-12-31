@@ -510,3 +510,19 @@ fn aStreamWrittenInALoopThatRuns() {
         assertEqual(names(stage(irModule, .Vertex).streamInputs), isRead ? ["uv"] : [], body)
     }
 }
+
+/// #734: a parameter that is written before it is read is not read.
+@test
+fn aParameterThatIsOnlyWrittenIsNotRead() {
+    for (body, isRead) in [
+        ("uv = float2(0.5f, 0.25f)\n        return float4(uv, 0f, 1f)", false),
+        ("val u = uv.x\n        uv = float2(0.5f, u)\n        return float4(uv, 0f, 1f)", true),
+        ("uv.x = 0.5f\n        return float4(uv, 0f, 1f)", true),
+        ("if (at.x > 1f) {\n            uv = float2(0f)\n        }\n        return float4(uv, 0f, 1f)", true)
+    ] {
+        let source = "package P\n\nshader A {\n    [VertexShader]\n    func Vertex(position: float3): float4 => float4(position, 1f)\n\n    [FragmentShader]\n    func Fragment([Semantic(\"SV_Position\")] at: float4, uv: float2): float4 {\n        \(body)\n    }\n}\n"
+        let bag = DiagnosticBag()
+        _ = Lowerer.lower(compileCleanly(source, PermutationValues.empty, ComposeBindings.empty), bag)
+        assertEqual(bag.toArray().map({ $0.code }), isRead ? ["RVN3022"] : [], body)
+    }
+}

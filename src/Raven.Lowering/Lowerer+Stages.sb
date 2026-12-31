@@ -259,14 +259,36 @@ extension Lowerer {
                     continue
                 }
 
+                // One that is written whole before anything reads it is not
+                // read: what came in is gone. Only the statements that every
+                // invocation runs count for that.
                 var touched = Set<IrVariable>()
-                for instruction in entryPoint.function.body.instructions() {
-                    if let place = instruction.place {
-                        touched.insert(place.root)
-                    } else if case .Call(let call) = instruction {
-                        for argument in call.arguments {
-                            if let reference = argument.reference {
-                                touched.insert(reference)
+                var gone = Set<IrVariable>()
+                fn touch(_ variable: IrVariable) {
+                    if !gone.contains(variable) {
+                        touched.insert(variable)
+                    }
+                }
+
+                for statement in entryPoint.function.body.statements {
+                    if case .Instruction(let instruction) = statement, case .Store(let store) = instruction, store.place.chain.isEmpty {
+                        if !touched.contains(store.place.root) {
+                            gone.insert(store.place.root)
+                        }
+
+                        continue
+                    }
+
+                    let block = IrBlock()
+                    block.add(statement)
+                    for instruction in block.instructions() {
+                        if let place = instruction.place {
+                            touch(place.root)
+                        } else if case .Call(let call) = instruction {
+                            for argument in call.arguments {
+                                if let reference = argument.reference {
+                                    touch(reference)
+                                }
                             }
                         }
                     }
