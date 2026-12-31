@@ -4,7 +4,9 @@ Raven takes after HLSL and TypeScript: a shader is a type with fields, methods a
 of it. For a first look, start with the [README](../README.md).
 
 **Basics:** [A file](#a-file) · [Line breaks](#line-breaks) · [Numbers](#numbers) ·
-[Matrices](#matrices) · [Structs and methods](#structs-and-methods) · [Ranges](#ranges) ·
+[Matrices](#matrices) · [Structs and methods](#structs-and-methods) ·
+[Initializers and accessors](#initializers-and-accessors) · [Operators](#operators) · [Tuples](#tuples) ·
+[Enums](#enums) · [Arrays](#arrays) · [Ranges](#ranges) ·
 [Comparisons and casts](#comparisons-and-casts)
 
 **Stages:** [What a stage takes and gives](#what-a-stage-takes-and-gives) · [Streams](#streams) ·
@@ -13,7 +15,8 @@ of it. For a first look, start with the [README](../README.md).
 **Resources:** [Bindings](#bindings) · [Textures](#textures) · [Storage images](#storage-images) ·
 [Buffers as parameters](#buffers-as-parameters) · [Reflection](#reflection)
 
-**Reuse:** [Inheritance](#inheritance) · [Variants](#variants)
+**Reuse:** [Generics](#generics) · [Importing the members of a type](#importing-the-members-of-a-type) ·
+[Inheritance](#inheritance) · [Variants](#variants)
 
 **Look up:** [Functions](#functions) · [Bits](#bits) · [Attributes](#attributes) · [Limits](#limits) ·
 [What the language leaves out](#what-the-language-leaves-out)
@@ -215,6 +218,179 @@ A `_` may stand between two digits of any of them, and `X`, `B`, `E`, `U`, `F` a
   uniform, a field, an element or a local, is `RVN3026`.
 - The label of a `case` need not be a constant: the labels are compared in order, those beside `default`
   too, and worked out only up to the one that fits. Two that are the same constant are `RVN2164`.
+
+## Initializers and accessors
+
+A struct's `init` makes a value of it, and there may be several. A property has a `get`, and may have a `set`, a
+`willSet` that runs before it and a `didSet` that runs after it. In a `set` and a `willSet` the new value is `value`:
+
+```typescript
+struct Light {
+    var power: float
+    var changes: int
+
+    init(watts: float) {
+        power = watts / 100f
+    }
+
+    var Watts: float {
+        get => power * 100f
+        set => power = value / 100f
+        didSet => changes++
+    }
+}
+
+shader UsesLight {
+    [FragmentShader]
+    func Fragment(): float4 {
+        var light = Light(60f)
+        light.Watts = 75f
+        return float4(light.power, float(light.changes), 0f, 1f)
+    }
+}
+```
+
+A body of one expression is written after `=>`, and any other in braces.
+
+## Operators
+
+A struct declares what an operator does with it. The result's type comes first:
+
+```typescript
+struct Ray {
+    var origin: float3
+    var direction: float3
+
+    Ray operator +(a: Ray, offset: float3) => Ray(a.origin + offset, a.direction)
+    bool operator ==(a: Ray, b: Ray) => all(a.origin == b.origin) && all(a.direction == b.direction)
+}
+
+shader UsesRay {
+    [FragmentShader]
+    func Fragment(uv: float2): float4 {
+        val ray = Ray(float3(0f), float3(uv, 1f)) + float3(0f, 1f, 0f)
+        return float4(ray.origin, 1f)
+    }
+}
+```
+
+These can be declared: `+`, `-`, `*`, `/`, `%`, `<<`, `>>`, `>>>`, `&`, `|`, `^`, `==`, `!=`, `<`, `<=`, `>` and `>=` of
+two operands, and `+`, `-`, `!`, `~`, `++` and `--` of one. `a += b` is `a = a + b`.
+
+## Tuples
+
+Several values together, without a struct declared for them. Each has a name, or is `Item1`, `Item2` and so on:
+
+```typescript
+shader UsesTuples {
+    static func Split(value: float): (whole: float, rest: float) => (floor(value), frac(value))
+
+    [FragmentShader]
+    func Fragment(uv: float2): float4 {
+        val parts = Split(uv.x * 8f)
+        val pair: (int, float) = (1, 2f)
+        return float4(parts.whole, parts.rest, float(pair.Item1), pair.Item2)
+    }
+}
+```
+
+## Enums
+
+An enum's members are numbered from 0, or from the value one is given. The values are `int`s, which `: int` after the name
+may say. A cast goes to the number and back:
+
+```typescript
+enum Quality : int {
+    Low = 1,
+    Medium,
+    High = 8
+}
+
+shader UsesQuality {
+    [Permutation] val Taps: int = 8
+
+    [FragmentShader]
+    func Fragment(): float4 => (Quality)(Taps) == Quality.High ? float4(1f) : float4(0f)
+}
+```
+
+## Arrays
+
+An array is written in brackets. `..other` puts all the elements of another array in it:
+
+```typescript
+shader UsesArrays {
+    [FragmentShader]
+    func Fragment(): float4 {
+        val inner = [0.25f, 0.5f]
+        val all = [0f, ..inner, 1f]
+        return float4(all[0], all[1], all[2], all[3])
+    }
+}
+```
+
+## Generics
+
+A struct, a protocol, a shader or a method can have parameters that are types. `where` says what a type has to be, one
+protocol or several, and stands after the bases of a type and after the result of a method. What is called on a value
+of the type has to be in one of those:
+
+```typescript
+protocol Shape {
+    func Area(): float
+}
+
+struct Disk : Shape {
+    var radius: float
+    func Area(): float => 3.14159f * radius * radius
+}
+
+struct Pair<T> where T : Shape {
+    var first: T
+    var second: T
+    func Area(): float => first.Area() + second.Area()
+}
+
+shader UsesShapes {
+    static func Larger<T>(a: T, b: T): T where T : Shape => a.Area() > b.Area() ? a : b
+
+    [FragmentShader]
+    func Fragment(uv: float2): float4 {
+        val disks = Pair<Disk>(Disk(uv.x), Disk(uv.y))
+        return float4(disks.Area(), Larger<Disk>(disks.first, disks.second).radius, 0f, 1f)
+    }
+}
+```
+
+The types of a call are always written, as in `Larger<Disk>(a, b)` (`RVN2191`). Each type that is used gets
+code of its own. `default(T)` is a zeroed value of one.
+
+A shader's parameter can also be a value, a `bool`, an `int` or a `uint`. `-D TapCount=8` sets it, and there is no
+default (`RVN2082`). It is a constant, so the size of an array can be one:
+
+```typescript
+shader Blur<val TapCount: int> {
+    var weights: float[TapCount]
+
+    [FragmentShader]
+    func Fragment(): float4 => float4(weights[TapCount - 1])
+}
+```
+
+## Importing the members of a type
+
+`import static` brings the static functions and constants of a type into the file, to be used without its name:
+
+```typescript
+package Game.Lighting
+
+import static Game.Core.Falloff
+
+shader UsesFalloff {
+    [FragmentShader]
+    func Fragment(uv: float2): float4 => float4(Smooth(uv.x) * Strength)
+}
+```
 
 ## Ranges
 

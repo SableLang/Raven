@@ -42,12 +42,16 @@ fn everyShaderInTheDocumentsCompiles() {
                 continue
             }
 
-            _ = lowerExample(example.contains("package ") ? example : "package Game.Shaders\n\n\(example)")
+            // What is imported in the one about it, and #780: a value parameter
+            // has to be given.
+            let imported = example.contains("import static") ? "package Game.Core\n\nstruct Falloff {\n    const val Strength = 2f\n    static func Smooth(x: float): float => x * x\n}\n" : none
+            let defines = example.contains("<val TapCount") ? ["TapCount=8"] : []
+            _ = lowerExample(example.contains("package ") ? example : "package Game.Shaders\n\n\(example)", beside: imported, defines: defines)
             count += 1
         }
     }
 
-    expect(count >= 11, "\(count)")
+    expect(count >= 19, "\(count)")
 }
 
 @test(arguments: wholeExamples)
@@ -183,19 +187,19 @@ fn theReadmeGroupSharedExampleReducesThroughOneTile() async throws {
 }
 
 /// The example source, parsed and bound with no diagnostic.
-public fn compileExample(_ source: String) -> Compilation {
+public fn compileExample(_ source: String, beside other: String? = none, defines: String[] = []) -> Compilation {
     let tree = RavenSyntaxTree.parse(source, path: "README.rvn")
     expect(tree.diagnostics.isEmpty, listing(tree.diagnostics))
 
-    let compilation = Compilation.create("Readme", [tree])
+    let compilation = Compilation.create("Readme", other.map({ [tree, .parse($0, path: "Other.rvn")] }) ?? [tree], permutationValues: try! PermutationValues.parse(defines))
     expectEmpty(compilation.getDiagnostics())
     return compilation
 }
 
 /// The example source, parsed and bound with no diagnostic, lowered and
 /// verified with no error.
-public fn lowerExample(_ source: String) -> IrModule {
-    let compilation = compileExample(source)
+public fn lowerExample(_ source: String, beside other: String? = none, defines: String[] = []) -> IrModule {
+    let compilation = compileExample(source, beside: other, defines: defines)
 
     let bag = DiagnosticBag()
     let irModule = Lowerer.lower(compilation, bag)
